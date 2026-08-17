@@ -141,14 +141,14 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
   1. 校验草稿；
   2. Scheme Manager 构建一次不可变可执行 Inspection Plan，使保存提交以实际编译成功为前提；
   3. 计算单调递增的新 `revision` 和新 `draft_version`；
-  4. 使用新 `revision` 生成待保存配置；
-  5. 写入临时文件；
-  6. 原子替换原配置文件；
+  4. 使用新 `revision` 生成待保存配置，并在 `Serialize` 阶段按配置文件格式规约序列化为完整字节内容；
+  5. 在 `WriteTemporaryFile` 阶段创建、写入并关闭临时文件；
+  6. 在 `ReplaceOriginal` 阶段以临时文件原子替换原配置文件；
   7. 将内存草稿的 `revision` 和编辑会话 `draft_version` 原子地同步为新值；
   8. 根据同一提交后的完整 Draft Config 和 `draft_version` 生成并提交新的编辑屏幕快照；
   9. 按命令状态终止边界发布 `Idle`，返回 `DraftSaved(scheme_id, revision, draft_version)`。
 - **成功结果**：磁盘配置、内存草稿和新编辑屏幕快照逻辑一致并具有相同的新 `revision`；内存草稿和快照具有相同的新 `draft_version`；应用继续处于 EditMode。
-- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；否则按处理阶段返回 `ConfigInvalid` 或 `ConfigSaveFailed`，且不发布包含未提交 `revision` 或 `draft_version` 的快照。
+- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；否则按处理阶段返回 `ConfigInvalid` 或携带稳定 `ConfigSavePhase` 的 `ConfigSaveFailed`，且不发布包含未提交 `revision` 或 `draft_version` 的快照。
 - **状态转换**：成功时保持 EditMode，并原子更新 Draft Config 的 `revision` 与 `draft_version`；失败时保持命令处理前的 AppState。
 - **完成边界**：原子替换、内存草稿 `revision` 与 `draft_version` 更新、对应编辑屏幕快照和 `Idle` 已经依次提交，成功响应随后完成。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定。

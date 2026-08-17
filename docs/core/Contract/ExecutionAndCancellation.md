@@ -38,7 +38,7 @@
 
 Inspection Actor 在 `Idle` 中处理合法的 SubmitInspection 时：
 
-1. 生成 `inspection_id`，读取业务 UTC 时间 `started_at`，构造完整的 InspectionMetadata；
+1. 生成 `inspection_id`，读取行为规约定义的 `UtcTimestamp` 作为 `started_at`，构造完整的 InspectionMetadata；
 2. 创建单任务 CancellationSignal，并准备固定 Frame 和 Inspection Plan 的任务上下文；
 3. 向 Inspection Worker 提交 ExecuteInspection；
 4. Worker 任务成功提交到任务入口即视为 Worker 已接受；
@@ -49,7 +49,7 @@ Actor 在上述处理完成前不会处理 WorkerOutcome。因此，即使 Core 
 
 ### 2.2 两类时间
 
-- `started_at` 使用业务 UTC 时间，只用于展示、记录和结果关联，不参与超时裁决；
+- `started_at` 使用行为规约定义的 `UtcTimestamp`，只用于展示、记录和结果关联，不参与超时裁决；
 - `execution_started`、`execution_deadline` 和 `cancellation_deadline` 使用进程内单调时钟，只属于 Actor 的任务上下文；
 - 执行超时和取消宽限期使用应用级固定值；
 - 计时器不得早于对应单调截止时间产生截止消息。

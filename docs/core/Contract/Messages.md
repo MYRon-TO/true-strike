@@ -71,7 +71,16 @@ InspectionMetadata
 └── started_at: UtcTimestamp
 ```
 
-InspectionMetadata 在一次检查中不可变。`started_at` 由 Inspection Actor 接受申请时读取，用于业务展示；执行和取消的单调时间不进入该对象。
+InspectionMetadata 在一次检查中不可变。`started_at` 使用[行为规约](../Contract.md#24-业务-utc-时间)定义的 `UtcTimestamp`，由 Inspection Actor 接受申请时读取，只用于业务展示、记录和结果关联；执行和取消的单调时间不进入该对象。
+
+取消原因使用封闭类型：
+
+```text
+CancellationReason
+├── Timeout
+├── ReturnHome
+└── Shutdown
+```
 
 ## 3. App Controller 命令
 
@@ -210,7 +219,7 @@ CancelCurrentForShutdown
 
 TerminatedTask
 ├── inspection_id: InspectionId
-└── fixed_cancellation_reason: Timeout | ReturnHome | Shutdown
+└── fixed_cancellation_reason: CancellationReason
 ```
 
 该控制请求由关机协调流程在 Camera Actor 确认 `Stopped` 后发送：
@@ -293,7 +302,7 @@ App Controller 只有同时满足以下条件时，才允许 InspectionEvent 更
 InspectionActorProjection
 ├── Idle
 ├── Running(metadata)
-└── Cancelling(metadata, fixed_cancellation_reason)
+└── Cancelling(metadata, fixed_cancellation_reason: CancellationReason)
 ```
 
 Inspection Actor 在任务状态提交后发布对应投影。App Controller 将该投影与当前模式纯组合：投影中的会话与当前模式不一致且 Actor 非 `Idle` 时，对 GUI 展示为 `BusyWithPreviousSession`。
@@ -343,9 +352,37 @@ AppViewSnapshot
 │       ├── scheme_name
 │       └── optional_presentation
 ├── camera_status
-├── inspection_status
+├── inspection_status: InspectionStatus
 └── command_status
 ```
+
+`inspection_status` 的完整类型为：
+
+```text
+InspectionStatus
+├── Unavailable
+├── Idle
+├── Running(metadata: InspectionMetadata)
+├── Cancelling
+│   ├── metadata: InspectionMetadata
+│   └── reason: CancellationReason
+└── BusyWithPreviousSession
+    ├── metadata: InspectionMetadata
+    └── activity: PreviousSessionActivity
+
+PreviousSessionActivity
+├── Running
+└── Cancelling(reason: CancellationReason)
+```
+
+App Controller 必须按以下规则纯组合 `InspectionActorProjection`、ApplicationLifecycle 和当前模式：
+
+1. ApplicationLifecycle 不是 `Running` 时使用 `Unavailable`；
+2. Inspection Actor 为 `Idle` 时使用 `Idle`；
+3. Actor 非空闲，当前为 EditMode 或 ProductionMode，且投影 metadata 的 `mode_session_id` 与当前模式相同时，使用对应的 `Running` 或 `Cancelling`；
+4. Actor 非空闲且当前为 Home，或者投影会话与当前模式不匹配时，使用 `BusyWithPreviousSession`，并保留 metadata 及其实际活动种类。
+
+`BusyWithPreviousSession` 只表示旧会话任务仍占用唯一检查执行能力。GUI 可以展示其 metadata 和活动种类，但不得根据该投影直接发送取消或推断任务已经终止。
 
 `command_status` 的完整类型为：
 
@@ -386,7 +423,15 @@ App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件
 ## 10. Camera Actor 控制消息
 
 ```text
-StartCamera -> CameraCapturing
+StartCameraResponse
+├── CameraCapturing
+└── CameraStartRejected
+    └── reason: CameraStartRejectReason
+
+CameraStartRejectReason
+└── RestartNotSupported
+
+StartCamera -> StartCameraResponse
 
 StopCameraResponse
 ├── CameraWasNotStarted
@@ -397,7 +442,8 @@ StopCamera -> StopCameraResponse
 
 发送方是 App Controller，接收方是 Camera Actor。
 
-- `StartCamera` 只在应用启动期间发送；成功响应表示摄像头初始化完成、采集循环已启动且 Actor 为 `Capturing`，不等待首帧；
+- `StartCamera` 只在应用启动期间发送；Camera Actor 在 `NotStarted` 中成功启动后返回 `CameraCapturing`，表示摄像头初始化完成、采集循环已启动且 Actor 为 `Capturing`，不等待首帧；在 `Stopped` 中返回 `CameraStartRejected(RestartNotSupported)` 并保持 `Stopped`；
+- `Capturing` 或 `Stopping` 中收到 `StartCamera` 属于内部控制协议错误，直接 `panic`；启动协调方收到 `CameraStartRejected` 表示启动顺序契约被破坏，按组件初始化失败直接 `panic`，不得向 GUI 转换为业务错误；
 - `StopCamera` 在 `NotStarted` 时返回 `CameraWasNotStarted`，状态保持不变；在 `Stopped` 时幂等返回 `CameraStopped`；
 - `Capturing` 中收到 `StopCamera` 后先进入 `Stopping`，停止发布 Frame，再关闭采集循环和 SDK，最后响应 `CameraStopped`；
 - `Stopping` 中的重复停止附着到同一停止流程；

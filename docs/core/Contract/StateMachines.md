@@ -22,7 +22,7 @@
 
 检查使用两类时间：
 
-- `started_at` 是业务展示时间，使用可展示和可序列化的 UTC 时间，随检查元数据和结果传递；
+- `started_at` 是业务展示时间，使用行为规约定义的 `UtcTimestamp`，随检查元数据和结果传递；它不参与超时或竞争裁决；
 - `execution_started`、`execution_deadline` 和 `cancellation_deadline` 使用进程内单调时钟，仅用于超时裁决，不进入业务结果。
 
 Inspection Actor 接受申请时读取业务时间并写入 InspectionMetadata。Worker 成功接受任务时读取单调时间并计算执行截止时间。首次进入 `Cancelling` 时读取单调时间并计算取消截止时间；重复取消不得延长该截止时间。计时器事件必须携带 `inspection_id`，过期或身份不匹配的计时器事件直接丢弃。
@@ -143,7 +143,7 @@ AppViewSnapshot
 │       ├── scheme_name
 │       └── optional_presentation
 ├── camera_status
-├── inspection_status
+├── inspection_status: InspectionStatus
 └── command_status
 ```
 
@@ -156,7 +156,7 @@ AppViewSnapshot
 - 快照使用替换式最新值语义，允许跳过中间版本，不得积压状态更新；
 - 一次性命令结果和提示使用可靠响应或事件传递；当前模式、摄像头状态、检查状态和当前前台命令使用最新值快照；`command_status` 不得用于证明命令成功、失败或完成；
 - 高频预览帧不放入完整快照，GUI 按刷新节奏从 Latest Frame Store 取得不可变 Frame 的共享引用；
-- 从旧模式返回 Home 后仍在取消的任务，以及随后进入新模式时遗留任务造成的占用，应投影为 `BusyWithPreviousSession`，不得错误显示为可发起检查；
+- `inspection_status` 的完整类型及组合规则由[消息规约](./Messages.md#93-appviewsnapshot)定义；从旧模式返回 Home 后仍在取消的任务，以及随后进入新模式时遗留任务造成的占用，必须投影为携带原任务 metadata 和实际活动种类的 `BusyWithPreviousSession`，不得错误显示为可发起检查；
 - ApplicationLifecycle 为 `Starting`、`ShuttingDown` 或 `Terminated` 时，不提供可操作的业务模式界面，且 `command_status` 为 `Idle`；
 - 进入 EditMode 时以 `draft_version = 0` 发布完整草稿；成功执行 `ModifyDraft`，或成功执行 `SaveDraft` 并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整 Draft Config 生成新编辑屏幕投影，并在对应成功响应完成前提交快照发布；GUI 不得假定快照与响应的到达顺序；
 - v1 的 GUI 同一时间最多允许一个 `ModifyDraft` 在途；提交后必须禁止下一次草稿编辑，成功时只有在收到可靠响应并观察到 `draft_version` 等于响应版本的编辑屏幕快照后才能继续，观察到更高版本时也视为目标提交已被观察；失败时在收到失败响应后继续使用未改变的当前快照；
@@ -184,9 +184,11 @@ Running
 
 Cancelling
 ├── running_context
-├── cancellation_reason
+├── cancellation_reason: CancellationReason
 └── cancellation_deadline
 ```
+
+`CancellationReason` 是消息规约定义的 `Timeout | ReturnHome | Shutdown` 封闭类型。
 
 ### 4.1 申请与 Worker 提交
 
@@ -308,14 +310,15 @@ NotStarted → Capturing → Stopping → Stopped
 
 | 当前状态 | 输入 | 下一状态 | 结果 |
 | --- | --- | --- | --- |
-| NotStarted | 启动 | Capturing | 初始化摄像头并开始采集 |
+| NotStarted | `StartCamera` | Capturing | 初始化摄像头并开始采集，返回 `CameraCapturing` |
 | NotStarted | 停止 | NotStarted | 幂等确认尚未运行 |
 | Capturing | 停止 | Stopping | 停止发布新帧，开始关闭采集循环和 SDK |
 | Stopping | 重复停止 | Stopping | 附着到已有停止流程，不重复关闭 |
 | Stopping | 关闭完成 | Stopped | 发布停止确认 |
 | Stopping 或 Stopped | 迟到采集结果 | 保持原状态 | 丢弃，不发布 Frame |
 | Stopped | 重复停止 | Stopped | 幂等确认已停止 |
-| Stopped | 启动 | Stopped | 拒绝；v1 不支持摄像头重启 |
+| Stopped | `StartCamera` | Stopped | 返回 `CameraStartRejected(RestartNotSupported)`；v1 不支持摄像头重启 |
+| Capturing 或 Stopping | `StartCamera` | 异常终止 | 内部控制协议错误，直接 `panic` |
 | 任意相关状态 | 初始化、采集或关闭失败 | 异常终止 | `panic` |
 
 应用启动成功前，Camera Actor 必须进入 `Capturing`。一旦处理停止请求并进入 `Stopping`，不得再向 Latest Frame Store 发布新帧。`Stopped` 确认表示：

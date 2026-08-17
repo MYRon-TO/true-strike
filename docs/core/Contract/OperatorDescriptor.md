@@ -78,7 +78,7 @@ Object 字段按描述符声明顺序校验；Array 元素按索引顺序校验�
 operator.<operator_id>.parameter.<code>
 ```
 
-每个错误描述符必须给出稳定错误码和适用的参数位置。`ConfigInvalid.location` 必须定位到具体字段；`diagnostic` 只用于诊断和展示。完整配置校验不得用一条笼统的 `parameters.invalid` 掩盖具体算子已经声明的稳定错误。
+每个错误描述符必须给出稳定错误码和适用的参数位置。参数校验必须按[配置、方案与算子规约](./SchemeAndOperators.md#13-字段级校验)构造 `Stage(index, Parameters(path))`，Object 每深入一层追加 `Field(field_id)`，Array 每深入一层追加 `Index(index)`，StageOutputReference 的两个成员分别追加 `ReferenceStageId` 或 `ReferenceFieldId`；参数根使用空 ParameterPath。`diagnostic` 只用于诊断和展示。完整配置校验不得用一条笼统的 `parameters.invalid` 掩盖具体算子已经声明的稳定错误。
 
 ## 3. 输入契约
 

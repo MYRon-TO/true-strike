@@ -108,7 +108,59 @@ DraftMutation
 
 因此，字段修改成功后草稿可以暂时包含悬空引用、对禁用阶段的引用、前向引用或输出类型不匹配。`ValidateDraft`、`SaveDraft` 和 `StartTestInspection` 必须通过完整配置校验发现这些问题。禁用阶段在字段级修改中仍执行与启用阶段相同的 StageId、OperatorId 和参数自身校验。
 
-字段级校验失败统一返回 `ConfigInvalid(location, code, diagnostic)`。`location` 必须是结构化位置，例如 `name`、`stages[stage_id=<id>]`、`stages[stage_id=<id>].parameters.threshold` 或 `decision_rule`；GUI 不得解析 `diagnostic` 决定程序行为。稳定错误码至少包括：
+`ConfigInvalid.location` 使用以下封闭类型：
+
+```text
+ConfigLocation
+├── Root
+├── SchemeId
+├── Revision
+├── Name
+├── Stages
+├── Stage(index: u64, location: StageLocation)
+└── DecisionRule(location: DecisionRuleLocation)
+
+StageLocation
+├── Self
+├── StageId
+├── OperatorId
+├── Enabled
+└── Parameters(path: ParameterPath)
+
+ParameterPath
+└── segments: ParameterPathSegment[]
+
+ParameterPathSegment
+├── Field(field_id)
+├── Index(index: u64)
+├── ReferenceStageId
+└── ReferenceFieldId
+
+DecisionRuleLocation
+├── Self
+├── Kind
+└── Expression(path: ExpressionPath)
+
+ExpressionPath
+└── segments: ExpressionPathSegment[]
+
+ExpressionPathSegment
+├── Operand
+├── OperandAt(index: u64)
+├── Left
+├── Right
+├── Operator
+├── LiteralType
+├── LiteralValue
+├── ReferenceStageId
+└── ReferenceFieldId
+```
+
+空 `ParameterPath.segments` 表示参数根，空 `ExpressionPath.segments` 表示 Expression 根。Stage 的 `index` 是从零开始的数组位置，并以产生错误时正在校验的候选配置为准；不得只用 StageId 定位，因为重复或词法无效的 StageId 仍必须能够被唯一定位。错误发生在不存在的 mutation 目标、锚点或无法进一步定位的配置级关系时，必须返回能够表达该问题的最近现有父位置，例如 `Stages`、`Stage(index, Self)` 或 `DecisionRule(Self)`。
+
+`ConfigLocation` 及其子类型的变体名称、字段和语义是 v1 稳定接口。GUI 必须按类型变体定位界面控件，不得解析格式化路径或 `diagnostic` 决定行为。实现可以将位置格式化为 `stages[2].parameters.roi.x` 等诊断文本，但该文本不是接口表示。
+
+字段级校验失败统一返回 `ConfigInvalid(location: ConfigLocation, code, diagnostic)`；完整配置校验使用同一位置类型。每个错误都必须携带位置，无法细化时使用 `Root` 或最近的父位置。稳定错误码至少包括：
 
 ```text
 name.empty
@@ -261,7 +313,7 @@ InspectionPlan
 
 外围 JSON 结构错误与领域、算子、表达式及引用校验错误的具体分类以[配置文件格式规约](./ConfigFileFormat.md#7-读取和错误边界)为准。
 
-`ConfigSaveFailed` 只表示保存事务中的序列化、临时文件写入或原子替换失败。保存成功保证同一运行环境中替换后的文件对后续读取可见，不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。方案已经构建并开始执行后，算子或判定求值失败产生 `InspectionError`，并由 Inspection Actor 在适用条件下发布 `InspectionFailed`。
+`ConfigSaveFailed` 只表示保存事务中的 `Serialize`、`WriteTemporaryFile` 或 `ReplaceOriginal` 阶段失败；封闭阶段枚举和分类见[配置文件格式规约](./ConfigFileFormat.md#8-保存格式)。保存成功保证同一运行环境中替换后的文件对后续读取可见，不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。方案已经构建并开始执行后，算子或判定求值失败产生 `InspectionError`，并由 Inspection Actor 在适用条件下发布 `InspectionFailed`。
 
 配置校验成功不产生 Inspection Plan。保存草稿和发起测试检查仍必须按各自用例实际构建方案；保存草稿以实际构建成功为提交前提，构建出的方案不进入模式状态。
 

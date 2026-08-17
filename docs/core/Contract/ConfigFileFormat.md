@@ -276,8 +276,13 @@ Open
 `ConfigLoadFailed.phase` 是封闭枚举：
 
 ```text
-Open | Read | Decode
+ConfigLoadPhase
+├── Open
+├── Read
+└── Decode
 ```
+
+`ConfigLoadPhase` 的变体名称和语义是 v1 稳定接口。
 
 错误分类如下：
 
@@ -299,9 +304,22 @@ Open | Read | Decode
 
 分类原则为：无法按本文封闭表示形成完整的内存 `InspectionSchemeConfig` 时返回 `ConfigLoadFailed`；已经形成完整内存配置但违反标识、领域、算子、表达式或跨字段约束时返回 `ConfigInvalid`。
 
+磁盘配置产生的每个 `ConfigInvalid` 必须携带[配置、方案与算子规约](./SchemeAndOperators.md#13-字段级校验)定义的 `ConfigLocation`；GUI 不得使用 JSON 行列号或诊断字符串代替结构化位置。
+
 `diagnostic` 可以包含底层 I/O 原因、JSON 行列或结构位置，但不得作为程序分支依据。读取失败不得发布部分配置，也不得以默认值补全缺失内容。
 
 ## 8. 保存格式
+
+保存失败阶段使用封闭枚举：
+
+```text
+ConfigSavePhase
+├── Serialize
+├── WriteTemporaryFile
+└── ReplaceOriginal
+```
+
+`Serialize` 表示无法按本文格式生成完整待写入字节；`WriteTemporaryFile` 包括临时文件创建、打开、写入和关闭失败；`ReplaceOriginal` 表示临时文件无法原子替换原文件。`ConfigSavePhase` 的变体名称和语义是 v1 稳定接口。保存失败必须返回 `ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)`，且不得改变原文件或内存草稿已经提交的 `revision` 和 `draft_version`。
 
 保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v1 输出必须满足：
 

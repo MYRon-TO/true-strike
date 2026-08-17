@@ -54,6 +54,18 @@
 - `inspection_id` 由 Inspection Actor 接受检查申请时生成；
 - `frame_id` 由 Camera Actor 生成。
 
+### 2.4 业务 UTC 时间
+
+业务展示时间统一使用：
+
+```text
+UtcTimestamp
+├── unix_seconds: i64
+└── nanosecond: u32
+```
+
+`unix_seconds` 是 Unix epoch 起算的 UTC 秒数，`nanosecond` 必须满足 `0 <= nanosecond < 1_000_000_000`。该类型具有纳秒表示精度，实际时钟分辨率和准确度由运行环境决定。`UtcTimestamp` 可以用于展示、记录和结果关联，但不是单调时钟；系统不得用它执行超时、排序并发事件或推翻状态所有者的顺序裁决。
+
 ## 3. 用例与命令规约
 
 详细规约见 [Contract/UseCases.md](./Contract/UseCases.md)。
@@ -197,13 +209,23 @@ AppCommandError
 ├── NoFrame
 ├── InvalidMode(command, actual_mode, expected_mode)
 ├── DraftVersionConflict(expected, actual)
-├── ConfigLoadFailed(config_path, phase, diagnostic)
-├── ConfigInvalid(location?, code, diagnostic)
-├── ConfigSaveFailed(config_path, phase, diagnostic)
+├── ConfigLoadFailed(config_path, phase: ConfigLoadPhase, diagnostic)
+├── ConfigInvalid(location: ConfigLocation, code, diagnostic)
+├── ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)
 └── ShuttingDown
+
+ConfigLoadPhase
+├── Open
+├── Read
+└── Decode
+
+ConfigSavePhase
+├── Serialize
+├── WriteTemporaryFile
+└── ReplaceOriginal
 ```
 
-上述字段是逻辑上的最小上下文，不限定 Rust 表示。`code` 用于稳定分类，`diagnostic` 用于诊断或展示，不得要求 GUI 解析任意诊断文本决定业务行为。
+上述字段是逻辑上的最小上下文，不限定 Rust 表示。`ConfigLoadPhase`、`ConfigSavePhase`、`ConfigLocation` 及其变体名称和语义是 v1 稳定接口；`ConfigLocation` 的完整封闭类型和产生规则见[配置、方案与算子规约](./Contract/SchemeAndOperators.md#13-字段级校验)。GUI 可以按类型变体展示和定位，但不得解析 `diagnostic` 决定程序行为。`code` 用于稳定分类，`diagnostic` 只用于诊断或展示。
 
 | 错误 | 产生边界 | 状态与资源 | 展示及再次操作 |
 | --- | --- | --- | --- |
@@ -220,6 +242,7 @@ AppCommandError
 
 - `ConfigLoadFailed` 表示 Scheme Manager 在配置文件格式规约定义的 `Open`、`Read` 或 `Decode` 阶段失败，因而未能形成完整的内存 `InspectionSchemeConfig`；
 - `ConfigInvalid` 表示 DraftMutation 未通过规定的字段级校验，或已经形成的完整内存 `InspectionSchemeConfig` 未通过完整静态校验；磁盘解码与完整校验的边界由配置文件格式规约定义，字段级与完整校验的稳定错误码由配置、方案与算子规约定义；
+- `ConfigSaveFailed` 的 `Serialize`、`WriteTemporaryFile` 和 `ReplaceOriginal` 分别表示配置序列化、临时文件创建/写入/关闭以及原文件原子替换失败；
 - 完整校验成功的配置无法构建为完整 Inspection Plan 不属于业务错误，直接 `panic`。
 
 保存草稿仍必须在提交保存事务前实际构建一次完整 Inspection Plan。该方案不进入 EditMode，并在保存命令结束时释放。
