@@ -1,6 +1,6 @@
 # 算子描述符规约
 
-本文定义 v1 算子注册表中 `OperatorDescriptor` 的完整结构、参数和输入输出类型、构建与执行错误、取消契约，以及任务级派生产物的声明和复用方式。配置、方案构建和阶段组合的公共规则见[配置、方案与算子规约](./SchemeAndOperators.md)，规范 Frame 见[规范 Frame 规约](./FrameFormat.md)，Inspection Core 的取消边界见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
+本文定义 v1 算子注册表中 `OperatorDescriptor` 的完整结构、参数和输入输出类型、构建与执行错误、取消契约，以及任务级派生产物的声明和复用方式。配置、方案构建和阶段组合的公共规则见[配置、方案与算子规约](./SchemeAndOperators.md)，参数值和 StageOutputReference 的磁盘表示见[配置文件格式规约](./ConfigFileFormat.md)，规范 Frame 见[规范 Frame 规约](./FrameFormat.md)，Inspection Core 的取消边界见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
 
 ## 1. 设计边界
 
@@ -39,7 +39,7 @@ ParameterSchema
 ├── Enum(variants: String[])
 ├── Object(fields: ParameterField[])
 ├── Array(item_schema, min_items, max_items)
-└── StageOutputReference(expected_output_type, expected_field_type)
+└── StageOutputReference(expected_stage_output_type, expected_field_type)
 
 FloatBound
 ├── value: Float64
@@ -49,6 +49,10 @@ ParameterField
 ├── field_id
 ├── required: bool
 └── schema: ParameterSchema
+
+StageOutputReferenceValue
+├── stage_id: StageId
+└── field_id
 ```
 
 参数模式必须满足：
@@ -60,7 +64,7 @@ ParameterField
 - v1 不定义通用 `null`，非必填字段以字段缺失表示未提供；
 - Enum 只接受描述符列出的稳定值；
 - 数组顺序具有业务意义，元素数量必须有有限上界；
-- StageOutputReference 必须声明预期输出类型和字段类型。
+- StageOutputReference 必须声明预期 StageOutput 类型和字段类型；对应参数值必须显式包含目标 `stage_id` 和公开顶层 `field_id`。
 
 Object 字段按描述符声明顺序校验；Array 元素按索引顺序校验；`validation_rules` 按描述符顺序校验。任一层遇到首个错误即停止，确保同一无效参数产生确定的首个错误。
 

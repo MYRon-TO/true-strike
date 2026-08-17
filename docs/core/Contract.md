@@ -12,7 +12,7 @@
 - 错误和结果语义；
 - 系统级不变量。
 
-本文不限定线程、通道、锁、智能指针或序列化格式等实现细节。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)，版本边界见 [Scope.md](./Scope.md)。
+本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)，版本边界见 [Scope.md](./Scope.md)。
 
 ## 2. 设计方法与基础约束
 
@@ -156,11 +156,12 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 
 ## 8. 配置、方案与算子规约
 
-配置、方案与阶段组合的详细规约见[配置、方案与算子规约](./Contract/SchemeAndOperators.md)，所有具体算子必须遵守的完整描述符结构见[算子描述符规约](./Contract/OperatorDescriptor.md)，v1 图像输入见[规范 Frame 规约](./Contract/FrameFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./Contract/DecisionExpression.md)。已注册的具体算子见文档索引中的算子规约。
+配置文件的磁盘表示见[配置文件格式规约](./Contract/ConfigFileFormat.md)，配置、方案与阶段组合的详细规约见[配置、方案与算子规约](./Contract/SchemeAndOperators.md)，所有具体算子必须遵守的完整描述符结构见[算子描述符规约](./Contract/OperatorDescriptor.md)，v1 图像输入见[规范 Frame 规约](./Contract/FrameFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./Contract/DecisionExpression.md)。已注册的具体算子见文档索引中的算子规约。
 
 这些子文档定义：
 
 - 配置阶段、启用阶段、禁用阶段和空执行方案等术语；
+- 配置文件的 UTF-8 JSON 结构、数值表示、Expression AST 和 StageOutputReference 编码；
 - EditMode 草稿的可修改字段、`draft_version`、封闭 DraftMutation 模型及字段级校验错误码；
 - StageId、阶段顺序、阶段引用和禁用阶段的校验规则；
 - 算子注册表、配置校验及方案构建的错误边界；
@@ -217,8 +218,8 @@ AppCommandError
 
 配置错误按处理阶段划分：
 
-- `ConfigLoadFailed` 表示 Scheme Manager 未能从指定文件取得完整内容并将其解析为内存 `InspectionSchemeConfig`；
-- `ConfigInvalid` 表示 DraftMutation 未通过规定的字段级校验，或已经形成的完整内存 `InspectionSchemeConfig` 未通过完整静态校验；字段级与完整校验的具体边界和稳定错误码由配置、方案与算子规约定义；
+- `ConfigLoadFailed` 表示 Scheme Manager 在配置文件格式规约定义的 `Open`、`Read` 或 `Decode` 阶段失败，因而未能形成完整的内存 `InspectionSchemeConfig`；
+- `ConfigInvalid` 表示 DraftMutation 未通过规定的字段级校验，或已经形成的完整内存 `InspectionSchemeConfig` 未通过完整静态校验；磁盘解码与完整校验的边界由配置文件格式规约定义，字段级与完整校验的稳定错误码由配置、方案与算子规约定义；
 - 完整校验成功的配置无法构建为完整 Inspection Plan 不属于业务错误，直接 `panic`。
 
 保存草稿仍必须在提交保存事务前实际构建一次完整 Inspection Plan。该方案不进入 EditMode，并在保存命令结束时释放。

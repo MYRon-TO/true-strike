@@ -1,6 +1,6 @@
 # 判定表达式语法与类型规约
 
-本文定义 v1 `DecisionRule.Expression` 的封闭抽象语法、值类型、操作符、静态类型规则和结构限制。表达式可读取的业务输入、阶段输出引用有效性、配置校验边界、方案构建和运行期求值由[配置、方案与算子规约](./SchemeAndOperators.md)定义。本文不规定配置文件的具体序列化表示。
+本文定义 v1 `DecisionRule.Expression` 的封闭抽象语法、值类型、操作符、静态类型规则和结构限制。表达式可读取的业务输入、阶段输出引用有效性、配置校验边界、方案构建和运行期求值由[配置、方案与算子规约](./SchemeAndOperators.md)定义；Expression AST 的配置文件表示由[配置文件格式规约](./ConfigFileFormat.md)定义。
 
 ## 1. 设计边界
 

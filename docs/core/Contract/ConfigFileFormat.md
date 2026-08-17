@@ -1,0 +1,340 @@
+# 配置文件格式规约
+
+本文定义视觉检测系统 v1 配置文件的磁盘序列化格式、结构化字段、判定表达式和阶段输出引用的表示、读取错误边界以及格式演进规则。内存配置的有效性、方案构建和算子公共契约见[配置、方案与算子规约](./SchemeAndOperators.md)，判定表达式的抽象语法和类型规则见[判定表达式语法与类型规约](./DecisionExpression.md)，具体算子的参数结构见对应算子规约。
+
+## 1. 格式边界
+
+v1 配置文件使用严格 JSON，必须满足：
+
+- 文件编码为 UTF-8，不得包含字节顺序标记；
+- 顶层值必须是 Object；
+- `format_version` 必须存在且值为 JSON 整数 `1`；
+- Object 中不得出现重复字段；
+- 除算子 `parameters` 中由 ParameterSchema 解释的字段外，各结构不得出现未声明字段；
+- 读取不得依赖 Object 字段顺序；
+- 配置不得包含注释、尾随逗号、`NaN`、正无穷或负无穷；
+- JSON 字符串按 Unicode 标量值解释，不执行裁剪、大小写折叠或 Unicode 规范化。
+
+`format_version` 是磁盘格式版本；`revision` 是方案内容修订号。二者不得互相替代，也不得联动递增。
+
+## 2. 顶层结构
+
+v1 顶层结构为：
+
+```text
+ConfigFileV1
+├── format_version: 1
+├── scheme_id: SchemeId
+├── revision: u64
+├── name: String
+├── stages: StageConfigV1[]
+└── decision_rule: DecisionRuleV1
+
+StageConfigV1
+├── stage_id: StageId
+├── operator_id: OperatorId
+├── enabled: Bool
+└── parameters: ParameterValue
+```
+
+所有字段均为必填字段。`revision` 必须使用无小数部分、无指数部分的非负 JSON 整数词法表示，并且能够精确表示为 `u64`。`revision` 的领域有效范围从 `1` 开始，由配置有效性规约检查。
+
+示例：
+
+```json
+{
+  "format_version": 1,
+  "scheme_id": "scheme_a",
+  "revision": 1,
+  "name": "颜色检查",
+  "stages": [
+    {
+      "stage_id": "color_check",
+      "operator_id": "color_mean_match",
+      "enabled": true,
+      "parameters": {
+        "roi": {
+          "x": 0.1,
+          "y": 0.1,
+          "width": 0.8,
+          "height": 0.8
+        },
+        "target": {
+          "h_deg": 120.0,
+          "s": 0.5,
+          "v": 0.5
+        },
+        "tolerance": {
+          "h_deg": 10.0,
+          "s": 0.1,
+          "v": 0.1
+        }
+      }
+    }
+  ],
+  "decision_rule": {
+    "kind": "expression",
+    "expression": {
+      "kind": "stage_output_ref",
+      "stage_id": "color_check",
+      "field_id": "matched"
+    }
+  }
+}
+```
+
+数组顺序具有业务意义。`stages` 的顺序就是配置阶段顺序，不得由读取器或保存器重排。
+
+## 3. 参数值表示
+
+`parameters` 保留 JSON 的 Bool、Number、String、Object、Array 和 Null 结构，随后由对应算子的 ParameterSchema 解释和校验。外围 JSON 解码不得根据 `operator_id` 修改、补全或丢弃参数值。
+
+参数数值使用以下类型规则：
+
+- 没有小数部分和指数部分的 JSON Number 是整数值；
+- 带小数部分或指数部分的 JSON Number 是浮点值；
+- Int64 参数只接受能够精确表示为 `i64` 的整数值；
+- Float64 参数只接受能够表示为有限 `f64` 的浮点值；
+- 整数值与浮点值之间不得隐式转换；Float64 的整数数值必须写为 `0.0`、`1.0` 或其他带小数部分或指数部分的形式；
+- v1 ParameterSchema 不接受 Null；参数中出现 Null 时，JSON 解码仍然成功，后续参数校验返回 `ConfigInvalid`。
+
+Object 未声明字段、缺失字段、值类型错误、数值范围错误及跨字段关系错误均由算子参数契约分类为 `ConfigInvalid`，不得在外围 JSON 解码阶段改写为 `ConfigLoadFailed`。
+
+## 4. StageOutputReference 表示
+
+ParameterSchema 声明为 StageOutputReference 的参数值必须使用以下精确结构：
+
+```json
+{
+  "stage_id": "source_stage",
+  "field_id": "output_field"
+}
+```
+
+该 Object 只允许 `stage_id` 和 `field_id` 两个必填字段。它不携带 `kind`；所在参数位置的 ParameterSchema 已确定其类型。`stage_id` 标识被引用的阶段，`field_id` 标识该阶段 StageOutput 的公开顶层字段。目标阶段、字段、执行顺序、启用状态、StageOutput 类型和字段类型由完整配置校验检查。
+
+普通 Object 参数即使具有同名字段，也只按其所在位置的 ParameterSchema 解释，不得由字段名称推断为 StageOutputReference。
+
+## 5. DecisionRule 表示
+
+DecisionRule 使用带 `kind` 字段的封闭 Object 表示。读取器不得根据其他字段组合猜测变体。
+
+### 5.1 AlwaysPass
+
+```json
+{
+  "kind": "always_pass"
+}
+```
+
+### 5.2 AlwaysFail
+
+```json
+{
+  "kind": "always_fail"
+}
+```
+
+### 5.3 Expression
+
+```json
+{
+  "kind": "expression",
+  "expression": {
+    "kind": "literal",
+    "type": "bool",
+    "value": true
+  }
+}
+```
+
+`always_pass` 和 `always_fail` 只允许 `kind` 字段；`expression` 只允许 `kind` 和 `expression` 字段。
+
+## 6. Expression AST 表示
+
+Expression 的每个节点均使用带 `kind` 字段的封闭 Object 表示。字段名称、节点种类和操作符名称区分大小写，并固定使用本文规定的小写 snake_case 值。
+
+### 6.1 Literal
+
+字面量必须显式声明类型：
+
+```json
+{ "kind": "literal", "type": "bool", "value": true }
+```
+
+```json
+{ "kind": "literal", "type": "int64", "value": 42 }
+```
+
+```json
+{ "kind": "literal", "type": "float64", "value": 42.0 }
+```
+
+```json
+{ "kind": "literal", "type": "string", "value": "ok" }
+```
+
+允许的 `type` 只有 `bool`、`int64`、`float64` 和 `string`。`value` 的 JSON 类型和数值词法必须与声明类型一致：Int64 使用整数词法，Float64 使用带小数部分或指数部分的浮点词法。显式类型不得省略，也不得执行隐式类型转换。
+
+### 6.2 StageOutputRef
+
+```json
+{
+  "kind": "stage_output_ref",
+  "stage_id": "color_check",
+  "field_id": "matched"
+}
+```
+
+### 6.3 Not
+
+```json
+{
+  "kind": "not",
+  "operand": {
+    "kind": "literal",
+    "type": "bool",
+    "value": false
+  }
+}
+```
+
+### 6.4 And 与 Or
+
+```json
+{
+  "kind": "and",
+  "operands": [
+    { "kind": "literal", "type": "bool", "value": true },
+    { "kind": "literal", "type": "bool", "value": false }
+  ]
+}
+```
+
+```json
+{
+  "kind": "or",
+  "operands": [
+    { "kind": "literal", "type": "bool", "value": true },
+    { "kind": "literal", "type": "bool", "value": false }
+  ]
+}
+```
+
+`operands` 的配置顺序就是求值顺序，读取器和保存器不得重排。
+
+### 6.5 Compare
+
+```json
+{
+  "kind": "compare",
+  "operator": "eq",
+  "left": {
+    "kind": "stage_output_ref",
+    "stage_id": "color_check",
+    "field_id": "matched"
+  },
+  "right": {
+    "kind": "literal",
+    "type": "bool",
+    "value": true
+  }
+}
+```
+
+`operator` 只允许：
+
+```text
+eq | ne | lt | le | gt | ge
+```
+
+节点字段集合固定如下：
+
+| `kind` | 必填字段 | 允许字段 |
+| --- | --- | --- |
+| `literal` | `kind`、`type`、`value` | 同必填字段 |
+| `stage_output_ref` | `kind`、`stage_id`、`field_id` | 同必填字段 |
+| `not` | `kind`、`operand` | 同必填字段 |
+| `and` | `kind`、`operands` | 同必填字段 |
+| `or` | `kind`、`operands` | 同必填字段 |
+| `compare` | `kind`、`operator`、`left`、`right` | 同必填字段 |
+
+节点深度、节点总数、And/Or 操作数数量、字面量长度、静态类型和引用有效性属于完整配置校验，不属于 JSON 外围结构解码。
+
+## 7. 读取和错误边界
+
+Scheme Manager 按以下阶段读取配置：
+
+```text
+Open
+  → Read
+  → Decode UTF-8 and JSON
+  → Materialize InspectionSchemeConfig
+  → Validate InspectionSchemeConfig
+```
+
+`ConfigLoadFailed.phase` 是封闭枚举：
+
+```text
+Open | Read | Decode
+```
+
+错误分类如下：
+
+| 情况 | 结果 |
+| --- | --- |
+| 文件打开失败 | `ConfigLoadFailed(..., Open, ...)` |
+| 文件读取失败 | `ConfigLoadFailed(..., Read, ...)` |
+| UTF-8 无效、存在 BOM 或 JSON 语法无效 | `ConfigLoadFailed(..., Decode, ...)` |
+| 重复字段、外围未知字段、外围必填字段缺失或类型错误 | `ConfigLoadFailed(..., Decode, ...)` |
+| `format_version` 缺失、类型错误或不是 `1` | `ConfigLoadFailed(..., Decode, ...)` |
+| 未知 DecisionRule、Expression 节点或比较操作符 | `ConfigLoadFailed(..., Decode, ...)` |
+| `revision` 或显式字面量数值无法表示为声明的基础数值类型 | `ConfigLoadFailed(..., Decode, ...)` |
+| SchemeId、StageId 或 OperatorId 词法无效 | `ConfigInvalid` |
+| `revision = 0`、名称无效或 StageId 重复 | `ConfigInvalid` |
+| OperatorId 未注册 | `ConfigInvalid` |
+| 参数不符合对应 ParameterSchema 或参数校验规则 | `ConfigInvalid` |
+| Expression 结构上限、操作数数量、字面量约束或静态类型无效 | `ConfigInvalid` |
+| 阶段引用或判定字段引用无效 | `ConfigInvalid` |
+
+分类原则为：无法按本文封闭表示形成完整的内存 `InspectionSchemeConfig` 时返回 `ConfigLoadFailed`；已经形成完整内存配置但违反标识、领域、算子、表达式或跨字段约束时返回 `ConfigInvalid`。
+
+`diagnostic` 可以包含底层 I/O 原因、JSON 行列或结构位置，但不得作为程序分支依据。读取失败不得发布部分配置，也不得以默认值补全缺失内容。
+
+## 8. 保存格式
+
+保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v1 输出必须满足：
+
+- 写出 `format_version = 1`；
+- 顶层字段依次为 `format_version`、`scheme_id`、`revision`、`name`、`stages`、`decision_rule`；
+- Stage 字段依次为 `stage_id`、`operator_id`、`enabled`、`parameters`；
+- DecisionRule 和 Expression 节点以本规约各示例及字段表的顺序写出字段；
+- 参数 Object 按对应 ParameterSchema 的字段声明顺序写出，数组保持配置顺序；
+- 使用两个空格缩进、LF 换行和一个末尾换行；
+- 除 JSON 必须转义的字符外，Unicode 字符直接以 UTF-8 写出；
+- Int64 和 `revision` 使用十进制整数词法；
+- Float64 使用能够往返恢复同一有限 `f64` 值的最短十进制表示，并且必须包含小数部分或指数部分；整数数值至少写出 `.0`。
+
+固定输出形式用于保证保存结果稳定且便于审查；读取器仍不得依赖 Object 字段顺序或空白形式。临时文件写入和原子替换语义由保存配置草稿用例规定。
+
+## 9. 格式演进
+
+v1 格式演进遵循：
+
+- v1 读取器只接受 `format_version = 1`；
+- 未知格式版本返回 `ConfigLoadFailed(..., Decode, ...)`，不得尝试猜测或降级解析；
+- v1 不保留未知字段；
+- 改变字段名称、字段类型、嵌套结构、DecisionRule 表示、Expression AST 表示、StageOutputReference 表示或数值编码时，必须使用新的 `format_version`；
+- 新格式的兼容读取、迁移和回写不属于 v1；
+- 保存器只写出当前实现支持的唯一格式版本；
+- 算子参数模式的业务演进由算子身份和算子规约管理，不得通过改变同一 `format_version` 的外围 JSON 解释绕过算子兼容性要求。
+
+## 10. v1 格式不变量
+
+1. 一份配置文件只表示一份 InspectionSchemeConfig。
+2. `format_version` 与方案 `revision` 相互独立。
+3. DecisionRule、Expression 和 StageOutputReference 均具有唯一、封闭的 JSON 表示。
+4. Int64 和 Float64 在磁盘上可区分，且不执行隐式数值转换。
+5. 外围结构解码失败与完整配置校验失败分别归入 `ConfigLoadFailed` 和 `ConfigInvalid`。
+6. 保存器不得补默认值、重排阶段或表达式操作数，读取器不得接受未声明的外围扩展。
+7. v1 不迁移、不兼容读取也不保留未知格式版本或未知字段。

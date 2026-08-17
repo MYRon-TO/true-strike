@@ -1,6 +1,6 @@
 # 配置、方案与算子规约
 
-本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
+本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
 
 本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。v1 注册的具体算子由独立算子文档定义。
 
@@ -56,7 +56,7 @@ EditMode 中只有 `name`、`stages` 和 `decision_rule` 可以通过 `ModifyDra
 
 EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交 `ModifyDraft`，以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
 
-`name` 必须包含 1 至 128 个 Unicode 标量值，不得包含 Unicode 控制字符，且首尾不得为空白字符；系统不得隐式裁剪或规范化名称。SchemeId 和 StageId 的词法有效性由对应标识类型的构造契约定义。
+`name` 必须包含 1 至 128 个 Unicode 标量值，不得包含 Unicode 控制字符，且首尾不得为空白字符；系统不得隐式裁剪或规范化名称。SchemeId 的词法有效性由对应标识类型的构造契约定义。v1 StageId 必须匹配 `[a-z][a-z0-9_]{0,63}`。
 
 ### 1.2 DraftMutation
 
@@ -255,9 +255,11 @@ InspectionPlan
 
 配置处理按操作边界分为三个阶段：
 
-- `ConfigLoadFailed`：Scheme Manager 未能从指定文件取得完整内容并将其解析为内存 `InspectionSchemeConfig`；
+- `ConfigLoadFailed`：Scheme Manager 在配置文件格式规约定义的 `Open`、`Read` 或 `Decode` 阶段失败，未能形成完整的内存 `InspectionSchemeConfig`；
 - `ConfigInvalid`：已经形成内存 `InspectionSchemeConfig`，但未通过完整静态校验；
 - 方案构建致命错误：已经通过完整校验的配置无法构建为完整 Inspection Plan，表示校验器、算子描述符或构建器之间的内部契约被破坏，直接 `panic`。
+
+外围 JSON 结构错误与领域、算子、表达式及引用校验错误的具体分类以[配置文件格式规约](./ConfigFileFormat.md#7-读取和错误边界)为准。
 
 `ConfigSaveFailed` 只表示保存事务中的序列化、临时文件写入或原子替换失败。保存成功保证同一运行环境中替换后的文件对后续读取可见，不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。方案已经构建并开始执行后，算子或判定求值失败产生 `InspectionError`，并由 Inspection Actor 在适用条件下发布 `InspectionFailed`。
 

@@ -56,6 +56,7 @@ v1 目标：
 ### 3.4 检查方案
 
 - 一份配置文件定义一份检查方案；
+- v1 配置文件使用[配置文件格式规约](./Contract/ConfigFileFormat.md)定义的 `format_version = 1` UTF-8 JSON；
 - 检查方案不关联工件种类；
 - 系统不识别当前工件种类；
 - 配置使用程序已注册的检查算子；
@@ -98,6 +99,10 @@ Expression 只产生布尔判定，不直接读取 Frame、InspectionMetadata、
 GUI 通过 `AppViewSnapshot.screen` 中的编辑屏幕投影取得完整 Draft Config 只读快照，包括编辑会话 `draft_version`、方案标识、修订号、名称、阶段列表、阶段参数和判定规则。GUI 不直接读取或持有可变 Draft Config。`scheme_id` 和 `revision` 不允许通过普通草稿修改命令改变。
 
 v1 的 GUI 同一时间最多允许一个 `ModifyDraft` 命令在途。命令必须携带当前快照的 `draft_version`；提交后 GUI 必须禁止下一次草稿编辑。修改成功时，只有在收到可靠的 `DraftModified(draft_version)` 响应并观察到相同或更高版本的新编辑屏幕快照后，才能允许下一次编辑。修改失败时，GUI 在收到失败响应后基于未改变的当前快照恢复编辑。
+
+v1 不向 GUI 暴露算子注册表查询接口或通用 `OperatorDescriptor`/`ParameterSchema` 投影，编辑屏幕快照也不携带这些描述符。GUI 直接硬编码本文件第 3.4 节列出的唯一标准算子 `color_mean_match`，并按该算子规约硬编码参数表单。GUI 生成对应的 `operator_id` 和结构化参数；App Controller 仍必须以程序内算子注册表及描述符执行字段级校验和完整配置校验，GUI 表单不得成为有效性判定依据。v1 新增或修改标准算子时，必须同步修改算子规约、注册表、GUI 表单和第 3.4 节列表；通用算子发现和描述符驱动表单超出 v1 范围。
+
+v1 `StageId` 必须匹配 `[a-z][a-z0-9_]{0,63}`。GUI 负责为 `InsertStage` 构造满足该约束且在当前草稿中唯一的 StageId；App Controller 仍必须独立校验其词法有效性和唯一性。StageId 不因阶段移动、算子替换或保存而改变。
 
 ### 3.6 生产模式
 
