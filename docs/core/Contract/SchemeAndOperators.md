@@ -130,7 +130,7 @@ decision_rule.invalid_arity
 decision_rule.invalid_operand_type
 ```
 
-具体算子的参数错误码必须位于 `operator.<operator_id>.parameter.<code>` 命名空间。完整配置校验的跨字段错误码至少包括 `reference.stage_not_found`、`reference.stage_disabled`、`reference.forward_reference`、`reference.output_type_mismatch`、`decision_rule.reference_stage_not_found`、`decision_rule.reference_stage_disabled`、`decision_rule.reference_field_not_found`、`decision_rule.reference_type_mismatch` 和 `decision_rule.root_type_mismatch`。错误码是稳定分类，诊断文本只用于展示和诊断。Expression 错误的 `location` 必须定位到对应 AST 节点；GUI 不得依赖节点位置的展示文本推断错误类别。
+`parameters.invalid` 只作为算子描述符未声明适用参数错误描述符时的兜底结构错误码；具体算子已声明参数错误描述符的，必须使用 `operator.<operator_id>.parameter.<code>` 命名空间下的错误码，不得降级为 `parameters.invalid`。完整配置校验的跨字段错误码至少包括 `reference.stage_not_found`、`reference.stage_disabled`、`reference.forward_reference`、`reference.output_type_mismatch`、`decision_rule.reference_stage_not_found`、`decision_rule.reference_stage_disabled`、`decision_rule.reference_field_not_found`、`decision_rule.reference_type_mismatch` 和 `decision_rule.root_type_mismatch`。错误码是稳定分类，诊断文本只用于展示和诊断。Expression 错误的 `location` 必须定位到对应 AST 节点；GUI 不得依赖节点位置的展示文本推断错误类别。
 
 ## 2. 配置有效性
 

@@ -261,7 +261,7 @@ InspectionResult
 └── optional_visualization
 ```
 
-测量、缺陷和可视化数据必须按 StageId 关联来源；多阶段数据按可执行阶段顺序稳定排列。没有可视化数据使用明确的缺省表示。InspectionResult 不携带 InspectionMetadata 或 Frame。
+测量、缺陷和可视化数据必须按 StageId 关联来源；多阶段数据按可执行阶段顺序稳定排列。没有可视化数据使用明确的缺省表示。InspectionResult 不携带 InspectionMetadata 或 Frame。`InspectionResult` 与 `InspectionCoreOutput` 中 `Completed` 载荷的字段和语义一致，分别属于 Core 输出层和应用结果层；实现可以复用同一类型，二者不是相互冲突的结果模型。
 
 ### 9.4 检查领域事件与展示对象
 

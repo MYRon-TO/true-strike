@@ -58,11 +58,13 @@ v1 不允许使用可解析但校验失败的配置进入 EditMode。
   2. Scheme Manager 校验配置；
   3. Scheme Manager 构建不可变可执行 Inspection Plan；
   4. App Controller 生成新的 `ModeSessionId`；
-  5. App Controller 一次性提交 ProductionMode。
-- **成功结果**：进入 ProductionMode，并持有配置、配置路径和有效生产方案。
+  5. App Controller 一次性提交 ProductionMode；
+  6. App Controller 根据已提交的 ProductionMode 生成并提交生产屏幕快照发布；
+  7. 按命令状态终止边界发布 `Idle`，返回 `EnteredProductionMode(mode_session_id)`。
+- **成功结果**：进入 ProductionMode，并持有配置、配置路径和有效生产方案；生产信息通过生产屏幕快照对 GUI 可观察。
 - **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则按处理阶段返回 `ConfigLoadFailed` 或 `ConfigInvalid`，并保留 Home。
 - **状态转换**：Home → ProductionMode；失败时保持命令处理前的 AppState。
-- **完成边界**：ProductionMode 已提交。
+- **完成边界**：ProductionMode 和对应生产屏幕快照发布已经依次提交，成功响应随后完成。
 - **异步后续**：无。
 - **资源变化**：ProductionMode 取得配置和生产方案；业务失败时释放已读取配置等临时资源。
 - **并发关系**：处理期间不处理后续应用命令；相关命令按 App Controller 的串行顺序执行。
@@ -81,7 +83,7 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
   3. 释放原模式持有的配置、方案和展示对象；
   4. 向 Inspection Actor 无条件发送携带该 `ModeSessionId` 和 `ReturnHome` 原因的会话级取消通知。
 - **成功结果**：进入或保持 Home，不等待取消结束。
-- **失败结果**：无业务失败；内部取消通信失效时直接 `panic`。
+- **失败结果**：ApplicationLifecycle 为 `Running` 时无业务失败；`ShuttingDown` 期间按生命周期规则返回 `ShuttingDown`；内部取消通信失效时直接 `panic`。
 - **状态转换**：EditMode 或 ProductionMode → Home；Home → Home 幂等成功。
 - **完成边界**：Home 已提交，模式资源已释放，会话级取消通知已发出。
 - **异步后续**：Inspection Actor 可能继续执行取消流程。
