@@ -6,7 +6,7 @@ edition = "2024"
 [dependencies]
 
 # 条形码
-bardecoder = "0.5.0"
+# bardecoder = "0.5.0"
 
 # GUI
 iced = "0.14.0"
@@ -16,12 +16,12 @@ nokhwa = { version = "0.10.11", features = ["input-native", "output-threaded"] }
 
 # 图像处理
 opencv = { version = "0.99.0", default-features = false, features = [
-  "clang-runtime",
+  "clang-runtime", # 编译依赖，请勿删除
 ] }
 image = "0.25.10"
 imageproc = "0.27.0"
 
-rusqlite = "0.40.1"
+# rusqlite = "0.40.1"
 
 # 异步
 tokio = { version = "1.53.0", features = ["full"] }
