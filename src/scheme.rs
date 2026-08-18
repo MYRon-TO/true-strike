@@ -4,6 +4,8 @@ pub mod codec;
 pub mod error;
 pub mod expression;
 pub mod model;
+pub mod registry;
+pub mod validation;
 
 pub use codec::{ConfigDecodeError, decode};
 pub use error::{
@@ -19,3 +21,9 @@ pub use model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue, FiniteF64,
     InspectionSchemeConfig, ParameterValue, StageConfig,
 };
+pub use registry::{
+    DecisionFieldDescriptor, FloatBound, OperatorConfigDescriptor, OperatorConfigRegistry,
+    ParameterContract, ParameterField, ParameterSchema, ParameterValidationError,
+    ParameterValidationRule, StageOutputFieldDescriptor, StageOutputType,
+};
+pub use validation::validate_config;
