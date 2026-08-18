@@ -1,9 +1,9 @@
 use true_strike::domain::id::{DecisionFieldId, OperatorId, ParameterFieldId, StageOutputFieldId};
 use true_strike::scheme::{
-    AppCommandError, DecisionFieldDescriptor, DecisionRule, ExpressionType,
+    AppCommandError, ConfigLocation, DecisionFieldDescriptor, DecisionRule, ExpressionType,
     OperatorConfigDescriptor, OperatorConfigRegistry, ParameterContract, ParameterField,
-    ParameterSchema, ParameterValue, StageOutputFieldDescriptor, StageOutputType, decode, encode,
-    validate_config,
+    ParameterPath, ParameterPathSegment, ParameterSchema, ParameterValue, StageLocation,
+    StageOutputFieldDescriptor, StageOutputType, decode, encode, validate_config,
 };
 
 struct Registry(Vec<OperatorConfigDescriptor>);
@@ -77,6 +77,37 @@ fn registry() -> Registry {
             }],
         },
         empty("noop"),
+        OperatorConfigDescriptor {
+            operator_id: OperatorId::new("source").unwrap(),
+            parameter_contract: ParameterContract {
+                schema: ParameterSchema::Object { fields: vec![] },
+                validation_rules: vec![],
+            },
+            stage_output_type: StageOutputType("actual_output".into()),
+            stage_output_fields: vec![StageOutputFieldDescriptor {
+                field_id: StageOutputFieldId::new("value").unwrap(),
+                value_type: ExpressionType::Int64,
+            }],
+            decision_fields: vec![],
+        },
+        OperatorConfigDescriptor {
+            operator_id: OperatorId::new("consumer").unwrap(),
+            parameter_contract: ParameterContract {
+                schema: ParameterSchema::Object {
+                    fields: vec![field(
+                        "input",
+                        ParameterSchema::StageOutputReference {
+                            expected_stage_output_type: StageOutputType("expected_output".into()),
+                            expected_field_type: ExpressionType::Int64,
+                        },
+                    )],
+                },
+                validation_rules: vec![],
+            },
+            stage_output_type: StageOutputType("consumer_output".into()),
+            stage_output_fields: vec![],
+            decision_fields: vec![],
+        },
     ])
 }
 
@@ -145,6 +176,12 @@ fn decode_and_config_invalid_are_distinct_classification_matrices() {
         br#"{"format_version":1,"scheme_id":"a","revision":1,"name":" A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         "name.invalid_character",
     );
+
+    let too_long_name = "x".repeat(129);
+    let too_long = format!(
+        r#"{{"format_version":1,"scheme_id":"a","revision":1,"name":"{too_long_name}","stages":[],"decision_rule":{{"kind":"always_pass"}}}}"#
+    );
+    assert_config_invalid(too_long.as_bytes(), "name.too_long");
     assert_config_invalid(
         br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":{}},{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
         "stage.duplicate_id",
@@ -156,6 +193,38 @@ fn decode_and_config_invalid_are_distinct_classification_matrices() {
     assert_config_invalid(
         br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":null}],"decision_rule":{"kind":"always_pass"}}"#,
         "operator.noop.parameter.invalid_type",
+    );
+}
+
+#[test]
+fn reference_output_type_mismatch_has_structured_location_and_stable_code() {
+    let config = decode(
+        br#"{"format_version":1,"scheme_id":"refs","revision":1,"name":"References","stages":[{"stage_id":"source_stage","operator_id":"source","enabled":true,"parameters":{}},{"stage_id":"consumer_stage","operator_id":"consumer","enabled":true,"parameters":{"input":{"stage_id":"source_stage","field_id":"value"}}}],"decision_rule":{"kind":"always_pass"}}"#,
+    )
+    .unwrap();
+
+    let error = validate_config(&config, &registry()).unwrap_err();
+    let AppCommandError::ConfigInvalid {
+        location,
+        code,
+        diagnostic: _,
+    } = error
+    else {
+        panic!("ConfigInvalid expected");
+    };
+    assert_eq!(code, "reference.output_type_mismatch");
+    assert_eq!(
+        location,
+        ConfigLocation::Stage {
+            index: 1,
+            location: StageLocation::Parameters(
+                ParameterPath::root()
+                    .with(ParameterPathSegment::Field(
+                        ParameterFieldId::new("input").unwrap(),
+                    ))
+                    .with(ParameterPathSegment::ReferenceFieldId),
+            ),
+        }
     );
 }
 

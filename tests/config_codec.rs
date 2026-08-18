@@ -37,6 +37,28 @@ fn constant_decision_rules_reject_extra_fields() {
 }
 
 #[test]
+fn strict_syntax_required_fields_and_outer_field_order_are_enforced() {
+    let trailing_comma = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"},}"#;
+    assert_eq!(
+        decode(trailing_comma).unwrap_err().phase(),
+        ConfigLoadPhase::Decode
+    );
+
+    let missing_name = br#"{"format_version":1,"scheme_id":"a","revision":1,"stages":[],"decision_rule":{"kind":"always_pass"}}"#;
+    assert_eq!(
+        decode(missing_name).unwrap_err().phase(),
+        ConfigLoadPhase::Decode
+    );
+
+    let reordered = br#"{"decision_rule":{"kind":"always_pass"},"stages":[],"name":"a","revision":1,"scheme_id":"a","format_version":1}"#;
+    let config = decode(reordered).expect("outer object field order must not be significant");
+    assert_eq!(config.scheme_id.as_str(), "a");
+    assert_eq!(config.revision, 1);
+    assert!(config.stages.is_empty());
+    assert!(matches!(config.decision_rule, DecisionRule::AlwaysPass));
+}
+
+#[test]
 fn failures_expose_decode_phase_without_paths_or_io() {
     let error = decode(&[0xff]).unwrap_err();
     assert_eq!(error.phase(), ConfigLoadPhase::Decode);
