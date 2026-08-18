@@ -77,9 +77,8 @@ impl AppConfig {
         255_u64
             .checked_mul(pixels)
             .ok_or(ConfigError::PixelIntensitySumOverflow)?;
-        let rgb_bytes = pixels
-            .checked_mul(3)
-            .ok_or(ConfigError::RgbByteLengthOverflow)?;
+        let platform_index_max = u64::try_from(usize::MAX).unwrap_or(u64::MAX);
+        let rgb_bytes = checked_rgb_byte_length(pixels, platform_index_max)?;
         let rgb_bytes =
             usize::try_from(rgb_bytes).map_err(|_| ConfigError::PlatformMemoryIndexOverflow)?;
 
@@ -93,6 +92,20 @@ fn validate_duration(duration: Duration, error: ConfigError) -> Result<(), Confi
     } else {
         Ok(())
     }
+}
+
+/// Checks RGB sizing against an explicit platform-index bound.
+///
+/// Production passes the target's `usize::MAX`; accepting the bound explicitly lets tests
+/// exercise narrower target widths without constructing unreachable `AppConfig` states.
+fn checked_rgb_byte_length(pixels: u64, platform_index_max: u64) -> Result<u64, ConfigError> {
+    let rgb_bytes = pixels
+        .checked_mul(3)
+        .ok_or(ConfigError::RgbByteLengthOverflow)?;
+    if rgb_bytes > platform_index_max {
+        return Err(ConfigError::PlatformMemoryIndexOverflow);
+    }
+    Ok(rgb_bytes)
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -253,13 +266,23 @@ mod tests {
     }
 
     #[test]
-    fn rgb_length_and_platform_index_are_checked() {
-        // The stronger approved 255 × pixel bound makes RGB overflow unreachable after
-        // validation, but this proves the checked RGB operation at its numeric boundary.
-        assert!(u64::MAX.checked_mul(3).is_none());
-        let limits = AppConfig::fixed()
-            .validate()
-            .expect("fixed limits must validate");
-        assert_eq!(limits.rgb_bytes, usize::try_from(2_764_800_u64).unwrap());
+    fn rgb_length_overflow_is_checked_directly() {
+        // The earlier production 255 × pixels bound makes this state unreachable through
+        // AppConfig::validate, so exercise the shared arithmetic helper directly.
+        assert_eq!(
+            checked_rgb_byte_length(u64::MAX, u64::MAX),
+            Err(ConfigError::RgbByteLengthOverflow)
+        );
+    }
+
+    #[test]
+    fn platform_index_bound_is_checked_directly() {
+        // PlatformMemoryIndexOverflow is target-width dependent. An explicit narrower bound
+        // verifies the production check deterministically on this host.
+        assert_eq!(
+            checked_rgb_byte_length(100, 299),
+            Err(ConfigError::PlatformMemoryIndexOverflow)
+        );
+        assert_eq!(checked_rgb_byte_length(100, 300), Ok(300));
     }
 }

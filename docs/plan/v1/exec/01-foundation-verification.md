@@ -2,7 +2,7 @@
 
 ## 步骤 3：`/dev/video0` 摄像头探针
 
-验证时间：2026-08-18T06:08:11Z
+验证时间：2026-08-18T06:21:51Z
 
 ### 环境与枚举
 
@@ -21,7 +21,7 @@
 - 源格式：MJPEG
 - 分辨率：1280 × 720
 - 帧率：30 fps
-- 30 帧源缓冲区长度：每次观察为 1,843,789 字节
+- 三次最终运行各自采样的第 1 帧和第 30 帧源缓冲区长度：均观察为 1,843,789 字节（不据此声称各轮全部 30 帧的压缩 MJPEG 长度相等；MJPEG 载荷大小无需恒定）
 - RGB8 长度：每帧 2,764,800 字节
 - 后续固定配置可采用的已验证最大宽高：1280 × 720（本步骤未修改固定配置）
 
@@ -49,7 +49,7 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 
 ### 范围确认
 
-探针仅为独立 example，没有实现 Camera Actor、正式 Frame、运行时 YAML 读取、业务消息或固定配置。`Cargo.toml`/`Cargo.lock` 的唯一依赖调整是启用实际 MJPEG RGB 转换所需的 nokhwa `decoding` feature。
+探针仅为独立 example，没有实现 Camera Actor、正式 Frame、运行时 YAML 读取、业务消息或固定配置。nokhwa 仅保留同步 Camera 探针实际使用的 `decoding` 与 `input-native` features；未使用的 `output-threaded` 已移除。
 
 ## 步骤 4：应用固定配置与启动校验
 
@@ -57,7 +57,7 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 - 固定时间参数为：检查执行超时 30 秒，检查取消宽限期 10 秒，Camera 停止、Inspection Worker 关闭和 Inspection Actor 关闭截止各 10 秒。
 - 启动入口在日志、GUI 或硬件组合前调用固定配置校验。校验使用 checked 算术，并以稳定 `ConfigError` 枚举报告零值、取消边界和尺寸/内存表示错误。
 - 阶段 1 仅完成运行边界和静态约束验证；后续算子资格验证若证明取消延迟要求更严格，必须在对应阶段重新审查 10 秒取消宽限期。
-- 单元测试通过显式构造配置覆盖零宽高、五个零时长、取消宽限期超过检查执行超时、像素乘法溢出、`i64` 像素上限和 `255 × width × height` 溢出；固定配置同时验证 RGB 字节长度及平台 `usize` 转换。
+- 单元测试通过显式构造配置覆盖零宽高、五个零时长、取消宽限期超过检查执行超时、像素乘法溢出、`i64` 像素上限和 `255 × width × height` 溢出；并直接测试 RGB checked 乘法溢出与模拟较窄平台索引上限。前置 `255 × pixels` 界限使 RGB 溢出在生产校验中不可达，`PlatformMemoryIndexOverflow` 则取决于目标平台字宽。固定配置同时验证 RGB 字节长度及实际平台 `usize` 转换。
 
 ### 验证命令
 
@@ -110,8 +110,8 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 - **实施范围 3.3 可测试基础设施**：UTC 与单调时间边界、手动时钟/截止计时器、四类独立顺序标识及溢出路径、紧凑 RGB 小图、临时目录和 UTF-8 文件工具均由自动测试覆盖；并发基础测试不以真实 sleep 裁决。
 - **实施范围 3.4 iced/Tokio**：步骤 5 自动证据覆盖 watch 最新值、oneshot 可靠响应和专用阻塞线程；Wayland 手工证据覆盖窗口启动、刷新、交互与关闭。演示消息只存在于 example，没有定义正式 `AppState` 或业务命令。
 - **实施范围 3.5 摄像头与图像库**：步骤 3 及 `data/camera.yaml` 记录 Video4Linux 后端、37 个模式、最终 MJPEG 1280 × 720 @ 30 fps、每候选 30 帧稳定性、紧凑 RGB8 转换、SDK 不可观察的源 stride/底层通道顺序、三次顺序释放，以及已知红绿蓝场景确认 R/B 未颠倒。nokhwa 未进入 GUI、Core 或正式 Frame 类型。
-- **实施范围 3.6 依赖与构建**：严格 JSON 与测试所需最小 Rust 依赖已存在；Rust crate 未接入条形码、数据库、OpenCV、imageproc；iced 仅启用 Wayland/Tokio/wgpu，nokhwa 仅启用实际探针所需能力；统一 tracing 初始化已建立；环境复现说明见根 README。
-- **自动化测试 4.1**：本步骤全目标 build 证明 library、binary、tests 与 examples 均可构建；19 个自动测试（17 个 library 单元测试、2 个集成测试）覆盖固定配置、时间、标识、运行边界和测试工具。
+- **实施范围 3.6 依赖与构建**：严格 JSON 与测试所需最小 Rust 依赖已存在；Rust crate 未接入条形码、数据库、OpenCV、imageproc；iced 仅启用 Wayland/Tokio/wgpu，nokhwa 仅启用同步原生摄像头探针与 RGB 解码所需的 `input-native`、`decoding`；统一 tracing 初始化已建立；环境复现说明见根 README。
+- **自动化测试 4.1**：本步骤全目标 build 证明 library、binary、tests 与 examples 均可构建；20 个自动测试（18 个 library 单元测试、2 个集成测试）覆盖固定配置、时间、标识、运行边界和测试工具。
 - **手工验证 4.2**：Wayland iced 与主窗口证据见步骤 5；摄像头完整帧、RGB 已知颜色检查和三次资源释放证据见步骤 3。本步骤未重复硬件或 GUI 手工操作，也未把它们写成新的自动执行结果。
 - **交付物 5**：library/binary 工程结构、固定配置与启动校验、时间/标识/测试工具、iced/Tokio 集成边界、摄像头与 RGB 验证记录、阶段范围内的 Rust 依赖清单均已交付。
 - **完成标准 6**：工程入口不再是占位代码；纯领域能力可独立测试；GUI、异步、阻塞和摄像头 SDK 集成均有证据；SDK 未越过摄像头探针边界；本节列出的格式、Clippy、测试和构建质量门禁全部通过。
@@ -130,7 +130,7 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 
 - `env -u LD_LIBRARY_PATH nix develop --command cargo fmt --check`：通过；仅输出 dirty Git tree 警告，无格式差异。
 - `env -u LD_LIBRARY_PATH nix develop --command cargo clippy --all-targets --all-features -- -D warnings`：通过；`true-strike` 检查完成，无 warning。
-- `env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features`：通过；library 17 项、集成测试 2 项通过，binary 和两个 example 测试目标通过（各 0 项），共 19 项测试、0 失败。
+- `env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features`：通过；library 18 项、集成测试 2 项通过，binary 和两个 example 测试目标通过（各 0 项），共 20 项测试、0 失败。
 - `env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features`：通过；全部目标构建完成。
 - `git diff --check`：通过，无输出。
 
