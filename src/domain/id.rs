@@ -2,6 +2,41 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 
+/// A configuration identifier does not match `[a-z][a-z0-9_]{0,63}`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct InvalidTextIdentifier;
+
+fn is_valid_text_identifier(value: &str) -> bool {
+    let bytes = value.as_bytes();
+    matches!(bytes, [first, rest @ ..]
+        if bytes.len() <= 64
+            && first.is_ascii_lowercase()
+            && rest
+                .iter()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'_'))
+}
+
+macro_rules! text_identifier {
+    ($id:ident) => {
+        #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+        pub struct $id(String);
+
+        impl $id {
+            pub fn new(value: impl Into<String>) -> Result<Self, InvalidTextIdentifier> {
+                let value = value.into();
+                if !is_valid_text_identifier(&value) {
+                    return Err(InvalidTextIdentifier);
+                }
+                Ok(Self(value))
+            }
+
+            pub fn as_str(&self) -> &str {
+                &self.0
+            }
+        }
+    };
+}
+
 macro_rules! identifier {
     ($id:ident, $generator:ident) => {
         #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, Ord, PartialOrd)]
@@ -63,6 +98,13 @@ identifier!(InspectionId, InspectionIdGenerator);
 identifier!(FrameId, FrameIdGenerator);
 identifier!(CommandSeq, CommandSeqGenerator);
 
+text_identifier!(SchemeId);
+text_identifier!(StageId);
+text_identifier!(OperatorId);
+text_identifier!(DecisionFieldId);
+text_identifier!(ParameterFieldId);
+text_identifier!(StageOutputFieldId);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -79,6 +121,47 @@ mod tests {
         assert_eq!(inspections.next().get(), 1);
         assert_eq!(frames.next().get(), 1);
         assert_eq!(commands.next().get(), 1);
+    }
+
+    #[test]
+    fn text_identifiers_accept_boundaries_and_preserve_input() {
+        let shortest = SchemeId::new("a").unwrap();
+        let longest_text = format!("a{}", "0".repeat(63));
+        let longest = StageId::new(longest_text.clone()).unwrap();
+
+        assert_eq!(shortest.as_str(), "a");
+        assert_eq!(longest.as_str(), longest_text);
+    }
+
+    #[test]
+    fn text_identifiers_reject_invalid_lexemes() {
+        assert_eq!(OperatorId::new("0operator"), Err(InvalidTextIdentifier));
+        assert_eq!(DecisionFieldId::new("Field"), Err(InvalidTextIdentifier));
+        assert_eq!(
+            ParameterFieldId::new("field-name"),
+            Err(InvalidTextIdentifier)
+        );
+        assert_eq!(
+            StageOutputFieldId::new(format!("a{}", "0".repeat(64))),
+            Err(InvalidTextIdentifier)
+        );
+        assert_eq!(SchemeId::new(""), Err(InvalidTextIdentifier));
+    }
+
+    #[test]
+    fn configuration_identifier_types_are_distinct() {
+        use std::any::TypeId;
+
+        assert_ne!(TypeId::of::<SchemeId>(), TypeId::of::<StageId>());
+        assert_ne!(TypeId::of::<StageId>(), TypeId::of::<OperatorId>());
+        assert_ne!(
+            TypeId::of::<DecisionFieldId>(),
+            TypeId::of::<ParameterFieldId>()
+        );
+        assert_ne!(
+            TypeId::of::<ParameterFieldId>(),
+            TypeId::of::<StageOutputFieldId>()
+        );
     }
 
     macro_rules! exhaustion_test {
