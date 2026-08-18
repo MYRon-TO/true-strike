@@ -4,32 +4,13 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-
-# 条形码
-# bardecoder = "0.5.0"
-
-# GUI
-iced = "0.14.0"
-
-# 摄像头
-nokhwa = { version = "0.10.11", features = ["input-native", "output-threaded"] }
-
-# 图像处理
-opencv = { version = "0.99.0", default-features = false, features = [
-  "clang-runtime", # 编译依赖，请勿删除
-] }
-image = "0.25.10"
-imageproc = "0.27.0"
-
-# rusqlite = "0.40.1"
-
-# 异步
-tokio = { version = "1.53.0", features = ["full"] }
-
-# 日志
+iced = { version = "0.14.0", default-features = false, features = ["tokio", "wgpu", "x11"] }
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-native", "output-threaded"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+tokio = { version = "1.53.0", features = ["macros", "rt-multi-thread", "sync", "time"] }
 tracing = "0.1.44"
-tracing-appender = "0.2.5"
 tracing-subscriber = "0.3.23"
-anyhow = "1.0.104"
-thiserror = "2.0.20"
-tokio-util = "0.7.19"
+
+[dev-dependencies]
+tempfile = "3.23"
