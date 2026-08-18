@@ -4,6 +4,7 @@ pub mod codec;
 pub mod error;
 pub mod expression;
 pub mod model;
+pub mod mutation;
 pub mod registry;
 pub mod validation;
 
@@ -18,9 +19,10 @@ pub use expression::{
     check_expression_fields,
 };
 pub use model::{
-    ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue, FiniteF64,
-    InspectionSchemeConfig, ParameterValue, StageConfig,
+    ComparisonOperator, DecisionRule, DraftMutation, Expression, ExpressionType, ExpressionValue,
+    FiniteF64, InspectionSchemeConfig, ParameterValue, StageConfig,
 };
+pub use mutation::apply_draft_mutation;
 pub use registry::{
     DecisionFieldDescriptor, FloatBound, OperatorConfigDescriptor, OperatorConfigRegistry,
     ParameterContract, ParameterField, ParameterSchema, ParameterValidationError,

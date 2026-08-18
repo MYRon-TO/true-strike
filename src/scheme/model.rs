@@ -19,6 +19,34 @@ pub struct StageConfig {
     pub parameters: ParameterValue,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum DraftMutation {
+    SetName(String),
+    InsertStage {
+        before_stage_id: Option<StageId>,
+        stage: StageConfig,
+    },
+    RemoveStage(StageId),
+    MoveStage {
+        stage_id: StageId,
+        before_stage_id: Option<StageId>,
+    },
+    SetStageEnabled {
+        stage_id: StageId,
+        enabled: bool,
+    },
+    ReplaceStageDefinition {
+        stage_id: StageId,
+        operator_id: OperatorId,
+        parameters: ParameterValue,
+    },
+    ReplaceStageParameters {
+        stage_id: StageId,
+        parameters: ParameterValue,
+    },
+    SetDecisionRule(DecisionRule),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FiniteF64(f64);
 
