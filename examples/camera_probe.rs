@@ -10,9 +10,7 @@ use std::path::Path;
 use nokhwa::Camera;
 use nokhwa::pixel_format::RgbFormat;
 use nokhwa::query;
-use nokhwa::utils::{
-    ApiBackend, CameraFormat, CameraIndex, RequestedFormat, RequestedFormatType,
-};
+use nokhwa::utils::{ApiBackend, CameraFormat, CameraIndex, RequestedFormat, RequestedFormatType};
 
 const REQUIRED_DEVICE: &str = "/dev/video0";
 const STABILITY_FRAMES: usize = 30;
@@ -47,7 +45,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     println!("device_description: {}", info.description());
     println!("device_misc: {:?}", info.misc());
 
-    let requested = RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestResolution);
+    let requested =
+        RequestedFormat::new::<RgbFormat>(RequestedFormatType::AbsoluteHighestResolution);
     let mut camera = Camera::with_backend(index, requested, ApiBackend::Video4Linux)?;
     let mut candidates = enumerate_candidates(&mut camera)?;
     candidates.sort_by_key(|candidate| {
@@ -137,7 +136,10 @@ fn enumerate_candidates(camera: &mut Camera) -> Result<Vec<Candidate>, Box<dyn E
     Ok(result)
 }
 
-fn validate_candidate(camera: &mut Camera, candidate: Candidate) -> Result<Vec<u8>, Box<dyn Error>> {
+fn validate_candidate(
+    camera: &mut Camera,
+    candidate: Candidate,
+) -> Result<Vec<u8>, Box<dyn Error>> {
     if camera.is_stream_open() {
         camera.stop_stream()?;
     }
@@ -165,10 +167,13 @@ fn validate_candidate(camera: &mut Camera, candidate: Candidate) -> Result<Vec<u
         }
         let source_format = frame.source_frame_format();
         if source_format != candidate.format.format() {
-            return Err(format!("frame {frame_number} source format changed to {source_format}").into());
+            return Err(
+                format!("frame {frame_number} source format changed to {source_format}").into(),
+            );
         }
         let image = frame.decode_image::<RgbFormat>()?;
-        if image.width() != candidate.format.width() || image.height() != candidate.format.height() {
+        if image.width() != candidate.format.width() || image.height() != candidate.format.height()
+        {
             return Err(format!("frame {frame_number} decoded dimensions changed").into());
         }
         let rgb = image.into_raw();
@@ -226,7 +231,9 @@ fn print_samples(format: CameraFormat, rgb: &[u8]) -> Result<(), Box<dyn Error>>
                 .ok_or("sample index overflow")?,
         )?;
         let offset = pixel.checked_mul(3).ok_or("sample byte offset overflow")?;
-        let channels = rgb.get(offset..offset + 3).ok_or("sample outside RGB buffer")?;
+        let channels = rgb
+            .get(offset..offset + 3)
+            .ok_or("sample outside RGB buffer")?;
         println!(
             "rgb_sample: x={x} y={y} r={} g={} b={}",
             channels[0], channels[1], channels[2]

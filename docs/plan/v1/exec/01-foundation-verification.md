@@ -90,3 +90,52 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 - 根据新增批准决策，`Cargo.toml` 的 iced feature 已从 `x11` 最小替换为 `wayland`，保留 `tokio`、`wgpu`；`Cargo.lock` 已同步 Wayland 依赖。未保留 X11 后端。
 
 步骤 5 的自动化边界验证与 Wayland GUI 手工验证均已通过。
+
+## 步骤 6：环境说明与阶段收尾
+
+验证时间：2026-08-18（阶段收尾）
+
+### 可复现环境与依赖结论
+
+- 根目录 `README.md` 已记录 Nix 与非 Nix Linux 构建条件、`LD_LIBRARY_PATH` 父 shell 规避方式、Wayland 会话要求、`/dev/video0` 权限与检查命令、两个可重复探针及完整质量门禁命令。
+- v1 当前 GUI 目标仅为 Wayland。`flake.nix` 纳入 Wayland、libxkbcommon、Vulkan loader 与 Mesa，并在开发 shell 动态库路径中提供它们。
+- 根据新增批准决策，`flake.nix` 保留 OpenCV、SQLite、LLVM/clang、libclang 以及相关 `LD_LIBRARY_PATH`、`LIBCLANG_PATH` 和 `CLANG_PATH` 配置，不按执行计划原始清理文字删除这些开发环境能力。
+- Rust v1 阶段 1 未接入 `bardecoder`、`rusqlite`、OpenCV 或 `imageproc`；它们均不在当前 `Cargo.toml` 中。阶段 1 保留的直接 Rust 依赖分别服务于 Wayland GUI/异步集成、原生摄像头与 RGB 解码、阶段 2 严格 JSON 基础、Tokio 运行边界和 tracing 日志。
+- `examples/camera_probe.rs` 已按 rustfmt 整理，步骤 5 记录的格式门禁差异已消除。`camera_probe` 与 `iced_tokio_probe` 都是可重复运行且仍有资格验证价值的最小探针，故均保留；未发现其他应删除的临时代码。
+
+### `01-foundation.md` 证据对应
+
+- **实施范围 3.1 工程结构**：`src/lib.rs` 与最小 `src/main.rs` 已分离；`domain`、`config`、`scheme`、`inspection::{core,worker,actor}`、`camera`、`frame_store`、`app_controller`、`gui`、`lifecycle`、`runtime` 和 `tests/support` 职责边界已建立。纯领域测试不启动 GUI、摄像头或文件系统业务依赖。
+- **实施范围 3.2 固定配置**：固定上限为经摄像头验证的 1280 × 720，五个时间参数为批准值；启动组合前执行 checked 算术校验，参数不从方案文件读取。步骤 4 记录了各非法构造测试。
+- **实施范围 3.3 可测试基础设施**：UTC 与单调时间边界、手动时钟/截止计时器、四类独立顺序标识及溢出路径、紧凑 RGB 小图、临时目录和 UTF-8 文件工具均由自动测试覆盖；并发基础测试不以真实 sleep 裁决。
+- **实施范围 3.4 iced/Tokio**：步骤 5 自动证据覆盖 watch 最新值、oneshot 可靠响应和专用阻塞线程；Wayland 手工证据覆盖窗口启动、刷新、交互与关闭。演示消息只存在于 example，没有定义正式 `AppState` 或业务命令。
+- **实施范围 3.5 摄像头与图像库**：步骤 3 及 `data/camera.yaml` 记录 Video4Linux 后端、37 个模式、最终 MJPEG 1280 × 720 @ 30 fps、每候选 30 帧稳定性、紧凑 RGB8 转换、SDK 不可观察的源 stride/底层通道顺序、三次顺序释放，以及已知红绿蓝场景确认 R/B 未颠倒。nokhwa 未进入 GUI、Core 或正式 Frame 类型。
+- **实施范围 3.6 依赖与构建**：严格 JSON 与测试所需最小 Rust 依赖已存在；Rust crate 未接入条形码、数据库、OpenCV、imageproc；iced 仅启用 Wayland/Tokio/wgpu，nokhwa 仅启用实际探针所需能力；统一 tracing 初始化已建立；环境复现说明见根 README。
+- **自动化测试 4.1**：本步骤全目标 build 证明 library、binary、tests 与 examples 均可构建；19 个自动测试（17 个 library 单元测试、2 个集成测试）覆盖固定配置、时间、标识、运行边界和测试工具。
+- **手工验证 4.2**：Wayland iced 与主窗口证据见步骤 5；摄像头完整帧、RGB 已知颜色检查和三次资源释放证据见步骤 3。本步骤未重复硬件或 GUI 手工操作，也未把它们写成新的自动执行结果。
+- **交付物 5**：library/binary 工程结构、固定配置与启动校验、时间/标识/测试工具、iced/Tokio 集成边界、摄像头与 RGB 验证记录、阶段范围内的 Rust 依赖清单均已交付。
+- **完成标准 6**：工程入口不再是占位代码；纯领域能力可独立测试；GUI、异步、阻塞和摄像头 SDK 集成均有证据；SDK 未越过摄像头探针边界；本节列出的格式、Clippy、测试和构建质量门禁全部通过。
+
+### 阶段 1 最终验收状态
+
+- library 与 binary 可编译，模块边界、固定配置校验、UTC/单调时间隔离、四类生成器顺序与溢出、可控并发测试基础均通过自动验证。
+- Wayland iced 窗口启动/刷新/关闭、最新值与可靠响应的独立边界、阻塞工作不占用 GUI/Tokio worker 均有步骤 5 自动与手工证据。
+- `/dev/video0` 完整帧、紧凑 RGB8、已知颜色 R/B 检查、三次释放和 `data/camera.yaml` 均有步骤 3 证据。
+- Camera SDK 未进入 GUI、Inspection Core 或正式 Frame；未实现阶段 2、正式 Actor、配置格式、算子、检查状态机、生产/编辑界面或完整关机流程。
+- 阶段 1 最终格式、Clippy、测试、构建门禁均通过；验证记录只陈述实际执行结果。因此 `01-foundation.md` 自动测试、手工验证、交付物与完成标准证据完整，阶段 1 状态为通过。
+
+### 本步骤验证命令
+
+以下命令均在当前工作树实际执行；Nix 均可执行。父 shell 的旧动态库路径通过批准的 `env -u LD_LIBRARY_PATH` 规避，未使用非 Nix Cargo 结果替代：
+
+- `env -u LD_LIBRARY_PATH nix develop --command cargo fmt --check`：通过；仅输出 dirty Git tree 警告，无格式差异。
+- `env -u LD_LIBRARY_PATH nix develop --command cargo clippy --all-targets --all-features -- -D warnings`：通过；`true-strike` 检查完成，无 warning。
+- `env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features`：通过；library 17 项、集成测试 2 项通过，binary 和两个 example 测试目标通过（各 0 项），共 19 项测试、0 失败。
+- `env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features`：通过；全部目标构建完成。
+- `git diff --check`：通过，无输出。
+
+### 偏差、阻塞与残余风险
+
+- 批准偏差：执行计划步骤 6 原文要求删除 OpenCV/SQLite 等未接入 Rust 的系统包；用户新增决策明确要求保留这些包和 LLVM/clang 环境，并纳入已有 Wayland 图形库改动。本步骤按较新的明确决策执行并如实记录。
+- 无阻塞项。没有运行阶段 2，没有修改核心规约、阶段计划、`docs/DEV.md` 或 `.gitignore`，也没有提交代码。
+- 残余环境风险：Nix flake 固定 `x86_64-linux`；非 Nix 包名、设备 ACL 和 Vulkan/Mesa 驱动可用性依发行版与主机而异；GUI 手工证据仅覆盖用户已验证的 Wayland 环境；摄像头证据绑定当前 `/dev/video0` 硬件和记录时间。OpenCV/SQLite/LLVM 系统能力虽保留，但不代表它们已接入或验证为 Rust 阶段 1 运行依赖。

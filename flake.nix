@@ -25,6 +25,10 @@
 
         opencv4WithoutCuda
         sqlite
+        wayland
+        libxkbcommon
+        vulkan-loader
+        mesa
 
         zsh
       ];
@@ -34,6 +38,10 @@
       LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
         pkgs.opencv4WithoutCuda
         pkgs.sqlite
+        pkgs.wayland
+        pkgs.libxkbcommon
+        pkgs.vulkan-loader
+        pkgs.mesa
         pkgs.stdenv.cc.cc
         pkgs.llvmPackages.libclang.lib
       ];
