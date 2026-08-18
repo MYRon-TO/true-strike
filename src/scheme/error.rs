@@ -114,6 +114,46 @@ pub enum ExpressionPathSegment {
     ReferenceFieldId,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExpressionErrorCode {
+    ExpressionTooDeep,
+    ExpressionTooLarge,
+    InvalidLiteral,
+    InvalidArity,
+    InvalidOperandType,
+    InvalidExpression,
+    ReferenceStageNotFound,
+    ReferenceStageDisabled,
+    ReferenceFieldNotFound,
+    ReferenceTypeMismatch,
+    RootTypeMismatch,
+}
+
+impl ExpressionErrorCode {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::ExpressionTooDeep => "decision_rule.expression_too_deep",
+            Self::ExpressionTooLarge => "decision_rule.expression_too_large",
+            Self::InvalidLiteral => "decision_rule.invalid_literal",
+            Self::InvalidArity => "decision_rule.invalid_arity",
+            Self::InvalidOperandType => "decision_rule.invalid_operand_type",
+            Self::InvalidExpression => "decision_rule.invalid_expression",
+            Self::ReferenceStageNotFound => "decision_rule.reference_stage_not_found",
+            Self::ReferenceStageDisabled => "decision_rule.reference_stage_disabled",
+            Self::ReferenceFieldNotFound => "decision_rule.reference_field_not_found",
+            Self::ReferenceTypeMismatch => "decision_rule.reference_type_mismatch",
+            Self::RootTypeMismatch => "decision_rule.root_type_mismatch",
+        }
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExpressionCheckError {
+    pub path: ExpressionPath,
+    pub code: ExpressionErrorCode,
+    pub diagnostic: String,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AppCommandError {
     ConfigLoadFailed {
