@@ -333,16 +333,16 @@ impl StageWire {
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 enum DecisionRuleWire {
-    AlwaysPass,
-    AlwaysFail,
+    AlwaysPass {},
+    AlwaysFail {},
     Expression { expression: ExpressionWire },
 }
 
 impl DecisionRuleWire {
     fn materialize(self) -> Result<DecisionRule, ConfigDecodeError> {
         Ok(match self {
-            Self::AlwaysPass => DecisionRule::AlwaysPass,
-            Self::AlwaysFail => DecisionRule::AlwaysFail,
+            Self::AlwaysPass {} => DecisionRule::AlwaysPass,
+            Self::AlwaysFail {} => DecisionRule::AlwaysFail,
             Self::Expression { expression } => DecisionRule::Expression(expression.materialize()?),
         })
     }

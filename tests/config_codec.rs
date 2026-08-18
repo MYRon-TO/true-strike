@@ -26,6 +26,17 @@ fn all_object_levels_reject_duplicates() {
 }
 
 #[test]
+fn constant_decision_rules_reject_extra_fields() {
+    for kind in ["always_pass", "always_fail"] {
+        let input = format!(
+            r#"{{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{{"kind":"{kind}","extra":true}}}}"#
+        );
+        let error = decode(input.as_bytes()).unwrap_err();
+        assert_eq!(error.phase(), ConfigLoadPhase::Decode);
+    }
+}
+
+#[test]
 fn failures_expose_decode_phase_without_paths_or_io() {
     let error = decode(&[0xff]).unwrap_err();
     assert_eq!(error.phase(), ConfigLoadPhase::Decode);
