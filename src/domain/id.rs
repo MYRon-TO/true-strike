@@ -30,6 +30,19 @@ macro_rules! text_identifier {
                 Ok(Self(value))
             }
 
+            /// Materializes a decoded lexeme before domain validation.
+            #[allow(
+                dead_code,
+                reason = "used by the strict decoder added in the next planned step"
+            )]
+            pub(crate) fn from_unchecked_lexeme(value: impl Into<String>) -> Self {
+                Self(value.into())
+            }
+
+            pub fn is_valid(&self) -> bool {
+                is_valid_text_identifier(&self.0)
+            }
+
             pub fn as_str(&self) -> &str {
                 &self.0
             }
@@ -146,6 +159,14 @@ mod tests {
             Err(InvalidTextIdentifier)
         );
         assert_eq!(SchemeId::new(""), Err(InvalidTextIdentifier));
+    }
+
+    #[test]
+    fn unchecked_lexemes_are_crate_private_and_preserve_input_for_later_validation() {
+        let value = SchemeId::from_unchecked_lexeme(" Invalid ");
+        assert_eq!(value.as_str(), " Invalid ");
+        assert!(!value.is_valid());
+        assert_eq!(SchemeId::new(value.as_str()), Err(InvalidTextIdentifier));
     }
 
     #[test]
