@@ -1,4 +1,9 @@
-use true_strike::scheme::{ConfigLoadPhase, ParameterValue, decode};
+use true_strike::domain::id::{OperatorId, ParameterFieldId, SchemeId, StageId};
+use true_strike::scheme::{
+    ConfigLoadPhase, DecisionRule, InspectionSchemeConfig, OperatorConfigDescriptor,
+    OperatorConfigRegistry, ParameterContract, ParameterField, ParameterSchema, ParameterValue,
+    StageConfig, StageOutputType, decode, encode, validate_config,
+};
 
 #[test]
 fn documented_fixture_materializes_with_numeric_categories_and_order() {
@@ -16,7 +21,6 @@ fn documented_fixture_materializes_with_numeric_categories_and_order() {
 fn all_object_levels_reject_duplicates() {
     let parameter_duplicate = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[{"stage_id":"a","operator_id":"a","enabled":true,"parameters":{"x":1,"x":2}}],"decision_rule":{"kind":"always_pass"}}"#;
     assert!(decode(parameter_duplicate).is_err());
-
     let expression_duplicate = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"not","operand":{"kind":"literal","kind":"literal","type":"bool","value":true}}}}"#;
     assert!(decode(expression_duplicate).is_err());
 }
@@ -26,4 +30,154 @@ fn failures_expose_decode_phase_without_paths_or_io() {
     let error = decode(&[0xff]).unwrap_err();
     assert_eq!(error.phase(), ConfigLoadPhase::Decode);
     assert!(!error.diagnostic().is_empty());
+}
+
+struct Registry(OperatorConfigDescriptor);
+impl OperatorConfigRegistry for Registry {
+    fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
+        (&self.0.operator_id == id).then_some(&self.0)
+    }
+}
+
+fn registry() -> Registry {
+    let field = |name: &str, schema| ParameterField {
+        field_id: ParameterFieldId::new(name).unwrap(),
+        required: true,
+        schema,
+    };
+    Registry(OperatorConfigDescriptor {
+        operator_id: OperatorId::new("codec_operator").unwrap(),
+        parameter_contract: ParameterContract {
+            schema: ParameterSchema::Object {
+                fields: vec![
+                    field(
+                        "text",
+                        ParameterSchema::String {
+                            min_length: 0,
+                            max_length: 100,
+                        },
+                    ),
+                    field(
+                        "float",
+                        ParameterSchema::Float64 {
+                            minimum: None,
+                            maximum: None,
+                        },
+                    ),
+                    field(
+                        "negative_zero",
+                        ParameterSchema::Float64 {
+                            minimum: None,
+                            maximum: None,
+                        },
+                    ),
+                    field(
+                        "exponent",
+                        ParameterSchema::Float64 {
+                            minimum: None,
+                            maximum: None,
+                        },
+                    ),
+                    field(
+                        "integer",
+                        ParameterSchema::Int64 {
+                            minimum: None,
+                            maximum: None,
+                        },
+                    ),
+                    field(
+                        "items",
+                        ParameterSchema::Array {
+                            item_schema: Box::new(ParameterSchema::Int64 {
+                                minimum: None,
+                                maximum: None,
+                            }),
+                            min_items: 0,
+                            max_items: 10,
+                        },
+                    ),
+                ],
+            },
+            validation_rules: vec![],
+        },
+        stage_output_type: StageOutputType("none".into()),
+        stage_output_fields: vec![],
+        decision_fields: vec![],
+    })
+}
+
+#[test]
+fn encode_is_canonical_validated_and_round_trips() {
+    let registry = registry();
+    let config = InspectionSchemeConfig {
+        scheme_id: SchemeId::new("scheme_a").unwrap(),
+        revision: 7,
+        name: "颜色 \"检查\"".into(),
+        stages: vec![StageConfig {
+            stage_id: StageId::new("stage_a").unwrap(),
+            operator_id: OperatorId::new("codec_operator").unwrap(),
+            enabled: true,
+            parameters: ParameterValue::Object(vec![
+                (
+                    "items".into(),
+                    ParameterValue::Array(vec![ParameterValue::Int64(2), ParameterValue::Int64(1)]),
+                ),
+                ("integer".into(), ParameterValue::Int64(1)),
+                (
+                    "exponent".into(),
+                    ParameterValue::Float64(true_strike::scheme::FiniteF64::new(1e100).unwrap()),
+                ),
+                (
+                    "negative_zero".into(),
+                    ParameterValue::Float64(true_strike::scheme::FiniteF64::new(-0.0).unwrap()),
+                ),
+                (
+                    "float".into(),
+                    ParameterValue::Float64(true_strike::scheme::FiniteF64::new(1.0).unwrap()),
+                ),
+                ("text".into(), ParameterValue::String("行\n雪".into())),
+            ]),
+        }],
+        decision_rule: DecisionRule::AlwaysPass,
+    };
+
+    let bytes = encode(&config, &registry).unwrap();
+    assert_eq!(bytes, include_bytes!("fixtures/config/canonical_v1.json"));
+    assert_eq!(encode(&config, &registry).unwrap(), bytes);
+    let decoded = decode(&bytes).unwrap();
+    validate_config(&decoded, &registry).unwrap();
+    assert_eq!(encode(&decoded, &registry).unwrap(), bytes);
+    let ParameterValue::Object(fields) = &decoded.stages[0].parameters else {
+        panic!("object expected")
+    };
+    assert!(matches!(fields[1].1, ParameterValue::Float64(_)));
+    assert!(matches!(fields[4].1, ParameterValue::Int64(1)));
+
+    let mut invalid = config;
+    invalid.revision = 0;
+    assert!(encode(&invalid, &registry).is_err());
+}
+
+#[test]
+fn empty_stages_and_terminal_newline_are_byte_stable_for_constant_rules() {
+    let registry = registry();
+    for (rule, kind) in [
+        (DecisionRule::AlwaysPass, "always_pass"),
+        (DecisionRule::AlwaysFail, "always_fail"),
+    ] {
+        let config = InspectionSchemeConfig {
+            scheme_id: SchemeId::new("empty_scheme").unwrap(),
+            revision: 1,
+            name: "Empty".into(),
+            stages: vec![],
+            decision_rule: rule,
+        };
+        let expected = format!(
+            "{{\n  \"format_version\": 1,\n  \"scheme_id\": \"empty_scheme\",\n  \"revision\": 1,\n  \"name\": \"Empty\",\n  \"stages\": [],\n  \"decision_rule\": {{\n    \"kind\": \"{kind}\"\n  }}\n}}\n"
+        );
+        let bytes = encode(&config, &registry).unwrap();
+        assert_eq!(bytes, expected.as_bytes());
+        assert!(bytes.ends_with(b"\n"));
+        assert!(!bytes.ends_with(b"\n\n"));
+    }
 }

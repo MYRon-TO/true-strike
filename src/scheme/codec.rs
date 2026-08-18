@@ -8,11 +8,14 @@ use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId};
 
+use super::error::AppCommandError;
 use super::error::ConfigLoadPhase;
 use super::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64,
     InspectionSchemeConfig, ParameterValue, StageConfig,
 };
+use super::registry::{OperatorConfigRegistry, ParameterSchema};
+use super::validation::validate_config;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ConfigDecodeError {
@@ -60,6 +63,234 @@ pub fn decode(bytes: &[u8]) -> Result<InspectionSchemeConfig, ConfigDecodeError>
             .collect(),
         decision_rule: wire.decision_rule.materialize()?,
     })
+}
+
+/// Validates and deterministically encodes one complete v1 configuration in memory.
+pub fn encode(
+    config: &InspectionSchemeConfig,
+    registry: &impl OperatorConfigRegistry,
+) -> Result<Vec<u8>, AppCommandError> {
+    validate_config(config, registry)?;
+    let mut out = String::from("{\n  \"format_version\": 1,\n  \"scheme_id\": ");
+    string(&mut out, config.scheme_id.as_str());
+    out.push_str(",\n  \"revision\": ");
+    out.push_str(&config.revision.to_string());
+    out.push_str(",\n  \"name\": ");
+    string(&mut out, &config.name);
+    out.push_str(",\n  \"stages\": [");
+    for (i, stage) in config.stages.iter().enumerate() {
+        if i > 0 {
+            out.push(',');
+        }
+        out.push_str("\n    {\n      \"stage_id\": ");
+        string(&mut out, stage.stage_id.as_str());
+        out.push_str(",\n      \"operator_id\": ");
+        string(&mut out, stage.operator_id.as_str());
+        out.push_str(if stage.enabled {
+            ",\n      \"enabled\": true,\n      \"parameters\": "
+        } else {
+            ",\n      \"enabled\": false,\n      \"parameters\": "
+        });
+        let schema = &registry
+            .get(&stage.operator_id)
+            .expect("validated operator")
+            .parameter_contract
+            .schema;
+        parameter(&mut out, &stage.parameters, schema, 3);
+        out.push_str("\n    }");
+    }
+    if config.stages.is_empty() {
+        out.push_str("],\n  \"decision_rule\": ");
+    } else {
+        out.push_str("\n  ],\n  \"decision_rule\": ");
+    }
+    rule(&mut out, &config.decision_rule, 1);
+    out.push_str("\n}\n");
+    Ok(out.into_bytes())
+}
+
+fn string(out: &mut String, value: &str) {
+    out.push_str(&serde_json::to_string(value).expect("string"));
+}
+fn nl(out: &mut String, indent: usize) {
+    out.push('\n');
+    out.push_str(&"  ".repeat(indent));
+}
+
+fn parameter(out: &mut String, value: &ParameterValue, schema: &ParameterSchema, indent: usize) {
+    match (value, schema) {
+        (ParameterValue::Null, _) => out.push_str("null"),
+        (ParameterValue::Bool(v), _) => out.push_str(if *v { "true" } else { "false" }),
+        (ParameterValue::Int64(v), _) => out.push_str(&v.to_string()),
+        (ParameterValue::Float64(v), _) => {
+            out.push_str(&serde_json::to_string(&v.get()).expect("finite"))
+        }
+        (ParameterValue::String(v), _) => string(out, v),
+        (ParameterValue::Array(values), ParameterSchema::Array { item_schema, .. }) => {
+            out.push('[');
+            for (i, value) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                nl(out, indent + 1);
+                parameter(out, value, item_schema, indent + 1);
+            }
+            if !values.is_empty() {
+                nl(out, indent);
+            }
+            out.push(']');
+        }
+        (ParameterValue::Object(values), ParameterSchema::Object { fields }) => {
+            out.push('{');
+            let mut count = 0;
+            for field in fields {
+                if let Some((_, value)) = values
+                    .iter()
+                    .find(|(name, _)| name == field.field_id.as_str())
+                {
+                    if count > 0 {
+                        out.push(',');
+                    }
+                    nl(out, indent + 1);
+                    string(out, field.field_id.as_str());
+                    out.push_str(": ");
+                    parameter(out, value, &field.schema, indent + 1);
+                    count += 1;
+                }
+            }
+            if count > 0 {
+                nl(out, indent);
+            }
+            out.push('}');
+        }
+        (ParameterValue::Object(values), ParameterSchema::StageOutputReference { .. }) => {
+            out.push('{');
+            for (i, name) in ["stage_id", "field_id"].iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                nl(out, indent + 1);
+                string(out, name);
+                out.push_str(": ");
+                let (_, value) = values
+                    .iter()
+                    .find(|(key, _)| key == name)
+                    .expect("validated reference");
+                parameter(out, value, schema, indent + 1);
+            }
+            nl(out, indent);
+            out.push('}');
+        }
+        _ => unreachable!("configuration was fully validated"),
+    }
+}
+
+fn rule(out: &mut String, value: &DecisionRule, indent: usize) {
+    match value {
+        DecisionRule::AlwaysPass => out.push_str("{\n    \"kind\": \"always_pass\"\n  }"),
+        DecisionRule::AlwaysFail => out.push_str("{\n    \"kind\": \"always_fail\"\n  }"),
+        DecisionRule::Expression(value) => {
+            out.push_str("{\n    \"kind\": \"expression\",\n    \"expression\": ");
+            expression(out, value, indent + 1);
+            out.push_str("\n  }");
+        }
+    }
+}
+
+fn expression(out: &mut String, value: &Expression, indent: usize) {
+    out.push('{');
+    nl(out, indent + 1);
+    match value {
+        Expression::Literal(v) => {
+            out.push_str("\"kind\": \"literal\",");
+            nl(out, indent + 1);
+            let kind = match v {
+                ExpressionValue::Bool(_) => "bool",
+                ExpressionValue::Int64(_) => "int64",
+                ExpressionValue::Float64(_) => "float64",
+                ExpressionValue::String(_) => "string",
+            };
+            out.push_str("\"type\": ");
+            string(out, kind);
+            out.push(',');
+            nl(out, indent + 1);
+            out.push_str("\"value\": ");
+            match v {
+                ExpressionValue::Bool(v) => out.push_str(if *v { "true" } else { "false" }),
+                ExpressionValue::Int64(v) => out.push_str(&v.to_string()),
+                ExpressionValue::Float64(v) => {
+                    out.push_str(&serde_json::to_string(&v.get()).unwrap())
+                }
+                ExpressionValue::String(v) => string(out, v),
+            }
+        }
+        Expression::StageOutputRef { stage_id, field_id } => {
+            out.push_str("\"kind\": \"stage_output_ref\",");
+            nl(out, indent + 1);
+            out.push_str("\"stage_id\": ");
+            string(out, stage_id.as_str());
+            out.push(',');
+            nl(out, indent + 1);
+            out.push_str("\"field_id\": ");
+            string(out, field_id.as_str());
+        }
+        Expression::Not(v) => {
+            out.push_str("\"kind\": \"not\",");
+            nl(out, indent + 1);
+            out.push_str("\"operand\": ");
+            expression(out, v, indent + 1);
+        }
+        Expression::And(values) | Expression::Or(values) => {
+            out.push_str(if matches!(value, Expression::And(_)) {
+                "\"kind\": \"and\","
+            } else {
+                "\"kind\": \"or\","
+            });
+            nl(out, indent + 1);
+            out.push_str("\"operands\": [");
+            for (i, v) in values.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                nl(out, indent + 2);
+                expression(out, v, indent + 2);
+            }
+            if !values.is_empty() {
+                nl(out, indent + 1);
+            }
+            out.push(']');
+        }
+        Expression::Compare {
+            operator,
+            left,
+            right,
+        } => {
+            out.push_str("\"kind\": \"compare\",");
+            nl(out, indent + 1);
+            out.push_str("\"operator\": ");
+            string(
+                out,
+                match operator {
+                    ComparisonOperator::Eq => "eq",
+                    ComparisonOperator::Ne => "ne",
+                    ComparisonOperator::Lt => "lt",
+                    ComparisonOperator::Le => "le",
+                    ComparisonOperator::Gt => "gt",
+                    ComparisonOperator::Ge => "ge",
+                },
+            );
+            out.push(',');
+            nl(out, indent + 1);
+            out.push_str("\"left\": ");
+            expression(out, left, indent + 1);
+            out.push(',');
+            nl(out, indent + 1);
+            out.push_str("\"right\": ");
+            expression(out, right, indent + 1);
+        }
+    }
+    nl(out, indent);
+    out.push('}');
 }
 
 fn error(message: impl Into<String>) -> ConfigDecodeError {
@@ -324,6 +555,19 @@ mod decode_tests {
         )
     }
 
+    struct EmptyRegistry;
+    impl OperatorConfigRegistry for EmptyRegistry {
+        fn get(&self, _: &OperatorId) -> Option<&super::super::registry::OperatorConfigDescriptor> {
+            None
+        }
+    }
+
+    #[test]
+    fn encode_rejects_config_that_fails_full_validation() {
+        let config = decode(minimal("").as_bytes()).unwrap();
+        assert!(encode(&config, &EmptyRegistry).is_err());
+    }
+
     #[test]
     fn decode_leaves_domain_validation_for_later() {
         let config = decode(minimal("").as_bytes()).unwrap();
@@ -351,5 +595,23 @@ mod decode_tests {
         );
         let bad_literal = minimal("").replace("{\"kind\":\"always_pass\"}", "{\"kind\":\"expression\",\"expression\":{\"kind\":\"literal\",\"type\":\"float64\",\"value\":1}}");
         assert!(decode(bad_literal.as_bytes()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod encode_tests {
+    use super::*;
+
+    struct EmptyRegistry;
+    impl OperatorConfigRegistry for EmptyRegistry {
+        fn get(&self, _: &OperatorId) -> Option<&super::super::registry::OperatorConfigDescriptor> {
+            None
+        }
+    }
+
+    #[test]
+    fn encode_rejects_invalid_config_before_producing_bytes() {
+        let config = decode(br#"{"format_version":1,"scheme_id":"a","revision":0,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
+        assert!(encode(&config, &EmptyRegistry).is_err());
     }
 }

@@ -8,7 +8,7 @@ pub mod mutation;
 pub mod registry;
 pub mod validation;
 
-pub use codec::{ConfigDecodeError, decode};
+pub use codec::{ConfigDecodeError, decode, encode};
 pub use error::{
     AppCommandError, ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DecisionRuleLocation,
     ExpressionCheckError, ExpressionErrorCode, ExpressionPath, ExpressionPathSegment,

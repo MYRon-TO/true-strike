@@ -1,0 +1,27 @@
+{
+  "format_version": 1,
+  "scheme_id": "scheme_a",
+  "revision": 7,
+  "name": "颜色 \"检查\"",
+  "stages": [
+    {
+      "stage_id": "stage_a",
+      "operator_id": "codec_operator",
+      "enabled": true,
+      "parameters": {
+        "text": "行\n雪",
+        "float": 1.0,
+        "negative_zero": -0.0,
+        "exponent": 1e+100,
+        "integer": 1,
+        "items": [
+          2,
+          1
+        ]
+      }
+    }
+  ],
+  "decision_rule": {
+    "kind": "always_pass"
+  }
+}
