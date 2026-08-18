@@ -65,3 +65,28 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 - `cargo check --lib`：通过。
 - `cargo check --bin true-strike`：通过。
 - `cargo clippy --all-targets --all-features -- -D warnings`：通过，无 warning。
+
+## 步骤 5：iced/Tokio/阻塞任务技术验证
+
+- `runtime` 使用 Tokio `watch` 作为有界替换式最新值通道；生产者递增发布，接收端只读取当前最新值，允许合并中间变化。
+- 可靠一次性请求使用独立 Tokio `oneshot` 响应通道；探针点击后先显示等待状态，只有 `Task::perform` 收到响应消息后才写入响应值。
+- 阻塞工作由命名为 `true-strike-blocking` 的专用 OS 线程执行，通过 `oneshot` 将结果交回异步侧。单元测试记录并断言其线程身份不同于调用线程。
+- example 的 `Probe`、消息和交互状态均留在 example；正式 GUI 仅包含最小私有窗口壳，不定义正式 `AppState` 或业务协议。
+
+### 自动验证
+
+- `cargo test --lib runtime::`：通过，3 个测试通过。
+- `cargo check --example iced_tokio_probe`：通过。
+- `cargo check --bin true-strike`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过，无 warning。
+- `cargo fmt --check`：未通过；仅报告既有 `examples/camera_probe.rs` 格式差异。该文件不属于步骤 5 授权范围，本步骤未越权格式化。
+- `git diff --check`：通过，无输出。
+
+### 手工验证（已通过）
+
+- 用户批准目标 GUI 环境仅考虑 Wayland；已停止本会话中的 GUI 进程，不再尝试 X11 手工运行。
+- `cargo run --example iced_tokio_probe`：用户在 Wayland GUI 环境运行，窗口表现正常；一次性请求返回 73，重复点击后结果保持为 73；阻塞工作未阻塞窗口，返回 99，重复点击后结果保持为 99。
+- `cargo run --bin true-strike`：用户在 Wayland GUI 环境运行，窗口无异常。
+- 根据新增批准决策，`Cargo.toml` 的 iced feature 已从 `x11` 最小替换为 `wayland`，保留 `tokio`、`wgpu`；`Cargo.lock` 已同步 Wayland 依赖。未保留 X11 后端。
+
+步骤 5 的自动化边界验证与 Wayland GUI 手工验证均已通过。
