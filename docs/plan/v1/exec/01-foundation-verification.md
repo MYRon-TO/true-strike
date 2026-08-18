@@ -50,3 +50,18 @@ nokhwa `Buffer` 不公开 V4L2 实际源行跨度，故源行跨度记录为 `nu
 ### 范围确认
 
 探针仅为独立 example，没有实现 Camera Actor、正式 Frame、运行时 YAML 读取、业务消息或固定配置。`Cargo.toml`/`Cargo.lock` 的唯一依赖调整是启用实际 MJPEG RGB 转换所需的 nokhwa `decoding` feature。
+
+## 步骤 4：应用固定配置与启动校验
+
+- 固定帧上限采用步骤 3 已验证的 `1280 × 720`；运行时不读取 `data/camera.yaml` 或其他外部配置。
+- 固定时间参数为：检查执行超时 30 秒，检查取消宽限期 10 秒，Camera 停止、Inspection Worker 关闭和 Inspection Actor 关闭截止各 10 秒。
+- 启动入口在日志、GUI 或硬件组合前调用固定配置校验。校验使用 checked 算术，并以稳定 `ConfigError` 枚举报告零值、取消边界和尺寸/内存表示错误。
+- 阶段 1 仅完成运行边界和静态约束验证；后续算子资格验证若证明取消延迟要求更严格，必须在对应阶段重新审查 10 秒取消宽限期。
+- 单元测试通过显式构造配置覆盖零宽高、五个零时长、取消宽限期超过检查执行超时、像素乘法溢出、`i64` 像素上限和 `255 × width × height` 溢出；固定配置同时验证 RGB 字节长度及平台 `usize` 转换。
+
+### 验证命令
+
+- `cargo test --lib config::`：通过。
+- `cargo check --lib`：通过。
+- `cargo check --bin true-strike`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过，无 warning。
