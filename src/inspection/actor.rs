@@ -12,7 +12,7 @@ use tokio::{
 };
 
 use crate::{
-    config::INSPECTION_EXECUTION_TIMEOUT,
+    config::{INSPECTION_CANCELLATION_GRACE_PERIOD, INSPECTION_EXECUTION_TIMEOUT},
     domain::{
         id::InspectionIdGenerator,
         time::{DeadlineTimer, MonotonicClock, UtcClock},
@@ -20,8 +20,10 @@ use crate::{
     inspection::{
         cancellation::CancellationTrigger,
         message::{
-            ExecuteInspection, ExecutionDeadlineElapsed, InspectionActorProjection,
-            InspectionMetadata, SubmitInspection, SubmitInspectionResponse,
+            CancelCurrentForShutdown, CancelCurrentForShutdownResponse, CancelInspectionForSession,
+            CancellationDeadlineElapsed, CancellationReason, ExecuteInspection,
+            ExecutionDeadlineElapsed, InspectionActorProjection, InspectionMetadata,
+            SubmitInspection, SubmitInspectionResponse,
         },
         worker::InspectionWorker,
     },
@@ -82,7 +84,13 @@ impl InspectionTaskState {
 
 enum ActorMessage {
     Submit(SubmitInspection, oneshot::Sender<SubmitInspectionResponse>),
+    CancelForSession(CancelInspectionForSession),
+    CancelForShutdown(
+        CancelCurrentForShutdown,
+        oneshot::Sender<CancelCurrentForShutdownResponse>,
+    ),
     ExecutionDeadline(ExecutionDeadlineElapsed),
+    CancellationDeadline(CancellationDeadlineElapsed),
 }
 
 #[derive(Clone)]
@@ -100,6 +108,25 @@ impl InspectionActorClient {
         response_rx
             .await
             .expect("inspection actor dropped a submit response")
+    }
+
+    pub fn cancel_for_session(&self, request: CancelInspectionForSession) {
+        self.mailbox
+            .send(ActorMessage::CancelForSession(request))
+            .expect("inspection actor mailbox unexpectedly closed");
+    }
+
+    pub async fn cancel_current_for_shutdown(
+        &self,
+        request: CancelCurrentForShutdown,
+    ) -> CancelCurrentForShutdownResponse {
+        let (response_tx, response_rx) = oneshot::channel();
+        self.mailbox
+            .send(ActorMessage::CancelForShutdown(request, response_tx))
+            .expect("inspection actor mailbox unexpectedly closed");
+        response_rx
+            .await
+            .expect("inspection actor dropped a shutdown cancellation response")
     }
 
     pub fn projection(&self) -> watch::Receiver<InspectionActorProjection> {
@@ -142,6 +169,7 @@ struct ActorState {
     mailbox: mpsc::UnboundedSender<ActorMessage>,
     projection: watch::Sender<InspectionActorProjection>,
     execution_timeout: Duration,
+    cancellation_grace_period: Duration,
 }
 
 impl ActorState {
@@ -199,6 +227,86 @@ impl ActorState {
         self.projection.send_replace(self.task.projection());
         SubmitInspectionResponse::Accepted(metadata)
     }
+
+    fn begin_cancellation(
+        &mut self,
+        reason: CancellationReason,
+        shutdown_waiter: Option<oneshot::Sender<CancelCurrentForShutdownResponse>>,
+    ) {
+        let state = std::mem::replace(&mut self.task, InspectionTaskState::Idle);
+        let InspectionTaskState::Running(running) = state else {
+            panic!("begin_cancellation requires a running inspection");
+        };
+        let cancellation_started = self.monotonic_clock.now();
+        let cancellation_deadline = cancellation_started
+            .checked_add(self.cancellation_grace_period)
+            .expect("inspection cancellation deadline overflowed");
+        running.cancellation.cancel();
+        running.execution_timer.abort();
+        let inspection_id = running.metadata.inspection_id();
+        let mailbox = self.mailbox.clone();
+        let wait = self.timer.wait_until(cancellation_deadline);
+        let cancellation_timer = tokio::spawn(async move {
+            wait.await;
+            mailbox
+                .send(ActorMessage::CancellationDeadline(
+                    CancellationDeadlineElapsed(inspection_id),
+                ))
+                .expect("inspection actor mailbox unexpectedly closed");
+        });
+        self.task = InspectionTaskState::Cancelling(CancellingContext {
+            running,
+            fixed_reason: reason,
+            cancellation_deadline,
+            cancellation_timer,
+            shutdown_waiters: shutdown_waiter.into_iter().collect(),
+        });
+        self.projection.send_replace(self.task.projection());
+    }
+
+    fn execution_deadline(&mut self, message: ExecutionDeadlineElapsed) {
+        let matches = matches!(
+            &self.task,
+            InspectionTaskState::Running(context)
+                if context.metadata.inspection_id() == message.0
+        );
+        if matches {
+            self.begin_cancellation(CancellationReason::Timeout, None);
+        }
+    }
+
+    fn cancel_for_session(&mut self, message: CancelInspectionForSession) {
+        let matches = matches!(
+            &self.task,
+            InspectionTaskState::Running(context)
+                if context.metadata.mode_session_id() == message.mode_session_id
+        );
+        if matches {
+            self.begin_cancellation(CancellationReason::ReturnHome, None);
+        }
+    }
+
+    fn cancel_for_shutdown(&mut self, response: oneshot::Sender<CancelCurrentForShutdownResponse>) {
+        match &mut self.task {
+            InspectionTaskState::Idle => response
+                .send(CancelCurrentForShutdownResponse::InspectionBecameIdle(None))
+                .unwrap_or_else(|_| panic!("shutdown cancellation response receiver dropped")),
+            InspectionTaskState::Running(_) => {
+                self.begin_cancellation(CancellationReason::Shutdown, Some(response));
+            }
+            InspectionTaskState::Cancelling(context) => context.shutdown_waiters.push(response),
+        }
+    }
+
+    fn cancellation_deadline(&self, message: CancellationDeadlineElapsed) {
+        if matches!(
+            &self.task,
+            InspectionTaskState::Cancelling(context)
+                if context.running.metadata.inspection_id() == message.0
+        ) {
+            panic!("inspection worker exceeded cancellation grace period");
+        }
+    }
 }
 
 pub(crate) fn spawn(
@@ -213,6 +321,7 @@ pub(crate) fn spawn(
         time,
         timer,
         INSPECTION_EXECUTION_TIMEOUT,
+        INSPECTION_CANCELLATION_GRACE_PERIOD,
     )
 }
 
@@ -222,6 +331,7 @@ fn spawn_with_worker(
     time: Arc<dyn MonotonicClock>,
     timer: Arc<dyn DeadlineTimer>,
     execution_timeout: Duration,
+    cancellation_grace_period: Duration,
 ) -> InspectionActorHandle {
     let (mailbox, mut receiver) = mpsc::unbounded_channel();
     let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
@@ -241,16 +351,19 @@ fn spawn_with_worker(
             mailbox,
             projection: projection_tx,
             execution_timeout,
+            cancellation_grace_period,
         };
         while let Some(message) = receiver.recv().await {
             match message {
                 ActorMessage::Submit(request, response) => response
                     .send(state.submit(request))
                     .unwrap_or_else(|_| panic!("submit response receiver unexpectedly closed")),
-                ActorMessage::ExecutionDeadline(message) => {
-                    let _ = message;
-                    // Deadline arbitration is deliberately implemented by plan step 4.
+                ActorMessage::CancelForSession(message) => state.cancel_for_session(message),
+                ActorMessage::CancelForShutdown(_, response) => {
+                    state.cancel_for_shutdown(response);
                 }
+                ActorMessage::ExecutionDeadline(message) => state.execution_deadline(message),
+                ActorMessage::CancellationDeadline(message) => state.cancellation_deadline(message),
             }
         }
         panic!("inspection actor mailbox unexpectedly closed");
@@ -346,6 +459,7 @@ mod tests {
                 time.clone(),
                 time,
                 Duration::from_secs(30),
+                Duration::from_secs(10),
             );
             let session = ModeSessionIdGenerator::new().next();
             let accepted = handle.client.submit(request(session)).await;
@@ -370,6 +484,209 @@ mod tests {
             assert_eq!(worker.0.lock().unwrap().len(), 1);
             assert!(frame.upgrade().is_none());
             handle.driver.abort();
+        }
+    }
+
+    fn test_actor(
+        execution_timeout: Duration,
+        cancellation_grace_period: Duration,
+    ) -> (
+        InspectionActorHandle,
+        Arc<MockWorker>,
+        Arc<ManualTimeDriver>,
+    ) {
+        let worker = Arc::new(MockWorker::default());
+        let time = Arc::new(ManualTimeDriver::new());
+        let handle = spawn_with_worker(
+            worker.clone(),
+            Arc::new(FixedUtc(UtcTimestamp::new(42, 7).unwrap())),
+            time.clone(),
+            time.clone(),
+            execution_timeout,
+            cancellation_grace_period,
+        );
+        (handle, worker, time)
+    }
+
+    async fn yield_until_projection(
+        client: &InspectionActorClient,
+        expected: &InspectionActorProjection,
+    ) {
+        for _ in 0..20 {
+            if &*client.projection().borrow() == expected {
+                return;
+            }
+            tokio::task::yield_now().await;
+        }
+        panic!("actor did not publish expected projection: {expected:?}");
+    }
+
+    mod timers {
+        use super::*;
+
+        #[tokio::test]
+        async fn execution_timer_never_fires_early_and_timeout_starts_cancellation() {
+            let (handle, worker, time) =
+                test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let session = ModeSessionIdGenerator::new().next();
+            let metadata = match handle.client.submit(request(session)).await {
+                SubmitInspectionResponse::Accepted(value) => value,
+                other => panic!("unexpected response: {other:?}"),
+            };
+
+            time.advance(Duration::from_secs(29));
+            tokio::task::yield_now().await;
+            assert_eq!(
+                *handle.client.projection().borrow(),
+                InspectionActorProjection::Running(metadata.clone())
+            );
+            time.advance(Duration::from_secs(1));
+            let expected =
+                InspectionActorProjection::Cancelling(metadata, CancellationReason::Timeout);
+            yield_until_projection(&handle.client, &expected).await;
+            assert!(worker.0.lock().unwrap()[0].cancellation.is_cancelled());
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            let shutdown = tokio::spawn({
+                let client = handle.client.clone();
+                async move {
+                    client
+                        .cancel_current_for_shutdown(CancelCurrentForShutdown)
+                        .await
+                }
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(*handle.client.projection().borrow(), expected);
+            assert!(!shutdown.is_finished());
+            shutdown.abort();
+            handle.driver.abort();
+        }
+
+        #[tokio::test]
+        async fn cancellation_deadline_is_measured_from_first_cancellation() {
+            let (handle, _, time) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let session = ModeSessionIdGenerator::new().next();
+            let metadata = match handle.client.submit(request(session)).await {
+                SubmitInspectionResponse::Accepted(value) => value,
+                other => panic!("unexpected response: {other:?}"),
+            };
+            time.advance(Duration::from_secs(4));
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            let expected =
+                InspectionActorProjection::Cancelling(metadata, CancellationReason::ReturnHome);
+            yield_until_projection(&handle.client, &expected).await;
+            time.advance(Duration::from_secs(9));
+            tokio::task::yield_now().await;
+            assert!(!handle.driver.is_finished());
+            time.advance(Duration::from_secs(1));
+            for _ in 0..20 {
+                if handle.driver.is_finished() {
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+            assert!(handle.driver.await.is_err());
+        }
+    }
+
+    mod cancellation {
+        use super::*;
+
+        #[tokio::test]
+        async fn return_home_matches_session_and_first_reason_remains_fixed() {
+            let (handle, _, time) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let sessions = ModeSessionIdGenerator::new();
+            let session = sessions.next();
+            let other_session = sessions.next();
+            let metadata = match handle.client.submit(request(session)).await {
+                SubmitInspectionResponse::Accepted(value) => value,
+                other => panic!("unexpected response: {other:?}"),
+            };
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: other_session,
+                });
+            tokio::task::yield_now().await;
+            assert_eq!(
+                *handle.client.projection().borrow(),
+                InspectionActorProjection::Running(metadata.clone())
+            );
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            let expected =
+                InspectionActorProjection::Cancelling(metadata, CancellationReason::ReturnHome);
+            yield_until_projection(&handle.client, &expected).await;
+            time.advance(Duration::from_secs(5));
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            let shutdown = tokio::spawn({
+                let client = handle.client.clone();
+                async move {
+                    client
+                        .cancel_current_for_shutdown(CancelCurrentForShutdown)
+                        .await
+                }
+            });
+            tokio::task::yield_now().await;
+            assert_eq!(*handle.client.projection().borrow(), expected);
+            assert!(!shutdown.is_finished());
+            shutdown.abort();
+            handle.driver.abort();
+        }
+
+        #[tokio::test]
+        async fn shutdown_is_immediate_when_idle_and_is_first_reason_when_running() {
+            let (idle, _, _) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            assert_eq!(
+                idle.client
+                    .cancel_current_for_shutdown(CancelCurrentForShutdown)
+                    .await,
+                CancelCurrentForShutdownResponse::InspectionBecameIdle(None)
+            );
+            idle.driver.abort();
+
+            let (running, _, time) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let session = ModeSessionIdGenerator::new().next();
+            let metadata = match running.client.submit(request(session)).await {
+                SubmitInspectionResponse::Accepted(value) => value,
+                other => panic!("unexpected response: {other:?}"),
+            };
+            let waiter = tokio::spawn({
+                let client = running.client.clone();
+                async move {
+                    client
+                        .cancel_current_for_shutdown(CancelCurrentForShutdown)
+                        .await
+                }
+            });
+            let expected =
+                InspectionActorProjection::Cancelling(metadata, CancellationReason::Shutdown);
+            yield_until_projection(&running.client, &expected).await;
+            time.advance(Duration::from_secs(1));
+            running
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            tokio::task::yield_now().await;
+            assert_eq!(*running.client.projection().borrow(), expected);
+            assert!(!waiter.is_finished());
+            waiter.abort();
+            running.driver.abort();
         }
     }
 }
