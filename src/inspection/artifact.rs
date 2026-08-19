@@ -275,6 +275,26 @@ impl<'a> TaskArtifactProvider<'a> {
         }
     }
 
+    /// Restricts access for one stage without rebuilding or clearing the task cache.
+    pub fn stage_view<'provider>(
+        &'provider mut self,
+        allowed_keys: &[BoundArtifactKey],
+        allowed_wrapper_errors: &'provider [String],
+    ) -> StageArtifactProvider<'provider, 'a> {
+        StageArtifactProvider {
+            provider: self,
+            allowed_keys: allowed_keys
+                .iter()
+                .map(|key| ErasedKey {
+                    kind: ArtifactKind::new(key.artifact_kind.clone()),
+                    artifact_type: key.artifact_type.clone(),
+                    parameters: key.parameters.iter().map(ArtifactParameter::from).collect(),
+                })
+                .collect(),
+            allowed_wrapper_errors,
+        }
+    }
+
     pub fn request<T: Any + Send + Sync>(
         &mut self,
         key: &ArtifactKey<T>,
@@ -349,6 +369,34 @@ impl<'a> TaskArtifactProvider<'a> {
             }
             ErasedArtifactOutcome::Cancelled => ErasedArtifactOutcome::Cancelled,
         }
+    }
+}
+
+/// A stage-scoped capability over one task provider.
+pub struct StageArtifactProvider<'provider, 'task> {
+    provider: &'provider mut TaskArtifactProvider<'task>,
+    allowed_keys: Vec<ErasedKey>,
+    allowed_wrapper_errors: &'provider [String],
+}
+
+impl crate::inspection::operator::ArtifactProvider for StageArtifactProvider<'_, '_> {
+    fn request_erased(
+        &mut self,
+        request: ErasedArtifactRequest,
+        wrapper_error_code: &str,
+    ) -> ErasedArtifactOutcome {
+        assert!(
+            self.allowed_keys.contains(&request.key),
+            "undeclared artifact key"
+        );
+        assert!(
+            self.allowed_wrapper_errors
+                .iter()
+                .any(|code| code == wrapper_error_code),
+            "operator used undeclared artifact error wrapper"
+        );
+        self.provider
+            .request_erased_internal(request, wrapper_error_code)
     }
 }
 
@@ -491,6 +539,57 @@ mod tests {
             matches!(provider.request(&key(4), &wrappers[0]), DerivedArtifactOutcome::Completed(v) if *v == 8)
         );
         assert_eq!(CALLS.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn stage_views_share_task_cache_and_isolate_permissions() {
+        let _guard = PRODUCER_TEST_LOCK.lock().unwrap();
+        CALLS.store(0, Ordering::SeqCst);
+        MODE.store(0, Ordering::SeqCst);
+        let frame = make_frame();
+        let (_, cancellation) = CancellationTrigger::new();
+        let producers = vec![descriptor()];
+        let wrappers = vec![
+            "operator.first.execution.artifact_failed".into(),
+            "operator.second.execution.artifact_failed".into(),
+        ];
+        let keys = vec![bound(3), bound(4)];
+        let mut provider =
+            TaskArtifactProvider::new(&frame, &producers, &cancellation, &keys, &wrappers);
+        let first = {
+            let allowed = vec![bound(3)];
+            let mut view = provider.stage_view(&allowed, &wrappers[..1]);
+            let DerivedArtifactOutcome::Completed(value) = (&mut view
+                as &mut dyn crate::inspection::operator::ArtifactProvider)
+                .request(&key(3), &wrappers[0])
+            else {
+                panic!()
+            };
+            value
+        };
+        let second = {
+            let allowed = vec![bound(3)];
+            let mut view = provider.stage_view(&allowed, &wrappers[1..]);
+            let DerivedArtifactOutcome::Completed(value) = (&mut view
+                as &mut dyn crate::inspection::operator::ArtifactProvider)
+                .request(&key(3), &wrappers[1])
+            else {
+                panic!()
+            };
+            value
+        };
+        assert!(Arc::ptr_eq(&first, &second));
+        assert_eq!(CALLS.load(Ordering::SeqCst), 1);
+
+        let allowed = vec![bound(3)];
+        let mut view = provider.stage_view(&allowed, &wrappers[..1]);
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                (&mut view as &mut dyn crate::inspection::operator::ArtifactProvider)
+                    .request::<i64>(&key(4), &wrappers[0]);
+            }))
+            .is_err()
+        );
     }
 
     #[test]

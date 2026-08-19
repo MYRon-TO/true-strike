@@ -3,14 +3,16 @@
 use std::sync::Arc;
 
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId, StageOutputFieldId};
-use crate::inspection::operator::ExecutableOperator;
+use crate::inspection::{artifact::DerivedArtifactDescriptor, operator::ExecutableOperator};
 
 use super::error::AppCommandError;
 use super::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
     InspectionSchemeConfig, ParameterValue,
 };
-use super::registry::{ArtifactType, OperatorRegistry, OutputContract, StageOutputType};
+use super::registry::{
+    ArtifactType, FrameAccess, OperatorRegistry, OutputContract, StageOutputType,
+};
 use super::validation::validate_config;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -37,8 +39,10 @@ pub struct ExecutableStage {
     output_type: StageOutputType,
     output_contract: OutputContract,
     operator: Arc<dyn ExecutableOperator>,
+    frame_access: FrameAccess,
     prior_outputs: Vec<BoundPriorOutput>,
     artifact_keys: Vec<BoundArtifactKey>,
+    artifact_wrapper_error_codes: Vec<String>,
 }
 
 impl std::fmt::Debug for ExecutableStage {
@@ -69,11 +73,38 @@ impl ExecutableStage {
     pub fn operator(&self) -> &Arc<dyn ExecutableOperator> {
         &self.operator
     }
+    pub fn frame_access(&self) -> FrameAccess {
+        self.frame_access
+    }
     pub fn prior_outputs(&self) -> &[BoundPriorOutput] {
         &self.prior_outputs
     }
     pub fn artifact_keys(&self) -> &[BoundArtifactKey] {
         &self.artifact_keys
+    }
+    pub fn artifact_wrapper_error_codes(&self) -> &[String] {
+        &self.artifact_wrapper_error_codes
+    }
+
+    #[cfg(test)]
+    pub(crate) fn synthetic(
+        stage_id: StageId,
+        operator_id: OperatorId,
+        output_contract: OutputContract,
+        operator: Arc<dyn ExecutableOperator>,
+        prior_outputs: Vec<BoundPriorOutput>,
+    ) -> Self {
+        Self {
+            output_type: output_contract.stage_output_type.clone(),
+            stage_id,
+            operator_id,
+            output_contract,
+            operator,
+            frame_access: FrameAccess::None,
+            prior_outputs,
+            artifact_keys: vec![],
+            artifact_wrapper_error_codes: vec![],
+        }
     }
 }
 
@@ -116,6 +147,7 @@ pub struct InspectionPlan {
     revision: u64,
     executable_stages: Vec<ExecutableStage>,
     decision_rule: ExecutableDecisionRule,
+    artifact_descriptors: Vec<DerivedArtifactDescriptor>,
 }
 
 impl InspectionPlan {
@@ -130,6 +162,25 @@ impl InspectionPlan {
     }
     pub fn decision_rule(&self) -> &ExecutableDecisionRule {
         &self.decision_rule
+    }
+    pub fn artifact_descriptors(&self) -> &[DerivedArtifactDescriptor] {
+        &self.artifact_descriptors
+    }
+}
+
+#[cfg(test)]
+impl InspectionPlan {
+    pub(crate) fn synthetic(
+        executable_stages: Vec<ExecutableStage>,
+        decision_rule: ExecutableDecisionRule,
+    ) -> Self {
+        Self {
+            scheme_id: SchemeId::new("synthetic_core").unwrap(),
+            revision: 1,
+            executable_stages,
+            decision_rule,
+            artifact_descriptors: vec![],
+        }
     }
 }
 
@@ -210,8 +261,15 @@ pub fn build_inspection_plan(
             output_type: descriptor.output_contract.stage_output_type.clone(),
             output_contract: descriptor.output_contract.clone(),
             operator,
+            frame_access: descriptor.input_contract.frame_access,
             prior_outputs,
             artifact_keys,
+            artifact_wrapper_error_codes: descriptor
+                .execution_contract
+                .error_codes
+                .iter()
+                .map(|error| error.code.clone())
+                .collect(),
         });
     }
     let decision_rule = match &config.decision_rule {
@@ -222,11 +280,22 @@ pub fn build_inspection_plan(
             executable: bind_expression(expression, &stages),
         },
     };
+    let required_artifact_kinds: Vec<&str> = stages
+        .iter()
+        .flat_map(|stage| stage.artifact_keys.iter())
+        .map(|key| key.artifact_kind.as_str())
+        .collect();
+    let artifact_descriptors = registry
+        .artifact_descriptors()
+        .filter(|descriptor| required_artifact_kinds.contains(&descriptor.artifact_kind.as_str()))
+        .cloned()
+        .collect();
     Ok(InspectionPlan {
         scheme_id: config.scheme_id.clone(),
         revision: config.revision,
         executable_stages: stages,
         decision_rule,
+        artifact_descriptors,
     })
 }
 
