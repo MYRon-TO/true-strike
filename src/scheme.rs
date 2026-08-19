@@ -5,6 +5,7 @@ pub mod error;
 pub mod expression;
 pub mod model;
 pub mod mutation;
+pub mod operators;
 pub mod registry;
 pub mod validation;
 
@@ -23,6 +24,9 @@ pub use model::{
     FiniteF64, InspectionSchemeConfig, ParameterValue, StageConfig,
 };
 pub use mutation::apply_draft_mutation;
+pub use operators::color_mean_match::{
+    ColorMeanMatchExecutable, ColorMeanMatchParameters, HsvTarget, HsvTolerance, NormalizedRoi,
+};
 pub use registry::{
     ArtifactType, BuildContract, CancellationContract, CancellationObservationMode,
     DecisionFieldDescriptor, DefectDescriptor, DerivedArtifactRequirement, ExecutionContract,
