@@ -15,7 +15,8 @@ use crate::inspection::result::InspectionCoreOutcome;
 const WORKER_THREAD_NAME: &str = "inspection-worker";
 const TASK_QUEUE_CAPACITY: usize = 1;
 
-type CoreRunner = dyn Fn(&ExecuteInspection) -> InspectionCoreOutcome + Send + Sync + 'static;
+pub(crate) type CoreRunner =
+    dyn Fn(&ExecuteInspection) -> InspectionCoreOutcome + Send + Sync + 'static;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WorkerPhase {
@@ -111,7 +112,7 @@ impl InspectionWorker {
         )
     }
 
-    fn spawn_with_runner(
+    pub(crate) fn spawn_with_runner(
         output_tx: mpsc::UnboundedSender<WorkerOutputEnvelope>,
         runner: Arc<CoreRunner>,
     ) -> Self {

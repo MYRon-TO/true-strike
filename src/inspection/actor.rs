@@ -22,10 +22,12 @@ use crate::{
         message::{
             CancelCurrentForShutdown, CancelCurrentForShutdownResponse, CancelInspectionForSession,
             CancellationDeadlineElapsed, CancellationReason, ExecuteInspection,
-            ExecutionDeadlineElapsed, InspectionActorProjection, InspectionMetadata,
-            SubmitInspection, SubmitInspectionResponse,
+            ExecutionDeadlineElapsed, InspectionActorProjection, InspectionEvent,
+            InspectionMetadata, SubmitInspection, SubmitInspectionResponse, TerminatedTask,
+            WorkerOutcome,
         },
-        worker::InspectionWorker,
+        presentation::{InspectionPresentation, InspectionPresentationOutcome},
+        worker::{InspectionWorker, WorkerOutputEnvelope},
     },
 };
 
@@ -91,6 +93,7 @@ enum ActorMessage {
     ),
     ExecutionDeadline(ExecutionDeadlineElapsed),
     CancellationDeadline(CancellationDeadlineElapsed),
+    WorkerOutput(WorkerOutputEnvelope),
 }
 
 #[derive(Clone)]
@@ -132,11 +135,18 @@ impl InspectionActorClient {
     pub fn projection(&self) -> watch::Receiver<InspectionActorProjection> {
         self.projection.clone()
     }
+
+    pub(crate) fn deliver_worker_output(&self, envelope: WorkerOutputEnvelope) {
+        self.mailbox
+            .send(ActorMessage::WorkerOutput(envelope))
+            .expect("inspection actor mailbox unexpectedly closed");
+    }
 }
 
 pub struct InspectionActorHandle {
     pub client: InspectionActorClient,
     driver: JoinHandle<()>,
+    pub events: mpsc::UnboundedReceiver<InspectionEvent>,
 }
 
 impl InspectionActorHandle {
@@ -168,6 +178,7 @@ struct ActorState {
     timer: Arc<dyn DeadlineTimer>,
     mailbox: mpsc::UnboundedSender<ActorMessage>,
     projection: watch::Sender<InspectionActorProjection>,
+    events: mpsc::UnboundedSender<InspectionEvent>,
     execution_timeout: Duration,
     cancellation_grace_period: Duration,
 }
@@ -307,6 +318,88 @@ impl ActorState {
             panic!("inspection worker exceeded cancellation grace period");
         }
     }
+
+    fn worker_output(&mut self, envelope: WorkerOutputEnvelope) {
+        let WorkerOutputEnvelope { outcome, receipt } = envelope;
+        let outcome_id = match &outcome {
+            WorkerOutcome::Completed(id, _)
+            | WorkerOutcome::Failed(id, _)
+            | WorkerOutcome::Cancelled(id) => *id,
+        };
+        let state = std::mem::replace(&mut self.task, InspectionTaskState::Idle);
+        match state {
+            InspectionTaskState::Idle => {}
+            InspectionTaskState::Running(context)
+                if context.metadata.inspection_id() != outcome_id =>
+            {
+                self.task = InspectionTaskState::Running(context);
+            }
+            InspectionTaskState::Running(context) => {
+                let event = match outcome {
+                    WorkerOutcome::Completed(_, result) => InspectionEvent::InspectionCompleted {
+                        presentation: InspectionPresentation::new(
+                            context.metadata.clone(),
+                            Arc::clone(&context.frame),
+                            InspectionPresentationOutcome::Completed(result),
+                        ),
+                    },
+                    WorkerOutcome::Failed(_, error) => InspectionEvent::InspectionFailed {
+                        presentation: InspectionPresentation::new(
+                            context.metadata.clone(),
+                            Arc::clone(&context.frame),
+                            InspectionPresentationOutcome::Failed(error),
+                        ),
+                    },
+                    WorkerOutcome::Cancelled(_) => {
+                        panic!("running inspection produced a cancelled worker outcome")
+                    }
+                };
+                context.execution_timer.abort();
+                drop(context);
+                self.projection
+                    .send_replace(InspectionActorProjection::Idle);
+                self.events
+                    .send(event)
+                    .expect("inspection event receiver unexpectedly closed");
+            }
+            InspectionTaskState::Cancelling(context)
+                if context.running.metadata.inspection_id() != outcome_id =>
+            {
+                self.task = InspectionTaskState::Cancelling(context);
+            }
+            InspectionTaskState::Cancelling(context) => {
+                let inspection_id = context.running.metadata.inspection_id();
+                let metadata = context.running.metadata.clone();
+                let fixed_reason = context.fixed_reason;
+                let waiters = context.shutdown_waiters;
+                context.running.execution_timer.abort();
+                context.cancellation_timer.abort();
+                drop(context.running);
+                self.projection
+                    .send_replace(InspectionActorProjection::Idle);
+                for waiter in waiters {
+                    waiter
+                        .send(CancelCurrentForShutdownResponse::InspectionBecameIdle(
+                            Some(TerminatedTask {
+                                inspection_id,
+                                fixed_cancellation_reason: fixed_reason,
+                            }),
+                        ))
+                        .unwrap_or_else(|_| {
+                            panic!("shutdown cancellation response receiver dropped")
+                        });
+                }
+                if fixed_reason == CancellationReason::Timeout {
+                    self.events
+                        .send(InspectionEvent::InspectionTimedOut { metadata })
+                        .expect("inspection event receiver unexpectedly closed");
+                }
+            }
+        }
+        receipt
+            .acknowledge()
+            .unwrap_or_else(|error| panic!("failed to acknowledge worker outcome: {error}"));
+    }
 }
 
 pub(crate) fn spawn(
@@ -335,6 +428,7 @@ fn spawn_with_worker(
 ) -> InspectionActorHandle {
     let (mailbox, mut receiver) = mpsc::unbounded_channel();
     let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
+    let (events_tx, events) = mpsc::unbounded_channel();
     let client = InspectionActorClient {
         mailbox: mailbox.clone(),
         projection: projection_rx,
@@ -350,6 +444,7 @@ fn spawn_with_worker(
             timer,
             mailbox,
             projection: projection_tx,
+            events: events_tx,
             execution_timeout,
             cancellation_grace_period,
         };
@@ -364,11 +459,16 @@ fn spawn_with_worker(
                 }
                 ActorMessage::ExecutionDeadline(message) => state.execution_deadline(message),
                 ActorMessage::CancellationDeadline(message) => state.cancellation_deadline(message),
+                ActorMessage::WorkerOutput(envelope) => state.worker_output(envelope),
             }
         }
         panic!("inspection actor mailbox unexpectedly closed");
     });
-    InspectionActorHandle { client, driver }
+    InspectionActorHandle {
+        client,
+        driver,
+        events,
+    }
 }
 
 #[cfg(test)]
@@ -687,6 +787,130 @@ mod tests {
             assert!(!waiter.is_finished());
             waiter.abort();
             running.driver.abort();
+        }
+    }
+
+    mod outcomes {
+        use super::*;
+        use crate::inspection::{
+            result::{
+                DecisionRuleKind, InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision,
+                InspectionError, Visualization,
+            },
+            worker::InspectionWorker,
+        };
+
+        fn completed() -> InspectionCoreOutcome {
+            InspectionCoreOutcome::Completed(InspectionCoreOutput {
+                decision: InspectionDecision::Pass,
+                measurements: vec![],
+                defects: vec![],
+                visualization: Visualization::None,
+            })
+        }
+
+        fn failed() -> InspectionCoreOutcome {
+            InspectionCoreOutcome::Failed(InspectionError::DecisionEvaluationFailed {
+                decision_rule_kind: DecisionRuleKind::AlwaysPass,
+                code: "decision_rule.evaluation.failed".into(),
+                diagnostic: "controlled failure".into(),
+            })
+        }
+
+        fn actor_with_outcome(
+            outcome: InspectionCoreOutcome,
+        ) -> (
+            InspectionActorHandle,
+            mpsc::UnboundedReceiver<WorkerOutputEnvelope>,
+        ) {
+            let (output_tx, output_rx) = mpsc::unbounded_channel();
+            let worker = Arc::new(InspectionWorker::spawn_with_runner(
+                output_tx,
+                Arc::new(move |_| outcome.clone()),
+            ));
+            let time = Arc::new(ManualTimeDriver::new());
+            let handle = spawn_with_worker(
+                worker,
+                Arc::new(FixedUtc(UtcTimestamp::new(42, 7).unwrap())),
+                time.clone(),
+                time,
+                Duration::from_secs(30),
+                Duration::from_secs(10),
+            );
+            (handle, output_rx)
+        }
+
+        #[tokio::test]
+        async fn running_completed_and_failed_publish_presentation_after_idle() {
+            for (outcome, completed_expected) in [(completed(), true), (failed(), false)] {
+                let (mut handle, mut outputs) = actor_with_outcome(outcome);
+                let metadata = match handle
+                    .client
+                    .submit(request(ModeSessionIdGenerator::new().next()))
+                    .await
+                {
+                    SubmitInspectionResponse::Accepted(metadata) => metadata,
+                    other => panic!("unexpected response: {other:?}"),
+                };
+                handle
+                    .client
+                    .deliver_worker_output(outputs.recv().await.unwrap());
+                let event = handle.events.recv().await.unwrap();
+                assert_eq!(
+                    *handle.client.projection().borrow(),
+                    InspectionActorProjection::Idle
+                );
+                match event {
+                    InspectionEvent::InspectionCompleted { presentation } if completed_expected => {
+                        assert_eq!(presentation.metadata(), &metadata);
+                        assert_eq!(presentation.frame().frame_id(), metadata.frame_id());
+                    }
+                    InspectionEvent::InspectionFailed { presentation } if !completed_expected => {
+                        assert_eq!(presentation.metadata(), &metadata);
+                        assert_eq!(presentation.frame().frame_id(), metadata.frame_id());
+                    }
+                    other => panic!("unexpected event: {other:?}"),
+                }
+                handle.driver.abort();
+            }
+        }
+
+        #[tokio::test]
+        async fn cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout() {
+            for outcome in [completed(), failed(), InspectionCoreOutcome::Cancelled] {
+                let (mut handle, mut outputs) = actor_with_outcome(outcome);
+                let metadata = match handle
+                    .client
+                    .submit(request(ModeSessionIdGenerator::new().next()))
+                    .await
+                {
+                    SubmitInspectionResponse::Accepted(metadata) => metadata,
+                    other => panic!("unexpected response: {other:?}"),
+                };
+                handle
+                    .client
+                    .mailbox
+                    .send(ActorMessage::ExecutionDeadline(ExecutionDeadlineElapsed(
+                        metadata.inspection_id(),
+                    )))
+                    .unwrap();
+                let expected = InspectionActorProjection::Cancelling(
+                    metadata.clone(),
+                    CancellationReason::Timeout,
+                );
+                yield_until_projection(&handle.client, &expected).await;
+                handle
+                    .client
+                    .deliver_worker_output(outputs.recv().await.unwrap());
+                let event = handle.events.recv().await.unwrap();
+                assert_eq!(event, InspectionEvent::InspectionTimedOut { metadata });
+                assert_eq!(
+                    *handle.client.projection().borrow(),
+                    InspectionActorProjection::Idle
+                );
+                assert!(handle.events.try_recv().is_err());
+                handle.driver.abort();
+            }
         }
     }
 }
