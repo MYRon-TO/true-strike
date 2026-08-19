@@ -92,10 +92,10 @@ pub trait MonotonicClock: Send + Sync {
     fn now(&self) -> MonotonicInstant;
 }
 
-pub type DeadlineFuture<'a> = Pin<Box<dyn Future<Output = ()> + Send + 'a>>;
+pub type DeadlineFuture = Pin<Box<dyn Future<Output = ()> + Send + 'static>>;
 
 pub trait DeadlineTimer: Send + Sync {
-    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture<'_>;
+    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture;
 }
 
 #[derive(Clone, Debug)]
@@ -124,7 +124,7 @@ impl MonotonicClock for SystemTimeDriver {
 }
 
 impl DeadlineTimer for SystemTimeDriver {
-    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture<'_> {
+    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture {
         let target = self.origin + deadline.0;
         Box::pin(async move { tokio::time::sleep_until(target.into()).await })
     }
@@ -174,11 +174,12 @@ impl MonotonicClock for ManualTimeDriver {
 }
 
 impl DeadlineTimer for ManualTimeDriver {
-    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture<'_> {
+    fn wait_until(&self, deadline: MonotonicInstant) -> DeadlineFuture {
+        let driver = self.clone();
         Box::pin(async move {
             loop {
-                let notified = self.state.changed.notified();
-                if self.now() >= deadline {
+                let notified = driver.state.changed.notified();
+                if driver.now() >= deadline {
                     return;
                 }
                 notified.await;
