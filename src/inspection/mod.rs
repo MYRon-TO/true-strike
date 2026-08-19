@@ -1,5 +1,6 @@
 //! Inspection boundaries.
 
+pub mod artifact;
 pub mod cancellation;
 pub mod operator;
 pub mod result;

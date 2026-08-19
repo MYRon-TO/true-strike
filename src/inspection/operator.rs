@@ -3,11 +3,15 @@
 use std::sync::Arc;
 
 use crate::domain::{frame::Frame, id::StageId};
+use crate::inspection::artifact::{
+    ArtifactKey, DerivedArtifactOutcome, ErasedArtifactOutcome, ErasedArtifactRequest,
+};
 use crate::inspection::cancellation::CancellationObserver;
 use crate::inspection::result::{
     Defect, Measurement, StageOutput, StageOutputValue, Visualization,
 };
 use crate::scheme::registry::OutputContract;
+use std::any::Any;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperatorExecutionError {
@@ -34,8 +38,35 @@ pub struct BoundPriorOutput {
     pub output: Arc<StageOutput>,
 }
 
-/// Restricted task provider capability. Concrete typed artifact requests are added with producers.
-pub trait ArtifactProvider {}
+/// Restricted task provider capability. Its erased method accepts only requests created from typed keys.
+pub trait ArtifactProvider {
+    #[doc(hidden)]
+    fn request_erased(
+        &mut self,
+        _request: ErasedArtifactRequest,
+        _wrapper_error_code: &str,
+    ) -> ErasedArtifactOutcome {
+        panic!("artifact requests are unavailable")
+    }
+}
+
+impl dyn ArtifactProvider + '_ {
+    pub fn request<T: Any + Send + Sync>(
+        &mut self,
+        key: &ArtifactKey<T>,
+        wrapper_error_code: &str,
+    ) -> DerivedArtifactOutcome<T> {
+        match self.request_erased(ErasedArtifactRequest::typed(key), wrapper_error_code) {
+            ErasedArtifactOutcome::Completed(value) => DerivedArtifactOutcome::Completed(
+                value
+                    .downcast::<T>()
+                    .expect("provider returned the wrong Rust artifact type"),
+            ),
+            ErasedArtifactOutcome::Failed(error) => DerivedArtifactOutcome::Failed(error),
+            ErasedArtifactOutcome::Cancelled => DerivedArtifactOutcome::Cancelled,
+        }
+    }
+}
 
 pub struct OperatorExecutionContext<'a> {
     /// The stage currently invoking the operator; used to attribute emitted values.

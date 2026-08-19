@@ -327,6 +327,11 @@ fn reference_parts(value: &ParameterValue) -> (&str, &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::frame::Frame;
+    use crate::inspection::artifact::{
+        ArtifactKind, ArtifactParameter, DerivedArtifactDescriptor, DerivedArtifactOutcome,
+    };
+    use crate::inspection::cancellation::CancellationObserver;
     use crate::inspection::operator::{
         ExecutableOperator, OperatorExecutionContext, OperatorOutcome,
     };
@@ -433,9 +438,38 @@ mod tests {
         }
     }
 
+    fn synthetic_artifact_producer(
+        _: &Frame,
+        parameters: &[ArtifactParameter],
+        _: &CancellationObserver,
+    ) -> DerivedArtifactOutcome<i64> {
+        let [ArtifactParameter::Int64(scale)] = parameters else {
+            panic!("synthetic scale expected")
+        };
+        DerivedArtifactOutcome::Completed(Arc::new(*scale))
+    }
+
+    fn synthetic_artifact_descriptor() -> DerivedArtifactDescriptor {
+        DerivedArtifactDescriptor::new(
+            ArtifactKind::new("scaled_value"),
+            ArtifactType::Int64,
+            "one bound Int64 scale",
+            vec!["artifact.scaled_value.execution.failed".into()],
+            crate::scheme::registry::CancellationContract {
+                observation_mode:
+                    crate::scheme::registry::CancellationObservationMode::BoundedByWholeInvocation,
+                checkpoints: vec![],
+                max_work_between_checkpoints: String::new(),
+                max_cancel_latency: std::time::Duration::from_millis(1),
+                cleanup_contract: "no retained values".into(),
+            },
+            synthetic_artifact_producer,
+        )
+    }
     fn synthetic_registry(descriptors: Vec<OperatorDescriptor>) -> OperatorRegistry {
-        OperatorRegistry::new(
+        OperatorRegistry::new_with_artifacts(
             descriptors,
+            vec![synthetic_artifact_descriptor()],
             crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
         )
     }

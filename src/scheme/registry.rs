@@ -3,6 +3,7 @@
 use crate::domain::id::{
     DecisionFieldId, OperatorId, ParameterFieldId, StageId, StageOutputFieldId,
 };
+use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
 
 use super::error::{ParameterPath, ParameterPathSegment};
 use super::model::{ExpressionType, FiniteF64, ParameterValue};
@@ -227,6 +228,7 @@ pub struct OperatorDescriptor {
 #[derive(Debug)]
 pub struct OperatorRegistry {
     descriptors: Vec<OperatorDescriptor>,
+    artifact_descriptors: Vec<DerivedArtifactDescriptor>,
 }
 
 impl OperatorRegistry {
@@ -236,8 +238,24 @@ impl OperatorRegistry {
         descriptors: Vec<OperatorDescriptor>,
         cancellation_grace_period: std::time::Duration,
     ) -> Self {
-        validate_descriptors(&descriptors, cancellation_grace_period);
-        Self { descriptors }
+        Self::new_with_artifacts(descriptors, vec![], cancellation_grace_period)
+    }
+
+    pub fn new_with_artifacts(
+        descriptors: Vec<OperatorDescriptor>,
+        artifact_descriptors: Vec<DerivedArtifactDescriptor>,
+        cancellation_grace_period: std::time::Duration,
+    ) -> Self {
+        validate_artifact_descriptors(&artifact_descriptors, cancellation_grace_period);
+        validate_descriptors(
+            &descriptors,
+            &artifact_descriptors,
+            cancellation_grace_period,
+        );
+        Self {
+            descriptors,
+            artifact_descriptors,
+        }
     }
 
     /// Builds the immutable v1 registry containing the sole qualified formal operator.
@@ -257,6 +275,21 @@ impl OperatorRegistry {
 
     pub fn descriptors(&self) -> impl ExactSizeIterator<Item = &OperatorDescriptor> {
         self.descriptors.iter()
+    }
+
+    pub fn artifact_descriptor(
+        &self,
+        artifact_kind: &ArtifactKind,
+    ) -> Option<&DerivedArtifactDescriptor> {
+        self.artifact_descriptors
+            .iter()
+            .find(|descriptor| &descriptor.artifact_kind == artifact_kind)
+    }
+
+    pub fn artifact_descriptors(
+        &self,
+    ) -> impl ExactSizeIterator<Item = &DerivedArtifactDescriptor> {
+        self.artifact_descriptors.iter()
     }
 }
 
@@ -315,7 +348,11 @@ fn valid_output_type(value: &str) -> bool {
         })
 }
 
-fn validate_descriptors(descriptors: &[OperatorDescriptor], grace: std::time::Duration) {
+fn validate_descriptors(
+    descriptors: &[OperatorDescriptor],
+    artifact_descriptors: &[DerivedArtifactDescriptor],
+    grace: std::time::Duration,
+) {
     for (index, descriptor) in descriptors.iter().enumerate() {
         assert!(
             !descriptors[..index]
@@ -459,6 +496,14 @@ fn validate_descriptors(descriptors: &[OperatorDescriptor], grace: std::time::Du
                 valid_stable_name(&artifact.artifact_kind),
                 "invalid artifact kind"
             );
+            let producer = artifact_descriptors
+                .iter()
+                .find(|producer| producer.artifact_kind.as_str() == artifact.artifact_kind)
+                .expect("artifact requirement has no registered producer");
+            assert_eq!(
+                producer.output_type, artifact.expected_type,
+                "artifact requirement type mismatch"
+            );
             for path in &artifact.parameter_bindings {
                 assert!(
                     schema_at_path(&descriptor.config.parameter_contract.schema, path).is_some(),
@@ -466,6 +511,63 @@ fn validate_descriptors(descriptors: &[OperatorDescriptor], grace: std::time::Du
                 );
             }
         }
+    }
+}
+
+fn validate_artifact_descriptors(
+    descriptors: &[DerivedArtifactDescriptor],
+    grace: std::time::Duration,
+) {
+    for (index, descriptor) in descriptors.iter().enumerate() {
+        assert!(
+            !descriptors[..index]
+                .iter()
+                .any(|other| other.artifact_kind == descriptor.artifact_kind),
+            "duplicate ArtifactKind"
+        );
+        assert!(
+            !descriptor.parameter_contract.is_empty(),
+            "missing artifact parameter contract"
+        );
+        let prefix = format!("artifact.{}.execution.", descriptor.artifact_kind.as_str());
+        assert!(
+            !descriptor.execution_error_codes.is_empty(),
+            "missing artifact execution errors"
+        );
+        for code in &descriptor.execution_error_codes {
+            assert!(
+                code.starts_with(&prefix) && code.len() > prefix.len(),
+                "invalid artifact execution error namespace"
+            );
+        }
+        assert!(
+            !descriptor.cancellation_contract.cleanup_contract.is_empty(),
+            "missing artifact cancellation cleanup contract"
+        );
+        if descriptor.cancellation_contract.observation_mode
+            == CancellationObservationMode::Cooperative
+        {
+            assert!(
+                !descriptor.cancellation_contract.checkpoints.is_empty(),
+                "missing artifact cancellation checkpoints"
+            );
+            assert!(
+                !descriptor
+                    .cancellation_contract
+                    .max_work_between_checkpoints
+                    .is_empty(),
+                "missing artifact cancellation work bound"
+            );
+        }
+        let bound = descriptor
+            .cancellation_contract
+            .max_cancel_latency
+            .checked_add(OperatorRegistry::CORE_CANCELLATION_MARGIN)
+            .expect("artifact cancellation bound overflow");
+        assert!(
+            bound < grace,
+            "artifact cancellation bound must be strictly below grace period"
+        );
     }
 }
 
