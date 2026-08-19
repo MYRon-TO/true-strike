@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::domain::frame::Frame;
+use crate::domain::{frame::Frame, id::StageId};
 use crate::inspection::cancellation::CancellationObserver;
 use crate::inspection::result::{
     Defect, Measurement, StageOutput, StageOutputValue, Visualization,
@@ -38,6 +38,8 @@ pub struct BoundPriorOutput {
 pub trait ArtifactProvider {}
 
 pub struct OperatorExecutionContext<'a> {
+    /// The stage currently invoking the operator; used to attribute emitted values.
+    pub stage_id: &'a StageId,
     pub frame: Option<&'a Frame>,
     pub prior_outputs: &'a [BoundPriorOutput],
     pub artifacts: &'a mut dyn ArtifactProvider,
