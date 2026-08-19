@@ -1,11 +1,14 @@
 //! Dedicated single-task boundary for synchronous inspection execution.
-#![allow(dead_code)] // The Actor integration that consumes this internal boundary is step 3.
-
+#![allow(
+    dead_code,
+    reason = "the production Worker composition is consumed through the later App Controller stage"
+)]
 use std::fmt;
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{mpsc, watch};
 
 use crate::domain::id::InspectionId;
 use crate::inspection::core::inspect;
@@ -17,6 +20,7 @@ const TASK_QUEUE_CAPACITY: usize = 1;
 
 pub(crate) type CoreRunner =
     dyn Fn(&ExecuteInspection) -> InspectionCoreOutcome + Send + Sync + 'static;
+type WorkerOutputSink = dyn Fn(WorkerOutputEnvelope) + Send + Sync + 'static;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum WorkerPhase {
@@ -25,6 +29,7 @@ enum WorkerPhase {
     OutcomePending(InspectionId),
     Closing,
     Closed,
+    Fatal,
 }
 
 struct Shared {
@@ -33,9 +38,16 @@ struct Shared {
     thread: Option<JoinHandle<()>>,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum WorkerCloseCompletion {
+    Pending,
+    Closed,
+    Fatal,
+}
+
 struct WorkerInner {
     shared: Mutex<Shared>,
-    closed: Notify,
+    completion: watch::Sender<WorkerCloseCompletion>,
 }
 
 /// An internal protocol failure. Callers must treat this as fatal and panic.
@@ -80,9 +92,10 @@ impl WorkerOutcomeReceipt {
             }
             WorkerPhase::OutcomePending(_) => Err(WorkerProtocolError::WrongReceipt),
             WorkerPhase::Idle => Err(WorkerProtocolError::DuplicateReceipt),
-            WorkerPhase::Running(_) | WorkerPhase::Closing | WorkerPhase::Closed => {
-                Err(WorkerProtocolError::WrongReceipt)
-            }
+            WorkerPhase::Running(_)
+            | WorkerPhase::Closing
+            | WorkerPhase::Closed
+            | WorkerPhase::Fatal => Err(WorkerProtocolError::WrongReceipt),
         }
     }
 }
@@ -100,20 +113,43 @@ enum WorkerCommand {
 }
 
 /// Handle to the dedicated Inspection Worker.
+#[derive(Clone)]
 pub struct InspectionWorker {
     inner: Arc<WorkerInner>,
 }
 
 impl InspectionWorker {
     pub(crate) fn spawn(output_tx: mpsc::UnboundedSender<WorkerOutputEnvelope>) -> Self {
-        Self::spawn_with_runner(
-            output_tx,
+        Self::spawn_with_sink(Arc::new(move |output| {
+            output_tx
+                .send(output)
+                .expect("inspection worker outcome receiver unexpectedly closed");
+        }))
+    }
+
+    pub(crate) fn spawn_with_sink(output_sink: Arc<WorkerOutputSink>) -> Self {
+        Self::spawn_with_runner_and_sink(
+            output_sink,
             Arc::new(|task| inspect(&task.frame, &task.plan, &task.cancellation)),
         )
     }
 
     pub(crate) fn spawn_with_runner(
         output_tx: mpsc::UnboundedSender<WorkerOutputEnvelope>,
+        runner: Arc<CoreRunner>,
+    ) -> Self {
+        Self::spawn_with_runner_and_sink(
+            Arc::new(move |output| {
+                output_tx
+                    .send(output)
+                    .expect("inspection worker outcome receiver unexpectedly closed");
+            }),
+            runner,
+        )
+    }
+
+    fn spawn_with_runner_and_sink(
+        output_sink: Arc<WorkerOutputSink>,
         runner: Arc<CoreRunner>,
     ) -> Self {
         let (command_tx, command_rx) = std::sync::mpsc::sync_channel(TASK_QUEUE_CAPACITY);
@@ -123,12 +159,23 @@ impl InspectionWorker {
                 command_tx: Some(command_tx),
                 thread: None,
             }),
-            closed: Notify::new(),
+            completion: watch::channel(WorkerCloseCompletion::Pending).0,
         });
         let thread_inner = Arc::clone(&inner);
         let handle = thread::Builder::new()
             .name(WORKER_THREAD_NAME.into())
-            .spawn(move || worker_loop(command_rx, output_tx, runner, thread_inner))
+            .spawn(move || {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    worker_loop(command_rx, output_sink, runner, Arc::clone(&thread_inner));
+                }));
+                if let Err(payload) = result {
+                    thread_inner.shared.lock().unwrap().phase = WorkerPhase::Fatal;
+                    thread_inner
+                        .completion
+                        .send_replace(WorkerCloseCompletion::Fatal);
+                    resume_unwind(payload);
+                }
+            })
             .expect("failed to spawn dedicated inspection worker thread");
         inner.shared.lock().unwrap().thread = Some(handle);
         Self { inner }
@@ -143,7 +190,7 @@ impl InspectionWorker {
             WorkerPhase::Running(_) | WorkerPhase::OutcomePending(_) => {
                 return Err(WorkerProtocolError::NotIdle);
             }
-            WorkerPhase::Closing | WorkerPhase::Closed => {
+            WorkerPhase::Closing | WorkerPhase::Closed | WorkerPhase::Fatal => {
                 return Err(WorkerProtocolError::ClosingOrClosed);
             }
         }
@@ -161,8 +208,8 @@ impl InspectionWorker {
 
     /// Closes an idle Worker and asynchronously waits for its OS thread to exit.
     pub(crate) async fn close(&self) -> Result<InspectionWorkerClosed, WorkerProtocolError> {
-        loop {
-            let notified = self.inner.closed.notified();
+        {
+            let mut completion = self.inner.completion.subscribe();
             let join = {
                 let mut shared = self.inner.shared.lock().unwrap();
                 match shared.phase {
@@ -179,28 +226,47 @@ impl InspectionWorker {
                     }
                     WorkerPhase::Closing => None,
                     WorkerPhase::Closed => return Ok(InspectionWorkerClosed),
+                    WorkerPhase::Fatal => panic!("inspection worker thread failed during close"),
                     WorkerPhase::Running(_) | WorkerPhase::OutcomePending(_) => {
                         return Err(WorkerProtocolError::NotIdle);
                     }
                 }
             };
             if let Some(join) = join {
-                tokio::task::spawn_blocking(move || join.join())
+                let thread_result = tokio::task::spawn_blocking(move || join.join())
                     .await
-                    .expect("inspection worker join waiter panicked")
-                    .expect("inspection worker thread panicked");
+                    .expect("inspection worker join waiter panicked");
+                if thread_result.is_err() {
+                    self.inner.shared.lock().unwrap().phase = WorkerPhase::Fatal;
+                    self.inner
+                        .completion
+                        .send_replace(WorkerCloseCompletion::Fatal);
+                    panic!("inspection worker thread panicked");
+                }
                 self.inner.shared.lock().unwrap().phase = WorkerPhase::Closed;
-                self.inner.closed.notify_waiters();
+                self.inner
+                    .completion
+                    .send_replace(WorkerCloseCompletion::Closed);
                 return Ok(InspectionWorkerClosed);
             }
-            notified.await;
+            match *completion
+                .wait_for(|completed| *completed != WorkerCloseCompletion::Pending)
+                .await
+                .expect("inspection worker close completion sender dropped")
+            {
+                WorkerCloseCompletion::Closed => Ok(InspectionWorkerClosed),
+                WorkerCloseCompletion::Fatal => {
+                    panic!("inspection worker thread failed during close")
+                }
+                WorkerCloseCompletion::Pending => unreachable!(),
+            }
         }
     }
 }
 
 fn worker_loop(
     command_rx: std::sync::mpsc::Receiver<WorkerCommand>,
-    output_tx: mpsc::UnboundedSender<WorkerOutputEnvelope>,
+    output_sink: Arc<WorkerOutputSink>,
     runner: Arc<CoreRunner>,
     inner: Arc<WorkerInner>,
 ) {
@@ -222,15 +288,13 @@ fn worker_loop(
                     assert_eq!(shared.phase, WorkerPhase::Running(inspection_id));
                     shared.phase = WorkerPhase::OutcomePending(inspection_id);
                 }
-                output_tx
-                    .send(WorkerOutputEnvelope {
-                        outcome,
-                        receipt: WorkerOutcomeReceipt {
-                            inspection_id,
-                            worker: Arc::clone(&inner),
-                        },
-                    })
-                    .expect("inspection worker outcome receiver unexpectedly closed");
+                output_sink(WorkerOutputEnvelope {
+                    outcome,
+                    receipt: WorkerOutcomeReceipt {
+                        inspection_id,
+                        worker: Arc::clone(&inner),
+                    },
+                });
             }
             WorkerCommand::Close => break,
         }
@@ -364,11 +428,50 @@ mod tests {
     async fn close_waits_for_thread_exit_and_is_idempotent() {
         let (tx, _rx) = mpsc::unbounded_channel();
         let worker = InspectionWorker::spawn(tx);
-        assert_eq!(worker.close().await.unwrap(), InspectionWorkerClosed);
+        let first = tokio::spawn({
+            let worker = worker.clone();
+            async move { worker.close().await }
+        });
+        let second = tokio::spawn({
+            let worker = worker.clone();
+            async move { worker.close().await }
+        });
+        assert_eq!(first.await.unwrap().unwrap(), InspectionWorkerClosed);
+        assert_eq!(second.await.unwrap().unwrap(), InspectionWorkerClosed);
         assert_eq!(worker.close().await.unwrap(), InspectionWorkerClosed);
         assert_eq!(
             worker.submit(task()),
             Err(WorkerProtocolError::ClosingOrClosed)
+        );
+    }
+
+    #[tokio::test]
+    async fn output_sink_panic_is_persisted_for_concurrent_and_late_close() {
+        let worker = InspectionWorker::spawn_with_runner_and_sink(
+            Arc::new(|_| panic!("controlled output sink panic")),
+            Arc::new(|_| completed()),
+        );
+        let mut completion = worker.inner.completion.subscribe();
+        worker.submit(task()).unwrap();
+        completion
+            .wait_for(|state| *state == WorkerCloseCompletion::Fatal)
+            .await
+            .unwrap();
+
+        let first = tokio::spawn({
+            let worker = worker.clone();
+            async move { worker.close().await }
+        });
+        let second = tokio::spawn({
+            let worker = worker.clone();
+            async move { worker.close().await }
+        });
+        assert!(first.await.is_err());
+        assert!(second.await.is_err());
+        assert!(
+            tokio::spawn(async move { worker.close().await })
+                .await
+                .is_err()
         );
     }
 }
