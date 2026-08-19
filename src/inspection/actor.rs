@@ -4,7 +4,10 @@
     reason = "later actor plan steps consume the complete contexts and production spawn boundary"
 )]
 
-use std::{sync::Arc, time::Duration};
+use std::{
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
 use tokio::{
     sync::{mpsc, oneshot, watch},
@@ -22,9 +25,9 @@ use crate::{
         message::{
             CancelCurrentForShutdown, CancelCurrentForShutdownResponse, CancelInspectionForSession,
             CancellationDeadlineElapsed, CancellationReason, ExecuteInspection,
-            ExecutionDeadlineElapsed, InspectionActorProjection, InspectionEvent,
-            InspectionMetadata, SubmitInspection, SubmitInspectionResponse, TerminatedTask,
-            WorkerOutcome,
+            ExecutionDeadlineElapsed, InspectionActorClosed, InspectionActorProjection,
+            InspectionEvent, InspectionMetadata, SubmitInspection, SubmitInspectionResponse,
+            TerminatedTask, WorkerOutcome,
         },
         presentation::{InspectionPresentation, InspectionPresentationOutcome},
         worker::{InspectionWorker, WorkerOutputEnvelope},
@@ -94,29 +97,51 @@ enum ActorMessage {
     ExecutionDeadline(ExecutionDeadlineElapsed),
     CancellationDeadline(CancellationDeadlineElapsed),
     WorkerOutput(WorkerOutputEnvelope),
+    Close(oneshot::Sender<InspectionActorClosed>),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ClientLifecycle {
+    Active,
+    Closing,
+    Closed,
+}
+
+struct ClientCloseState {
+    lifecycle: Mutex<ClientLifecycle>,
+    closed: tokio::sync::Notify,
 }
 
 #[derive(Clone)]
 pub struct InspectionActorClient {
     mailbox: mpsc::UnboundedSender<ActorMessage>,
     projection: watch::Receiver<InspectionActorProjection>,
+    close_state: Arc<ClientCloseState>,
 }
 
 impl InspectionActorClient {
+    fn send_active(&self, message: ActorMessage) {
+        let lifecycle = self.close_state.lifecycle.lock().unwrap();
+        assert_eq!(
+            *lifecycle,
+            ClientLifecycle::Active,
+            "inspection actor does not accept operations while closing or closed"
+        );
+        self.mailbox
+            .send(message)
+            .expect("inspection actor mailbox unexpectedly closed");
+    }
+
     pub async fn submit(&self, request: SubmitInspection) -> SubmitInspectionResponse {
         let (response_tx, response_rx) = oneshot::channel();
-        self.mailbox
-            .send(ActorMessage::Submit(request, response_tx))
-            .expect("inspection actor mailbox unexpectedly closed");
+        self.send_active(ActorMessage::Submit(request, response_tx));
         response_rx
             .await
             .expect("inspection actor dropped a submit response")
     }
 
     pub fn cancel_for_session(&self, request: CancelInspectionForSession) {
-        self.mailbox
-            .send(ActorMessage::CancelForSession(request))
-            .expect("inspection actor mailbox unexpectedly closed");
+        self.send_active(ActorMessage::CancelForSession(request));
     }
 
     pub async fn cancel_current_for_shutdown(
@@ -124,9 +149,7 @@ impl InspectionActorClient {
         request: CancelCurrentForShutdown,
     ) -> CancelCurrentForShutdownResponse {
         let (response_tx, response_rx) = oneshot::channel();
-        self.mailbox
-            .send(ActorMessage::CancelForShutdown(request, response_tx))
-            .expect("inspection actor mailbox unexpectedly closed");
+        self.send_active(ActorMessage::CancelForShutdown(request, response_tx));
         response_rx
             .await
             .expect("inspection actor dropped a shutdown cancellation response")
@@ -136,10 +159,36 @@ impl InspectionActorClient {
         self.projection.clone()
     }
 
+    /// Closes an idle Actor and waits until its driver and communication receivers have exited.
+    pub async fn close(&self) -> InspectionActorClosed {
+        loop {
+            let notified = self.close_state.closed.notified();
+            let response = {
+                let mut lifecycle = self.close_state.lifecycle.lock().unwrap();
+                match *lifecycle {
+                    ClientLifecycle::Active => {
+                        *lifecycle = ClientLifecycle::Closing;
+                        let (response_tx, response_rx) = oneshot::channel();
+                        self.mailbox
+                            .send(ActorMessage::Close(response_tx))
+                            .expect("inspection actor mailbox unexpectedly closed");
+                        Some(response_rx)
+                    }
+                    ClientLifecycle::Closing => None,
+                    ClientLifecycle::Closed => return InspectionActorClosed,
+                }
+            };
+            if let Some(response) = response {
+                return response
+                    .await
+                    .expect("inspection actor dropped a close response");
+            }
+            notified.await;
+        }
+    }
+
     pub(crate) fn deliver_worker_output(&self, envelope: WorkerOutputEnvelope) {
-        self.mailbox
-            .send(ActorMessage::WorkerOutput(envelope))
-            .expect("inspection actor mailbox unexpectedly closed");
+        self.send_active(ActorMessage::WorkerOutput(envelope));
     }
 }
 
@@ -429,11 +478,16 @@ fn spawn_with_worker(
     let (mailbox, mut receiver) = mpsc::unbounded_channel();
     let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
     let (events_tx, events) = mpsc::unbounded_channel();
+    let close_state = Arc::new(ClientCloseState {
+        lifecycle: Mutex::new(ClientLifecycle::Active),
+        closed: tokio::sync::Notify::new(),
+    });
     let client = InspectionActorClient {
         mailbox: mailbox.clone(),
         projection: projection_rx,
+        close_state: Arc::clone(&close_state),
     };
-    let driver = tokio::spawn(async move {
+    let actor_driver = tokio::spawn(async move {
         let mut state = ActorState {
             lifecycle: InspectionActorLifecycle::Active,
             task: InspectionTaskState::Idle,
@@ -448,7 +502,10 @@ fn spawn_with_worker(
             execution_timeout,
             cancellation_grace_period,
         };
-        while let Some(message) = receiver.recv().await {
+        loop {
+            let Some(message) = receiver.recv().await else {
+                panic!("inspection actor mailbox unexpectedly closed");
+            };
             match message {
                 ActorMessage::Submit(request, response) => response
                     .send(state.submit(request))
@@ -460,9 +517,31 @@ fn spawn_with_worker(
                 ActorMessage::ExecutionDeadline(message) => state.execution_deadline(message),
                 ActorMessage::CancellationDeadline(message) => state.cancellation_deadline(message),
                 ActorMessage::WorkerOutput(envelope) => state.worker_output(envelope),
+                ActorMessage::Close(response) => {
+                    assert_eq!(state.lifecycle, InspectionActorLifecycle::Active);
+                    assert!(
+                        matches!(state.task, InspectionTaskState::Idle),
+                        "inspection actor close requires an idle task"
+                    );
+                    state.lifecycle = InspectionActorLifecycle::Closing;
+                    state.lifecycle = InspectionActorLifecycle::Closed;
+                    break response;
+                }
             }
         }
-        panic!("inspection actor mailbox unexpectedly closed");
+    });
+    let driver = tokio::spawn(async move {
+        let close_response = actor_driver
+            .await
+            .expect("inspection actor driver panicked or was cancelled");
+        {
+            let mut lifecycle = close_state.lifecycle.lock().unwrap();
+            *lifecycle = ClientLifecycle::Closed;
+        }
+        close_state.closed.notify_waiters();
+        close_response
+            .send(InspectionActorClosed)
+            .unwrap_or_else(|_| panic!("inspection actor close response receiver dropped"));
     });
     InspectionActorHandle {
         client,
@@ -911,6 +990,76 @@ mod tests {
                 assert!(handle.events.try_recv().is_err());
                 handle.driver.abort();
             }
+        }
+    }
+
+    mod close {
+        use super::*;
+
+        #[tokio::test]
+        async fn idle_close_is_idempotent_and_releases_driver_and_channels() {
+            let (mut handle, _, _) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let client = handle.client.clone();
+            let projection = client.projection();
+
+            assert_eq!(client.close().await, InspectionActorClosed);
+            assert_eq!(client.close().await, InspectionActorClosed);
+            handle
+                .driver
+                .await
+                .expect("closed actor driver must exit normally");
+            assert!(projection.has_changed().is_err());
+            assert!(handle.events.recv().await.is_none());
+
+            let submit_after_close = tokio::spawn(async move {
+                client
+                    .submit(request(ModeSessionIdGenerator::new().next()))
+                    .await
+            });
+            assert!(submit_after_close.await.is_err());
+        }
+
+        #[tokio::test]
+        async fn close_while_running_panics_instead_of_confirming() {
+            let (handle, _, _) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            handle
+                .client
+                .submit(request(ModeSessionIdGenerator::new().next()))
+                .await;
+
+            let close = tokio::spawn({
+                let client = handle.client.clone();
+                async move { client.close().await }
+            });
+            assert!(close.await.is_err());
+            assert!(handle.driver.await.is_err());
+        }
+
+        #[tokio::test]
+        async fn close_while_cancelling_panics_instead_of_confirming() {
+            let (handle, _, _) = test_actor(Duration::from_secs(30), Duration::from_secs(10));
+            let session = ModeSessionIdGenerator::new().next();
+            let metadata = match handle.client.submit(request(session)).await {
+                SubmitInspectionResponse::Accepted(metadata) => metadata,
+                other => panic!("unexpected response: {other:?}"),
+            };
+            handle
+                .client
+                .cancel_for_session(CancelInspectionForSession {
+                    mode_session_id: session,
+                });
+            yield_until_projection(
+                &handle.client,
+                &InspectionActorProjection::Cancelling(metadata, CancellationReason::ReturnHome),
+            )
+            .await;
+
+            let close = tokio::spawn({
+                let client = handle.client.clone();
+                async move { client.close().await }
+            });
+            assert!(close.await.is_err());
+            assert!(handle.driver.await.is_err());
         }
     }
 }
