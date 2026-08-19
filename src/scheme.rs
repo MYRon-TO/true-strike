@@ -6,6 +6,7 @@ pub mod expression;
 pub mod model;
 pub mod mutation;
 pub mod operators;
+pub mod plan;
 pub mod registry;
 pub mod validation;
 
@@ -26,6 +27,10 @@ pub use model::{
 pub use mutation::apply_draft_mutation;
 pub use operators::color_mean_match::{
     ColorMeanMatchExecutable, ColorMeanMatchParameters, HsvTarget, HsvTolerance, NormalizedRoi,
+};
+pub use plan::{
+    BoundArtifactKey, BoundDecisionField, BoundPriorOutput, ExecutableDecisionRule,
+    ExecutableExpression, ExecutableStage, InspectionPlan, build_inspection_plan,
 };
 pub use registry::{
     ArtifactType, BuildContract, CancellationContract, CancellationObservationMode,
