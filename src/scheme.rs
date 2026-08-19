@@ -24,8 +24,12 @@ pub use model::{
 };
 pub use mutation::apply_draft_mutation;
 pub use registry::{
-    DecisionFieldDescriptor, FloatBound, OperatorConfigDescriptor, OperatorConfigRegistry,
-    ParameterContract, ParameterField, ParameterSchema, ParameterValidationError,
-    ParameterValidationRule, StageOutputFieldDescriptor, StageOutputType,
+    ArtifactType, BuildContract, CancellationContract, CancellationObservationMode,
+    DecisionFieldDescriptor, DefectDescriptor, DerivedArtifactRequirement, ExecutionContract,
+    ExecutionErrorDescriptor, FloatBound, FrameAccess, InputContract, MeasurementDescriptor,
+    OperatorConfigDescriptor, OperatorConfigRegistry, OperatorDescriptor, OperatorRegistry,
+    OutputContract, ParameterContract, ParameterErrorDescriptor, ParameterField, ParameterSchema,
+    ParameterValidationError, ParameterValidationRule, PriorOutputInputDescriptor,
+    StageOutputFieldDescriptor, StageOutputType, VisualizationDescriptor,
 };
 pub use validation::validate_config;

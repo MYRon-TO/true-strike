@@ -92,6 +92,368 @@ pub struct OperatorConfigDescriptor {
     pub decision_fields: Vec<DecisionFieldDescriptor>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ParameterErrorDescriptor {
+    pub code: String,
+    pub path: ParameterPath,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum FrameAccess {
+    None,
+    Required,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PriorOutputInputDescriptor {
+    pub input_id: String,
+    pub expected_stage_output_type: StageOutputType,
+    pub binding_parameter_path: ParameterPath,
+    pub required: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
+pub enum ArtifactType {
+    Bool,
+    Int64,
+    Float64,
+    String,
+    Bytes,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DerivedArtifactRequirement {
+    pub artifact_kind: String,
+    pub parameter_bindings: Vec<ParameterPath>,
+    pub expected_type: ArtifactType,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct InputContract {
+    pub frame_access: FrameAccess,
+    pub prior_outputs: Vec<PriorOutputInputDescriptor>,
+    pub derived_artifacts: Vec<DerivedArtifactRequirement>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MeasurementDescriptor {
+    pub field_id: StageOutputFieldId,
+    pub value_type: ExpressionType,
+    pub unit: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DefectDescriptor {
+    pub defect_type: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VisualizationDescriptor {
+    pub visualization_type: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct OutputContract {
+    pub stage_output_type: StageOutputType,
+    pub stage_output_fields: Vec<StageOutputFieldDescriptor>,
+    pub decision_fields: Vec<DecisionFieldDescriptor>,
+    pub measurements: Vec<MeasurementDescriptor>,
+    pub defects: Vec<DefectDescriptor>,
+    pub visualization: Vec<VisualizationDescriptor>,
+}
+
+pub type OperatorBuilder =
+    fn(&ParameterValue) -> std::sync::Arc<dyn crate::inspection::operator::ExecutableOperator>;
+
+#[derive(Clone)]
+pub struct BuildContract {
+    pub typed_parameter_type: &'static str,
+    pub executable_operator_type: &'static str,
+    pub builder: OperatorBuilder,
+    pub postconditions: &'static str,
+}
+
+impl std::fmt::Debug for BuildContract {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("BuildContract")
+            .field("typed_parameter_type", &self.typed_parameter_type)
+            .field("executable_operator_type", &self.executable_operator_type)
+            .field("postconditions", &self.postconditions)
+            .finish_non_exhaustive()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionErrorDescriptor {
+    pub code: String,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ExecutionContract {
+    pub error_codes: Vec<ExecutionErrorDescriptor>,
+    pub determinism_contract: String,
+    pub resource_contract: String,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CancellationObservationMode {
+    BoundedByWholeInvocation,
+    Cooperative,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CancellationContract {
+    pub observation_mode: CancellationObservationMode,
+    pub checkpoints: Vec<String>,
+    pub max_work_between_checkpoints: String,
+    pub max_cancel_latency: std::time::Duration,
+    pub cleanup_contract: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct OperatorDescriptor {
+    pub config: OperatorConfigDescriptor,
+    pub input_contract: InputContract,
+    pub output_contract: OutputContract,
+    pub build_contract: BuildContract,
+    pub execution_contract: ExecutionContract,
+    pub cancellation_contract: CancellationContract,
+    pub parameter_error_codes: Vec<ParameterErrorDescriptor>,
+    pub artifact_error_codes: Vec<String>,
+}
+
+/// Immutable after construction; intentionally has no mutation API.
+#[derive(Debug)]
+pub struct OperatorRegistry {
+    descriptors: Vec<OperatorDescriptor>,
+}
+
+impl OperatorRegistry {
+    pub const CORE_CANCELLATION_MARGIN: std::time::Duration = std::time::Duration::from_millis(200);
+
+    pub fn new(
+        descriptors: Vec<OperatorDescriptor>,
+        cancellation_grace_period: std::time::Duration,
+    ) -> Self {
+        validate_descriptors(&descriptors, cancellation_grace_period);
+        Self { descriptors }
+    }
+
+    pub fn descriptor(&self, operator_id: &OperatorId) -> Option<&OperatorDescriptor> {
+        self.descriptors
+            .iter()
+            .find(|descriptor| &descriptor.config.operator_id == operator_id)
+    }
+
+    pub fn descriptors(&self) -> impl ExactSizeIterator<Item = &OperatorDescriptor> {
+        self.descriptors.iter()
+    }
+}
+
+impl OperatorConfigRegistry for OperatorRegistry {
+    fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
+        self.descriptor(operator_id)
+            .map(|descriptor| &descriptor.config)
+    }
+}
+
+fn valid_stable_name(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && value.len() <= 64
+        && chars.all(|character| {
+            character.is_ascii_lowercase() || character.is_ascii_digit() || character == '_'
+        })
+}
+
+fn valid_output_type(value: &str) -> bool {
+    let mut chars = value.chars();
+    matches!(chars.next(), Some('a'..='z'))
+        && value.len() <= 128
+        && chars.all(|character| {
+            character.is_ascii_lowercase()
+                || character.is_ascii_digit()
+                || matches!(character, '_' | '.')
+        })
+}
+
+fn validate_descriptors(descriptors: &[OperatorDescriptor], grace: std::time::Duration) {
+    for (index, descriptor) in descriptors.iter().enumerate() {
+        assert!(
+            !descriptors[..index]
+                .iter()
+                .any(|other| other.config.operator_id == descriptor.config.operator_id),
+            "duplicate OperatorId"
+        );
+        assert_eq!(
+            descriptor.config.stage_output_type,
+            descriptor.output_contract.stage_output_type
+        );
+        assert_eq!(
+            descriptor.config.stage_output_fields,
+            descriptor.output_contract.stage_output_fields
+        );
+        assert_eq!(
+            descriptor.config.decision_fields,
+            descriptor.output_contract.decision_fields
+        );
+        assert!(
+            valid_output_type(&descriptor.output_contract.stage_output_type.0),
+            "invalid StageOutputType"
+        );
+        for (field_index, field) in descriptor
+            .output_contract
+            .stage_output_fields
+            .iter()
+            .enumerate()
+        {
+            assert!(
+                !descriptor.output_contract.stage_output_fields[..field_index]
+                    .iter()
+                    .any(|other| other.field_id == field.field_id),
+                "duplicate output field"
+            );
+        }
+        for (field_index, field) in descriptor
+            .output_contract
+            .decision_fields
+            .iter()
+            .enumerate()
+        {
+            assert!(
+                !descriptor.output_contract.decision_fields[..field_index]
+                    .iter()
+                    .any(|other| other.field_id == field.field_id),
+                "duplicate decision field"
+            );
+            let output = descriptor
+                .output_contract
+                .stage_output_fields
+                .iter()
+                .find(|output| output.field_id == field.output_field_id)
+                .expect("decision field maps to missing output field");
+            assert_eq!(
+                field.value_type, output.value_type,
+                "decision field type mismatch"
+            );
+        }
+        let operator_prefix = format!(
+            "operator.{}.execution.",
+            descriptor.config.operator_id.as_str()
+        );
+        for error in &descriptor.execution_contract.error_codes {
+            assert!(
+                error.code.starts_with(&operator_prefix)
+                    && error.code.len() > operator_prefix.len(),
+                "invalid execution error namespace"
+            );
+        }
+        let parameter_prefix = format!(
+            "operator.{}.parameter.",
+            descriptor.config.operator_id.as_str()
+        );
+        for error in &descriptor.parameter_error_codes {
+            assert!(
+                error.code.starts_with(&parameter_prefix)
+                    && error.code.len() > parameter_prefix.len(),
+                "invalid parameter error namespace"
+            );
+        }
+        for error in &descriptor.artifact_error_codes {
+            assert!(
+                error.starts_with("artifact.") && error.contains(".execution."),
+                "invalid artifact error namespace"
+            );
+        }
+        assert!(!descriptor.build_contract.typed_parameter_type.is_empty());
+        assert!(
+            !descriptor
+                .build_contract
+                .executable_operator_type
+                .is_empty()
+        );
+        assert!(!descriptor.build_contract.postconditions.is_empty());
+        assert!(
+            !descriptor
+                .execution_contract
+                .determinism_contract
+                .is_empty()
+        );
+        assert!(!descriptor.execution_contract.resource_contract.is_empty());
+        assert!(!descriptor.cancellation_contract.cleanup_contract.is_empty());
+        if descriptor.cancellation_contract.observation_mode
+            == CancellationObservationMode::Cooperative
+        {
+            assert!(!descriptor.cancellation_contract.checkpoints.is_empty());
+            assert!(
+                !descriptor
+                    .cancellation_contract
+                    .max_work_between_checkpoints
+                    .is_empty()
+            );
+        }
+        let bound = descriptor
+            .cancellation_contract
+            .max_cancel_latency
+            .checked_add(OperatorRegistry::CORE_CANCELLATION_MARGIN)
+            .expect("cancellation bound overflow");
+        assert!(
+            bound < grace,
+            "cancellation bound must be strictly below grace period"
+        );
+        for input in &descriptor.input_contract.prior_outputs {
+            assert!(!input.input_id.is_empty());
+            assert!(
+                valid_output_type(&input.expected_stage_output_type.0),
+                "invalid prior output type"
+            );
+            assert!(
+                schema_at_path(
+                    &descriptor.config.parameter_contract.schema,
+                    &input.binding_parameter_path
+                )
+                .is_some(),
+                "prior output binding path is not resolvable"
+            );
+        }
+        for artifact in &descriptor.input_contract.derived_artifacts {
+            assert!(
+                valid_stable_name(&artifact.artifact_kind),
+                "invalid artifact kind"
+            );
+            for path in &artifact.parameter_bindings {
+                assert!(
+                    schema_at_path(&descriptor.config.parameter_contract.schema, path).is_some(),
+                    "artifact parameter binding is not resolvable"
+                );
+            }
+        }
+    }
+}
+
+fn schema_at_path<'a>(
+    mut schema: &'a ParameterSchema,
+    path: &ParameterPath,
+) -> Option<&'a ParameterSchema> {
+    for segment in &path.segments {
+        match (schema, segment) {
+            (ParameterSchema::Object { fields }, ParameterPathSegment::Field(id)) => {
+                schema = &fields.iter().find(|field| &field.field_id == id)?.schema;
+            }
+            (ParameterSchema::Array { item_schema, .. }, ParameterPathSegment::Index(_)) => {
+                schema = item_schema
+            }
+            (
+                ParameterSchema::StageOutputReference { .. },
+                ParameterPathSegment::ReferenceStageId | ParameterPathSegment::ReferenceFieldId,
+            ) => {}
+            _ => return None,
+        }
+    }
+    Some(schema)
+}
+
 pub trait OperatorConfigRegistry {
     fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor>;
 }
@@ -413,6 +775,196 @@ mod tests {
         assert_eq!(
             error.path.segments,
             vec![ParameterPathSegment::ReferenceFieldId]
+        );
+    }
+
+    fn never_build(
+        _: &ParameterValue,
+    ) -> std::sync::Arc<dyn crate::inspection::operator::ExecutableOperator> {
+        panic!("test builder is never invoked")
+    }
+
+    fn full_descriptor(id_value: &str) -> OperatorDescriptor {
+        let operator_id = OperatorId::new(id_value).unwrap();
+        let output_field = StageOutputFieldDescriptor {
+            field_id: StageOutputFieldId::new("matched").unwrap(),
+            value_type: ExpressionType::Bool,
+        };
+        let decision_field = DecisionFieldDescriptor {
+            field_id: DecisionFieldId::new("matched").unwrap(),
+            output_field_id: output_field.field_id.clone(),
+            value_type: ExpressionType::Bool,
+        };
+        let output_type = StageOutputType("test.output.v1".into());
+        let config = OperatorConfigDescriptor {
+            operator_id,
+            parameter_contract: ParameterContract {
+                schema: ParameterSchema::Bool,
+                validation_rules: vec![],
+            },
+            stage_output_type: output_type.clone(),
+            stage_output_fields: vec![output_field.clone()],
+            decision_fields: vec![decision_field.clone()],
+        };
+        OperatorDescriptor {
+            config,
+            input_contract: InputContract {
+                frame_access: FrameAccess::Required,
+                prior_outputs: vec![],
+                derived_artifacts: vec![],
+            },
+            output_contract: OutputContract {
+                stage_output_type: output_type,
+                stage_output_fields: vec![output_field],
+                decision_fields: vec![decision_field],
+                measurements: vec![],
+                defects: vec![],
+                visualization: vec![],
+            },
+            build_contract: BuildContract {
+                typed_parameter_type: "TestParameters",
+                executable_operator_type: "TestOperator",
+                builder: never_build,
+                postconditions: "immutable executable",
+            },
+            execution_contract: ExecutionContract {
+                error_codes: vec![ExecutionErrorDescriptor {
+                    code: format!("operator.{id_value}.execution.failed"),
+                }],
+                determinism_contract: "same explicit inputs produce same output".into(),
+                resource_contract: "constant temporary memory".into(),
+            },
+            cancellation_contract: CancellationContract {
+                observation_mode: CancellationObservationMode::BoundedByWholeInvocation,
+                checkpoints: vec![],
+                max_work_between_checkpoints: String::new(),
+                max_cancel_latency: std::time::Duration::from_millis(99),
+                cleanup_contract: "no retained borrows".into(),
+            },
+            parameter_error_codes: vec![ParameterErrorDescriptor {
+                code: format!("operator.{id_value}.parameter.invalid"),
+                path: ParameterPath::root(),
+            }],
+            artifact_error_codes: vec!["artifact.test.execution.failed".into()],
+        }
+    }
+
+    #[test]
+    fn valid_registry_has_deterministic_read_only_queries() {
+        let registry = OperatorRegistry::new(
+            vec![full_descriptor("first"), full_descriptor("second")],
+            std::time::Duration::from_millis(300),
+        );
+        assert_eq!(registry.descriptors().count(), 2);
+        assert_eq!(
+            registry
+                .get(&OperatorId::new("second").unwrap())
+                .unwrap()
+                .operator_id
+                .as_str(),
+            "second"
+        );
+        assert!(registry.get(&OperatorId::new("missing").unwrap()).is_none());
+    }
+
+    #[test]
+    #[should_panic(expected = "duplicate OperatorId")]
+    fn duplicate_operator_ids_are_rejected() {
+        OperatorRegistry::new(
+            vec![full_descriptor("same"), full_descriptor("same")],
+            std::time::Duration::from_secs(1),
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "strictly below")]
+    fn cancellation_bound_equal_to_grace_is_rejected() {
+        OperatorRegistry::new(
+            vec![full_descriptor("test")],
+            std::time::Duration::from_millis(299),
+        );
+    }
+
+    #[test]
+    fn malformed_mapping_and_error_namespaces_are_rejected() {
+        let mut mapping = full_descriptor("mapping");
+        mapping.output_contract.decision_fields[0].value_type = ExpressionType::String;
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![mapping],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+
+        let mut parameter = full_descriptor("parameter");
+        parameter.parameter_error_codes[0].code = "parameters.invalid".into();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![parameter],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+
+        let mut execution = full_descriptor("execution");
+        execution.execution_contract.error_codes[0].code = "wrong.execution.failed".into();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![execution],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+
+        let mut artifact = full_descriptor("artifact");
+        artifact.artifact_error_codes[0] = "artifact.test.parameter.failed".into();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![artifact],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn duplicate_fields_invalid_types_and_incomplete_contracts_are_rejected() {
+        let mut duplicate = full_descriptor("duplicate");
+        duplicate
+            .output_contract
+            .stage_output_fields
+            .push(duplicate.output_contract.stage_output_fields[0].clone());
+        duplicate.config.stage_output_fields =
+            duplicate.output_contract.stage_output_fields.clone();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![duplicate],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+
+        let mut invalid_type = full_descriptor("invalid_type");
+        invalid_type.output_contract.stage_output_type = StageOutputType("Bad Type".into());
+        invalid_type.config.stage_output_type =
+            invalid_type.output_contract.stage_output_type.clone();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![invalid_type],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
+        );
+
+        let mut incomplete = full_descriptor("incomplete");
+        incomplete.execution_contract.resource_contract.clear();
+        assert!(
+            std::panic::catch_unwind(|| OperatorRegistry::new(
+                vec![incomplete],
+                std::time::Duration::from_secs(1)
+            ))
+            .is_err()
         );
     }
 }
