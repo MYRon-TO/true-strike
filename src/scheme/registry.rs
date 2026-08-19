@@ -240,6 +240,15 @@ impl OperatorRegistry {
         Self { descriptors }
     }
 
+    /// Builds the immutable v1 registry containing the sole qualified formal operator.
+    #[must_use]
+    pub fn formal() -> Self {
+        Self::new(
+            vec![crate::scheme::operators::color_mean_match::descriptor()],
+            crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+        )
+    }
+
     pub fn descriptor(&self, operator_id: &OperatorId) -> Option<&OperatorDescriptor> {
         self.descriptors
             .iter()
@@ -248,6 +257,34 @@ impl OperatorRegistry {
 
     pub fn descriptors(&self) -> impl ExactSizeIterator<Item = &OperatorDescriptor> {
         self.descriptors.iter()
+    }
+}
+
+#[cfg(test)]
+mod formal_registry_tests {
+    use super::*;
+
+    #[test]
+    fn formal_registry_contains_only_qualified_color_mean_match() {
+        let registry = OperatorRegistry::formal();
+        let descriptors: Vec<_> = registry.descriptors().collect();
+        assert_eq!(descriptors.len(), 1);
+        assert_eq!(
+            descriptors[0].config.operator_id.as_str(),
+            "color_mean_match"
+        );
+        assert_eq!(
+            descriptors[0].cancellation_contract.max_cancel_latency,
+            crate::scheme::operators::color_mean_match::MAX_CANCEL_LATENCY
+        );
+        assert!(
+            descriptors[0]
+                .cancellation_contract
+                .max_cancel_latency
+                .checked_add(OperatorRegistry::CORE_CANCELLATION_MARGIN)
+                .unwrap()
+                < crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD
+        );
     }
 }
 

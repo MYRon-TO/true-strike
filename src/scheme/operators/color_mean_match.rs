@@ -52,6 +52,15 @@ pub struct ColorMeanMatchParameters {
     pub tolerance: HsvTolerance,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum QualificationCheckpoint {
+    BeforeFirstPixel,
+    FirstRowInProgress,
+    MaximumRowWindow,
+    AfterRgbMeans,
+    BeforeStageOutput,
+}
+
 #[derive(Clone, Debug)]
 pub struct ColorMeanMatchExecutable {
     parameters: ColorMeanMatchParameters,
@@ -61,10 +70,27 @@ impl ColorMeanMatchExecutable {
     pub fn parameters(&self) -> &ColorMeanMatchParameters {
         &self.parameters
     }
-}
 
-impl ExecutableOperator for ColorMeanMatchExecutable {
-    fn execute(&self, context: OperatorExecutionContext<'_>) -> OperatorOutcome {
+    pub fn for_qualification(parameters: ColorMeanMatchParameters) -> Self {
+        Self { parameters }
+    }
+
+    /// Runs the production algorithm while exposing deterministic qualification injection points.
+    /// The callback is instrumentation only; cancellation is still observed solely at the
+    /// production checkpoints.
+    pub fn execute_for_qualification(
+        &self,
+        context: OperatorExecutionContext<'_>,
+        hook: &mut dyn FnMut(QualificationCheckpoint),
+    ) -> OperatorOutcome {
+        self.execute_inner(context, hook)
+    }
+
+    fn execute_inner(
+        &self,
+        context: OperatorExecutionContext<'_>,
+        hook: &mut dyn FnMut(QualificationCheckpoint),
+    ) -> OperatorOutcome {
         let frame = context
             .frame
             .expect("color_mean_match requires a canonical Frame");
@@ -72,7 +98,6 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
         let width = u64::from(image.width().get());
         let height = u64::from(image.height().get());
         let roi = self.parameters.roi;
-
         let left = raster_edge(roi.x, width, f64::floor);
         let top = raster_edge(roi.y, height, f64::floor);
         let right = raster_edge(roi.x + roi.width, width, f64::ceil);
@@ -85,7 +110,6 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
             top < bottom && bottom <= height,
             "invalid rasterized ROI y bounds"
         );
-
         let roi_width = right.checked_sub(left).expect("ROI width underflow");
         let roi_height = bottom.checked_sub(top).expect("ROI height underflow");
         let pixel_count = roi_width
@@ -93,6 +117,7 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
             .expect("ROI pixel count overflow");
         assert!(pixel_count > 0, "rasterized ROI must not be empty");
 
+        hook(QualificationCheckpoint::BeforeFirstPixel);
         if context.cancellation.is_cancelled() {
             return OperatorOutcome::Cancelled;
         }
@@ -116,6 +141,12 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
                 sum_b = sum_b
                     .checked_add(u64::from(pixel[2]))
                     .expect("B sum overflow");
+                if y == top && x == left {
+                    hook(QualificationCheckpoint::FirstRowInProgress);
+                }
+                if y == bottom - 1 && x == left {
+                    hook(QualificationCheckpoint::MaximumRowWindow);
+                }
             }
             if context.cancellation.is_cancelled() {
                 return OperatorOutcome::Cancelled;
@@ -127,6 +158,7 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
         let mean_r = sum_r as f64 / denominator;
         let mean_g = sum_g as f64 / denominator;
         let mean_b = sum_b as f64 / denominator;
+        hook(QualificationCheckpoint::AfterRgbMeans);
         if context.cancellation.is_cancelled() {
             return OperatorOutcome::Cancelled;
         }
@@ -145,7 +177,6 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
         } else {
             60.0 * (((mean_r - mean_g) / delta) + 4.0)
         };
-
         let raw_h_delta = (mean_h_deg - self.parameters.target.h_deg).abs();
         let delta_h_deg = raw_h_delta.min(360.0 - raw_h_delta);
         let delta_s = (mean_s - self.parameters.target.s).abs();
@@ -153,7 +184,6 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
         let matched = delta_h_deg <= self.parameters.tolerance.h_deg
             && delta_s <= self.parameters.tolerance.s
             && delta_v <= self.parameters.tolerance.v;
-
         for value in [
             mean_r,
             mean_g,
@@ -179,7 +209,7 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
         assert!((0.0..=180.0).contains(&delta_h_deg));
         assert!((0.0..=1.0).contains(&delta_s));
         assert!((0.0..=1.0).contains(&delta_v));
-
+        hook(QualificationCheckpoint::BeforeStageOutput);
         if context.cancellation.is_cancelled() {
             return OperatorOutcome::Cancelled;
         }
@@ -200,6 +230,12 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
             ],
             pixel_count,
         )
+    }
+}
+
+impl ExecutableOperator for ColorMeanMatchExecutable {
+    fn execute(&self, context: OperatorExecutionContext<'_>) -> OperatorOutcome {
+        self.execute_inner(context, &mut |_| {})
     }
 }
 
@@ -283,9 +319,10 @@ fn completed_outcome(
     }
 }
 
-/// Constructs the complete descriptor with a caller-supplied, qualification-backed latency.
-/// The operator is not added to the formal registry until qualification is complete.
-pub fn descriptor(max_cancel_latency: Duration) -> OperatorDescriptor {
+pub const MAX_CANCEL_LATENCY: Duration = Duration::from_millis(50);
+
+/// Constructs the qualified formal descriptor.
+pub fn descriptor() -> OperatorDescriptor {
     let parameter_contract = parameter_contract();
     let output_contract = output_contract();
     OperatorDescriptor {
@@ -323,7 +360,7 @@ pub fn descriptor(max_cancel_latency: Duration) -> OperatorDescriptor {
             ],
             max_work_between_checkpoints:
                 "at most MAX_FRAME_WIDTH RGB8 pixels and fixed scalar work".into(),
-            max_cancel_latency,
+            max_cancel_latency: MAX_CANCEL_LATENCY,
             cleanup_contract: "discard all uncommitted scalar values and retain no input borrows"
                 .into(),
         },
@@ -760,7 +797,7 @@ pub(crate) mod parameters {
         assert_eq!(parsed.roi.width, 1.0);
         let executable = ColorMeanMatchExecutable { parameters: parsed };
         assert_eq!(executable.parameters().tolerance.h_deg, 180.0);
-        let descriptor = descriptor(Duration::from_millis(1));
+        let descriptor = descriptor();
         assert_eq!(
             descriptor.input_contract.frame_access,
             FrameAccess::Required
@@ -803,7 +840,7 @@ pub(crate) mod parameters {
         assert!(crate::scheme::FiniteF64::new(f64::INFINITY).is_none());
         assert!(crate::scheme::FiniteF64::new(f64::NEG_INFINITY).is_none());
 
-        let descriptor = descriptor(Duration::from_millis(1));
+        let descriptor = descriptor();
         assert!(
             descriptor
                 .parameter_error_codes
@@ -1110,6 +1147,58 @@ pub(crate) mod execution {
                 output.fields[10].value,
                 StageOutputValue::Int64(expected_count)
             );
+        }
+    }
+
+    #[test]
+    fn qualification_injection_points_cancel_through_production_checkpoints() {
+        let image = frame(4, 3, vec![127; 4 * 3 * 3]);
+        let executable = parameters(
+            HsvTarget {
+                h_deg: 0.0,
+                s: 0.0,
+                v: 0.5,
+            },
+            HsvTolerance {
+                h_deg: 180.0,
+                s: 1.0,
+                v: 1.0,
+            },
+            NormalizedRoi {
+                x: 0.0,
+                y: 0.0,
+                width: 1.0,
+                height: 1.0,
+            },
+        );
+        for point in [
+            QualificationCheckpoint::BeforeFirstPixel,
+            QualificationCheckpoint::FirstRowInProgress,
+            QualificationCheckpoint::MaximumRowWindow,
+            QualificationCheckpoint::AfterRgbMeans,
+            QualificationCheckpoint::BeforeStageOutput,
+        ] {
+            let (trigger, observer) = CancellationTrigger::new();
+            let stage_id = StageId::new("qualification").unwrap();
+            let mut artifacts = NoArtifacts;
+            let mut reached = false;
+            let outcome = executable.execute_for_qualification(
+                OperatorExecutionContext {
+                    stage_id: &stage_id,
+                    frame: Some(&image),
+                    prior_outputs: &[],
+                    artifacts: &mut artifacts,
+                    cancellation: &observer,
+                },
+                &mut |seen| {
+                    if seen == point {
+                        reached = true;
+                        trigger.cancel();
+                    }
+                },
+            );
+            assert!(reached);
+            assert_eq!(outcome, OperatorOutcome::Cancelled);
         }
     }
 }
