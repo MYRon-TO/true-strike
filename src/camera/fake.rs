@@ -262,9 +262,8 @@ mod tests {
             ],
             false,
         );
-        let mut device = factory.start().unwrap();
-        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         let thread = std::thread::spawn(move || {
+            let mut device = factory.start().unwrap();
             device
                 .capture(&CountingClock {
                     calls: AtomicUsize::new(0),
@@ -272,6 +271,7 @@ mod tests {
                 })
                 .unwrap()
         });
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
         barrier.release();
         assert_eq!(thread.join().unwrap().pixels, [1, 2, 3]);

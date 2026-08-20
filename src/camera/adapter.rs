@@ -28,7 +28,7 @@ pub trait CameraDeviceFactory: Send + Sync {
     fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError>;
 }
 
-pub trait CameraDevice: Send {
+pub trait CameraDevice {
     /// Obtains one complete SDK image, reads `clock` once, then converts and copies it.
     fn capture(&mut self, clock: &dyn UtcClock) -> Result<CapturedImage, CameraAdapterError>;
 
