@@ -32,6 +32,7 @@ pub(crate) enum FakeCaptureStep {
     Image(FakeSourceImage),
     Block(FakeBarrier),
     Fail,
+    Panic,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -150,6 +151,7 @@ impl CameraDevice for FakeCameraDevice {
                     self.receipt(FakeReceipt::CaptureFailed);
                     return Err(CameraAdapterError::CaptureFailed);
                 }
+                Some(FakeCaptureStep::Panic) => panic!("scripted camera thread panic"),
                 Some(FakeCaptureStep::Image(image)) => {
                     self.receipt(FakeReceipt::ImageAcquired);
                     let captured_at = clock.now().map_err(CameraAdapterError::ClockFailed);

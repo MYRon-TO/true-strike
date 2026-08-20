@@ -170,6 +170,41 @@ mod tests {
     }
 
     #[test]
+    fn store_and_preview_each_retain_at_most_one_frame() {
+        let (writer, reader) = latest_frame_store();
+        let generator = FrameIdGenerator::new();
+        let first = frame(&generator, [1, 2, 3]);
+        let first_weak = Arc::downgrade(&first);
+        writer.publish(first);
+        let mut preview = PreviewFrameSlot::new();
+        preview.refresh(reader.latest());
+
+        let second = frame(&generator, [4, 5, 6]);
+        let second_weak = Arc::downgrade(&second);
+        writer.publish(second);
+        assert!(
+            first_weak.upgrade().is_some(),
+            "preview retains the old frame"
+        );
+        preview.refresh(reader.latest());
+        assert!(
+            first_weak.upgrade().is_none(),
+            "replacement releases the old frame"
+        );
+
+        writer.clear();
+        assert!(
+            second_weak.upgrade().is_some(),
+            "preview remains independent of Store clear"
+        );
+        preview.refresh(None);
+        assert!(
+            second_weak.upgrade().is_none(),
+            "preview clear releases its sole frame"
+        );
+    }
+
+    #[test]
     fn preview_slot_replaces_reuses_and_clears_its_single_reference() {
         let generator = FrameIdGenerator::new();
         let first = frame(&generator, [1, 2, 3]);

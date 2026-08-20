@@ -488,6 +488,64 @@ mod tests {
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn initialization_failure_is_fatal_without_state_or_frame_publication() {
+            let (factory, _receipts) = FakeCameraFactory::failing_initialization();
+            let (writer, reader) = latest_frame_store();
+            let actor = spawn_camera_actor(
+                writer,
+                Arc::new(factory),
+                Arc::new(ScriptClock::new(vec![])),
+                FrameIdGenerator::new(),
+            );
+            let projection = actor.client.projection();
+            let start = tokio::spawn({
+                let client = actor.client.clone();
+                async move { client.start().await }
+            });
+
+            assert!(actor.completion.await.unwrap_err().is_panic());
+            assert!(start.await.unwrap_err().is_panic());
+            assert_eq!(*projection.borrow(), CameraActorProjection::NotStarted);
+            assert!(reader.latest().is_none());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn clock_and_conversion_failures_are_fatal_without_partial_frames() {
+            for (step, times) in [
+                (image(vec![1, 2, 3]), vec![]),
+                (
+                    FakeCaptureStep::Image(FakeSourceImage {
+                        width: 1,
+                        height: 1,
+                        stride: 3,
+                        format: FakePixelFormat::Rgb8,
+                        bytes: vec![1, 2],
+                    }),
+                    vec![UtcTimestamp::new(1, 0).unwrap()],
+                ),
+            ] {
+                let (actor, reader, _receipts, _) = spawn_test_actor([step], times);
+                assert_eq!(
+                    actor.client.start().await,
+                    StartCameraResponse::CameraCapturing
+                );
+                assert!(actor.completion.await.unwrap_err().is_panic());
+                assert!(reader.latest().is_none());
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn capture_thread_panic_is_supervised_and_does_not_publish() {
+            let (actor, reader, _receipts, _) = spawn_test_actor([FakeCaptureStep::Panic], vec![]);
+            assert_eq!(
+                actor.client.start().await,
+                StartCameraResponse::CameraCapturing
+            );
+            assert!(actor.completion.await.unwrap_err().is_panic());
+            assert!(reader.latest().is_none());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn close_failure_never_publishes_stopped_or_completes_stop() {
             let barrier = FakeBarrier::new();
             let (factory, receipts) = FakeCameraFactory::scripted(
