@@ -3,6 +3,7 @@
 pub mod codec;
 pub mod error;
 pub mod expression;
+pub mod manager;
 pub mod model;
 pub mod mutation;
 pub mod operators;
@@ -20,6 +21,7 @@ pub use expression::{
     ExpressionTypeEnvironment, FieldCheck, ReferenceTypeError, check_expression,
     check_expression_fields,
 };
+pub use manager::{LoadedProductionScheme, SchemeManager};
 pub use model::{
     ComparisonOperator, DecisionRule, DraftMutation, Expression, ExpressionType, ExpressionValue,
     FiniteF64, InspectionSchemeConfig, ParameterValue, StageConfig,

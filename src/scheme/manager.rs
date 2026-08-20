@@ -1,0 +1,247 @@
+//! Stateless production configuration loading and plan construction.
+
+use std::fs::File;
+use std::io::Read;
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use super::error::{AppCommandError, ConfigLoadPhase};
+use super::model::InspectionSchemeConfig;
+use super::plan::{InspectionPlan, build_inspection_plan};
+use super::registry::OperatorRegistry;
+use super::{decode, validate_config};
+
+/// A complete, owned production-scheme load result.
+#[derive(Debug)]
+pub struct LoadedProductionScheme {
+    pub config_path: PathBuf,
+    pub config: InspectionSchemeConfig,
+    pub plan: Arc<InspectionPlan>,
+}
+
+/// Stateless access to scheme files using one immutable operator registry.
+#[derive(Clone)]
+pub struct SchemeManager {
+    registry: Arc<OperatorRegistry>,
+}
+
+impl SchemeManager {
+    #[must_use]
+    pub fn new(registry: Arc<OperatorRegistry>) -> Self {
+        Self { registry }
+    }
+
+    /// Loads, validates, and builds a production scheme outside Tokio worker threads.
+    pub async fn load_for_production(
+        &self,
+        config_path: PathBuf,
+    ) -> Result<LoadedProductionScheme, AppCommandError> {
+        let registry = Arc::clone(&self.registry);
+        crate::runtime::run_blocking(move || load(config_path, &registry))
+            .await
+            .unwrap_or_else(|error| {
+                panic!("Scheme Manager blocking infrastructure failed: {error:?}")
+            })
+            .value
+    }
+}
+
+fn load(
+    config_path: PathBuf,
+    registry: &OperatorRegistry,
+) -> Result<LoadedProductionScheme, AppCommandError> {
+    let mut file = File::open(&config_path)
+        .map_err(|cause| load_failed(&config_path, ConfigLoadPhase::Open, cause.to_string()))?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)
+        .map_err(|cause| load_failed(&config_path, ConfigLoadPhase::Read, cause.to_string()))?;
+    let config = decode(&bytes).map_err(|cause| {
+        load_failed(
+            &config_path,
+            ConfigLoadPhase::Decode,
+            cause.diagnostic().to_owned(),
+        )
+    })?;
+    validate_config(&config, registry)?;
+    let plan = build_validated_plan(&config, registry);
+
+    Ok(LoadedProductionScheme {
+        config_path,
+        config,
+        plan: Arc::new(plan),
+    })
+}
+
+fn build_validated_plan(
+    config: &InspectionSchemeConfig,
+    registry: &OperatorRegistry,
+) -> InspectionPlan {
+    build_inspection_plan(config, registry)
+        .unwrap_or_else(|error| panic!("validated scheme failed plan construction: {error:?}"))
+}
+
+fn load_failed(
+    config_path: &std::path::Path,
+    phase: ConfigLoadPhase,
+    diagnostic: String,
+) -> AppCommandError {
+    AppCommandError::ConfigLoadFailed {
+        config_path: config_path.to_path_buf(),
+        phase,
+        diagnostic,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Arc, Weak};
+
+    use tempfile::{NamedTempFile, tempdir};
+
+    use super::*;
+    use crate::scheme::error::ConfigLocation;
+
+    const VALID_EMPTY: &[u8] = br#"{
+        "format_version": 1,
+        "scheme_id": "empty_production",
+        "revision": 1,
+        "name": "Empty production",
+        "stages": [],
+        "decision_rule": {"kind": "always_pass"}
+    }"#;
+
+    fn manager() -> SchemeManager {
+        SchemeManager::new(Arc::new(OperatorRegistry::formal()))
+    }
+
+    fn temp_file(bytes: &[u8]) -> NamedTempFile {
+        let file = NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), bytes).unwrap();
+        file
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn valid_empty_execution_scheme_is_loaded_and_built() {
+        let file = temp_file(VALID_EMPTY);
+        let loaded = manager()
+            .load_for_production(file.path().to_path_buf())
+            .await
+            .unwrap();
+
+        assert_eq!(loaded.config_path, file.path());
+        assert_eq!(loaded.config.scheme_id.as_str(), "empty_production");
+        assert!(loaded.plan.executable_stages().is_empty());
+        assert!(matches!(
+            loaded.plan.decision_rule(),
+            crate::scheme::ExecutableDecisionRule::AlwaysPass
+        ));
+    }
+
+    #[tokio::test]
+    async fn open_failure_has_stable_phase_and_path() {
+        let path = tempdir().unwrap().path().join("missing.json");
+        let error = manager()
+            .load_for_production(path.clone())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AppCommandError::ConfigLoadFailed {
+                config_path,
+                phase: ConfigLoadPhase::Open,
+                ..
+            } if config_path == path
+        ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn read_failure_is_distinct_from_open_failure() {
+        let directory = tempdir().unwrap();
+        let path = directory.path().to_path_buf();
+        let error = manager()
+            .load_for_production(path.clone())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AppCommandError::ConfigLoadFailed {
+                config_path,
+                phase: ConfigLoadPhase::Read,
+                ..
+            } if config_path == path
+        ));
+    }
+
+    #[tokio::test]
+    async fn strict_decode_failure_has_decode_phase() {
+        let file = temp_file(b"\xef\xbb\xbf{}");
+        let error = manager()
+            .load_for_production(file.path().to_path_buf())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AppCommandError::ConfigLoadFailed {
+                phase: ConfigLoadPhase::Decode,
+                ..
+            }
+        ));
+    }
+
+    #[tokio::test]
+    async fn first_static_validation_error_is_returned_unchanged() {
+        let file = temp_file(
+            br#"{"format_version":1,"scheme_id":" invalid ","revision":0,"name":"","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        );
+        let error = manager()
+            .load_for_production(file.path().to_path_buf())
+            .await
+            .unwrap_err();
+
+        assert!(matches!(
+            error,
+            AppCommandError::ConfigInvalid {
+                location: ConfigLocation::SchemeId,
+                ref code,
+                ..
+            } if code == "scheme.invalid_id"
+        ));
+    }
+
+    #[test]
+    #[should_panic(expected = "validated scheme failed plan construction")]
+    fn plan_builder_error_at_validated_boundary_is_fatal() {
+        let invalid = decode(
+            br#"{"format_version":1,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        )
+        .unwrap();
+        let registry = OperatorRegistry::formal();
+
+        let _ = build_validated_plan(&invalid, &registry);
+    }
+
+    #[tokio::test]
+    async fn manager_does_not_retain_path_config_or_plan() {
+        let file = temp_file(VALID_EMPTY);
+        let path = file.path().to_path_buf();
+        let manager = manager();
+        let loaded = manager.load_for_production(path.clone()).await.unwrap();
+        let plan: Weak<InspectionPlan> = Arc::downgrade(&loaded.plan);
+
+        assert_eq!(Arc::strong_count(&loaded.plan), 1);
+        drop(loaded);
+        assert!(plan.upgrade().is_none());
+        drop(file);
+        assert!(!path.exists());
+
+        let second = temp_file(VALID_EMPTY);
+        manager
+            .load_for_production(second.path().to_path_buf())
+            .await
+            .unwrap();
+    }
+}
