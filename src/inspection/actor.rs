@@ -221,7 +221,7 @@ impl InspectionActorClient {
 
 pub struct InspectionActorHandle {
     pub client: InspectionActorClient,
-    driver: JoinHandle<()>,
+    pub(crate) driver: JoinHandle<()>,
     pub events: mpsc::UnboundedReceiver<InspectionEvent>,
 }
 

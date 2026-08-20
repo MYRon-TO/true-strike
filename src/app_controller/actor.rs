@@ -649,19 +649,28 @@ mod tests {
         use super::*;
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn executing_idle_response_order_and_increasing_sequences() {
-            let (mut app, camera, barrier, _projection, _events) = controller();
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal()))
+                .with_load_gate(Arc::clone(&gate));
+            let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
             app.wait_until_running().await;
             app.snapshots.borrow_and_update();
+
             let client = app.client.clone();
-            let response = tokio::spawn(async move { client.start_production_inspection().await });
+            let response = tokio::spawn(async move {
+                client
+                    .enter_production_mode(PathBuf::from("missing-one.json"))
+                    .await
+            });
             app.snapshots.changed().await.unwrap();
             let first = match app.snapshots.borrow_and_update().command_status {
                 CommandStatus::Executing { command_seq, .. } => command_seq,
                 status => panic!("expected Executing, got {status:?}"),
             };
+            gate.add_permits(1);
             assert!(matches!(
                 response.await.unwrap(),
-                StartProductionInspectionResponse::InvalidMode(_)
+                EnterProductionModeResponse::ConfigLoadFailed { .. }
             ));
             assert_eq!(
                 app.snapshots.borrow_and_update().command_status,
@@ -669,14 +678,22 @@ mod tests {
             );
 
             let client = app.client.clone();
-            let response = tokio::spawn(async move { client.return_home().await });
+            let response = tokio::spawn(async move {
+                client
+                    .enter_production_mode(PathBuf::from("missing-two.json"))
+                    .await
+            });
             app.snapshots.changed().await.unwrap();
             let second = match app.snapshots.borrow_and_update().command_status {
                 CommandStatus::Executing { command_seq, .. } => command_seq,
                 status => panic!("expected Executing, got {status:?}"),
             };
             assert!(second > first);
-            assert_eq!(response.await.unwrap(), ReturnHomeResponse::ReturnedHome);
+            gate.add_permits(1);
+            assert!(matches!(
+                response.await.unwrap(),
+                EnterProductionModeResponse::ConfigLoadFailed { .. }
+            ));
             assert_eq!(app.snapshots.borrow().command_status, CommandStatus::Idle);
             barrier.release();
             app.completion.abort();
@@ -792,7 +809,7 @@ mod tests {
             let gate = Arc::new(tokio::sync::Semaphore::new(0));
             let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal()))
                 .with_load_gate(Arc::clone(&gate));
-            let (mut app, camera, barrier, _projection, events) = controller_with_manager(manager);
+            let (mut app, camera, barrier, projection, events) = controller_with_manager(manager);
             app.wait_until_running().await;
             app.snapshots.borrow_and_update();
 
@@ -817,7 +834,14 @@ mod tests {
                 crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
             );
             events
-                .send(InspectionEvent::InspectionTimedOut { metadata })
+                .send(InspectionEvent::InspectionTimedOut {
+                    metadata: metadata.clone(),
+                })
+                .unwrap();
+            // A filtered timeout intentionally publishes no snapshot. Drive an independently
+            // observable projection change to prove the owner remained responsive while loading.
+            projection
+                .send(InspectionActorProjection::Running(metadata))
                 .unwrap();
             app.snapshots.changed().await.unwrap();
             assert!(matches!(
@@ -904,7 +928,7 @@ mod tests {
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn accepted_busy_and_request_resources_are_exactly_preserved() {
+        async fn new_frame_and_config_change_do_not_change_the_accepted_request() {
             let file = tempfile::NamedTempFile::new().unwrap();
             std::fs::write(file.path(), VALID_EMPTY).unwrap();
             let (mut app, camera, barrier, writer, inspection, _projection, events) =
@@ -927,6 +951,7 @@ mod tests {
             };
             writer.publish(frame(2));
             std::fs::write(file.path(), b"changed after load").unwrap();
+            app.snapshots.borrow_and_update();
 
             let shown = completed(accepted.clone(), old_frame.clone());
             events
@@ -1034,10 +1059,10 @@ mod tests {
         use super::*;
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-        async fn releases_before_nonblocking_cancel_is_idempotent_and_isolates_old_session() {
+        async fn late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels() {
             let file = tempfile::NamedTempFile::new().unwrap();
             std::fs::write(file.path(), VALID_EMPTY).unwrap();
-            let (mut app, camera, barrier, _writer, inspection, projection, events) =
+            let (mut app, camera, barrier, writer, inspection, projection, events) =
                 recording_controller();
             app.wait_until_running().await;
             let old = inspection::enter(&app.client, file.path()).await;
@@ -1065,7 +1090,20 @@ mod tests {
             app.client.return_home().await;
             assert_eq!(inspection.cancellations.lock().unwrap().len(), 1);
 
+            // A reliable old-session event arriving after Home must not recreate its result.
+            let late_frame = frame(9);
+            events
+                .send(InspectionEvent::InspectionCompleted {
+                    presentation: completed(metadata(old, &late_frame), late_frame),
+                })
+                .unwrap();
+
             let second = inspection::enter(&app.client, file.path()).await;
+            assert!(matches!(
+                &app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Production(screen)
+                    if screen.presentation.is_none()
+            ));
             app.snapshots.borrow_and_update();
             let old_metadata = metadata(old, &frame(7));
             projection
@@ -1078,6 +1116,14 @@ mod tests {
             assert!(
                 matches!(&app.snapshots.borrow().inspection_status, crate::app_controller::snapshot::InspectionStatus::BusyWithPreviousSession { metadata, .. } if metadata.mode_session_id() == old && second != old)
             );
+            let new_frame = frame(10);
+            writer.publish(new_frame);
+            inspection.respond_with(SubmitInspectionResponse::Busy(old_metadata.clone()));
+            assert_eq!(
+                app.client.start_production_inspection().await,
+                StartProductionInspectionResponse::Busy(old_metadata)
+            );
+            app.snapshots.borrow_and_update();
             projection.send(InspectionActorProjection::Idle).unwrap();
             app.snapshots.changed().await.unwrap();
             assert!(matches!(
