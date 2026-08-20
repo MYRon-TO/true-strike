@@ -229,11 +229,15 @@ fn spawn_capture_thread(
     std::thread::Builder::new()
         .name(CAPTURE_THREAD_NAME.into())
         .spawn(move || {
+            let mut initialization_failed = false;
             let result = catch_unwind(AssertUnwindSafe(|| {
                 let mut device = match factory.start() {
                     Ok(device) => device,
                     Err(_) => {
-                        let _ = started.send(Err(()));
+                        initialization_failed = true;
+                        started
+                            .send(Err(()))
+                            .expect("camera actor dropped start boundary");
                         panic!("camera initialization failed");
                     }
                 };
@@ -260,9 +264,11 @@ fn spawn_capture_thread(
                 }
                 device.close().expect("camera close failed");
             }));
-            mailbox
-                .blocking_send(ActorMessage::CaptureThreadFinished(result.is_ok()))
-                .expect("camera actor mailbox closed during completion delivery");
+            if !initialization_failed {
+                mailbox
+                    .blocking_send(ActorMessage::CaptureThreadFinished(result.is_ok()))
+                    .expect("camera actor mailbox closed during completion delivery");
+            }
         })
         .expect("failed to spawn camera capture thread")
 }
@@ -507,6 +513,68 @@ mod tests {
             assert!(start.await.unwrap_err().is_panic());
             assert_eq!(*projection.borrow(), CameraActorProjection::NotStarted);
             assert!(reader.latest().is_none());
+        }
+
+        struct BlockedInitializationFailure {
+            entered: std::sync::mpsc::Sender<()>,
+            release: Mutex<std::sync::mpsc::Receiver<()>>,
+        }
+
+        impl CameraDeviceFactory for BlockedInitializationFailure {
+            fn start(
+                &self,
+            ) -> Result<
+                Box<dyn crate::camera::adapter::CameraDevice>,
+                crate::camera::adapter::CameraAdapterError,
+            > {
+                self.entered.send(()).unwrap();
+                self.release.lock().unwrap().recv().unwrap();
+                Err(crate::camera::adapter::CameraAdapterError::InitializationFailed)
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn initialization_failure_panics_when_control_messages_fill_mailbox() {
+            let (entered, initialization_entered) = std::sync::mpsc::channel();
+            let (release_initialization, release) = std::sync::mpsc::channel();
+            let factory = BlockedInitializationFailure {
+                entered,
+                release: Mutex::new(release),
+            };
+            let (writer, _) = latest_frame_store();
+            let actor = spawn_camera_actor(
+                writer,
+                Arc::new(factory),
+                Arc::new(ScriptClock::new(vec![])),
+                FrameIdGenerator::new(),
+            );
+            let start = tokio::spawn({
+                let client = actor.client.clone();
+                async move { client.start().await }
+            });
+
+            initialization_entered.recv().unwrap();
+            let mut stop_responses = Vec::new();
+            for _ in 0..MAILBOX_CAPACITY {
+                let (respond, response) = oneshot::channel();
+                actor
+                    .client
+                    .mailbox
+                    .try_send(ActorMessage::Stop(respond))
+                    .expect("actor must not drain controls while initialization is blocked");
+                stop_responses.push(response);
+            }
+            release_initialization.send(()).unwrap();
+
+            let completion =
+                tokio::time::timeout(std::time::Duration::from_secs(1), actor.completion)
+                    .await
+                    .expect("initialization failure deadlocked with the full actor mailbox");
+            assert!(completion.unwrap_err().is_panic());
+            assert!(start.await.unwrap_err().is_panic());
+            for response in stop_responses {
+                assert!(response.await.is_err());
+            }
         }
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

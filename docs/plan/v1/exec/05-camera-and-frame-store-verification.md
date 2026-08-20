@@ -49,7 +49,7 @@
 | Stop 全状态、重复 Stop 附着、Stopped 不可重启 | `covers_all_states_and_attaches_waiters_until_close_and_join` | 通过 |
 | 阻塞采集在专用线程且 Actor 前不形成结果队列 | start 线程身份测试、`capture_thread_waits_for_actor_processing_before_next_capture` | 通过 |
 | Stopping 后不发布，迟到结果丢弃；CameraStopped 只在关闭与 join 后完成 | stop/failure 确定性测试；硬件停止为 70 ms、80 ms | 通过 |
-| 初始化、UTC、采集、转换、关闭和线程故障均为 fatal，不伪造成功 | `camera::actor::tests::failures` 全组及 FakeCamera 故障脚本 | 通过 |
+| 初始化、UTC、采集、转换、关闭和线程故障均为 fatal，不伪造成功 | `camera::actor::tests::failures` 全组及 FakeCamera 故障脚本；满邮箱初始化失败回归测试证明 join 不依赖完成事件入队 | 通过 |
 | 慢读取不反压且无历史增长 | 两次各 1198 reads、1197 distinct、16787 skipped；strong_count 当前/最大均为 2 | 通过 |
 | 连续采集、停止释放、进程再次打开设备 | 两次顺序默认 600 秒运行；第二次成功；CameraStopped 均小于 10 秒 | 通过 |
 | 目标 MJPEG 的 RGB 通道与方向 | 用户检查两次 PPM：RGB 正确、无 R/B 颠倒、无上下或左右翻转 | 通过 |
@@ -58,8 +58,9 @@
 ## 4. 交付物与完成标准核对
 
 - Latest Frame Store、只读边界和预览单引用槽已由 Store 测试和硬件慢读取证据验证。
-- Camera SDK 抽象、FakeCamera、固定 nokhwa 适配、规范转换边界、Camera Actor 协议/状态机/投影均由 152 项库测试中的对应 Camera/Store 测试覆盖。
+- Camera SDK 抽象、FakeCamera、固定 nokhwa 适配、规范转换边界、Camera Actor 协议/状态机/投影均由 153 项库测试中的对应 Camera/Store 测试覆盖。
 - FakeCamera 的 Start → Capturing → 多帧替换 → Stop → Stopping → Stopped 闭环、迟到结果、失败路径和资源释放由 Actor、FakeCamera 和 Store 确定性测试覆盖；外部 `tests/camera_actor.rs` 另覆盖 NotStarted Stop 不分配设备资源。
+- `initialization_failure_panics_when_control_messages_fill_mailbox` 使用初始化进入/释放屏障，在 Actor 等待初始化时确定性填满容量 2 的统一邮箱；初始化失败不再发送依赖 Actor 消费的 CaptureThreadFinished，Actor 完成 join 后进入 fatal panic。测试不以 sleep 排列竞争，仅以 1 秒 timeout 作为死锁失败上限。
 - 两次目标硬件运行均持续 600 秒并正常停止；慢读取大量跳帧而引用数不增长；第二次成功重新打开设备；用户完成两幅 PPM 的颜色和方向检查。
 - 应用能够持续发布完整不可变 Frame；读取不阻塞采集且不积压；SDK 缓冲区与 Frame 隔离；Stopping 后不发布；目标摄像头按固定截止停止并释放。阶段 5 完成标准全部通过。
 
@@ -69,7 +70,7 @@
 | --- | --- |
 | `env -u LD_LIBRARY_PATH nix develop --command cargo fmt --check` | 通过；退出码 0，无输出 |
 | `env -u LD_LIBRARY_PATH nix develop --command cargo clippy --all-targets --all-features -- -D warnings` | 通过；退出码 0，dev profile 完成，无 warning |
-| `env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features` | 通过；退出码 0。库测试 152 项、集成测试 21 项、example 参数测试 3 项，共 176 项通过，0 失败、0 忽略；main 与其余 example 测试目标亦通过 |
+| `env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features` | 通过；退出码 0。库测试 153 项、集成测试 21 项、example 参数测试 3 项，共 177 项通过，0 失败、0 忽略；main 与其余 example 测试目标亦通过 |
 | `env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features` | 通过；退出码 0，dev profile 完成 |
 | `git diff --check` | 通过；退出码 0，无输出 |
 
@@ -81,6 +82,7 @@
 
 - 执行计划给出的硬件命令示例带外层 Nix 包装；用户实际在已经进入 `nix-shell-env` 的 shell 中直接运行 Cargo。本记录按实际命令环境记载，未伪造成包装命令。
 - 自动集成闭环主要保留在 crate 内单元测试中，以避免为测试扩大生产公开 API；外部集成测试补充 NotStarted Stop 资源边界。全目标测试统一验证两者。
+- 步骤 8 最终审查返工修复初始化失败时 CaptureThreadFinished 满邮箱发送与 Actor join 的循环等待；仅初始化失败跳过该冗余完成事件，成功启动、采集、正常停止及其他 fatal 完成事件仍沿用统一邮箱。
 
 ### 阻塞项
 
