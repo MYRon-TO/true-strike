@@ -2,7 +2,11 @@
 
 use std::{
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    thread::JoinHandle as ThreadJoinHandle,
 };
 
 use tokio::{
@@ -13,7 +17,9 @@ use tokio::{
 use crate::{
     camera::{
         adapter::{CameraDeviceFactory, CapturedImage},
-        message::{CameraActorProjection, StartCameraResponse},
+        message::{
+            CameraActorProjection, CameraStartRejectReason, StartCameraResponse, StopCameraResponse,
+        },
     },
     domain::{
         frame::{Frame, Rgb8Image},
@@ -28,8 +34,9 @@ const CAPTURE_THREAD_NAME: &str = "camera-capture";
 
 enum ActorMessage {
     Start(oneshot::Sender<StartCameraResponse>),
-    Captured(CapturedImage),
-    CaptureFailed,
+    Stop(oneshot::Sender<StopCameraResponse>),
+    Captured(CapturedImage, oneshot::Sender<()>),
+    CaptureThreadFinished(bool),
 }
 
 /// Cloneable reliable request boundary for the Camera Actor.
@@ -48,6 +55,16 @@ impl CameraActorClient {
             .await
             .expect("camera actor mailbox closed unexpectedly");
         response.await.expect("camera actor dropped Start response")
+    }
+
+    /// Stops capture and waits until the device is closed and its thread is joined.
+    pub async fn stop(&self) -> StopCameraResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(ActorMessage::Stop(respond))
+            .await
+            .expect("camera actor mailbox closed unexpectedly");
+        response.await.expect("camera actor dropped Stop response")
     }
 
     /// Returns a latest-value projection receiver.
@@ -93,43 +110,110 @@ async fn run_actor(
     frame_ids: FrameIdGenerator,
 ) {
     let mut state = CameraActorProjection::NotStarted;
+    let mut stop_signal: Option<Arc<AtomicBool>> = None;
+    let mut capture_thread: Option<ThreadJoinHandle<()>> = None;
+    let mut stop_waiters = Vec::new();
     while let Some(message) = receiver.recv().await {
         match message {
-            ActorMessage::Start(respond) => {
+            ActorMessage::Start(respond) => match state {
+                CameraActorProjection::NotStarted => {
+                    let (started, started_receiver) = oneshot::channel();
+                    let signal = Arc::new(AtomicBool::new(false));
+                    capture_thread = Some(spawn_capture_thread(
+                        factory.clone(),
+                        clock.clone(),
+                        mailbox.clone(),
+                        signal.clone(),
+                        started,
+                    ));
+                    let initialized = started_receiver
+                        .await
+                        .expect("camera capture thread exited during initialization");
+                    if initialized.is_err() {
+                        let thread = capture_thread.take().expect("missing capture thread");
+                        tokio::task::spawn_blocking(move || thread.join())
+                            .await
+                            .expect("camera capture join task failed")
+                            .expect("camera capture thread panicked");
+                        panic!("camera initialization failed");
+                    }
+                    stop_signal = Some(signal);
+                    state = CameraActorProjection::Capturing;
+                    projection
+                        .send(state)
+                        .expect("camera projection receivers closed unexpectedly");
+                    respond
+                        .send(StartCameraResponse::CameraCapturing)
+                        .expect("StartCamera requester dropped response");
+                }
+                CameraActorProjection::Stopped => respond
+                    .send(StartCameraResponse::CameraStartRejected(
+                        CameraStartRejectReason::RestartNotSupported,
+                    ))
+                    .expect("StartCamera requester dropped response"),
+                CameraActorProjection::Capturing | CameraActorProjection::Stopping => {
+                    panic!("StartCamera received while camera active")
+                }
+            },
+            ActorMessage::Stop(respond) => match state {
+                CameraActorProjection::NotStarted => respond
+                    .send(StopCameraResponse::CameraWasNotStarted)
+                    .expect("StopCamera requester dropped response"),
+                CameraActorProjection::Capturing => {
+                    state = CameraActorProjection::Stopping;
+                    projection
+                        .send(state)
+                        .expect("camera projection receivers closed unexpectedly");
+                    stop_waiters.push(respond);
+                    stop_signal
+                        .as_ref()
+                        .expect("capturing camera has no stop signal")
+                        .store(true, Ordering::Release);
+                }
+                CameraActorProjection::Stopping => stop_waiters.push(respond),
+                CameraActorProjection::Stopped => respond
+                    .send(StopCameraResponse::CameraStopped)
+                    .expect("StopCamera requester dropped response"),
+            },
+            ActorMessage::Captured(captured, processed) => {
+                if state == CameraActorProjection::Capturing {
+                    let image = Rgb8Image::try_from_packed_bytes(
+                        captured.width,
+                        captured.height,
+                        captured.pixels,
+                    )
+                    .expect("camera adapter produced a non-canonical RGB8 image");
+                    let frame = Arc::new(Frame::new(frame_ids.next(), captured.captured_at, image));
+                    writer.publish(frame);
+                }
+                processed
+                    .send(())
+                    .expect("camera capture thread dropped processing handshake");
+            }
+            ActorMessage::CaptureThreadFinished(success) => {
+                let thread = capture_thread
+                    .take()
+                    .expect("camera capture thread completed more than once");
+                tokio::task::spawn_blocking(move || thread.join())
+                    .await
+                    .expect("camera capture join task failed")
+                    .expect("camera capture thread panicked");
+                assert!(success, "camera capture thread failed");
                 assert_eq!(
                     state,
-                    CameraActorProjection::NotStarted,
-                    "StartCamera received after camera start"
+                    CameraActorProjection::Stopping,
+                    "camera capture thread exited unexpectedly"
                 );
-                let (started, started_receiver) = oneshot::channel();
-                spawn_capture_thread(factory.clone(), clock.clone(), mailbox.clone(), started);
-                started_receiver
-                    .await
-                    .expect("camera capture thread exited during initialization");
-                state = CameraActorProjection::Capturing;
+                state = CameraActorProjection::Stopped;
                 projection
                     .send(state)
                     .expect("camera projection receivers closed unexpectedly");
-                respond
-                    .send(StartCameraResponse::CameraCapturing)
-                    .expect("StartCamera requester dropped response");
+                for waiter in stop_waiters.drain(..) {
+                    waiter
+                        .send(StopCameraResponse::CameraStopped)
+                        .expect("StopCamera requester dropped response");
+                }
             }
-            ActorMessage::Captured(captured) => {
-                assert_eq!(
-                    state,
-                    CameraActorProjection::Capturing,
-                    "capture arrived before camera start"
-                );
-                let image = Rgb8Image::try_from_packed_bytes(
-                    captured.width,
-                    captured.height,
-                    captured.pixels,
-                )
-                .expect("camera adapter produced a non-canonical RGB8 image");
-                let frame = Arc::new(Frame::new(frame_ids.next(), captured.captured_at, image));
-                writer.publish(frame);
-            }
-            ActorMessage::CaptureFailed => panic!("camera capture thread failed"),
         }
     }
     panic!("camera actor mailbox closed unexpectedly");
@@ -139,32 +223,48 @@ fn spawn_capture_thread(
     factory: Arc<dyn CameraDeviceFactory>,
     clock: Arc<dyn UtcClock>,
     mailbox: mpsc::Sender<ActorMessage>,
-    started: oneshot::Sender<()>,
-) {
+    stop: Arc<AtomicBool>,
+    started: oneshot::Sender<Result<(), ()>>,
+) -> ThreadJoinHandle<()> {
     std::thread::Builder::new()
         .name(CAPTURE_THREAD_NAME.into())
         .spawn(move || {
             let result = catch_unwind(AssertUnwindSafe(|| {
-                let mut device = factory.start().expect("camera initialization failed");
+                let mut device = match factory.start() {
+                    Ok(device) => device,
+                    Err(_) => {
+                        let _ = started.send(Err(()));
+                        panic!("camera initialization failed");
+                    }
+                };
                 started
-                    .send(())
+                    .send(Ok(()))
                     .expect("camera actor dropped start boundary");
                 loop {
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
                     let captured = device
                         .capture(clock.as_ref())
                         .expect("camera capture failed");
+                    let (processed, processing) = oneshot::channel();
                     mailbox
-                        .blocking_send(ActorMessage::Captured(captured))
+                        .blocking_send(ActorMessage::Captured(captured, processed))
                         .expect("camera actor mailbox closed during capture delivery");
+                    processing
+                        .blocking_recv()
+                        .expect("camera actor dropped capture processing handshake");
+                    if stop.load(Ordering::Acquire) {
+                        break;
+                    }
                 }
+                device.close().expect("camera close failed");
             }));
-            if result.is_err() {
-                mailbox
-                    .blocking_send(ActorMessage::CaptureFailed)
-                    .expect("camera actor mailbox closed during fatal delivery");
-            }
+            mailbox
+                .blocking_send(ActorMessage::CaptureThreadFinished(result.is_ok()))
+                .expect("camera actor mailbox closed during completion delivery");
         })
-        .expect("failed to spawn camera capture thread");
+        .expect("failed to spawn camera capture thread")
 }
 
 #[cfg(test)]
@@ -291,6 +391,147 @@ mod tests {
         }
     }
 
+    mod stop {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn covers_all_states_and_attaches_waiters_until_close_and_join() {
+            let barrier = FakeBarrier::new();
+            let (actor, reader, receipts, _) = spawn_test_actor(
+                [
+                    image(vec![1, 2, 3]),
+                    FakeCaptureStep::Block(barrier.clone()),
+                    image(vec![4, 5, 6]),
+                ],
+                vec![
+                    UtcTimestamp::new(1, 0).unwrap(),
+                    UtcTimestamp::new(2, 0).unwrap(),
+                ],
+            );
+            assert_eq!(
+                actor.client.stop().await,
+                StopCameraResponse::CameraWasNotStarted
+            );
+            assert_eq!(
+                actor.client.start().await,
+                StartCameraResponse::CameraCapturing
+            );
+            for expected in [
+                FakeReceipt::Started,
+                FakeReceipt::ImageAcquired,
+                FakeReceipt::ClockRead,
+                FakeReceipt::Converted,
+                FakeReceipt::Blocking,
+            ] {
+                assert_eq!(receipts.recv().unwrap(), expected);
+            }
+            while reader.latest().is_none() {
+                tokio::task::yield_now().await;
+            }
+            let retained = reader.latest().unwrap();
+            let first = tokio::spawn({
+                let client = actor.client.clone();
+                async move { client.stop().await }
+            });
+            let mut projection = actor.client.projection();
+            while *projection.borrow_and_update() != CameraActorProjection::Stopping {
+                projection.changed().await.unwrap();
+            }
+            let second = tokio::spawn({
+                let client = actor.client.clone();
+                async move { client.stop().await }
+            });
+            assert!(!first.is_finished());
+            assert!(!second.is_finished());
+
+            barrier.release();
+            for expected in [
+                FakeReceipt::Released,
+                FakeReceipt::ImageAcquired,
+                FakeReceipt::ClockRead,
+                FakeReceipt::Converted,
+                FakeReceipt::Closed,
+            ] {
+                assert_eq!(receipts.recv().unwrap(), expected);
+            }
+            assert_eq!(first.await.unwrap(), StopCameraResponse::CameraStopped);
+            assert_eq!(second.await.unwrap(), StopCameraResponse::CameraStopped);
+            assert_eq!(*projection.borrow(), CameraActorProjection::Stopped);
+            assert_eq!(reader.latest().unwrap().frame_id(), retained.frame_id());
+            assert_eq!(retained.image().pixels(), &[1, 2, 3]);
+            assert_eq!(actor.client.stop().await, StopCameraResponse::CameraStopped);
+            assert_eq!(
+                actor.client.start().await,
+                StartCameraResponse::CameraStartRejected(
+                    CameraStartRejectReason::RestartNotSupported
+                )
+            );
+
+            actor.completion.abort();
+        }
+    }
+
+    mod failures {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn capture_failure_is_fatal_and_does_not_publish() {
+            let (actor, reader, receipts, _) = spawn_test_actor([FakeCaptureStep::Fail], vec![]);
+            assert_eq!(
+                actor.client.start().await,
+                StartCameraResponse::CameraCapturing
+            );
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::CaptureFailed);
+            assert!(actor.completion.await.unwrap_err().is_panic());
+            assert!(reader.latest().is_none());
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn close_failure_never_publishes_stopped_or_completes_stop() {
+            let barrier = FakeBarrier::new();
+            let (factory, receipts) = FakeCameraFactory::scripted(
+                [
+                    FakeCaptureStep::Block(barrier.clone()),
+                    image(vec![1, 2, 3]),
+                ],
+                true,
+            );
+            let (writer, _) = latest_frame_store();
+            let actor = spawn_camera_actor(
+                writer,
+                Arc::new(factory),
+                Arc::new(ScriptClock::new(vec![UtcTimestamp::new(1, 0).unwrap()])),
+                FrameIdGenerator::new(),
+            );
+            assert_eq!(
+                actor.client.start().await,
+                StartCameraResponse::CameraCapturing
+            );
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
+            let mut projection = actor.client.projection();
+            let stop = tokio::spawn({
+                let client = actor.client.clone();
+                async move { client.stop().await }
+            });
+            projection.changed().await.unwrap();
+            barrier.release();
+            for expected in [
+                FakeReceipt::Released,
+                FakeReceipt::ImageAcquired,
+                FakeReceipt::ClockRead,
+                FakeReceipt::Converted,
+                FakeReceipt::CloseFailed,
+            ] {
+                assert_eq!(receipts.recv().unwrap(), expected);
+            }
+            assert!(actor.completion.await.unwrap_err().is_panic());
+            assert!(stop.await.unwrap_err().is_panic());
+            assert_eq!(*projection.borrow(), CameraActorProjection::Stopping);
+        }
+    }
+
     mod capture {
         use super::*;
 
@@ -348,6 +589,50 @@ mod tests {
 
             actor.completion.abort();
             barrier.release();
+        }
+
+        #[test]
+        fn capture_thread_waits_for_actor_processing_before_next_capture() {
+            let (factory, receipts) =
+                FakeCameraFactory::scripted([image(vec![1, 2, 3]), image(vec![4, 5, 6])], false);
+            let clock = Arc::new(ScriptClock::new(vec![
+                UtcTimestamp::new(1, 0).unwrap(),
+                UtcTimestamp::new(2, 0).unwrap(),
+            ]));
+            let (mailbox, mut receiver) = mpsc::channel(MAILBOX_CAPACITY);
+            let stop = Arc::new(AtomicBool::new(false));
+            let (started, start_result) = oneshot::channel();
+            let thread =
+                spawn_capture_thread(Arc::new(factory), clock, mailbox, stop.clone(), started);
+            assert_eq!(start_result.blocking_recv().unwrap(), Ok(()));
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+            let processed = match receiver.blocking_recv().unwrap() {
+                ActorMessage::Captured(captured, processed) => {
+                    assert_eq!(captured.pixels, [1, 2, 3]);
+                    processed
+                }
+                _ => panic!("expected first captured image"),
+            };
+            for expected in [
+                FakeReceipt::ImageAcquired,
+                FakeReceipt::ClockRead,
+                FakeReceipt::Converted,
+            ] {
+                assert_eq!(receipts.recv().unwrap(), expected);
+            }
+            assert!(matches!(
+                receipts.try_recv(),
+                Err(std::sync::mpsc::TryRecvError::Empty)
+            ));
+
+            stop.store(true, Ordering::Release);
+            processed.send(()).unwrap();
+            assert_eq!(receipts.recv().unwrap(), FakeReceipt::Closed);
+            assert!(matches!(
+                receiver.blocking_recv().unwrap(),
+                ActorMessage::CaptureThreadFinished(true)
+            ));
+            thread.join().unwrap();
         }
     }
 }
