@@ -23,12 +23,24 @@ pub struct LoadedProductionScheme {
 #[derive(Clone)]
 pub struct SchemeManager {
     registry: Arc<OperatorRegistry>,
+    #[cfg(test)]
+    load_gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl SchemeManager {
     #[must_use]
     pub fn new(registry: Arc<OperatorRegistry>) -> Self {
-        Self { registry }
+        Self {
+            registry,
+            #[cfg(test)]
+            load_gate: None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_load_gate(mut self, gate: Arc<tokio::sync::Semaphore>) -> Self {
+        self.load_gate = Some(gate);
+        self
     }
 
     /// Loads, validates, and builds a production scheme outside Tokio worker threads.
@@ -36,6 +48,13 @@ impl SchemeManager {
         &self,
         config_path: PathBuf,
     ) -> Result<LoadedProductionScheme, AppCommandError> {
+        #[cfg(test)]
+        if let Some(gate) = &self.load_gate {
+            gate.acquire()
+                .await
+                .expect("Scheme Manager test load gate closed")
+                .forget();
+        }
         let registry = Arc::clone(&self.registry);
         crate::runtime::run_blocking(move || load(config_path, &registry))
             .await

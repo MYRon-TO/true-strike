@@ -12,8 +12,9 @@ use crate::{
         actor::CameraActorClient,
         message::{CameraActorProjection, StartCameraResponse},
     },
-    domain::id::CommandSeqGenerator,
+    domain::id::{CommandSeq, CommandSeqGenerator, ModeSessionIdGenerator},
     inspection::message::{InspectionActorProjection, InspectionEvent},
+    scheme::{AppCommandError, LoadedProductionScheme, SchemeManager},
 };
 
 use super::{
@@ -22,7 +23,7 @@ use super::{
         StartProductionInspectionResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
-    state::{AppMode, AppState, ApplicationLifecycle, Home},
+    state::{AppMode, AppState, ApplicationLifecycle, Home, ProductionMode},
 };
 
 const COMMAND_MAILBOX_CAPACITY: usize = 16;
@@ -31,6 +32,19 @@ enum Command {
     EnterProductionMode(PathBuf, oneshot::Sender<EnterProductionModeResponse>),
     StartProductionInspection(oneshot::Sender<StartProductionInspectionResponse>),
     ReturnHome(oneshot::Sender<ReturnHomeResponse>),
+}
+
+#[derive(Debug)]
+enum InternalMessage {
+    SchemeLoaded {
+        command_seq: CommandSeq,
+        result: Result<LoadedProductionScheme, AppCommandError>,
+    },
+}
+
+struct PendingEnter {
+    command_seq: CommandSeq,
+    respond: oneshot::Sender<EnterProductionModeResponse>,
 }
 
 /// Cloneable reliable command boundary for the application controller.
@@ -95,6 +109,7 @@ impl AppController {
 #[must_use]
 pub fn spawn_app_controller(
     camera: CameraActorClient,
+    scheme_manager: SchemeManager,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
 ) -> AppController {
@@ -110,6 +125,7 @@ pub fn spawn_app_controller(
     let (startup, startup_receiver) = oneshot::channel();
     let completion = tokio::spawn(run_driver(
         camera,
+        scheme_manager,
         commands,
         inspection_projection,
         inspection_events,
@@ -126,6 +142,7 @@ pub fn spawn_app_controller(
 
 async fn run_driver(
     camera: CameraActorClient,
+    scheme_manager: SchemeManager,
     mut commands: mpsc::Receiver<Command>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
@@ -140,7 +157,7 @@ async fn run_driver(
 
     // Home and Running become valid together; no AppState exists before this boundary.
     let lifecycle = ApplicationLifecycle::Running;
-    let app_state = AppState::Home(Home);
+    let mut app_state = AppState::Home(Home);
     let mut camera_projection = camera.projection();
     let mut command_status = CommandStatus::Idle;
     publish(
@@ -156,7 +173,9 @@ async fn run_driver(
         .expect("application startup requester dropped confirmation");
 
     let command_sequences = CommandSeqGenerator::new();
-    let mut pending_enter: Option<(PathBuf, oneshot::Sender<EnterProductionModeResponse>)> = None;
+    let mode_sessions = ModeSessionIdGenerator::new();
+    let mut pending_enter: Option<PendingEnter> = None;
+    let mut scheme_load_task: Option<JoinHandle<InternalMessage>> = None;
     loop {
         tokio::select! {
             command = commands.recv(), if pending_enter.is_none() => {
@@ -170,10 +189,23 @@ async fn run_driver(
                 // business operations do not begin until their approved later steps.
                 match command {
                     Command::EnterProductionMode(path, respond) => {
-                        // Step 4 will start the state-outside preparation and complete this
-                        // reliable response. Keeping it current here proves that queued commands
-                        // cannot overtake an unfinished foreground command.
-                        pending_enter = Some((path, respond));
+                        if lifecycle != ApplicationLifecycle::Running || app_state.mode() != AppMode::Home {
+                            let result = EnterProductionModeResponse::InvalidMode(InvalidMode {
+                                command: super::message::AppCommandKind::EnterProductionMode,
+                                actual: app_state.mode(),
+                                expected: AppMode::Home,
+                            });
+                            command_status = CommandStatus::Idle;
+                            publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                            respond.send(result).expect("EnterProductionMode requester dropped response");
+                        } else {
+                            pending_enter = Some(PendingEnter { command_seq, respond });
+                            let manager = scheme_manager.clone();
+                            scheme_load_task = Some(tokio::spawn(async move {
+                                let result = manager.load_for_production(path).await;
+                                InternalMessage::SchemeLoaded { command_seq, result }
+                            }));
+                        }
                     }
                     Command::StartProductionInspection(respond) => {
                         let result = StartProductionInspectionResponse::InvalidMode(InvalidMode {
@@ -192,6 +224,45 @@ async fn run_driver(
                     }
                 }
             }
+            completion = async {
+                scheme_load_task
+                    .as_mut()
+                    .expect("guarded Scheme Manager task missing")
+                    .await
+            }, if scheme_load_task.is_some() => {
+                let message = completion.unwrap_or_else(|error| {
+                    panic!("Scheme Manager waiting task failed: {error}")
+                });
+                scheme_load_task.take();
+                let InternalMessage::SchemeLoaded { command_seq, result } = message;
+                let pending = pending_enter.take().expect("Scheme Manager completion without current command");
+                assert_eq!(pending.command_seq, command_seq, "Scheme Manager completion generation mismatch");
+                let response = match result {
+                    Ok(loaded) => {
+                        let mode_session_id = mode_sessions.next();
+                        app_state = AppState::ProductionMode(ProductionMode {
+                            mode_session_id,
+                            config_path: loaded.config_path,
+                            loaded_config: loaded.config,
+                            production_plan: loaded.plan,
+                            presentation: None,
+                        });
+                        EnterProductionModeResponse::EnteredProductionMode(mode_session_id)
+                    }
+                    Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => {
+                        EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic }
+                    }
+                    Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => {
+                        EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic }
+                    }
+                    Err(AppCommandError::ConfigSaveFailed { .. }) => {
+                        panic!("Scheme Manager returned an unrelated save error")
+                    }
+                };
+                command_status = CommandStatus::Idle;
+                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                pending.respond.send(response).expect("EnterProductionMode requester dropped response");
+            }
             changed = camera_projection.changed() => {
                 changed.expect("camera projection sender closed unexpectedly");
                 publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
@@ -202,7 +273,9 @@ async fn run_driver(
             }
             event = inspection_events.recv() => {
                 event.expect("inspection event channel closed unexpectedly");
-                // Event-to-domain handling is deliberately introduced by step 5.
+                // Step 5 introduces event-to-domain mutation. Receipt still participates in the
+                // serialized loop and republishes the current projection while Scheme loading waits.
+                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
             }
         }
     }
@@ -245,9 +318,31 @@ mod tests {
         },
         domain::{id::FrameIdGenerator, time::SystemUtcClock},
         frame_store::latest_frame_store,
+        scheme::OperatorRegistry,
     };
 
+    const VALID_EMPTY: &[u8] = br#"{
+        "format_version": 1,
+        "scheme_id": "empty_production",
+        "revision": 1,
+        "name": "Empty production",
+        "stages": [],
+        "decision_rule": {"kind": "always_pass"}
+    }"#;
+
     fn controller() -> (
+        AppController,
+        crate::camera::actor::CameraActor,
+        FakeBarrier,
+        watch::Sender<InspectionActorProjection>,
+        mpsc::UnboundedSender<InspectionEvent>,
+    ) {
+        controller_with_manager(SchemeManager::new(Arc::new(OperatorRegistry::formal())))
+    }
+
+    fn controller_with_manager(
+        scheme_manager: SchemeManager,
+    ) -> (
         AppController,
         crate::camera::actor::CameraActor,
         FakeBarrier,
@@ -266,7 +361,12 @@ mod tests {
         );
         let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
         let (events_tx, events_rx) = mpsc::unbounded_channel();
-        let controller = spawn_app_controller(camera.client.clone(), projection_rx, events_rx);
+        let controller = spawn_app_controller(
+            camera.client.clone(),
+            scheme_manager,
+            projection_rx,
+            events_rx,
+        );
         (controller, camera, barrier, projection_tx, events_tx)
     }
 
@@ -338,7 +438,10 @@ mod tests {
 
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
         async fn unfinished_command_prevents_fifo_successor_from_starting() {
-            let (mut app, camera, barrier, _projection, _events) = controller();
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal()))
+                .with_load_gate(Arc::clone(&gate));
+            let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
             app.wait_until_running().await;
             app.snapshots.borrow_and_update();
             let client = app.client.clone();
@@ -364,6 +467,154 @@ mod tests {
             queued.abort();
             barrier.release();
             app.completion.abort();
+            camera.completion.abort();
+        }
+    }
+
+    mod enter_production {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn valid_scheme_is_atomically_committed_before_response() {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), VALID_EMPTY).unwrap();
+            let (mut app, camera, barrier, _projection, _events) = controller();
+            app.wait_until_running().await;
+
+            let response = app
+                .client
+                .enter_production_mode(file.path().to_path_buf())
+                .await;
+            let mode_session_id = match response {
+                EnterProductionModeResponse::EnteredProductionMode(id) => id,
+                response => panic!("expected successful entry, got {response:?}"),
+            };
+            assert_eq!(app.snapshots.borrow().command_status, CommandStatus::Idle);
+            assert!(matches!(
+                &app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Production(screen)
+                    if screen.mode_session_id == mode_session_id && screen.config_path == file.path()
+            ));
+
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn load_failure_keeps_home_and_invalid_mode_does_not_reload() {
+            let missing = tempfile::tempdir().unwrap().path().join("missing.json");
+            let (mut app, camera, barrier, _projection, _events) = controller();
+            app.wait_until_running().await;
+            assert!(matches!(
+                app.client.enter_production_mode(missing).await,
+                EnterProductionModeResponse::ConfigLoadFailed {
+                    phase: crate::scheme::ConfigLoadPhase::Open,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Home
+            ));
+
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), VALID_EMPTY).unwrap();
+            app.client
+                .enter_production_mode(file.path().to_path_buf())
+                .await;
+            std::fs::remove_file(file.path()).unwrap();
+            assert!(matches!(
+                app.client
+                    .enter_production_mode(file.path().to_path_buf())
+                    .await,
+                EnterProductionModeResponse::InvalidMode(_)
+            ));
+
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+    }
+
+    mod scheme_wait {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn events_are_processed_and_successor_stays_queued_while_loading() {
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal()))
+                .with_load_gate(Arc::clone(&gate));
+            let (mut app, camera, barrier, _projection, events) = controller_with_manager(manager);
+            app.wait_until_running().await;
+            app.snapshots.borrow_and_update();
+
+            let client = app.client.clone();
+            let entering = tokio::spawn(async move {
+                client
+                    .enter_production_mode(PathBuf::from("missing.json"))
+                    .await
+            });
+            app.snapshots.changed().await.unwrap();
+            app.snapshots.borrow_and_update();
+            let client = app.client.clone();
+            let queued = tokio::spawn(async move { client.return_home().await });
+
+            let metadata = crate::inspection::message::InspectionMetadata::new(
+                crate::domain::id::InspectionIdGenerator::new().next(),
+                crate::domain::id::ModeSessionIdGenerator::new().next(),
+                crate::inspection::message::InspectionKind::Production,
+                crate::domain::id::FrameIdGenerator::new().next(),
+                crate::domain::id::SchemeId::new("scheme").unwrap(),
+                1,
+                crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
+            );
+            events
+                .send(InspectionEvent::InspectionTimedOut { metadata })
+                .unwrap();
+            app.snapshots.changed().await.unwrap();
+            assert!(matches!(
+                app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Home
+            ));
+            assert!(matches!(
+                app.snapshots.borrow().command_status,
+                CommandStatus::Executing { .. }
+            ));
+            assert!(!queued.is_finished());
+
+            gate.add_permits(1);
+            assert!(matches!(
+                entering.await.unwrap(),
+                EnterProductionModeResponse::ConfigLoadFailed { .. }
+            ));
+            assert_eq!(queued.await.unwrap(), ReturnHomeResponse::ReturnedHome);
+
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn scheme_manager_wait_task_panic_is_driver_fatal() {
+            let gate = Arc::new(tokio::sync::Semaphore::new(0));
+            gate.close();
+            let manager =
+                SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(gate);
+            let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
+            app.wait_until_running().await;
+
+            let client = app.client.clone();
+            let request = tokio::spawn(async move {
+                client
+                    .enter_production_mode(PathBuf::from("unused.json"))
+                    .await
+            });
+            let driver_error = app.completion.await.expect_err("driver must fail fatally");
+            assert!(driver_error.is_panic());
+            assert!(request.await.unwrap_err().is_panic());
+
+            barrier.release();
             camera.completion.abort();
         }
     }
