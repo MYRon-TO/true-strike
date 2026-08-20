@@ -1,1 +1,5 @@
-//! Boundary for the sole owner of application state.
+//! Pure application-controller state, command, and view boundaries.
+
+pub mod message;
+pub mod snapshot;
+pub mod state;

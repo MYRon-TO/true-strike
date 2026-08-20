@@ -1,0 +1,366 @@
+//! Owned, immutable GUI snapshot values and their side-effect-free composition.
+
+use std::{path::PathBuf, sync::Arc};
+
+use crate::{
+    camera::message::CameraActorProjection,
+    domain::id::{CommandSeq, ModeSessionId, SchemeId},
+    inspection::{
+        message::{CancellationReason, InspectionActorProjection, InspectionMetadata},
+        presentation::InspectionPresentation,
+    },
+};
+
+use super::state::{AppState, ApplicationLifecycle};
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForegroundOperation {
+    EnteringProductionMode,
+    ReturningHome,
+    StartingProductionInspection,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CommandStatus {
+    Idle,
+    Executing {
+        command_seq: CommandSeq,
+        operation: ForegroundOperation,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub enum Screen {
+    Unavailable,
+    Home,
+    Production(ProductionScreenSnapshot),
+}
+
+#[derive(Clone, Debug)]
+pub struct ProductionScreenSnapshot {
+    pub mode_session_id: ModeSessionId,
+    pub config_path: PathBuf,
+    pub scheme_id: SchemeId,
+    pub scheme_revision: u64,
+    pub scheme_name: String,
+    pub presentation: Option<Arc<InspectionPresentation>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CameraStatus {
+    Starting,
+    Capturing,
+    Stopping,
+    Stopped,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PreviousSessionActivity {
+    Running,
+    Cancelling(CancellationReason),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InspectionStatus {
+    Unavailable,
+    Idle,
+    Running(InspectionMetadata),
+    Cancelling {
+        metadata: InspectionMetadata,
+        reason: CancellationReason,
+    },
+    BusyWithPreviousSession {
+        metadata: InspectionMetadata,
+        activity: PreviousSessionActivity,
+    },
+}
+
+#[derive(Clone, Debug)]
+pub struct AppViewSnapshot {
+    pub lifecycle: ApplicationLifecycle,
+    pub screen: Screen,
+    pub camera_status: CameraStatus,
+    pub inspection_status: InspectionStatus,
+    pub command_status: CommandStatus,
+}
+
+#[must_use]
+pub fn compose_snapshot(
+    lifecycle: ApplicationLifecycle,
+    app_state: Option<&AppState>,
+    camera_projection: CameraActorProjection,
+    inspection_projection: &InspectionActorProjection,
+    command_status: CommandStatus,
+) -> AppViewSnapshot {
+    let running_state = match (lifecycle, app_state) {
+        (ApplicationLifecycle::Running, Some(state)) => Some(state),
+        (ApplicationLifecycle::Running, None) => panic!("Running lifecycle requires AppState"),
+        (_, None) => None,
+        (_, Some(_)) => panic!("AppState is only valid while lifecycle is Running"),
+    };
+    AppViewSnapshot {
+        lifecycle,
+        screen: running_state.map_or(Screen::Unavailable, compose_screen),
+        camera_status: compose_camera_status(lifecycle, camera_projection),
+        inspection_status: running_state.map_or(InspectionStatus::Unavailable, |state| {
+            compose_inspection_status(state, inspection_projection)
+        }),
+        command_status: if running_state.is_some() {
+            command_status
+        } else {
+            CommandStatus::Idle
+        },
+    }
+}
+
+fn compose_screen(app_state: &AppState) -> Screen {
+    match app_state {
+        AppState::Home(_) => Screen::Home,
+        AppState::ProductionMode(state) => Screen::Production(ProductionScreenSnapshot {
+            mode_session_id: state.mode_session_id,
+            config_path: state.config_path.clone(),
+            scheme_id: state.loaded_config.scheme_id.clone(),
+            scheme_revision: state.loaded_config.revision,
+            scheme_name: state.loaded_config.name.clone(),
+            presentation: state.presentation.clone(),
+        }),
+    }
+}
+
+const fn compose_camera_status(
+    lifecycle: ApplicationLifecycle,
+    projection: CameraActorProjection,
+) -> CameraStatus {
+    if matches!(lifecycle, ApplicationLifecycle::Starting) {
+        return CameraStatus::Starting;
+    }
+    match projection {
+        CameraActorProjection::NotStarted => CameraStatus::Starting,
+        CameraActorProjection::Capturing => CameraStatus::Capturing,
+        CameraActorProjection::Stopping => CameraStatus::Stopping,
+        CameraActorProjection::Stopped => CameraStatus::Stopped,
+    }
+}
+
+fn compose_inspection_status(
+    app_state: &AppState,
+    projection: &InspectionActorProjection,
+) -> InspectionStatus {
+    match projection {
+        InspectionActorProjection::Idle => InspectionStatus::Idle,
+        InspectionActorProjection::Running(metadata) => {
+            compose_active_inspection(app_state, metadata, PreviousSessionActivity::Running)
+        }
+        InspectionActorProjection::Cancelling(metadata, reason) => compose_active_inspection(
+            app_state,
+            metadata,
+            PreviousSessionActivity::Cancelling(*reason),
+        ),
+    }
+}
+
+fn compose_active_inspection(
+    app_state: &AppState,
+    metadata: &InspectionMetadata,
+    activity: PreviousSessionActivity,
+) -> InspectionStatus {
+    let same_session = app_state.mode_session_id() == Some(metadata.mode_session_id());
+    if !same_session {
+        return InspectionStatus::BusyWithPreviousSession {
+            metadata: metadata.clone(),
+            activity,
+        };
+    }
+    match activity {
+        PreviousSessionActivity::Running => InspectionStatus::Running(metadata.clone()),
+        PreviousSessionActivity::Cancelling(reason) => InspectionStatus::Cancelling {
+            metadata: metadata.clone(),
+            reason,
+        },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        app_controller::state::{Home, ProductionMode},
+        domain::{
+            id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator},
+            time::UtcTimestamp,
+        },
+        inspection::message::InspectionKind,
+        scheme::{DecisionRule, InspectionSchemeConfig, OperatorRegistry, build_inspection_plan},
+    };
+
+    fn metadata(mode_session_id: ModeSessionId) -> InspectionMetadata {
+        InspectionMetadata::new(
+            InspectionIdGenerator::new().next(),
+            mode_session_id,
+            InspectionKind::Production,
+            FrameIdGenerator::new().next(),
+            SchemeId::new("scheme").unwrap(),
+            4,
+            UtcTimestamp::new(1, 0).unwrap(),
+        )
+    }
+
+    fn production_state() -> AppState {
+        let config = InspectionSchemeConfig {
+            scheme_id: SchemeId::new("scheme").unwrap(),
+            revision: 4,
+            name: "Owned scheme".into(),
+            stages: vec![],
+            decision_rule: DecisionRule::AlwaysPass,
+        };
+        let plan = build_inspection_plan(&config, &OperatorRegistry::formal()).unwrap();
+        AppState::ProductionMode(ProductionMode {
+            mode_session_id: ModeSessionIdGenerator::new().next(),
+            config_path: PathBuf::from("scheme.json"),
+            loaded_config: config,
+            production_plan: Arc::new(plan),
+            presentation: None,
+        })
+    }
+
+    #[test]
+    fn non_running_lifecycles_force_unavailable_idle_snapshot_fields() {
+        for lifecycle in [
+            ApplicationLifecycle::Starting,
+            ApplicationLifecycle::ShuttingDown,
+            ApplicationLifecycle::Terminated,
+        ] {
+            let snapshot = compose_snapshot(
+                lifecycle,
+                None,
+                CameraActorProjection::Capturing,
+                &InspectionActorProjection::Idle,
+                CommandStatus::Executing {
+                    command_seq: crate::domain::id::CommandSeqGenerator::new().next(),
+                    operation: ForegroundOperation::ReturningHome,
+                },
+            );
+            assert!(matches!(snapshot.screen, Screen::Unavailable));
+            assert_eq!(snapshot.inspection_status, InspectionStatus::Unavailable);
+            assert_eq!(snapshot.command_status, CommandStatus::Idle);
+        }
+    }
+
+    #[test]
+    fn inspection_status_obeys_the_complete_four_rule_matrix() {
+        let state = production_state();
+        let current = state.mode_session_id().unwrap();
+        let current_metadata = metadata(current);
+        let other_sessions = ModeSessionIdGenerator::new();
+        let _ = other_sessions.next();
+        let other_metadata = metadata(other_sessions.next());
+
+        assert_eq!(
+            compose_inspection_status(&state, &InspectionActorProjection::Idle,),
+            InspectionStatus::Idle
+        );
+        assert!(matches!(
+            compose_inspection_status(
+                &state,
+                &InspectionActorProjection::Running(current_metadata.clone()),
+            ),
+            InspectionStatus::Running(_)
+        ));
+        assert!(matches!(
+            compose_inspection_status(
+                &state,
+                &InspectionActorProjection::Cancelling(
+                    current_metadata,
+                    CancellationReason::Timeout,
+                ),
+            ),
+            InspectionStatus::Cancelling { .. }
+        ));
+        assert!(matches!(
+            compose_inspection_status(&state, &InspectionActorProjection::Running(other_metadata),),
+            InspectionStatus::BusyWithPreviousSession {
+                activity: PreviousSessionActivity::Running,
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn home_preserves_previous_cancelling_activity() {
+        let metadata = metadata(ModeSessionIdGenerator::new().next());
+        let status = compose_inspection_status(
+            &AppState::Home(Home),
+            &InspectionActorProjection::Cancelling(metadata, CancellationReason::ReturnHome),
+        );
+        assert!(matches!(
+            status,
+            InspectionStatus::BusyWithPreviousSession {
+                activity: PreviousSessionActivity::Cancelling(CancellationReason::ReturnHome),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn starting_camera_and_production_owned_display_fields_are_composed() {
+        let starting = compose_camera_status(
+            ApplicationLifecycle::Starting,
+            CameraActorProjection::Capturing,
+        );
+        assert_eq!(starting, CameraStatus::Starting);
+
+        let snapshot = compose_snapshot(
+            ApplicationLifecycle::Running,
+            Some(&production_state()),
+            CameraActorProjection::Capturing,
+            &InspectionActorProjection::Idle,
+            CommandStatus::Idle,
+        );
+        let Screen::Production(screen) = snapshot.screen else {
+            panic!("production screen expected");
+        };
+        assert_eq!(screen.config_path, PathBuf::from("scheme.json"));
+        assert_eq!(screen.scheme_id.as_str(), "scheme");
+        assert_eq!(screen.scheme_revision, 4);
+        assert_eq!(screen.scheme_name, "Owned scheme");
+        assert!(screen.presentation.is_none());
+    }
+
+    #[test]
+    fn snapshot_clone_survives_after_app_state_is_dropped() {
+        let snapshot = compose_snapshot(
+            ApplicationLifecycle::Running,
+            Some(&production_state()),
+            CameraActorProjection::Capturing,
+            &InspectionActorProjection::Idle,
+            CommandStatus::Idle,
+        );
+        let clone = snapshot.clone();
+        drop(snapshot);
+        assert!(matches!(clone.screen, Screen::Production(_)));
+    }
+
+    #[test]
+    #[should_panic(expected = "Running lifecycle requires AppState")]
+    fn running_without_app_state_is_rejected() {
+        let _ = compose_snapshot(
+            ApplicationLifecycle::Running,
+            None,
+            CameraActorProjection::Capturing,
+            &InspectionActorProjection::Idle,
+            CommandStatus::Idle,
+        );
+    }
+
+    #[test]
+    #[should_panic(expected = "AppState is only valid while lifecycle is Running")]
+    fn non_running_with_app_state_is_rejected() {
+        let _ = compose_snapshot(
+            ApplicationLifecycle::Starting,
+            Some(&AppState::Home(Home)),
+            CameraActorProjection::NotStarted,
+            &InspectionActorProjection::Idle,
+            CommandStatus::Idle,
+        );
+    }
+}
