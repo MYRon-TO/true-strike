@@ -5,7 +5,8 @@ edition = "2024"
 
 [dependencies]
 arc-swap = "=1.7.1"
-iced = { version = "0.14.0", default-features = false, features = ["tokio", "wgpu", "wayland"] }
+iced = { version = "0.14.0", default-features = false, features = ["image", "tokio", "wgpu", "wayland"] }
+rfd = { version = "=0.15.4", default-features = false, features = ["tokio", "xdg-portal"] }
 nokhwa = { version = "0.10.11", default-features = false, features = ["decoding", "input-native"] }
 serde = { version = "1.0", features = ["derive"] }
 serde_json = { version = "1.0", features = ["arbitrary_precision"] }
