@@ -1,5 +1,6 @@
 //! Camera protocol and SDK-independent capture boundary.
 
+pub mod actor;
 pub mod adapter;
 pub mod message;
 
