@@ -1066,6 +1066,7 @@ mod tests {
                 recording_controller();
             app.wait_until_running().await;
             let old = inspection::enter(&app.client, file.path()).await;
+            app.snapshots.borrow_and_update();
             let retained_frame = frame(8);
             let retained_weak = Arc::downgrade(&retained_frame);
             events
@@ -1075,17 +1076,31 @@ mod tests {
                 .unwrap();
             app.snapshots.changed().await.unwrap();
             let snapshot = app.snapshots.clone();
+            let retained_snapshot = Arc::new(Mutex::new(Some(app.snapshots.borrow().clone())));
+            let probe_retained_snapshot = retained_snapshot.clone();
+            let probe_retained_weak = retained_weak.clone();
             *inspection.cancel_probe.lock().unwrap() = Some(Box::new(move || {
                 assert!(matches!(
                     snapshot.borrow().screen,
                     crate::app_controller::snapshot::Screen::Home
                 ));
-                assert!(retained_weak.upgrade().is_none());
+                assert!(probe_retained_weak.upgrade().is_some());
+                assert!(matches!(
+                    probe_retained_snapshot
+                        .lock()
+                        .unwrap()
+                        .as_ref()
+                        .unwrap()
+                        .screen,
+                    crate::app_controller::snapshot::Screen::Production(_)
+                ));
             }));
             assert_eq!(
                 app.client.return_home().await,
                 ReturnHomeResponse::ReturnedHome
             );
+            retained_snapshot.lock().unwrap().take();
+            assert!(retained_weak.upgrade().is_none());
             assert_eq!(&*inspection.cancellations.lock().unwrap(), &[old]);
             app.client.return_home().await;
             assert_eq!(inspection.cancellations.lock().unwrap().len(), 1);
