@@ -4,6 +4,7 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+arc-swap = "=1.7.1"
 iced = { version = "0.14.0", default-features = false, features = ["tokio", "wgpu", "wayland"] }
 nokhwa = { version = "0.10.11", default-features = false, features = ["decoding", "input-native"] }
 serde = { version = "1.0", features = ["derive"] }
