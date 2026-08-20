@@ -1,1 +1,11 @@
-//! Camera access boundary; the production camera actor is not implemented yet.
+//! Camera protocol and SDK-independent capture boundary.
+
+pub mod adapter;
+pub mod message;
+
+#[cfg(test)]
+pub(crate) mod fake;
+
+pub use message::{
+    CameraActorProjection, CameraStartRejectReason, StartCameraResponse, StopCameraResponse,
+};
