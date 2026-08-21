@@ -11,9 +11,12 @@ use std::{
     time::Duration,
 };
 
+use edit::{EditFormState, ModifyObservation, ModifyOutcome};
+use expression::{DecisionRuleForm, ExpressionNodeForm};
+use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
 use iced::{
     Element, Length, Subscription, Task,
-    widget::{button, column, container, image, row, text},
+    widget::{button, column, container, image, row, scrollable, text, text_input},
 };
 use tokio::sync::watch;
 
@@ -21,17 +24,24 @@ use crate::{
     app_controller::{
         actor::AppControllerClient,
         message::{
-            EnterProductionModeResponse, ReturnHomeResponse, StartProductionInspectionResponse,
+            EnterEditModeResponse, EnterProductionModeResponse, ModifyDraftResponse,
+            ReturnHomeResponse, SaveDraftResponse, StartProductionInspectionResponse,
+            StartTestInspectionResponse, ValidateDraftResponse,
         },
-        snapshot::{AppViewSnapshot, CameraStatus, CommandStatus, InspectionStatus, Screen},
+        snapshot::{
+            AppViewSnapshot, CameraStatus, CommandStatus, EditScreenSnapshot, InspectionStatus,
+            Screen,
+        },
     },
     domain::{frame::Frame, id::FrameId},
     frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
     inspection::{
+        message::InspectionKind,
         presentation::{InspectionPresentation, InspectionPresentationOutcome},
         result::InspectionDecision,
     },
     lifecycle::{ApplicationRuntime, StartedApplication},
+    scheme::DraftMutation,
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -43,6 +53,9 @@ struct Shell {
     candidate_path: Option<PathBuf>,
     dialog_open: bool,
     command_in_flight: bool,
+    modify_observation: Option<ModifyObservation>,
+    edit_form: Option<EditFormState>,
+    insert_form: ColorMeanMatchForm,
     notice: Option<String>,
     preview_slot: PreviewFrameSlot,
     preview: Option<(FrameId, image::Handle)>,
@@ -64,6 +77,9 @@ impl Default for Shell {
             candidate_path: None,
             dialog_open: false,
             command_in_flight: false,
+            modify_observation: None,
+            edit_form: None,
+            insert_form: ColorMeanMatchForm::default(),
             notice: None,
             preview_slot: PreviewFrameSlot::new(),
             preview: None,
@@ -79,8 +95,35 @@ enum Message {
     Refresh,
     ChooseFile,
     FileChosen(Option<PathBuf>),
+    EnterEdit,
+    EnteredEdit(EnterEditModeResponse),
     EnterProduction,
     Entered(EnterProductionModeResponse),
+    EditName(String),
+    SubmitName,
+    EditStageField(usize, ColorField, String),
+    EditInsertField(ColorField, String),
+    InsertStage,
+    RemoveStage(usize),
+    MoveStageUp(usize),
+    MoveStageDown(usize),
+    ToggleStage(usize),
+    SubmitStageParameters(usize),
+    SubmitStageDefinition(usize),
+    SetDecisionRule(DecisionRuleForm),
+    SetLiteralKind(expression::LiteralKind),
+    EditExpressionValue(String),
+    EditExpressionStageId(String),
+    EditExpressionFieldId(String),
+    SubmitDecisionRule,
+    SubmitMutation(DraftMutation),
+    Modified(ModifyDraftResponse),
+    ValidateDraft,
+    Validated(ValidateDraftResponse),
+    SaveDraft,
+    Saved(SaveDraftResponse),
+    StartTestInspection,
+    TestInspectionStarted(StartTestInspectionResponse),
     StartInspection,
     InspectionStarted(StartProductionInspectionResponse),
     ReturnHome,
@@ -89,19 +132,47 @@ enum Message {
 
 impl fmt::Debug for Message {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(match self {
+        let name = match self {
             Self::Start => "Start",
             Self::Started(_) => "Started",
             Self::Refresh => "Refresh",
             Self::ChooseFile => "ChooseFile",
             Self::FileChosen(_) => "FileChosen",
+            Self::EnterEdit => "EnterEdit",
+            Self::EnteredEdit(_) => "EnteredEdit",
             Self::EnterProduction => "EnterProduction",
             Self::Entered(_) => "Entered",
+            Self::EditName(_) => "EditName",
+            Self::SubmitName => "SubmitName",
+            Self::EditStageField(..) => "EditStageField",
+            Self::EditInsertField(..) => "EditInsertField",
+            Self::InsertStage => "InsertStage",
+            Self::RemoveStage(_) => "RemoveStage",
+            Self::MoveStageUp(_) => "MoveStageUp",
+            Self::MoveStageDown(_) => "MoveStageDown",
+            Self::ToggleStage(_) => "ToggleStage",
+            Self::SubmitStageParameters(_) => "SubmitStageParameters",
+            Self::SubmitStageDefinition(_) => "SubmitStageDefinition",
+            Self::SetDecisionRule(_) => "SetDecisionRule",
+            Self::SetLiteralKind(_) => "SetLiteralKind",
+            Self::EditExpressionValue(_) => "EditExpressionValue",
+            Self::EditExpressionStageId(_) => "EditExpressionStageId",
+            Self::EditExpressionFieldId(_) => "EditExpressionFieldId",
+            Self::SubmitDecisionRule => "SubmitDecisionRule",
+            Self::SubmitMutation(_) => "SubmitMutation",
+            Self::Modified(_) => "Modified",
+            Self::ValidateDraft => "ValidateDraft",
+            Self::Validated(_) => "Validated",
+            Self::SaveDraft => "SaveDraft",
+            Self::Saved(_) => "Saved",
+            Self::StartTestInspection => "StartTestInspection",
+            Self::TestInspectionStarted(_) => "TestInspectionStarted",
             Self::StartInspection => "StartInspection",
             Self::InspectionStarted(_) => "InspectionStarted",
             Self::ReturnHome => "ReturnHome",
             Self::ReturnedHome(_) => "ReturnedHome",
-        })
+        };
+        formatter.write_str(name)
     }
 }
 
@@ -157,6 +228,271 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             }
             Task::none()
         }
+        Message::EnterEdit => {
+            let (Some(runtime), Some(path)) =
+                (shell.started.as_ref(), shell.candidate_path.clone())
+            else {
+                return Task::none();
+            };
+            shell.command_in_flight = true;
+            let client = runtime.client.clone();
+            Task::perform(
+                async move { client.enter_edit_mode(path).await },
+                Message::EnteredEdit,
+            )
+        }
+        Message::EnteredEdit(response) => {
+            shell.command_in_flight = false;
+            shell.notice = Some(enter_edit_response_text(&response));
+            refresh_latest_values(shell);
+            Task::none()
+        }
+        Message::EditName(value) => {
+            if let Some(form) = shell.edit_form.as_mut() {
+                form.name = value;
+            }
+            Task::none()
+        }
+        Message::SubmitName => {
+            let Some(mutation) = shell
+                .edit_form
+                .as_ref()
+                .map(EditFormState::set_name_mutation)
+            else {
+                return Task::none();
+            };
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::EditStageField(index, field, value) => {
+            if let Some(form) = shell
+                .edit_form
+                .as_mut()
+                .and_then(|form| form.stages.get_mut(index))
+                .and_then(|stage| stage.parameters.as_mut())
+            {
+                set_color_field(form, field, value);
+            }
+            Task::none()
+        }
+        Message::EditInsertField(field, value) => {
+            set_color_field(&mut shell.insert_form, field, value);
+            Task::none()
+        }
+        Message::InsertStage => {
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            let Screen::Edit(screen) = &runtime.snapshot.screen else {
+                return Task::none();
+            };
+            match shell
+                .insert_form
+                .insert(generate_stage_id(&screen.draft), None)
+            {
+                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                Err(error) => {
+                    shell.notice = Some(format!(
+                        "Local Float64 error ({:?}): {}",
+                        error.field, error.message
+                    ));
+                    Task::none()
+                }
+            }
+        }
+        Message::RemoveStage(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            update(
+                shell,
+                Message::SubmitMutation(EditFormState::remove_stage(stage.stage_id.clone())),
+            )
+        }
+        Message::MoveStageUp(index) => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            if index == 0 {
+                return Task::none();
+            }
+            let mutation = EditFormState::move_stage(
+                form.stages[index].stage_id.clone(),
+                Some(form.stages[index - 1].stage_id.clone()),
+            );
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::MoveStageDown(index) => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            if index + 1 >= form.stages.len() {
+                return Task::none();
+            }
+            let before = form
+                .stages
+                .get(index + 2)
+                .map(|stage| stage.stage_id.clone());
+            let mutation = EditFormState::move_stage(form.stages[index].stage_id.clone(), before);
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::ToggleStage(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            update(
+                shell,
+                Message::SubmitMutation(EditFormState::set_enabled(
+                    stage.stage_id.clone(),
+                    !stage.enabled,
+                )),
+            )
+        }
+        Message::SubmitStageParameters(index) | Message::SubmitStageDefinition(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            let Some(parameters) = stage.parameters.as_ref() else {
+                shell.notice = Some("Only color_mean_match is editable in v1".into());
+                return Task::none();
+            };
+            let result = if matches!(message, Message::SubmitStageParameters(_)) {
+                parameters.replace_parameters(stage.stage_id.clone())
+            } else {
+                parameters.replace_definition(stage.stage_id.clone())
+            };
+            match result {
+                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                Err(error) => {
+                    shell.notice = Some(format!(
+                        "Local Float64 error ({:?}): {}",
+                        error.field, error.message
+                    ));
+                    Task::none()
+                }
+            }
+        }
+        Message::SetDecisionRule(rule) => {
+            if let Some(form) = shell.edit_form.as_mut() {
+                form.decision_rule = rule;
+            }
+            Task::none()
+        }
+        Message::SetLiteralKind(kind) => {
+            if let Some(ExpressionNodeForm::Literal { kind: current, .. }) =
+                expression_root_mut(shell)
+            {
+                *current = kind;
+            }
+            Task::none()
+        }
+        Message::EditExpressionValue(value) => {
+            if let Some(ExpressionNodeForm::Literal { value: current, .. }) =
+                expression_root_mut(shell)
+            {
+                *current = value;
+            }
+            Task::none()
+        }
+        Message::EditExpressionStageId(value) => {
+            if let Some(ExpressionNodeForm::StageOutputRef { stage_id, .. }) =
+                expression_root_mut(shell)
+            {
+                *stage_id = value;
+            }
+            Task::none()
+        }
+        Message::EditExpressionFieldId(value) => {
+            if let Some(ExpressionNodeForm::StageOutputRef { field_id, .. }) =
+                expression_root_mut(shell)
+            {
+                *field_id = value;
+            }
+            Task::none()
+        }
+        Message::SubmitDecisionRule => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            match form.decision_rule_mutation() {
+                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                Err(error) => {
+                    shell.notice = Some(format!("Local expression error: {error}"));
+                    Task::none()
+                }
+            }
+        }
+        Message::SubmitMutation(mutation) => {
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            if shell.modify_observation.is_some() || shell.command_in_flight {
+                return Task::none();
+            }
+            shell.command_in_flight = true;
+            shell.modify_observation = Some(ModifyObservation::start());
+            let expected = form.source_version;
+            let client = runtime.client.clone();
+            Task::perform(
+                async move { client.modify_draft(expected, mutation).await },
+                Message::Modified,
+            )
+        }
+        Message::Modified(response) => {
+            let Some(observation) = shell.modify_observation.as_mut() else {
+                return Task::none();
+            };
+            match observation.observe_response(&response) {
+                ModifyOutcome::PendingOrComplete(true) => {
+                    finish_modify(shell, Some("Draft modified".into()))
+                }
+                ModifyOutcome::PendingOrComplete(false) => {
+                    shell.notice =
+                        Some("Draft response received; waiting for committed snapshot".into());
+                }
+                ModifyOutcome::Failed(error) => finish_modify(shell, Some(error)),
+            }
+            Task::none()
+        }
+        Message::ValidateDraft => command_task(shell, |client| async move {
+            Message::Validated(client.validate_draft().await)
+        }),
+        Message::Validated(response) => {
+            shell.command_in_flight = false;
+            shell.notice = Some(validate_response_text(&response));
+            Task::none()
+        }
+        Message::SaveDraft => command_task(shell, |client| async move {
+            Message::Saved(client.save_draft().await)
+        }),
+        Message::Saved(response) => {
+            shell.command_in_flight = false;
+            shell.notice = Some(save_response_text(&response));
+            refresh_latest_values(shell);
+            Task::none()
+        }
+        Message::StartTestInspection => command_task(shell, |client| async move {
+            Message::TestInspectionStarted(client.start_test_inspection().await)
+        }),
+        Message::TestInspectionStarted(response) => {
+            shell.command_in_flight = false;
+            shell.notice = Some(test_response_text(&response));
+            Task::none()
+        }
         Message::EnterProduction => {
             let Some(runtime) = shell.started.as_ref() else {
                 return Task::none();
@@ -205,6 +541,9 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::ReturnedHome(ReturnHomeResponse::ReturnedHome) => {
             shell.command_in_flight = false;
+            shell.modify_observation = None;
+            shell.edit_form = None;
+            shell.insert_form = ColorMeanMatchForm::default();
             shell.candidate_path = None;
             shell.notice = None;
             shell.presentation = None;
@@ -222,20 +561,89 @@ fn refresh_latest_values(shell: &mut Shell) {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.presentation = match &runtime.snapshot.screen {
+            Screen::Edit(screen) => screen.presentation.as_deref().map(presentation_image),
             Screen::Production(screen) => screen.presentation.as_deref().map(presentation_image),
             _ => None,
         };
+        if let Screen::Edit(screen) = &runtime.snapshot.screen {
+            if let Some(observation) = shell.modify_observation.as_mut() {
+                observation.observe_snapshot(screen.draft.draft_version);
+                if observation.is_complete() {
+                    shell.command_in_flight = false;
+                    shell.modify_observation = None;
+                    shell.notice = Some("Draft modified".into());
+                    shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                }
+            } else if shell
+                .edit_form
+                .as_ref()
+                .is_none_or(|form| form.source_version != screen.draft.draft_version)
+            {
+                shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+            }
+        } else {
+            shell.edit_form = None;
+        }
     }
     match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
         PreviewFrameRefresh::Replaced => {
             shell.preview = shell
                 .preview_slot
                 .frame()
-                .map(|frame| preview_frame_image(frame));
+                .map(|frame| preview_frame_image(frame))
         }
         PreviewFrameRefresh::Cleared => shell.preview = None,
         PreviewFrameRefresh::Reused => {}
     }
+}
+
+fn command_task<F, Fut>(shell: &mut Shell, operation: F) -> Task<Message>
+where
+    F: FnOnce(AppControllerClient) -> Fut,
+    Fut: std::future::Future<Output = Message> + Send + 'static,
+{
+    let Some(runtime) = shell.started.as_ref() else {
+        return Task::none();
+    };
+    if shell.command_in_flight || shell.modify_observation.is_some() {
+        return Task::none();
+    }
+    shell.command_in_flight = true;
+    Task::perform(operation(runtime.client.clone()), |message| message)
+}
+
+fn finish_modify(shell: &mut Shell, notice: Option<String>) {
+    shell.command_in_flight = false;
+    shell.modify_observation = None;
+    shell.notice = notice;
+    if let Some(runtime) = shell.started.as_ref()
+        && let Screen::Edit(screen) = &runtime.snapshot.screen
+    {
+        shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+    }
+}
+
+fn expression_root_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
+    let form = shell.edit_form.as_mut()?;
+    match &mut form.decision_rule {
+        DecisionRuleForm::Expression(node) => Some(node),
+        DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => None,
+    }
+}
+
+fn set_color_field(form: &mut ColorMeanMatchForm, field: ColorField, value: String) {
+    *match field {
+        ColorField::RoiX => &mut form.roi_x,
+        ColorField::RoiY => &mut form.roi_y,
+        ColorField::RoiWidth => &mut form.roi_width,
+        ColorField::RoiHeight => &mut form.roi_height,
+        ColorField::TargetHDeg => &mut form.target_h_deg,
+        ColorField::TargetS => &mut form.target_s,
+        ColorField::TargetV => &mut form.target_v,
+        ColorField::ToleranceHDeg => &mut form.tolerance_h_deg,
+        ColorField::ToleranceS => &mut form.tolerance_s,
+        ColorField::ToleranceV => &mut form.tolerance_v,
+    } = value;
 }
 
 fn frame_image(frame: &Frame) -> (FrameId, image::Handle) {
@@ -348,14 +756,7 @@ fn view(shell: &Shell) -> Element<'_, Message> {
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => column![text("Starting…")],
         Screen::Home => home_view(shell),
-        Screen::Edit(screen) => column![
-            text("Edit").size(28),
-            text(format!("Scheme: {}", screen.draft.scheme_id.as_str())),
-            text(format!("Revision: {}", screen.draft.revision)),
-            text(format!("Name: {}", screen.draft.name)),
-            text(format!("Draft version: {}", screen.draft.draft_version)),
-        ]
-        .spacing(10),
+        Screen::Edit(screen) => edit_view(shell, screen),
         Screen::Production(screen) => column![
             text("Production").size(28),
             text(format!("Scheme: {}", screen.scheme_id.as_str())),
@@ -375,7 +776,10 @@ fn view(shell: &Shell) -> Element<'_, Message> {
     if let Some(notice) = &shell.notice {
         content = content.push(text(notice));
     }
-    container(content).padding(24).width(Length::Fill).into()
+    container(scrollable(content))
+        .padding(24)
+        .width(Length::Fill)
+        .into()
 }
 
 fn home_view(shell: &Shell) -> iced::widget::Column<'_, Message> {
@@ -389,6 +793,10 @@ fn home_view(shell: &Shell) -> iced::widget::Column<'_, Message> {
         row![
             button("Choose scheme")
                 .on_press_maybe((!shell.dialog_open).then_some(Message::ChooseFile)),
+            button("Enter Edit").on_press_maybe(
+                (shell.candidate_path.is_some() && !shell.command_in_flight)
+                    .then_some(Message::EnterEdit)
+            ),
             button("Enter Production").on_press_maybe(
                 (shell.candidate_path.is_some() && !shell.command_in_flight)
                     .then_some(Message::EnterProduction)
@@ -397,6 +805,285 @@ fn home_view(shell: &Shell) -> iced::widget::Column<'_, Message> {
         .spacing(8),
     ]
     .spacing(10)
+}
+
+fn edit_view<'a>(
+    shell: &'a Shell,
+    screen: &'a EditScreenSnapshot,
+) -> iced::widget::Column<'a, Message> {
+    let locked = shell.command_in_flight || shell.modify_observation.is_some();
+    let Some(form) = shell.edit_form.as_ref() else {
+        return column![text("Edit"), text("Waiting for complete draft snapshot…")];
+    };
+    let mut stages = column![text("Stages").size(22)].spacing(8);
+    for (index, stage) in form.stages.iter().enumerate() {
+        let mut stage_view = column![
+            text(format!(
+                "{} — color_mean_match — {}",
+                stage.stage_id.as_str(),
+                if stage.enabled { "enabled" } else { "disabled" }
+            )),
+            row![
+                button("Up")
+                    .on_press_maybe((!locked && index > 0).then_some(Message::MoveStageUp(index))),
+                button("Down").on_press_maybe(
+                    (!locked && index + 1 < form.stages.len())
+                        .then_some(Message::MoveStageDown(index))
+                ),
+                button(if stage.enabled { "Disable" } else { "Enable" })
+                    .on_press_maybe((!locked).then_some(Message::ToggleStage(index))),
+                button("Remove").on_press_maybe((!locked).then_some(Message::RemoveStage(index))),
+            ]
+            .spacing(6),
+        ]
+        .spacing(5);
+        if let Some(parameters) = &stage.parameters {
+            stage_view = stage_view.push(color_form_view(
+                parameters,
+                move |field, value| Message::EditStageField(index, field, value),
+                locked,
+            ));
+            stage_view = stage_view.push(
+                row![
+                    button("Replace parameters")
+                        .on_press_maybe((!locked).then_some(Message::SubmitStageParameters(index))),
+                    button("Replace definition")
+                        .on_press_maybe((!locked).then_some(Message::SubmitStageDefinition(index))),
+                ]
+                .spacing(6),
+            );
+        }
+        stages = stages.push(container(stage_view).padding(8));
+    }
+
+    let name_input = disableable_input("Scheme name", &form.name, Message::EditName, locked);
+    let decision = decision_rule_view(&form.decision_rule, locked);
+    column![
+        text("Edit").size(28),
+        text(format!("Path: {}", screen.config_path.display())),
+        text(format!("Scheme: {}", screen.draft.scheme_id.as_str())),
+        text(format!("Revision: {}", screen.draft.revision)),
+        text(format!("Draft version: {}", screen.draft.draft_version)),
+        row![
+            name_input,
+            button("Modify name").on_press_maybe((!locked).then_some(Message::SubmitName))
+        ]
+        .spacing(6),
+        stages,
+        text("Insert color_mean_match").size(22),
+        color_form_view(&shell.insert_form, Message::EditInsertField, locked),
+        button("Insert stage at end").on_press_maybe((!locked).then_some(Message::InsertStage)),
+        decision,
+        row![
+            button("Validate Draft").on_press_maybe((!locked).then_some(Message::ValidateDraft)),
+            button("Start Test Inspection")
+                .on_press_maybe((!locked).then_some(Message::StartTestInspection)),
+            button("Save Draft").on_press_maybe((!locked).then_some(Message::SaveDraft)),
+            button("Return Home").on_press_maybe((!locked).then_some(Message::ReturnHome)),
+        ]
+        .spacing(8),
+        preview_view(shell.preview.as_ref()),
+        presentation_view(screen.presentation.as_deref(), shell.presentation.as_ref()),
+    ]
+    .spacing(10)
+}
+
+fn disableable_input<'a, F>(
+    placeholder: &'a str,
+    value: &'a str,
+    on_input: F,
+    disabled: bool,
+) -> iced::widget::TextInput<'a, Message>
+where
+    F: Fn(String) -> Message + 'a,
+{
+    let input = text_input(placeholder, value);
+    if disabled {
+        input
+    } else {
+        input.on_input(on_input)
+    }
+}
+
+fn color_form_view<'a, F>(
+    form: &'a ColorMeanMatchForm,
+    message: F,
+    disabled: bool,
+) -> iced::widget::Column<'a, Message>
+where
+    F: Fn(ColorField, String) -> Message + Copy + 'a,
+{
+    let field = |label: &'a str, value: &'a str, kind| {
+        let input = text_input(label, value);
+        if disabled {
+            input
+        } else {
+            input.on_input(move |value| message(kind, value))
+        }
+    };
+    column![
+        row![
+            field("roi.x", &form.roi_x, ColorField::RoiX),
+            field("roi.y", &form.roi_y, ColorField::RoiY)
+        ]
+        .spacing(4),
+        row![
+            field("roi.width", &form.roi_width, ColorField::RoiWidth),
+            field("roi.height", &form.roi_height, ColorField::RoiHeight)
+        ]
+        .spacing(4),
+        row![
+            field("target.h_deg", &form.target_h_deg, ColorField::TargetHDeg),
+            field("target.s", &form.target_s, ColorField::TargetS),
+            field("target.v", &form.target_v, ColorField::TargetV)
+        ]
+        .spacing(4),
+        row![
+            field(
+                "tolerance.h_deg",
+                &form.tolerance_h_deg,
+                ColorField::ToleranceHDeg
+            ),
+            field("tolerance.s", &form.tolerance_s, ColorField::ToleranceS),
+            field("tolerance.v", &form.tolerance_v, ColorField::ToleranceV)
+        ]
+        .spacing(4),
+    ]
+    .spacing(4)
+}
+
+fn decision_rule_view<'a>(
+    rule: &'a DecisionRuleForm,
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let literal = || ExpressionNodeForm::Literal {
+        kind: expression::LiteralKind::Bool,
+        value: "false".into(),
+    };
+    let compare = |operator| {
+        DecisionRuleForm::Expression(ExpressionNodeForm::Compare {
+            operator,
+            left: Box::new(ExpressionNodeForm::Literal {
+                kind: expression::LiteralKind::Int64,
+                value: "0".into(),
+            }),
+            right: Box::new(ExpressionNodeForm::Literal {
+                kind: expression::LiteralKind::Int64,
+                value: "0".into(),
+            }),
+        })
+    };
+    let summary = match rule {
+        DecisionRuleForm::AlwaysPass => "AlwaysPass".into(),
+        DecisionRuleForm::AlwaysFail => "AlwaysFail".into(),
+        DecisionRuleForm::Expression(node) => format!("Expression / {}", node.summary()),
+    };
+    let structured_editor: Element<'a, Message> = match rule {
+        DecisionRuleForm::Expression(ExpressionNodeForm::Literal { value, .. }) => column![
+            row![
+                button("Bool").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Bool))
+                ),
+                button("Int64").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Int64))
+                ),
+                button("Float64").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Float64))
+                ),
+                button("String").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::String))
+                ),
+            ]
+            .spacing(4),
+            disableable_input("Literal value", value, Message::EditExpressionValue, locked),
+        ]
+        .spacing(4)
+        .into(),
+        DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef { stage_id, field_id }) => {
+            row![
+                disableable_input("stage_id", stage_id, Message::EditExpressionStageId, locked),
+                disableable_input("field_id", field_id, Message::EditExpressionFieldId, locked),
+            ]
+            .spacing(4)
+            .into()
+        }
+        DecisionRuleForm::Expression(_) => text(
+            "Compound expression uses visible typed child templates; no JSON or DSL is accepted.",
+        )
+        .into(),
+        DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => {
+            text("No expression payload.").into()
+        }
+    };
+    column![
+        text("Decision rule").size(22),
+        text(summary),
+        structured_editor,
+        row![
+            button("AlwaysPass").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysPass))
+            ),
+            button("AlwaysFail").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysFail))
+            ),
+            button("Literal").on_press_maybe(
+                (!locked)
+                    .then(|| Message::SetDecisionRule(DecisionRuleForm::Expression(literal())))
+            ),
+            button("StageOutputRef").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
+                DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
+                    stage_id: "stage".into(),
+                    field_id: "matched".into()
+                })
+            ))),
+            button("Not").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
+                DecisionRuleForm::Expression(ExpressionNodeForm::Not(Box::new(literal())))
+            ))),
+            button("And").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
+                DecisionRuleForm::Expression(ExpressionNodeForm::And(vec![literal(), literal()]))
+            ))),
+            button("Or").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
+                DecisionRuleForm::Expression(ExpressionNodeForm::Or(vec![literal(), literal()]))
+            ))),
+        ]
+        .spacing(4),
+        row![
+            button("Eq").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Eq
+                )))
+            ),
+            button("Ne").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Ne
+                )))
+            ),
+            button("Lt").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Lt
+                )))
+            ),
+            button("Le").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Le
+                )))
+            ),
+            button("Gt").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Gt
+                )))
+            ),
+            button("Ge").on_press_maybe(
+                (!locked).then(|| Message::SetDecisionRule(compare(
+                    crate::scheme::ComparisonOperator::Ge
+                )))
+            ),
+            button("Modify decision rule")
+                .on_press_maybe((!locked).then_some(Message::SubmitDecisionRule)),
+        ]
+        .spacing(4),
+    ]
+    .spacing(5)
 }
 
 fn preview_view<'a>(preview: Option<&'a (FrameId, image::Handle)>) -> Element<'a, Message> {
@@ -447,6 +1134,80 @@ fn inspection_status_text(status: &InspectionStatus) -> &'static str {
     }
 }
 
+fn enter_edit_response_text(response: &EnterEditModeResponse) -> String {
+    match response {
+        EnterEditModeResponse::EnteredEditMode(_) => "Entered edit mode".into(),
+        EnterEditModeResponse::InvalidMode(_) => "InvalidMode: cannot enter edit mode".into(),
+        EnterEditModeResponse::ConfigLoadFailed {
+            phase, diagnostic, ..
+        } => format!("ConfigLoadFailed ({phase:?}): {diagnostic}"),
+        EnterEditModeResponse::ConfigInvalid {
+            location,
+            code,
+            diagnostic,
+        } => format!(
+            "ConfigInvalid at {:?} ({code}): {diagnostic}",
+            edit::error_target(location)
+        ),
+    }
+}
+
+fn validate_response_text(response: &ValidateDraftResponse) -> String {
+    match response {
+        ValidateDraftResponse::DraftValid => "DraftValid".into(),
+        ValidateDraftResponse::InvalidMode(_) => "InvalidMode: draft validation unavailable".into(),
+        ValidateDraftResponse::ConfigInvalid {
+            location,
+            code,
+            diagnostic,
+        } => format!(
+            "ConfigInvalid at {:?} ({code}): {diagnostic}",
+            edit::error_target(location)
+        ),
+    }
+}
+
+fn save_response_text(response: &SaveDraftResponse) -> String {
+    match response {
+        SaveDraftResponse::DraftSaved {
+            revision,
+            draft_version,
+            ..
+        } => format!("DraftSaved: revision {revision}, draft version {draft_version}"),
+        SaveDraftResponse::InvalidMode(_) => "InvalidMode: draft save unavailable".into(),
+        SaveDraftResponse::ConfigInvalid {
+            location,
+            code,
+            diagnostic,
+        } => format!(
+            "ConfigInvalid at {:?} ({code}): {diagnostic}",
+            edit::error_target(location)
+        ),
+        SaveDraftResponse::ConfigSaveFailed {
+            phase, diagnostic, ..
+        } => format!("ConfigSaveFailed ({phase:?}): {diagnostic}"),
+    }
+}
+
+fn test_response_text(response: &StartTestInspectionResponse) -> String {
+    match response {
+        StartTestInspectionResponse::InspectionAccepted(_) => "Test inspection accepted".into(),
+        StartTestInspectionResponse::InvalidMode(_) => {
+            "InvalidMode: test inspection unavailable".into()
+        }
+        StartTestInspectionResponse::ConfigInvalid {
+            location,
+            code,
+            diagnostic,
+        } => format!(
+            "ConfigInvalid at {:?} ({code}): {diagnostic}",
+            edit::error_target(location)
+        ),
+        StartTestInspectionResponse::NoFrame => "NoFrame: no camera frame available".into(),
+        StartTestInspectionResponse::Busy(_) => "Busy: inspection already active".into(),
+    }
+}
+
 fn enter_response_text(response: &EnterProductionModeResponse) -> String {
     match response {
         EnterProductionModeResponse::EnteredProductionMode(_) => "Entered production mode".into(),
@@ -478,17 +1239,24 @@ fn inspection_response_text(response: &StartProductionInspectionResponse) -> Str
 }
 
 fn presentation_outcome_text(presentation: &InspectionPresentation) -> String {
+    let kind = match edit::presentation_kind(presentation) {
+        InspectionKind::Test => "Test",
+        InspectionKind::Production => "Production",
+    };
     match presentation.outcome() {
         InspectionPresentationOutcome::Completed(output) => match output.decision {
-            InspectionDecision::Pass => {
-                format!("Result: Pass\nMeasurements: {:?}", output.measurements)
-            }
+            InspectionDecision::Pass => format!(
+                "{kind} result: Pass\nMeasurements: {:?}",
+                output.measurements
+            ),
             InspectionDecision::Fail => format!(
-                "Result: Fail\nMeasurements: {:?}\nDefects: {:?}",
+                "{kind} result: Fail\nMeasurements: {:?}\nDefects: {:?}",
                 output.measurements, output.defects
             ),
         },
-        InspectionPresentationOutcome::Failed(error) => format!("Execution error: {error:?}"),
+        InspectionPresentationOutcome::Failed(error) => {
+            format!("{kind} execution error: {error:?}")
+        }
     }
 }
 
