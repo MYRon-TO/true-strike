@@ -31,6 +31,8 @@ use crate::{
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const PREVIEW_MAX_WIDTH: u32 = 960;
+const PREVIEW_MAX_HEIGHT: u32 = 540;
 
 struct Shell {
     started: Option<GuiRuntime>,
@@ -222,7 +224,10 @@ fn refresh_latest_values(shell: &mut Shell) {
     }
     match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
         PreviewFrameRefresh::Replaced => {
-            shell.preview = shell.preview_slot.frame().map(|frame| frame_image(frame));
+            shell.preview = shell
+                .preview_slot
+                .frame()
+                .map(|frame| preview_frame_image(frame));
         }
         PreviewFrameRefresh::Cleared => shell.preview = None,
         PreviewFrameRefresh::Reused => {}
@@ -242,6 +247,71 @@ fn frame_image(frame: &Frame) -> (FrameId, image::Handle) {
                 .collect::<Vec<_>>(),
         ),
     )
+}
+
+fn preview_frame_image(frame: &Frame) -> (FrameId, image::Handle) {
+    let rgb = frame.image();
+    let source_width = rgb.width().get();
+    let source_height = rgb.height().get();
+    let (width, height) = fit_preview_dimensions(source_width, source_height);
+    let pixels = resize_rgb8_to_rgba(rgb.pixels(), source_width, source_height, width, height);
+
+    (
+        frame.frame_id(),
+        image::Handle::from_rgba(width, height, pixels),
+    )
+}
+
+fn fit_preview_dimensions(width: u32, height: u32) -> (u32, u32) {
+    if width <= PREVIEW_MAX_WIDTH && height <= PREVIEW_MAX_HEIGHT {
+        return (width, height);
+    }
+
+    if u64::from(width) * u64::from(PREVIEW_MAX_HEIGHT)
+        >= u64::from(height) * u64::from(PREVIEW_MAX_WIDTH)
+    {
+        let height = (u64::from(height) * u64::from(PREVIEW_MAX_WIDTH) / u64::from(width)).max(1);
+        (
+            PREVIEW_MAX_WIDTH,
+            u32::try_from(height).expect("fitted preview height exceeds u32"),
+        )
+    } else {
+        let width = (u64::from(width) * u64::from(PREVIEW_MAX_HEIGHT) / u64::from(height)).max(1);
+        (
+            u32::try_from(width).expect("fitted preview width exceeds u32"),
+            PREVIEW_MAX_HEIGHT,
+        )
+    }
+}
+
+fn resize_rgb8_to_rgba(
+    source: &[u8],
+    source_width: u32,
+    source_height: u32,
+    width: u32,
+    height: u32,
+) -> Vec<u8> {
+    let capacity = usize::try_from(width)
+        .expect("preview width exceeds usize")
+        .checked_mul(usize::try_from(height).expect("preview height exceeds usize"))
+        .and_then(|pixels| pixels.checked_mul(4))
+        .expect("preview RGBA buffer size overflow");
+    let mut rgba = Vec::with_capacity(capacity);
+
+    for y in 0..height {
+        let source_y = u64::from(y) * u64::from(source_height) / u64::from(height);
+        for x in 0..width {
+            let source_x = u64::from(x) * u64::from(source_width) / u64::from(width);
+            let source_offset = (source_y * u64::from(source_width) + source_x)
+                .checked_mul(3)
+                .and_then(|offset| usize::try_from(offset).ok())
+                .expect("source RGB offset overflow");
+            let pixel = &source[source_offset..source_offset + 3];
+            rgba.extend_from_slice(&[pixel[0], pixel[1], pixel[2], u8::MAX]);
+        }
+    }
+
+    rgba
 }
 
 fn presentation_image(presentation: &InspectionPresentation) -> (FrameId, image::Handle) {
@@ -462,6 +532,28 @@ mod tests {
         let (id, _handle) = frame_image(&frame);
         assert_eq!(id, frame.frame_id());
         assert_eq!(frame.image().pixels(), &[1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn production_preview_is_fitted_to_960_by_540_below_two_mib_rgba() {
+        let dimensions = fit_preview_dimensions(1280, 720);
+        assert_eq!(dimensions, (960, 540));
+        assert!(
+            usize::try_from(dimensions.0).unwrap() * usize::try_from(dimensions.1).unwrap() * 4
+                < 2 * 1024 * 1024
+        );
+    }
+
+    #[test]
+    fn preview_resize_converts_selected_rgb_pixels_to_opaque_rgba() {
+        let source = [
+            1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
+        ];
+
+        assert_eq!(
+            resize_rgb8_to_rgba(&source, 4, 2, 2, 1),
+            vec![1, 2, 3, u8::MAX, 7, 8, 9, u8::MAX]
+        );
     }
 
     #[test]
