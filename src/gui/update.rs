@@ -1,12 +1,15 @@
 use super::*;
 
-use super::frames::{presentation_image, preview_frame_image};
 use super::texts::{
     enter_edit_response_text, enter_response_text, inspection_response_text, save_response_text,
     test_response_text, validate_response_text,
 };
 
 pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
+    if !shutdown::allows_message(shell.shutdown, &message) {
+        return Task::none();
+    }
+
     match message {
         Message::Start => Task::perform(
             async {
@@ -30,11 +33,17 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 snapshot,
                 _runtime: started.runtime,
             });
-            Task::none()
+            if shell.shutdown == GuiShutdownState::Waiting {
+                shutdown::attach(shell)
+            } else {
+                Task::none()
+            }
         }
-        Message::Refresh => {
-            refresh_latest_values(shell);
-            Task::none()
+        Message::Refresh => refresh::latest_values(shell),
+        Message::Exit | Message::WindowClose => shutdown::request(shell),
+        Message::ShutdownFinished(_) => {
+            shell.shutdown = GuiShutdownState::Completed;
+            iced::exit()
         }
         Message::ChooseFile if !shell.dialog_open => {
             shell.dialog_open = true;
@@ -74,7 +83,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::EnteredEdit(response) => {
             shell.command_in_flight = false;
             shell.notice = Some(enter_edit_response_text(&response));
-            refresh_latest_values(shell);
+            let _ = refresh::latest_values(shell);
             Task::none()
         }
         Message::EditName(value) => {
@@ -345,7 +354,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::Saved(response) => {
             shell.command_in_flight = false;
             shell.notice = Some(save_response_text(&response));
-            refresh_latest_values(shell);
+            let _ = refresh::latest_values(shell);
             Task::none()
         }
         Message::StartTestInspection => command_task(shell, |client| async move {
@@ -416,52 +425,6 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::ReturnedHome(ReturnHomeResponse::ShuttingDown) => Task::none(),
-    }
-}
-
-fn refresh_latest_values(shell: &mut Shell) {
-    let Some(runtime) = shell.started.as_mut() else {
-        return;
-    };
-    if runtime.snapshots.has_changed().unwrap_or(false) {
-        runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
-        shell.presentation = match &runtime.snapshot.screen {
-            Screen::Edit(screen) => screen.presentation.as_deref().map(presentation_image),
-            Screen::Production(screen) => screen.presentation.as_deref().map(presentation_image),
-            _ => None,
-        };
-        if let Screen::Edit(screen) = &runtime.snapshot.screen {
-            if let Some(observation) = shell.modify_observation.as_mut() {
-                observation.observe_snapshot(screen.draft.draft_version);
-                if observation.is_complete() {
-                    shell.command_in_flight = false;
-                    shell.modify_observation = None;
-                    shell.notice = Some("Draft modified".into());
-                    shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
-                    shell.selected_expression_path.clear();
-                }
-            } else if shell
-                .edit_form
-                .as_ref()
-                .is_none_or(|form| form.source_version != screen.draft.draft_version)
-            {
-                shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
-                shell.selected_expression_path.clear();
-            }
-        } else {
-            shell.edit_form = None;
-            shell.selected_expression_path.clear();
-        }
-    }
-    match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
-        PreviewFrameRefresh::Replaced => {
-            shell.preview = shell
-                .preview_slot
-                .frame()
-                .map(|frame| preview_frame_image(frame))
-        }
-        PreviewFrameRefresh::Cleared => shell.preview = None,
-        PreviewFrameRefresh::Reused => {}
     }
 }
 

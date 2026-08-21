@@ -4,6 +4,8 @@ pub mod edit;
 pub mod expression;
 pub mod form;
 mod frames;
+mod refresh;
+mod shutdown;
 mod texts;
 mod update;
 mod views;
@@ -28,6 +30,7 @@ use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
 use iced::{
     Element, Length, Subscription, Task,
     widget::{button, container, image, scrollable, text, text_input},
+    window,
 };
 use tokio::sync::watch;
 
@@ -36,13 +39,14 @@ use crate::{
         actor::AppControllerClient,
         message::{
             EnterEditModeResponse, EnterProductionModeResponse, ModifyDraftResponse,
-            ReturnHomeResponse, SaveDraftResponse, StartProductionInspectionResponse,
-            StartTestInspectionResponse, ValidateDraftResponse,
+            ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+            StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::{
             AppViewSnapshot, CameraStatus, CommandStatus, EditScreenSnapshot, InspectionStatus,
             Screen,
         },
+        state::ApplicationLifecycle,
     },
     domain::{frame::Frame, id::FrameId},
     frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
@@ -72,6 +76,16 @@ struct Shell {
     preview_slot: PreviewFrameSlot,
     preview: Option<(FrameId, image::Handle)>,
     presentation: Option<(FrameId, image::Handle)>,
+    shutdown: GuiShutdownState,
+    shutdown_waiter_started: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum GuiShutdownState {
+    #[default]
+    Running,
+    Waiting,
+    Completed,
 }
 
 struct GuiRuntime {
@@ -97,6 +111,8 @@ impl Default for Shell {
             preview_slot: PreviewFrameSlot::new(),
             preview: None,
             presentation: None,
+            shutdown: GuiShutdownState::Running,
+            shutdown_waiter_started: false,
         }
     }
 }
@@ -106,6 +122,9 @@ enum Message {
     Start,
     Started(Arc<Mutex<Option<StartedApplication>>>),
     Refresh,
+    Exit,
+    WindowClose,
+    ShutdownFinished(ShutdownCompleted),
     ChooseFile,
     FileChosen(Option<PathBuf>),
     EnterEdit,
@@ -154,6 +173,9 @@ impl fmt::Debug for Message {
             Self::Start => "Start",
             Self::Started(_) => "Started",
             Self::Refresh => "Refresh",
+            Self::Exit => "Exit",
+            Self::WindowClose => "WindowClose",
+            Self::ShutdownFinished(_) => "ShutdownFinished",
             Self::ChooseFile => "ChooseFile",
             Self::FileChosen(_) => "FileChosen",
             Self::EnterEdit => "EnterEdit",
@@ -200,7 +222,10 @@ impl fmt::Debug for Message {
 }
 
 fn subscription(_shell: &Shell) -> Subscription<Message> {
-    iced::time::every(REFRESH_INTERVAL).map(|_| Message::Refresh)
+    Subscription::batch([
+        iced::time::every(REFRESH_INTERVAL).map(|_| Message::Refresh),
+        window::close_requests().map(|_| Message::WindowClose),
+    ])
 }
 
 /// Starts iced; production components are created asynchronously by the first iced task.
@@ -212,6 +237,7 @@ pub fn run() -> iced::Result {
     )
     .title("True Strike")
     .subscription(subscription)
+    .exit_on_close_request(false)
     .run()
 }
 

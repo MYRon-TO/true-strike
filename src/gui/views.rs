@@ -5,6 +5,12 @@ use super::texts::{
 };
 use iced::widget::{column, row};
 pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
+    if shell.shutdown == GuiShutdownState::Waiting {
+        return container(column![text("True Strike"), text("Shutting down…")].spacing(12))
+            .padding(24)
+            .into();
+    }
+
     let Some(runtime) = shell.started.as_ref() else {
         return container(column![text("True Strike"), text("Starting…")].spacing(12))
             .padding(24)
@@ -46,7 +52,7 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         .spacing(10),
     };
 
-    let mut content = column![status, body].spacing(16);
+    let mut content = column![status, body, button("Exit").on_press(Message::Exit)].spacing(16);
     if let Some(notice) = &shell.notice {
         content = content.push(text(notice));
     }
