@@ -12,7 +12,7 @@ use std::{
 };
 
 use edit::{EditFormState, ModifyObservation, ModifyOutcome};
-use expression::{DecisionRuleForm, ExpressionNodeForm};
+use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
 use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
 use iced::{
     Element, Length, Subscription, Task,
@@ -56,6 +56,7 @@ struct Shell {
     modify_observation: Option<ModifyObservation>,
     edit_form: Option<EditFormState>,
     insert_form: ColorMeanMatchForm,
+    selected_expression_path: Vec<usize>,
     notice: Option<String>,
     preview_slot: PreviewFrameSlot,
     preview: Option<(FrameId, image::Handle)>,
@@ -80,6 +81,7 @@ impl Default for Shell {
             modify_observation: None,
             edit_form: None,
             insert_form: ColorMeanMatchForm::default(),
+            selected_expression_path: vec![],
             notice: None,
             preview_slot: PreviewFrameSlot::new(),
             preview: None,
@@ -111,10 +113,15 @@ enum Message {
     SubmitStageParameters(usize),
     SubmitStageDefinition(usize),
     SetDecisionRule(DecisionRuleForm),
+    SelectExpressionNode(Vec<usize>),
+    ReplaceExpressionNode(ExpressionNodeKind),
+    AddExpressionOperand(Vec<usize>),
+    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
     EditExpressionStageId(String),
     EditExpressionFieldId(String),
+    SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,
     SubmitMutation(DraftMutation),
     Modified(ModifyDraftResponse),
@@ -154,10 +161,15 @@ impl fmt::Debug for Message {
             Self::SubmitStageParameters(_) => "SubmitStageParameters",
             Self::SubmitStageDefinition(_) => "SubmitStageDefinition",
             Self::SetDecisionRule(_) => "SetDecisionRule",
+            Self::SelectExpressionNode(_) => "SelectExpressionNode",
+            Self::ReplaceExpressionNode(_) => "ReplaceExpressionNode",
+            Self::AddExpressionOperand(_) => "AddExpressionOperand",
+            Self::RemoveExpressionOperand { .. } => "RemoveExpressionOperand",
             Self::SetLiteralKind(_) => "SetLiteralKind",
             Self::EditExpressionValue(_) => "EditExpressionValue",
             Self::EditExpressionStageId(_) => "EditExpressionStageId",
             Self::EditExpressionFieldId(_) => "EditExpressionFieldId",
+            Self::SetComparisonOperator(_) => "SetComparisonOperator",
             Self::SubmitDecisionRule => "SubmitDecisionRule",
             Self::SubmitMutation(_) => "SubmitMutation",
             Self::Modified(_) => "Modified",
@@ -386,12 +398,37 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::SetDecisionRule(rule) => {
             if let Some(form) = shell.edit_form.as_mut() {
                 form.decision_rule = rule;
+                shell.selected_expression_path.clear();
             }
+            Task::none()
+        }
+        Message::SelectExpressionNode(path) => {
+            shell.selected_expression_path = path;
+            Task::none()
+        }
+        Message::ReplaceExpressionNode(kind) => {
+            let path = shell.selected_expression_path.clone();
+            if let Some(root) = expression_tree_mut(shell) {
+                root.replace_at(&path, kind);
+            }
+            Task::none()
+        }
+        Message::AddExpressionOperand(path) => {
+            if let Some(root) = expression_tree_mut(shell) {
+                root.add_operand_at(&path);
+            }
+            Task::none()
+        }
+        Message::RemoveExpressionOperand { parent, index } => {
+            if let Some(root) = expression_tree_mut(shell) {
+                root.remove_operand_at(&parent, index);
+            }
+            shell.selected_expression_path = parent;
             Task::none()
         }
         Message::SetLiteralKind(kind) => {
             if let Some(ExpressionNodeForm::Literal { kind: current, .. }) =
-                expression_root_mut(shell)
+                selected_expression_node_mut(shell)
             {
                 *current = kind;
             }
@@ -399,7 +436,7 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::EditExpressionValue(value) => {
             if let Some(ExpressionNodeForm::Literal { value: current, .. }) =
-                expression_root_mut(shell)
+                selected_expression_node_mut(shell)
             {
                 *current = value;
             }
@@ -407,7 +444,7 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::EditExpressionStageId(value) => {
             if let Some(ExpressionNodeForm::StageOutputRef { stage_id, .. }) =
-                expression_root_mut(shell)
+                selected_expression_node_mut(shell)
             {
                 *stage_id = value;
             }
@@ -415,9 +452,17 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::EditExpressionFieldId(value) => {
             if let Some(ExpressionNodeForm::StageOutputRef { field_id, .. }) =
-                expression_root_mut(shell)
+                selected_expression_node_mut(shell)
             {
                 *field_id = value;
+            }
+            Task::none()
+        }
+        Message::SetComparisonOperator(value) => {
+            if let Some(ExpressionNodeForm::Compare { operator, .. }) =
+                selected_expression_node_mut(shell)
+            {
+                *operator = value;
             }
             Task::none()
         }
@@ -543,6 +588,7 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.command_in_flight = false;
             shell.modify_observation = None;
             shell.edit_form = None;
+            shell.selected_expression_path.clear();
             shell.insert_form = ColorMeanMatchForm::default();
             shell.candidate_path = None;
             shell.notice = None;
@@ -573,6 +619,7 @@ fn refresh_latest_values(shell: &mut Shell) {
                     shell.modify_observation = None;
                     shell.notice = Some("Draft modified".into());
                     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                    shell.selected_expression_path.clear();
                 }
             } else if shell
                 .edit_form
@@ -580,9 +627,11 @@ fn refresh_latest_values(shell: &mut Shell) {
                 .is_none_or(|form| form.source_version != screen.draft.draft_version)
             {
                 shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                shell.selected_expression_path.clear();
             }
         } else {
             shell.edit_form = None;
+            shell.selected_expression_path.clear();
         }
     }
     match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
@@ -620,15 +669,21 @@ fn finish_modify(shell: &mut Shell, notice: Option<String>) {
         && let Screen::Edit(screen) = &runtime.snapshot.screen
     {
         shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+        shell.selected_expression_path.clear();
     }
 }
 
-fn expression_root_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
+fn expression_tree_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
     let form = shell.edit_form.as_mut()?;
     match &mut form.decision_rule {
         DecisionRuleForm::Expression(node) => Some(node),
         DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => None,
     }
+}
+
+fn selected_expression_node_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
+    let path = shell.selected_expression_path.clone();
+    expression_tree_mut(shell)?.node_mut(&path)
 }
 
 fn set_color_field(form: &mut ColorMeanMatchForm, field: ColorField, value: String) {
@@ -857,7 +912,7 @@ fn edit_view<'a>(
     }
 
     let name_input = disableable_input("Scheme name", &form.name, Message::EditName, locked);
-    let decision = decision_rule_view(&form.decision_rule, locked);
+    let decision = decision_rule_view(&form.decision_rule, &shell.selected_expression_path, locked);
     column![
         text("Edit").size(28),
         text(format!("Path: {}", screen.config_path.display())),
@@ -954,32 +1009,141 @@ where
 
 fn decision_rule_view<'a>(
     rule: &'a DecisionRuleForm,
+    selected_path: &'a [usize],
     locked: bool,
 ) -> iced::widget::Column<'a, Message> {
-    let literal = || ExpressionNodeForm::Literal {
-        kind: expression::LiteralKind::Bool,
-        value: "false".into(),
+    let mut view = column![
+        text("Decision rule").size(22),
+        row![
+            button("AlwaysPass").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysPass)),
+            ),
+            button("AlwaysFail").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysFail)),
+            ),
+            button("Expression").on_press_maybe((!locked).then(|| {
+                Message::SetDecisionRule(
+                    DecisionRuleForm::Expression(ExpressionNodeForm::default()),
+                )
+            })),
+        ]
+        .spacing(4),
+    ]
+    .spacing(6);
+
+    match rule {
+        DecisionRuleForm::AlwaysPass => view = view.push(text("AlwaysPass")),
+        DecisionRuleForm::AlwaysFail => view = view.push(text("AlwaysFail")),
+        DecisionRuleForm::Expression(root) => {
+            view = view
+                .push(text("Structured prefix tree"))
+                .push(expression_tree_view(
+                    root,
+                    Vec::new(),
+                    selected_path,
+                    locked,
+                ))
+                .push(selected_node_editor(root, selected_path, locked))
+                .push(
+                    button("Modify decision rule")
+                        .on_press_maybe((!locked).then_some(Message::SubmitDecisionRule)),
+                );
+        }
+    }
+    view
+}
+
+fn expression_tree_view<'a>(
+    node: &'a ExpressionNodeForm,
+    path: Vec<usize>,
+    selected_path: &[usize],
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let marker = if path == selected_path { ">" } else { " " };
+    let mut view =
+        column![
+            row![
+        text(format!("{}{} {}", "  ".repeat(path.len()), marker, node.summary())),
+        button("Select").on_press_maybe(
+            (!locked).then(|| Message::SelectExpressionNode(path.clone())),
+        ),
+    ]
+            .spacing(4)
+        ]
+        .spacing(3);
+
+    match node {
+        ExpressionNodeForm::Not(operand) => {
+            let mut child = path;
+            child.push(0);
+            view = view.push(expression_tree_view(operand, child, selected_path, locked));
+        }
+        ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => {
+            view = view.push(
+                button("Add operand").on_press_maybe(
+                    (!locked && operands.len() < 64)
+                        .then(|| Message::AddExpressionOperand(path.clone())),
+                ),
+            );
+            for (index, operand) in operands.iter().enumerate() {
+                let mut child = path.clone();
+                child.push(index);
+                view = view.push(
+                    row![
+                        expression_tree_view(operand, child, selected_path, locked),
+                        button("Remove").on_press_maybe((!locked && operands.len() > 2).then(
+                            || {
+                                Message::RemoveExpressionOperand {
+                                    parent: path.clone(),
+                                    index,
+                                }
+                            }
+                        ),),
+                    ]
+                    .spacing(4),
+                );
+            }
+        }
+        ExpressionNodeForm::Compare { left, right, .. } => {
+            let mut left_path = path.clone();
+            left_path.push(0);
+            let mut right_path = path;
+            right_path.push(1);
+            view = view
+                .push(text("left"))
+                .push(expression_tree_view(left, left_path, selected_path, locked))
+                .push(text("right"))
+                .push(expression_tree_view(
+                    right,
+                    right_path,
+                    selected_path,
+                    locked,
+                ));
+        }
+        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. } => {}
+    }
+    view
+}
+
+fn selected_node_editor<'a>(
+    root: &'a ExpressionNodeForm,
+    selected_path: &[usize],
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let Some(node) = root.node(selected_path) else {
+        return column![text("Selected node is no longer present")];
     };
-    let compare = |operator| {
-        DecisionRuleForm::Expression(ExpressionNodeForm::Compare {
-            operator,
-            left: Box::new(ExpressionNodeForm::Literal {
-                kind: expression::LiteralKind::Int64,
-                value: "0".into(),
-            }),
-            right: Box::new(ExpressionNodeForm::Literal {
-                kind: expression::LiteralKind::Int64,
-                value: "0".into(),
-            }),
-        })
-    };
-    let summary = match rule {
-        DecisionRuleForm::AlwaysPass => "AlwaysPass".into(),
-        DecisionRuleForm::AlwaysFail => "AlwaysFail".into(),
-        DecisionRuleForm::Expression(node) => format!("Expression / {}", node.summary()),
-    };
-    let structured_editor: Element<'a, Message> = match rule {
-        DecisionRuleForm::Expression(ExpressionNodeForm::Literal { value, .. }) => column![
+    let kinds = row![
+        node_kind_button("Literal", ExpressionNodeKind::Literal, locked),
+        node_kind_button("StageOutputRef", ExpressionNodeKind::StageOutputRef, locked),
+        node_kind_button("Not", ExpressionNodeKind::Not, locked),
+        node_kind_button("And", ExpressionNodeKind::And, locked),
+        node_kind_button("Or", ExpressionNodeKind::Or, locked),
+        node_kind_button("Compare", ExpressionNodeKind::Compare, locked),
+    ]
+    .spacing(4);
+    let editor: Element<'a, Message> = match node {
+        ExpressionNodeForm::Literal { value, .. } => column![
             row![
                 button("Bool").on_press_maybe(
                     (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Bool))
@@ -999,91 +1163,48 @@ fn decision_rule_view<'a>(
         ]
         .spacing(4)
         .into(),
-        DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef { stage_id, field_id }) => {
-            row![
-                disableable_input("stage_id", stage_id, Message::EditExpressionStageId, locked),
-                disableable_input("field_id", field_id, Message::EditExpressionFieldId, locked),
-            ]
-            .spacing(4)
-            .into()
-        }
-        DecisionRuleForm::Expression(_) => text(
-            "Compound expression uses visible typed child templates; no JSON or DSL is accepted.",
-        )
+        ExpressionNodeForm::StageOutputRef { stage_id, field_id } => row![
+            disableable_input("stage_id", stage_id, Message::EditExpressionStageId, locked),
+            disableable_input("field_id", field_id, Message::EditExpressionFieldId, locked),
+        ]
+        .spacing(4)
         .into(),
-        DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => {
-            text("No expression payload.").into()
+        ExpressionNodeForm::Compare { operator, .. } => column![
+            text(format!("Operator: {operator:?}")),
+            row![
+                comparison_button("Eq", crate::scheme::ComparisonOperator::Eq, locked),
+                comparison_button("Ne", crate::scheme::ComparisonOperator::Ne, locked),
+                comparison_button("Lt", crate::scheme::ComparisonOperator::Lt, locked),
+                comparison_button("Le", crate::scheme::ComparisonOperator::Le, locked),
+                comparison_button("Gt", crate::scheme::ComparisonOperator::Gt, locked),
+                comparison_button("Ge", crate::scheme::ComparisonOperator::Ge, locked),
+            ]
+            .spacing(4),
+        ]
+        .spacing(4)
+        .into(),
+        ExpressionNodeForm::Not(_) => text("Not has one editable child node.").into(),
+        ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => {
+            text(format!("{} ordered operands", operands.len())).into()
         }
     };
-    column![
-        text("Decision rule").size(22),
-        text(summary),
-        structured_editor,
-        row![
-            button("AlwaysPass").on_press_maybe(
-                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysPass))
-            ),
-            button("AlwaysFail").on_press_maybe(
-                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysFail))
-            ),
-            button("Literal").on_press_maybe(
-                (!locked)
-                    .then(|| Message::SetDecisionRule(DecisionRuleForm::Expression(literal())))
-            ),
-            button("StageOutputRef").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
-                DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
-                    stage_id: "stage".into(),
-                    field_id: "matched".into()
-                })
-            ))),
-            button("Not").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
-                DecisionRuleForm::Expression(ExpressionNodeForm::Not(Box::new(literal())))
-            ))),
-            button("And").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
-                DecisionRuleForm::Expression(ExpressionNodeForm::And(vec![literal(), literal()]))
-            ))),
-            button("Or").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
-                DecisionRuleForm::Expression(ExpressionNodeForm::Or(vec![literal(), literal()]))
-            ))),
-        ]
-        .spacing(4),
-        row![
-            button("Eq").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Eq
-                )))
-            ),
-            button("Ne").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Ne
-                )))
-            ),
-            button("Lt").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Lt
-                )))
-            ),
-            button("Le").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Le
-                )))
-            ),
-            button("Gt").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Gt
-                )))
-            ),
-            button("Ge").on_press_maybe(
-                (!locked).then(|| Message::SetDecisionRule(compare(
-                    crate::scheme::ComparisonOperator::Ge
-                )))
-            ),
-            button("Modify decision rule")
-                .on_press_maybe((!locked).then_some(Message::SubmitDecisionRule)),
-        ]
-        .spacing(4),
-    ]
-    .spacing(5)
+    column![text("Selected node editor"), kinds, editor].spacing(5)
+}
+
+fn node_kind_button<'a>(
+    label: &'a str,
+    kind: ExpressionNodeKind,
+    locked: bool,
+) -> iced::widget::Button<'a, Message> {
+    button(label).on_press_maybe((!locked).then_some(Message::ReplaceExpressionNode(kind)))
+}
+
+fn comparison_button<'a>(
+    label: &'a str,
+    operator: crate::scheme::ComparisonOperator,
+    locked: bool,
+) -> iced::widget::Button<'a, Message> {
+    button(label).on_press_maybe((!locked).then_some(Message::SetComparisonOperator(operator)))
 }
 
 fn preview_view<'a>(preview: Option<&'a (FrameId, image::Handle)>) -> Element<'a, Message> {

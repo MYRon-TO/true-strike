@@ -13,6 +13,16 @@ pub enum LiteralKind {
     String,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExpressionNodeKind {
+    Literal,
+    StageOutputRef,
+    Not,
+    And,
+    Or,
+    Compare,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExpressionNodeForm {
     Literal {
@@ -174,6 +184,88 @@ impl ExpressionNodeForm {
             Self::Compare { .. } => "Compare",
         }
     }
+
+    pub fn node(&self, path: &[usize]) -> Option<&Self> {
+        let Some((&head, tail)) = path.split_first() else {
+            return Some(self);
+        };
+        self.child(head)?.node(tail)
+    }
+
+    pub fn node_mut(&mut self, path: &[usize]) -> Option<&mut Self> {
+        let Some((&head, tail)) = path.split_first() else {
+            return Some(self);
+        };
+        self.child_mut(head)?.node_mut(tail)
+    }
+
+    pub fn replace_at(&mut self, path: &[usize], kind: ExpressionNodeKind) -> bool {
+        let Some(target) = self.node_mut(path) else {
+            return false;
+        };
+        *target = Self::new_kind(kind);
+        true
+    }
+
+    pub fn add_operand_at(&mut self, path: &[usize]) -> bool {
+        match self.node_mut(path) {
+            Some(Self::And(operands) | Self::Or(operands)) if operands.len() < 64 => {
+                operands.push(Self::default());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    pub fn remove_operand_at(&mut self, path: &[usize], index: usize) -> bool {
+        match self.node_mut(path) {
+            Some(Self::And(operands) | Self::Or(operands))
+                if operands.len() > 2 && index < operands.len() =>
+            {
+                operands.remove(index);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    fn new_kind(kind: ExpressionNodeKind) -> Self {
+        match kind {
+            ExpressionNodeKind::Literal => Self::default(),
+            ExpressionNodeKind::StageOutputRef => Self::StageOutputRef {
+                stage_id: String::new(),
+                field_id: String::new(),
+            },
+            ExpressionNodeKind::Not => Self::Not(Box::default()),
+            ExpressionNodeKind::And => Self::And(vec![Self::default(), Self::default()]),
+            ExpressionNodeKind::Or => Self::Or(vec![Self::default(), Self::default()]),
+            ExpressionNodeKind::Compare => Self::Compare {
+                operator: ComparisonOperator::Eq,
+                left: Box::default(),
+                right: Box::default(),
+            },
+        }
+    }
+
+    fn child(&self, index: usize) -> Option<&Self> {
+        match self {
+            Self::Not(operand) if index == 0 => Some(operand),
+            Self::And(operands) | Self::Or(operands) => operands.get(index),
+            Self::Compare { left, .. } if index == 0 => Some(left),
+            Self::Compare { right, .. } if index == 1 => Some(right),
+            _ => None,
+        }
+    }
+
+    fn child_mut(&mut self, index: usize) -> Option<&mut Self> {
+        match self {
+            Self::Not(operand) if index == 0 => Some(operand),
+            Self::And(operands) | Self::Or(operands) => operands.get_mut(index),
+            Self::Compare { left, .. } if index == 0 => Some(left),
+            Self::Compare { right, .. } if index == 1 => Some(right),
+            _ => None,
+        }
+    }
 }
 
 fn build_many(values: &[ExpressionNodeForm]) -> Result<Vec<Expression>, ExpressionFormError> {
@@ -251,5 +343,30 @@ mod tests {
             .is_err()
         );
         assert!(ExpressionNodeForm::And(vec![]).build().is_err());
+    }
+
+    #[test]
+    fn prefix_tree_paths_replace_and_resize_nested_nodes() {
+        let mut root = ExpressionNodeForm::default();
+        assert!(root.replace_at(&[], ExpressionNodeKind::And));
+        assert!(root.replace_at(&[0], ExpressionNodeKind::Not));
+        assert!(root.replace_at(&[0, 0], ExpressionNodeKind::StageOutputRef));
+        assert!(root.add_operand_at(&[]));
+        assert_eq!(
+            match &root {
+                ExpressionNodeForm::And(values) => values.len(),
+                _ => 0,
+            },
+            3
+        );
+        assert!(root.remove_operand_at(&[], 2));
+        assert!(matches!(
+            root.node(&[0, 0]),
+            Some(ExpressionNodeForm::StageOutputRef { .. })
+        ));
+        assert!(
+            root.build().is_err(),
+            "blank structured references remain local errors"
+        );
     }
 }
