@@ -1519,11 +1519,12 @@ mod tests {
                 app.client.start_test_inspection().await,
                 StartTestInspectionResponse::Busy(active)
             );
-            let requests = inspection.requests.lock().unwrap();
-            assert_eq!(requests.len(), 1);
-            assert_eq!(requests[0].inspection_kind, InspectionKind::Test);
-            assert_eq!(requests[0].mode_session_id, session);
-            drop(requests);
+            {
+                let requests = inspection.requests.lock().unwrap();
+                assert_eq!(requests.len(), 1);
+                assert_eq!(requests[0].inspection_kind, InspectionKind::Test);
+                assert_eq!(requests[0].mode_session_id, session);
+            }
             assert_eq!(
                 app.client.return_home().await,
                 ReturnHomeResponse::ReturnedHome
