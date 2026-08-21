@@ -9,17 +9,18 @@ use tokio::{
 
 use crate::{
     camera::{
-        actor::CameraActorClient,
+        actor::{CameraActorClient, CameraActorShutdown},
         message::{CameraActorProjection, StartCameraResponse},
     },
     domain::id::{CommandSeq, CommandSeqGenerator, ModeSessionIdGenerator},
-    frame_store::LatestFrameReader,
+    frame_store::{LatestFrameReader, LatestFrameShutdown},
     inspection::{
         actor::InspectionActorClient,
         message::{
             CancelInspectionForSession, InspectionActorProjection, InspectionEvent, InspectionKind,
             SubmitInspection, SubmitInspectionResponse,
         },
+        worker::InspectionWorker,
     },
     scheme::{
         AppCommandError, DraftMutation, InspectionSchemeConfig, LoadedEditScheme,
@@ -53,6 +54,49 @@ impl InspectionCommands for InspectionActorClient {
 
     fn cancel_for_session(&self, request: CancelInspectionForSession) {
         InspectionActorClient::cancel_for_session(self, request);
+    }
+}
+
+/// Core shutdown ownership transferred into the unique lifecycle coordinator.
+///
+/// Step 4 only establishes ownership. The ordered protocol consumes these capabilities in step 5.
+#[allow(
+    dead_code,
+    reason = "step 4 transfers these capabilities before step 5 implements their ordered consumption"
+)]
+pub(crate) struct AppControllerShutdownDependencies {
+    camera_shutdown: CameraActorShutdown,
+    camera_driver: JoinHandle<()>,
+    inspection_client: InspectionActorClient,
+    inspection_driver: JoinHandle<()>,
+    inspection_worker: InspectionWorker,
+    store_shutdown: LatestFrameShutdown,
+    camera_stop_deadline: std::time::Duration,
+    worker_close_deadline: std::time::Duration,
+    actor_close_deadline: std::time::Duration,
+}
+
+impl AppControllerShutdownDependencies {
+    pub(crate) fn new(
+        camera_shutdown: CameraActorShutdown,
+        camera_driver: JoinHandle<()>,
+        inspection_client: InspectionActorClient,
+        inspection_driver: JoinHandle<()>,
+        inspection_worker: InspectionWorker,
+        store_shutdown: LatestFrameShutdown,
+        config: crate::config::AppConfig,
+    ) -> Self {
+        Self {
+            camera_shutdown,
+            camera_driver,
+            inspection_client,
+            inspection_driver,
+            inspection_worker,
+            store_shutdown,
+            camera_stop_deadline: config.camera_stop_deadline,
+            worker_close_deadline: config.inspection_worker_shutdown_deadline,
+            actor_close_deadline: config.inspection_actor_shutdown_deadline,
+        }
     }
 }
 
@@ -255,13 +299,14 @@ impl AppController {
 
 /// Spawns the unique application lifecycle and mode-state owner.
 #[must_use]
-pub fn spawn_app_controller(
+pub(crate) fn spawn_app_controller(
     camera: CameraActorClient,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: InspectionActorClient,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
+    shutdown: AppControllerShutdownDependencies,
 ) -> AppController {
     spawn_app_controller_with_commands(
         camera,
@@ -270,6 +315,7 @@ pub fn spawn_app_controller(
         Arc::new(inspection),
         inspection_projection,
         inspection_events,
+        Some(shutdown),
     )
 }
 
@@ -280,6 +326,7 @@ fn spawn_app_controller_with_commands(
     inspection: Arc<dyn InspectionCommands>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
+    shutdown: Option<AppControllerShutdownDependencies>,
 ) -> AppController {
     let (mailbox, commands) = mpsc::channel(COMMAND_MAILBOX_CAPACITY);
     let initial = compose_snapshot(
@@ -301,6 +348,7 @@ fn spawn_app_controller_with_commands(
         inspection_events,
         snapshots,
         startup,
+        shutdown,
     ));
     AppController {
         client: AppControllerClient { mailbox },
@@ -321,7 +369,10 @@ async fn run_driver(
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     snapshots: watch::Sender<AppViewSnapshot>,
     startup: oneshot::Sender<()>,
+    shutdown: Option<AppControllerShutdownDependencies>,
 ) {
+    // Retain formal shutdown ownership for the lifetime of the controller. Step 5 will consume it.
+    let _shutdown = shutdown;
     assert_eq!(
         camera.start().await,
         StartCameraResponse::CameraCapturing,
@@ -750,6 +801,7 @@ mod tests {
             Arc::new(TestInspection),
             projection_rx,
             events_rx,
+            None,
         );
         (controller, camera, barrier, projection_tx, events_tx)
     }
@@ -784,6 +836,7 @@ mod tests {
             inspection.clone(),
             projection_rx,
             events_rx,
+            None,
         );
         drop(reader);
         (

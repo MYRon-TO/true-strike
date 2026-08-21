@@ -6,24 +6,17 @@ use tokio::{sync::watch, task::JoinHandle};
 
 use crate::{
     app_controller::{
-        actor::{AppControllerClient, spawn_app_controller},
+        actor::{AppControllerClient, AppControllerShutdownDependencies, spawn_app_controller},
         snapshot::AppViewSnapshot,
     },
-    camera::{
-        NokhwaCameraFactory,
-        actor::{CameraActorClient, spawn_camera_actor},
-        adapter::CameraDeviceFactory,
-    },
+    camera::{NokhwaCameraFactory, actor::spawn_camera_actor, adapter::CameraDeviceFactory},
     config::AppConfig,
     domain::{
         id::FrameIdGenerator,
         time::{SystemTimeDriver, SystemUtcClock},
     },
-    frame_store::{LatestFrameReader, latest_frame_store},
-    inspection::{
-        actor::{InspectionActorClient, spawn as spawn_inspection},
-        worker::InspectionWorker,
-    },
+    frame_store::{LatestFrameReader, latest_frame_store_with_shutdown},
+    inspection::actor::spawn as spawn_inspection,
     scheme::{OperatorRegistry, SchemeManager},
 };
 
@@ -36,14 +29,9 @@ pub struct StartedApplication {
     pub runtime: ApplicationRuntime,
 }
 
-/// Opaque owner of all stage-6 background drivers and shutdown capabilities.
+/// Opaque supervisor for the application controller's normal termination.
 pub struct ApplicationRuntime {
     app_controller: JoinHandle<()>,
-    camera_client: CameraActorClient,
-    camera_driver: JoinHandle<()>,
-    inspection_client: InspectionActorClient,
-    inspection_driver: JoinHandle<()>,
-    inspection_worker: InspectionWorker,
 }
 
 impl ApplicationRuntime {
@@ -52,17 +40,6 @@ impl ApplicationRuntime {
     pub async fn cleanup_for_test(self) {
         self.app_controller.abort();
         let _ = self.app_controller.await;
-        self.camera_client.stop().await;
-        self.camera_driver.abort();
-        let _ = self.camera_driver.await;
-        self.inspection_client.close().await;
-        self.inspection_driver
-            .await
-            .expect("inspection actor failed during test cleanup");
-        self.inspection_worker
-            .close()
-            .await
-            .expect("inspection worker failed during test cleanup");
     }
 }
 
@@ -78,17 +55,17 @@ pub async fn start_application() -> StartedApplication {
 pub async fn start_application_with_camera_factory(
     camera_factory: Arc<dyn CameraDeviceFactory>,
 ) -> StartedApplication {
-    validate_before_resource_creation(AppConfig::fixed(), || ());
+    let config = AppConfig::fixed();
+    validate_before_resource_creation(config, || ());
 
     let registry = Arc::new(OperatorRegistry::formal());
     let scheme_manager = SchemeManager::new(registry);
-    let (writer, latest_frame) = latest_frame_store();
+    let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
 
     let time = Arc::new(SystemTimeDriver::new());
     let inspection = spawn_inspection(Arc::new(SystemUtcClock), time.clone(), time);
     let (inspection_handle, inspection_worker) = inspection;
     let inspection_projection = inspection_handle.client.projection();
-    let inspection_client = inspection_handle.client.clone();
 
     let camera = spawn_camera_actor(
         writer,
@@ -96,8 +73,8 @@ pub async fn start_application_with_camera_factory(
         Arc::new(SystemUtcClock),
         FrameIdGenerator::new(),
     );
-    let camera_client = camera.client.clone();
 
+    let inspection_client = inspection_handle.client.clone();
     let mut controller = spawn_app_controller(
         camera.client,
         scheme_manager,
@@ -105,6 +82,15 @@ pub async fn start_application_with_camera_factory(
         inspection_handle.client,
         inspection_projection,
         inspection_handle.events,
+        AppControllerShutdownDependencies::new(
+            camera.shutdown,
+            camera.completion,
+            inspection_client,
+            inspection_handle.driver,
+            inspection_worker,
+            store_shutdown,
+            config,
+        ),
     );
     controller.wait_until_running().await;
 
@@ -114,11 +100,6 @@ pub async fn start_application_with_camera_factory(
         latest_frame,
         runtime: ApplicationRuntime {
             app_controller: controller.completion,
-            camera_client,
-            camera_driver: camera.completion,
-            inspection_client,
-            inspection_driver: inspection_handle.driver,
-            inspection_worker,
         },
     }
 }
@@ -153,5 +134,17 @@ mod tests {
 
         assert!(result.is_err());
         assert!(!created.load(Ordering::SeqCst));
+    }
+
+    #[tokio::test]
+    async fn runtime_contains_only_the_app_controller_supervisor() {
+        let app_controller = tokio::spawn(std::future::pending());
+        let runtime = ApplicationRuntime { app_controller };
+
+        // Destructuring is intentionally exhaustive: adding a component shutdown capability here
+        // would make this ownership test fail to compile until explicitly reviewed.
+        let ApplicationRuntime { app_controller } = runtime;
+        app_controller.abort();
+        let _ = app_controller.await;
     }
 }
