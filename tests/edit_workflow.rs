@@ -1,10 +1,7 @@
 #[allow(dead_code)]
 mod support;
 
-use std::{
-    sync::{Arc, Condvar, Mutex},
-    time::Duration,
-};
+use std::sync::{Arc, Condvar, Mutex};
 
 use true_strike::{
     app_controller::{
@@ -48,7 +45,6 @@ impl CameraDevice for FakeCamera {
             ready = changed.wait(ready).unwrap();
         }
         drop(ready);
-        std::thread::sleep(Duration::from_millis(1));
         Ok(CapturedImage {
             captured_at: clock.now().map_err(CameraAdapterError::ClockFailed)?,
             width: 1,
@@ -162,5 +158,9 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         application.snapshots.borrow().screen,
         Screen::Home
     ));
-    application.runtime.cleanup_for_test().await;
+    assert_eq!(
+        application.client.shutdown().await,
+        true_strike::app_controller::message::ShutdownCompleted
+    );
+    drop(application.runtime);
 }
