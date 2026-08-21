@@ -37,6 +37,7 @@ enum ActorMessage {
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
     CaptureThreadFinished(bool),
+    Finish(oneshot::Sender<()>),
 }
 
 /// Cloneable reliable request boundary for the Camera Actor.
@@ -78,6 +79,29 @@ impl CameraActorClient {
 pub struct CameraActor {
     pub client: CameraActorClient,
     pub completion: JoinHandle<()>,
+    pub shutdown: CameraActorShutdown,
+}
+
+/// Shutdown-only capability that releases the stopped Actor's communication boundary.
+pub struct CameraActorShutdown {
+    mailbox: mpsc::Sender<ActorMessage>,
+}
+
+impl CameraActorShutdown {
+    /// Requires `Stopped`, then waits for the Actor driver to exit normally.
+    pub async fn finish(self, completion: JoinHandle<()>) {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(ActorMessage::Finish(respond))
+            .await
+            .expect("camera actor mailbox closed before shutdown release");
+        response
+            .await
+            .expect("camera actor dropped shutdown release response");
+        completion
+            .await
+            .expect("camera actor driver panicked or was cancelled");
+    }
 }
 
 /// Spawns a Camera Actor in `NotStarted` with unique Store write ownership.
@@ -95,9 +119,20 @@ pub fn spawn_camera_actor(
         projection: projection_receiver,
     };
     let completion = tokio::spawn(run_actor(
-        receiver, mailbox, projection, writer, factory, clock, frame_ids,
+        receiver,
+        mailbox.clone(),
+        projection,
+        writer,
+        factory,
+        clock,
+        frame_ids,
     ));
-    CameraActor { client, completion }
+    let shutdown = CameraActorShutdown { mailbox };
+    CameraActor {
+        client,
+        completion,
+        shutdown,
+    }
 }
 
 async fn run_actor(
@@ -213,6 +248,17 @@ async fn run_actor(
                         .send(StopCameraResponse::CameraStopped)
                         .expect("StopCamera requester dropped response");
                 }
+            }
+            ActorMessage::Finish(respond) => {
+                assert_eq!(
+                    state,
+                    CameraActorProjection::Stopped,
+                    "camera actor communication release requires Stopped"
+                );
+                respond
+                    .send(())
+                    .expect("camera shutdown owner dropped release response");
+                return;
             }
         }
     }
@@ -473,7 +519,7 @@ mod tests {
                 )
             );
 
-            actor.completion.abort();
+            actor.shutdown.finish(actor.completion).await;
         }
     }
 

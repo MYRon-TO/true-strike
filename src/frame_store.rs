@@ -11,16 +11,27 @@ type SharedLatestFrame = Arc<ArcSwapOption<Frame>>;
 /// Creates an initially empty latest-frame store with separated write and read capabilities.
 #[must_use]
 pub fn latest_frame_store() -> (LatestFrameWriter, LatestFrameReader) {
+    let (writer, reader, _shutdown) = latest_frame_store_with_shutdown();
+    (writer, reader)
+}
+
+/// Creates a Store and gives its shutdown owner the sole capability to clear it.
+#[must_use]
+pub fn latest_frame_store_with_shutdown()
+-> (LatestFrameWriter, LatestFrameReader, LatestFrameShutdown) {
     let latest = Arc::new(ArcSwapOption::empty());
     (
         LatestFrameWriter {
             latest: Arc::clone(&latest),
         },
-        LatestFrameReader { latest },
+        LatestFrameReader {
+            latest: Arc::clone(&latest),
+        },
+        LatestFrameShutdown { latest },
     )
 }
 
-/// The unique capability to publish or clear the latest frame.
+/// The unique capability to publish the latest frame.
 #[derive(Debug)]
 pub struct LatestFrameWriter {
     latest: SharedLatestFrame,
@@ -31,8 +42,16 @@ impl LatestFrameWriter {
     pub fn publish(&self, frame: Arc<Frame>) {
         self.latest.store(Some(frame));
     }
+}
 
-    /// Releases the store's current frame reference.
+/// The shutdown-only capability to release the Store's latest Frame reference.
+#[derive(Debug)]
+pub struct LatestFrameShutdown {
+    latest: SharedLatestFrame,
+}
+
+impl LatestFrameShutdown {
+    /// Releases only the Store's current Frame reference.
     pub fn clear(&self) {
         self.latest.store(None);
     }
@@ -155,14 +174,14 @@ mod tests {
 
     #[test]
     fn clear_releases_only_the_store_reference() {
-        let (writer, reader) = latest_frame_store();
+        let (writer, reader, shutdown) = latest_frame_store_with_shutdown();
         let generator = FrameIdGenerator::new();
         let frame = frame(&generator, [1, 2, 3]);
         let weak = Arc::downgrade(&frame);
         writer.publish(Arc::clone(&frame));
         assert_eq!(Arc::strong_count(&frame), 2);
 
-        writer.clear();
+        shutdown.clear();
 
         assert!(reader.latest().is_none());
         assert_eq!(Arc::strong_count(&frame), 1);
@@ -171,7 +190,7 @@ mod tests {
 
     #[test]
     fn store_and_preview_each_retain_at_most_one_frame() {
-        let (writer, reader) = latest_frame_store();
+        let (writer, reader, shutdown) = latest_frame_store_with_shutdown();
         let generator = FrameIdGenerator::new();
         let first = frame(&generator, [1, 2, 3]);
         let first_weak = Arc::downgrade(&first);
@@ -192,7 +211,7 @@ mod tests {
             "replacement releases the old frame"
         );
 
-        writer.clear();
+        shutdown.clear();
         assert!(
             second_weak.upgrade().is_some(),
             "preview remains independent of Store clear"
