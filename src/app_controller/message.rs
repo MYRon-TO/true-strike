@@ -20,6 +20,7 @@ pub enum AppCommandKind {
     StartTestInspection,
     StartProductionInspection,
     ReturnHome,
+    Shutdown,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,6 +36,7 @@ pub enum AppCommand {
     StartTestInspection,
     StartProductionInspection,
     ReturnHome,
+    Shutdown,
 }
 
 impl AppCommand {
@@ -49,6 +51,7 @@ impl AppCommand {
             Self::StartTestInspection => AppCommandKind::StartTestInspection,
             Self::StartProductionInspection => AppCommandKind::StartProductionInspection,
             Self::ReturnHome => AppCommandKind::ReturnHome,
+            Self::Shutdown => AppCommandKind::Shutdown,
         }
     }
 }
@@ -63,6 +66,7 @@ pub struct InvalidMode {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterEditModeResponse {
     EnteredEditMode(ModeSessionId),
+    ShuttingDown,
     InvalidMode(InvalidMode),
     ConfigLoadFailed {
         config_path: PathBuf,
@@ -79,6 +83,7 @@ pub enum EnterEditModeResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterProductionModeResponse {
     EnteredProductionMode(ModeSessionId),
+    ShuttingDown,
     InvalidMode(InvalidMode),
     ConfigLoadFailed {
         config_path: PathBuf,
@@ -95,6 +100,7 @@ pub enum EnterProductionModeResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ModifyDraftResponse {
     DraftModified(u64),
+    ShuttingDown,
     InvalidMode(InvalidMode),
     DraftVersionConflict {
         expected: u64,
@@ -110,6 +116,7 @@ pub enum ModifyDraftResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ValidateDraftResponse {
     DraftValid,
+    ShuttingDown,
     InvalidMode(InvalidMode),
     ConfigInvalid {
         location: ConfigLocation,
@@ -125,6 +132,7 @@ pub enum SaveDraftResponse {
         revision: u64,
         draft_version: u64,
     },
+    ShuttingDown,
     InvalidMode(InvalidMode),
     ConfigInvalid {
         location: ConfigLocation,
@@ -141,6 +149,7 @@ pub enum SaveDraftResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartTestInspectionResponse {
     InspectionAccepted(InspectionMetadata),
+    ShuttingDown,
     InvalidMode(InvalidMode),
     ConfigInvalid {
         location: ConfigLocation,
@@ -154,6 +163,7 @@ pub enum StartTestInspectionResponse {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartProductionInspectionResponse {
     InspectionAccepted(InspectionMetadata),
+    ShuttingDown,
     InvalidMode(InvalidMode),
     NoFrame,
     Busy(InspectionMetadata),
@@ -162,14 +172,18 @@ pub enum StartProductionInspectionResponse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReturnHomeResponse {
     ReturnedHome,
+    ShuttingDown,
 }
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ShutdownCompleted;
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn stage_seven_command_set_is_closed_and_single_mutation() {
+    fn command_set_includes_shutdown_without_a_foreground_operation() {
         let command = AppCommand::ModifyDraft {
             expected_draft_version: 7,
             mutation: DraftMutation::SetName("new".into()),
@@ -187,6 +201,44 @@ mod tests {
         assert_eq!(
             AppCommand::StartTestInspection.kind(),
             AppCommandKind::StartTestInspection
+        );
+        assert_eq!(AppCommand::Shutdown.kind(), AppCommandKind::Shutdown);
+        assert_eq!(ShutdownCompleted, ShutdownCompleted);
+    }
+
+    #[test]
+    fn every_foreground_command_response_has_a_shutting_down_exit() {
+        assert_eq!(
+            EnterEditModeResponse::ShuttingDown,
+            EnterEditModeResponse::ShuttingDown
+        );
+        assert_eq!(
+            EnterProductionModeResponse::ShuttingDown,
+            EnterProductionModeResponse::ShuttingDown
+        );
+        assert_eq!(
+            ModifyDraftResponse::ShuttingDown,
+            ModifyDraftResponse::ShuttingDown
+        );
+        assert_eq!(
+            ValidateDraftResponse::ShuttingDown,
+            ValidateDraftResponse::ShuttingDown
+        );
+        assert_eq!(
+            SaveDraftResponse::ShuttingDown,
+            SaveDraftResponse::ShuttingDown
+        );
+        assert_eq!(
+            StartTestInspectionResponse::ShuttingDown,
+            StartTestInspectionResponse::ShuttingDown
+        );
+        assert_eq!(
+            StartProductionInspectionResponse::ShuttingDown,
+            StartProductionInspectionResponse::ShuttingDown
+        );
+        assert_eq!(
+            ReturnHomeResponse::ShuttingDown,
+            ReturnHomeResponse::ShuttingDown
         );
     }
 

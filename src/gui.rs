@@ -597,6 +597,7 @@ fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.preview = None;
             Task::none()
         }
+        Message::ReturnedHome(ReturnHomeResponse::ShuttingDown) => Task::none(),
     }
 }
 
@@ -1258,6 +1259,7 @@ fn inspection_status_text(status: &InspectionStatus) -> &'static str {
 fn enter_edit_response_text(response: &EnterEditModeResponse) -> String {
     match response {
         EnterEditModeResponse::EnteredEditMode(_) => "Entered edit mode".into(),
+        EnterEditModeResponse::ShuttingDown => "Shutting down".into(),
         EnterEditModeResponse::InvalidMode(_) => "InvalidMode: cannot enter edit mode".into(),
         EnterEditModeResponse::ConfigLoadFailed {
             phase, diagnostic, ..
@@ -1276,6 +1278,7 @@ fn enter_edit_response_text(response: &EnterEditModeResponse) -> String {
 fn validate_response_text(response: &ValidateDraftResponse) -> String {
     match response {
         ValidateDraftResponse::DraftValid => "DraftValid".into(),
+        ValidateDraftResponse::ShuttingDown => "Shutting down".into(),
         ValidateDraftResponse::InvalidMode(_) => "InvalidMode: draft validation unavailable".into(),
         ValidateDraftResponse::ConfigInvalid {
             location,
@@ -1295,6 +1298,7 @@ fn save_response_text(response: &SaveDraftResponse) -> String {
             draft_version,
             ..
         } => format!("DraftSaved: revision {revision}, draft version {draft_version}"),
+        SaveDraftResponse::ShuttingDown => "Shutting down".into(),
         SaveDraftResponse::InvalidMode(_) => "InvalidMode: draft save unavailable".into(),
         SaveDraftResponse::ConfigInvalid {
             location,
@@ -1313,6 +1317,7 @@ fn save_response_text(response: &SaveDraftResponse) -> String {
 fn test_response_text(response: &StartTestInspectionResponse) -> String {
     match response {
         StartTestInspectionResponse::InspectionAccepted(_) => "Test inspection accepted".into(),
+        StartTestInspectionResponse::ShuttingDown => "Shutting down".into(),
         StartTestInspectionResponse::InvalidMode(_) => {
             "InvalidMode: test inspection unavailable".into()
         }
@@ -1332,6 +1337,7 @@ fn test_response_text(response: &StartTestInspectionResponse) -> String {
 fn enter_response_text(response: &EnterProductionModeResponse) -> String {
     match response {
         EnterProductionModeResponse::EnteredProductionMode(_) => "Entered production mode".into(),
+        EnterProductionModeResponse::ShuttingDown => "Shutting down".into(),
         EnterProductionModeResponse::InvalidMode(_) => {
             "Invalid mode: cannot enter production".into()
         }
@@ -1351,6 +1357,7 @@ fn enter_response_text(response: &EnterProductionModeResponse) -> String {
 fn inspection_response_text(response: &StartProductionInspectionResponse) -> String {
     match response {
         StartProductionInspectionResponse::InspectionAccepted(_) => "Inspection accepted".into(),
+        StartProductionInspectionResponse::ShuttingDown => "Shutting down".into(),
         StartProductionInspectionResponse::InvalidMode(_) => {
             "Invalid mode: production inspection unavailable".into()
         }

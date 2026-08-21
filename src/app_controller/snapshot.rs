@@ -221,7 +221,7 @@ fn compose_active_inspection(
 mod tests {
     use super::*;
     use crate::{
-        app_controller::state::{Home, ProductionMode},
+        app_controller::state::{EditMode, Home, ProductionMode},
         domain::{
             id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator},
             time::UtcTimestamp,
@@ -258,6 +258,48 @@ mod tests {
             production_plan: Arc::new(plan),
             presentation: None,
         })
+    }
+
+    fn edit_state() -> AppState {
+        AppState::EditMode(EditMode {
+            mode_session_id: ModeSessionIdGenerator::new().next(),
+            config_path: PathBuf::from("draft.json"),
+            draft_config: InspectionSchemeConfig {
+                scheme_id: SchemeId::new("draft").unwrap(),
+                revision: 1,
+                name: "Draft scheme".into(),
+                stages: vec![],
+                decision_rule: DecisionRule::AlwaysPass,
+            },
+            draft_version: 3,
+            presentation: None,
+        })
+    }
+
+    #[test]
+    fn running_composes_all_three_app_states() {
+        for (state, expected_screen) in [
+            (AppState::Home(Home), "home"),
+            (edit_state(), "edit"),
+            (production_state(), "production"),
+        ] {
+            let snapshot = compose_snapshot(
+                ApplicationLifecycle::Running,
+                Some(&state),
+                CameraActorProjection::Capturing,
+                &InspectionActorProjection::Idle,
+                CommandStatus::Idle,
+            );
+            let actual_screen = match snapshot.screen {
+                Screen::Home => "home",
+                Screen::Edit(_) => "edit",
+                Screen::Production(_) => "production",
+                Screen::Unavailable => "unavailable",
+            };
+            assert_eq!(actual_screen, expected_screen);
+            assert_eq!(snapshot.inspection_status, InspectionStatus::Idle);
+            assert_eq!(snapshot.command_status, CommandStatus::Idle);
+        }
     }
 
     #[test]

@@ -84,6 +84,7 @@ impl ModifyObservation {
                 self.response_version = Some(*version);
                 ModifyOutcome::PendingOrComplete(self.is_complete())
             }
+            ModifyDraftResponse::ShuttingDown => ModifyOutcome::Failed("Shutting down".into()),
             ModifyDraftResponse::DraftVersionConflict { expected, actual } => {
                 ModifyOutcome::Failed(format!(
                     "DraftVersionConflict: expected {expected}, actual {actual}"
