@@ -9,6 +9,7 @@ pub mod mutation;
 pub mod operators;
 pub mod plan;
 pub mod registry;
+pub(crate) mod storage;
 pub mod validation;
 
 pub use codec::{ConfigDecodeError, decode, encode};
@@ -21,7 +22,7 @@ pub use expression::{
     ExpressionTypeEnvironment, FieldCheck, ReferenceTypeError, check_expression,
     check_expression_fields,
 };
-pub use manager::{LoadedProductionScheme, SchemeManager};
+pub use manager::{LoadedEditScheme, LoadedProductionScheme, SchemeManager};
 pub use model::{
     ComparisonOperator, DecisionRule, DraftMutation, Expression, ExpressionType, ExpressionValue,
     FiniteF64, InspectionSchemeConfig, ParameterValue, StageConfig,
