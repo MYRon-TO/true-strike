@@ -10,7 +10,7 @@ use tokio::{
 use crate::{
     camera::{
         actor::{CameraActorClient, CameraActorShutdown},
-        message::{CameraActorProjection},
+        message::CameraActorProjection,
     },
     domain::id::{CommandSeq, ModeSessionIdGenerator},
     frame_store::{LatestFrameReader, LatestFrameShutdown},
@@ -372,6 +372,7 @@ fn spawn_app_controller_with_commands(
 }
 
 mod driver;
+mod shutdown;
 
 use driver::run_driver;
 

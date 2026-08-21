@@ -7,7 +7,7 @@
             worker::InspectionWorker,
         };
 
-        fn completed() -> InspectionCoreOutcome {
+        pub(super) fn completed() -> InspectionCoreOutcome {
             InspectionCoreOutcome::Completed(InspectionCoreOutput {
                 decision: InspectionDecision::Pass,
                 measurements: vec![],
@@ -16,7 +16,7 @@
             })
         }
 
-        fn failed() -> InspectionCoreOutcome {
+        pub(super) fn failed() -> InspectionCoreOutcome {
             InspectionCoreOutcome::Failed(InspectionError::DecisionEvaluationFailed {
                 decision_rule_kind: DecisionRuleKind::AlwaysPass,
                 code: "decision_rule.evaluation.failed".into(),

@@ -206,4 +206,5 @@ mod submit;
 mod timers;
 mod cancellation;
 mod outcomes;
+mod shutdown_outcomes;
 mod close;
