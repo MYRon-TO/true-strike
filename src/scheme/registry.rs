@@ -293,14 +293,12 @@ impl OperatorRegistry {
     }
 }
 
-
 impl OperatorConfigRegistry for OperatorRegistry {
     fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
         self.descriptor(operator_id)
             .map(|descriptor| &descriptor.config)
     }
 }
-
 
 pub trait OperatorConfigRegistry {
     fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor>;
@@ -309,7 +307,6 @@ pub trait OperatorConfigRegistry {
 mod validation;
 
 pub(crate) use validation::validate_parameters;
-
 
 #[cfg(test)]
 #[path = "registry_tests.rs"]

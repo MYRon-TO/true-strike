@@ -519,4 +519,3 @@ fn set_color_field(form: &mut ColorMeanMatchForm, field: ColorField, value: Stri
         ColorField::ToleranceV => &mut form.tolerance_v,
     } = value;
 }
-

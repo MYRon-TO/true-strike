@@ -131,7 +131,10 @@ impl ActorState {
         }
     }
 
-    pub(super) fn cancel_for_shutdown(&mut self, response: oneshot::Sender<CancelCurrentForShutdownResponse>) {
+    pub(super) fn cancel_for_shutdown(
+        &mut self,
+        response: oneshot::Sender<CancelCurrentForShutdownResponse>,
+    ) {
         match &mut self.task {
             InspectionTaskState::Idle => response
                 .send(CancelCurrentForShutdownResponse::InspectionBecameIdle(None))

@@ -1,4 +1,3 @@
-
 mod decode_tests {
     use super::super::*;
 
@@ -10,7 +9,10 @@ mod decode_tests {
 
     struct EmptyRegistry;
     impl OperatorConfigRegistry for EmptyRegistry {
-        fn get(&self, _: &OperatorId) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
+        fn get(
+            &self,
+            _: &OperatorId,
+        ) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
             None
         }
     }
@@ -57,7 +59,10 @@ mod encode_tests {
     struct EmptyRegistry;
 
     impl OperatorConfigRegistry for EmptyRegistry {
-        fn get(&self, _: &OperatorId) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
+        fn get(
+            &self,
+            _: &OperatorId,
+        ) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
             None
         }
     }

@@ -158,8 +158,7 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         .snapshots
         .wait_for(|snapshot| {
             snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
-                && snapshot.camera_status
-                    == crate::app_controller::snapshot::CameraStatus::Stopping
+                && snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
         })
         .await
         .expect("shutdown snapshot sender closed before Camera entered Stopping");
@@ -251,7 +250,8 @@ async fn deadline_race(stage: &'static str, confirmation_first: bool) -> (bool, 
     let (_camera_tx, mut camera_projection) = watch::channel(CameraActorProjection::Stopped);
     let (_inspection_tx, mut inspection_projection) =
         watch::channel(InspectionActorProjection::Idle);
-    let snapshots = shutdown_snapshots(*camera_projection.borrow(), &inspection_projection.borrow());
+    let snapshots =
+        shutdown_snapshots(*camera_projection.borrow(), &inspection_projection.borrow());
     let (completed_tx, completed_rx) = oneshot::channel();
     let mut waiters = vec![completed_tx];
     let task = tokio::spawn(async move {

@@ -80,6 +80,8 @@ pub(super) fn resize_rgb8_to_rgba(
     rgba
 }
 
-pub(super) fn presentation_image(presentation: &InspectionPresentation) -> (FrameId, image::Handle) {
+pub(super) fn presentation_image(
+    presentation: &InspectionPresentation,
+) -> (FrameId, image::Handle) {
     frame_image(presentation.frame())
 }

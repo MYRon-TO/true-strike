@@ -403,7 +403,8 @@ fn build(value: &ParameterValue) -> Arc<dyn ExecutableOperator> {
 mod contracts;
 
 use contracts::{
-    member, number, object, operator_id, output_contract, parameter_contract, parameter_error_descriptors,
+    member, number, object, operator_id, output_contract, parameter_contract,
+    parameter_error_descriptors,
 };
 
 #[cfg(test)]

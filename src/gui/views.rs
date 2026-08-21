@@ -447,4 +447,3 @@ fn presentation_view<'a>(
     }
     result.into()
 }
-

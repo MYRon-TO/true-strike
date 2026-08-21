@@ -199,7 +199,6 @@ impl fmt::Debug for Message {
     }
 }
 
-
 fn subscription(_shell: &Shell) -> Subscription<Message> {
     iced::time::every(REFRESH_INTERVAL).map(|_| Message::Refresh)
 }
@@ -215,7 +214,6 @@ pub fn run() -> iced::Result {
     .subscription(subscription)
     .run()
 }
-
 
 #[cfg(test)]
 #[path = "gui_tests.rs"]

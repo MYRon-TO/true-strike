@@ -157,4 +157,3 @@ pub(super) fn presentation_outcome_text(presentation: &InspectionPresentation) -
         }
     }
 }
-
