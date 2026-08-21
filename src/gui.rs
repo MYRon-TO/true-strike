@@ -344,6 +344,14 @@ fn view(shell: &Shell) -> Element<'_, Message> {
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => column![text("Starting…")],
         Screen::Home => home_view(shell),
+        Screen::Edit(screen) => column![
+            text("Edit").size(28),
+            text(format!("Scheme: {}", screen.draft.scheme_id.as_str())),
+            text(format!("Revision: {}", screen.draft.revision)),
+            text(format!("Name: {}", screen.draft.name)),
+            text(format!("Draft version: {}", screen.draft.draft_version)),
+        ]
+        .spacing(10),
         Screen::Production(screen) => column![
             text("Production").size(28),
             text(format!("Scheme: {}", screen.scheme_id.as_str())),

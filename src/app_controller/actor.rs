@@ -293,6 +293,7 @@ async fn run_driver(
                     Command::ReturnHome(respond) => {
                         let closed_session = match &app_state {
                             AppState::Home(_) => None,
+                            AppState::EditMode(edit) => Some(edit.mode_session_id),
                             AppState::ProductionMode(production) => Some(production.mode_session_id),
                         };
                         if let Some(mode_session_id) = closed_session {

@@ -18,6 +18,11 @@ pub enum ForegroundOperation {
     EnteringProductionMode,
     ReturningHome,
     StartingProductionInspection,
+    EnteringEditMode,
+    ModifyingDraft,
+    ValidatingDraft,
+    SavingDraft,
+    StartingTestInspection,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -33,6 +38,7 @@ pub enum CommandStatus {
 pub enum Screen {
     Unavailable,
     Home,
+    Edit(EditScreenSnapshot),
     Production(ProductionScreenSnapshot),
 }
 
@@ -43,6 +49,24 @@ pub struct ProductionScreenSnapshot {
     pub scheme_id: SchemeId,
     pub scheme_revision: u64,
     pub scheme_name: String,
+    pub presentation: Option<Arc<InspectionPresentation>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct DraftConfigSnapshot {
+    pub draft_version: u64,
+    pub scheme_id: SchemeId,
+    pub revision: u64,
+    pub name: String,
+    pub stages: Vec<crate::scheme::StageConfig>,
+    pub decision_rule: crate::scheme::DecisionRule,
+}
+
+#[derive(Clone, Debug)]
+pub struct EditScreenSnapshot {
+    pub mode_session_id: ModeSessionId,
+    pub config_path: PathBuf,
+    pub draft: DraftConfigSnapshot,
     pub presentation: Option<Arc<InspectionPresentation>>,
 }
 
@@ -116,6 +140,19 @@ pub fn compose_snapshot(
 fn compose_screen(app_state: &AppState) -> Screen {
     match app_state {
         AppState::Home(_) => Screen::Home,
+        AppState::EditMode(state) => Screen::Edit(EditScreenSnapshot {
+            mode_session_id: state.mode_session_id,
+            config_path: state.config_path.clone(),
+            draft: DraftConfigSnapshot {
+                draft_version: state.draft_version,
+                scheme_id: state.draft_config.scheme_id.clone(),
+                revision: state.draft_config.revision,
+                name: state.draft_config.name.clone(),
+                stages: state.draft_config.stages.clone(),
+                decision_rule: state.draft_config.decision_rule.clone(),
+            },
+            presentation: state.presentation.clone(),
+        }),
         AppState::ProductionMode(state) => Screen::Production(ProductionScreenSnapshot {
             mode_session_id: state.mode_session_id,
             config_path: state.config_path.clone(),

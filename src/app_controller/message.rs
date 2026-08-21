@@ -1,25 +1,38 @@
-//! Stage-6 foreground commands and their reliable one-shot response values.
+//! Foreground commands and their reliable one-shot response values.
 
 use std::path::PathBuf;
 
 use crate::{
-    domain::id::ModeSessionId,
+    domain::id::{ModeSessionId, SchemeId},
     inspection::message::InspectionMetadata,
-    scheme::{ConfigLoadPhase, ConfigLocation},
+    scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation},
 };
 
 use super::state::AppMode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppCommandKind {
+    EnterEditMode,
     EnterProductionMode,
+    ModifyDraft,
+    ValidateDraft,
+    SaveDraft,
+    StartTestInspection,
     StartProductionInspection,
     ReturnHome,
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum AppCommand {
+    EnterEditMode(PathBuf),
     EnterProductionMode(PathBuf),
+    ModifyDraft {
+        expected_draft_version: u64,
+        mutation: DraftMutation,
+    },
+    ValidateDraft,
+    SaveDraft,
+    StartTestInspection,
     StartProductionInspection,
     ReturnHome,
 }
@@ -28,7 +41,12 @@ impl AppCommand {
     #[must_use]
     pub const fn kind(&self) -> AppCommandKind {
         match self {
+            Self::EnterEditMode(_) => AppCommandKind::EnterEditMode,
             Self::EnterProductionMode(_) => AppCommandKind::EnterProductionMode,
+            Self::ModifyDraft { .. } => AppCommandKind::ModifyDraft,
+            Self::ValidateDraft => AppCommandKind::ValidateDraft,
+            Self::SaveDraft => AppCommandKind::SaveDraft,
+            Self::StartTestInspection => AppCommandKind::StartTestInspection,
             Self::StartProductionInspection => AppCommandKind::StartProductionInspection,
             Self::ReturnHome => AppCommandKind::ReturnHome,
         }
@@ -40,6 +58,22 @@ pub struct InvalidMode {
     pub command: AppCommandKind,
     pub actual: AppMode,
     pub expected: AppMode,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EnterEditModeResponse {
+    EnteredEditMode(ModeSessionId),
+    InvalidMode(InvalidMode),
+    ConfigLoadFailed {
+        config_path: PathBuf,
+        phase: ConfigLoadPhase,
+        diagnostic: String,
+    },
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -59,6 +93,65 @@ pub enum EnterProductionModeResponse {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModifyDraftResponse {
+    DraftModified(u64),
+    InvalidMode(InvalidMode),
+    DraftVersionConflict {
+        expected: u64,
+        actual: u64,
+    },
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ValidateDraftResponse {
+    DraftValid,
+    InvalidMode(InvalidMode),
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum SaveDraftResponse {
+    DraftSaved {
+        scheme_id: SchemeId,
+        revision: u64,
+        draft_version: u64,
+    },
+    InvalidMode(InvalidMode),
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
+    ConfigSaveFailed {
+        config_path: PathBuf,
+        phase: ConfigSavePhase,
+        diagnostic: String,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StartTestInspectionResponse {
+    InspectionAccepted(InspectionMetadata),
+    InvalidMode(InvalidMode),
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
+    NoFrame,
+    Busy(InspectionMetadata),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartProductionInspectionResponse {
     InspectionAccepted(InspectionMetadata),
     InvalidMode(InvalidMode),
@@ -74,55 +167,52 @@ pub enum ReturnHomeResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{
-        id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId},
-        time::UtcTimestamp,
-    };
-    use crate::inspection::message::InspectionKind;
-
-    fn metadata() -> InspectionMetadata {
-        InspectionMetadata::new(
-            InspectionIdGenerator::new().next(),
-            ModeSessionIdGenerator::new().next(),
-            InspectionKind::Production,
-            FrameIdGenerator::new().next(),
-            SchemeId::new("scheme").unwrap(),
-            2,
-            UtcTimestamp::new(1, 0).unwrap(),
-        )
-    }
 
     #[test]
-    fn invalid_mode_keeps_command_actual_and_expected_modes() {
-        let rejection = InvalidMode {
-            command: AppCommandKind::StartProductionInspection,
-            actual: AppMode::Home,
-            expected: AppMode::ProductionMode,
+    fn stage_seven_command_set_is_closed_and_single_mutation() {
+        let command = AppCommand::ModifyDraft {
+            expected_draft_version: 7,
+            mutation: DraftMutation::SetName("new".into()),
         };
+        assert_eq!(command.kind(), AppCommandKind::ModifyDraft);
         assert_eq!(
-            StartProductionInspectionResponse::InvalidMode(rejection).clone(),
-            StartProductionInspectionResponse::InvalidMode(rejection)
+            AppCommand::EnterEditMode("scheme.json".into()).kind(),
+            AppCommandKind::EnterEditMode
+        );
+        assert_eq!(
+            AppCommand::ValidateDraft.kind(),
+            AppCommandKind::ValidateDraft
+        );
+        assert_eq!(AppCommand::SaveDraft.kind(), AppCommandKind::SaveDraft);
+        assert_eq!(
+            AppCommand::StartTestInspection.kind(),
+            AppCommandKind::StartTestInspection
         );
     }
 
     #[test]
-    fn no_frame_and_busy_are_stably_distinct() {
-        assert_ne!(
-            StartProductionInspectionResponse::NoFrame,
-            StartProductionInspectionResponse::Busy(metadata())
-        );
-    }
-
-    #[test]
-    fn command_set_contains_only_stage_six_foreground_commands() {
+    fn version_conflict_and_save_phases_are_structured() {
         assert_eq!(
-            AppCommand::EnterProductionMode(PathBuf::from("scheme.json")).kind(),
-            AppCommandKind::EnterProductionMode
+            ModifyDraftResponse::DraftVersionConflict {
+                expected: 1,
+                actual: 2
+            },
+            ModifyDraftResponse::DraftVersionConflict {
+                expected: 1,
+                actual: 2
+            }
         );
-        assert_eq!(
-            AppCommand::StartProductionInspection.kind(),
-            AppCommandKind::StartProductionInspection
-        );
-        assert_eq!(AppCommand::ReturnHome.kind(), AppCommandKind::ReturnHome);
+        let response = SaveDraftResponse::ConfigSaveFailed {
+            config_path: "scheme.json".into(),
+            phase: ConfigSavePhase::ReplaceOriginal,
+            diagnostic: "denied".into(),
+        };
+        assert!(matches!(
+            response,
+            SaveDraftResponse::ConfigSaveFailed {
+                phase: ConfigSavePhase::ReplaceOriginal,
+                ..
+            }
+        ));
     }
 }

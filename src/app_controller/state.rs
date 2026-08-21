@@ -1,4 +1,4 @@
-//! Application lifecycle and mutually exclusive stage-6 mode state.
+//! Application lifecycle and mutually exclusive application mode state.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -20,10 +20,20 @@ pub enum ApplicationLifecycle {
 pub enum AppMode {
     Home,
     ProductionMode,
+    EditMode,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct Home;
+
+#[derive(Clone, Debug)]
+pub struct EditMode {
+    pub mode_session_id: ModeSessionId,
+    pub config_path: PathBuf,
+    pub draft_config: InspectionSchemeConfig,
+    pub draft_version: u64,
+    pub presentation: Option<Arc<InspectionPresentation>>,
+}
 
 #[derive(Clone, Debug)]
 pub struct ProductionMode {
@@ -37,6 +47,7 @@ pub struct ProductionMode {
 #[derive(Clone, Debug)]
 pub enum AppState {
     Home(Home),
+    EditMode(EditMode),
     ProductionMode(ProductionMode),
 }
 
@@ -45,6 +56,7 @@ impl AppState {
     pub const fn mode(&self) -> AppMode {
         match self {
             Self::Home(_) => AppMode::Home,
+            Self::EditMode(_) => AppMode::EditMode,
             Self::ProductionMode(_) => AppMode::ProductionMode,
         }
     }
@@ -53,6 +65,7 @@ impl AppState {
     pub const fn mode_session_id(&self) -> Option<ModeSessionId> {
         match self {
             Self::Home(_) => None,
+            Self::EditMode(state) => Some(state.mode_session_id),
             Self::ProductionMode(state) => Some(state.mode_session_id),
         }
     }
