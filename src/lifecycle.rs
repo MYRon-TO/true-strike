@@ -14,6 +14,7 @@ use crate::{
         actor::{CameraActorClient, spawn_camera_actor},
         adapter::CameraDeviceFactory,
     },
+    config::AppConfig,
     domain::{
         id::FrameIdGenerator,
         time::{SystemTimeDriver, SystemUtcClock},
@@ -77,6 +78,8 @@ pub async fn start_application() -> StartedApplication {
 pub async fn start_application_with_camera_factory(
     camera_factory: Arc<dyn CameraDeviceFactory>,
 ) -> StartedApplication {
+    validate_before_resource_creation(AppConfig::fixed(), || ());
+
     let registry = Arc::new(OperatorRegistry::formal());
     let scheme_manager = SchemeManager::new(registry);
     let (writer, latest_frame) = latest_frame_store();
@@ -120,7 +123,35 @@ pub async fn start_application_with_camera_factory(
     }
 }
 
+fn validate_before_resource_creation<T>(config: AppConfig, create: impl FnOnce() -> T) -> T {
+    config
+        .validate()
+        .expect("fixed application configuration must be valid before startup");
+    create()
+}
+
 /// Starts the validated minimal GUI composition.
 pub fn run_gui() -> iced::Result {
     crate::gui::run()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use super::*;
+
+    #[test]
+    fn invalid_configuration_panics_before_resource_creation() {
+        let created = AtomicBool::new(false);
+        let mut config = AppConfig::fixed();
+        config.camera_stop_deadline = std::time::Duration::ZERO;
+
+        let result = std::panic::catch_unwind(|| {
+            validate_before_resource_creation(config, || created.store(true, Ordering::SeqCst));
+        });
+
+        assert!(result.is_err());
+        assert!(!created.load(Ordering::SeqCst));
+    }
 }
