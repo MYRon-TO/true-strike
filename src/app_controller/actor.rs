@@ -10,15 +10,16 @@ use tokio::{
 use crate::{
     camera::{
         actor::{CameraActorClient, CameraActorShutdown},
-        message::{CameraActorProjection, StartCameraResponse},
+        message::{CameraActorProjection, StartCameraResponse, StopCameraResponse},
     },
     domain::id::{CommandSeq, CommandSeqGenerator, ModeSessionIdGenerator},
     frame_store::{LatestFrameReader, LatestFrameShutdown},
     inspection::{
         actor::InspectionActorClient,
         message::{
-            CancelInspectionForSession, InspectionActorProjection, InspectionEvent, InspectionKind,
-            SubmitInspection, SubmitInspectionResponse,
+            CancelCurrentForShutdown, CancelCurrentForShutdownResponse, CancelInspectionForSession,
+            InspectionActorProjection, InspectionEvent, InspectionKind, SubmitInspection,
+            SubmitInspectionResponse,
         },
         worker::InspectionWorker,
     },
@@ -31,8 +32,8 @@ use crate::{
 use super::{
     message::{
         EnterEditModeResponse, EnterProductionModeResponse, InvalidMode, ModifyDraftResponse,
-        ReturnHomeResponse, SaveDraftResponse, StartProductionInspectionResponse,
-        StartTestInspectionResponse, ValidateDraftResponse,
+        ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
     state::{AppMode, AppState, ApplicationLifecycle, EditMode, Home, ProductionMode},
@@ -113,6 +114,7 @@ enum Command {
     StartTestInspection(oneshot::Sender<StartTestInspectionResponse>),
     StartProductionInspection(oneshot::Sender<StartProductionInspectionResponse>),
     ReturnHome(oneshot::Sender<ReturnHomeResponse>),
+    Shutdown(oneshot::Sender<ShutdownCompleted>),
 }
 
 #[derive(Debug)]
@@ -278,6 +280,18 @@ impl AppControllerClient {
             .await
             .expect("app controller dropped ReturnHome response")
     }
+
+    /// Requests the unique graceful shutdown flow and waits for its reliable completion.
+    pub async fn shutdown(&self) -> ShutdownCompleted {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::Shutdown(respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped Shutdown response")
+    }
 }
 
 /// Supervised application-controller driver and its external boundaries.
@@ -371,8 +385,7 @@ async fn run_driver(
     startup: oneshot::Sender<()>,
     shutdown: Option<AppControllerShutdownDependencies>,
 ) {
-    // Retain formal shutdown ownership for the lifetime of the controller. Step 5 will consume it.
-    let _shutdown = shutdown;
+    let mut shutdown = shutdown;
     assert_eq!(
         camera.start().await,
         StartCameraResponse::CameraCapturing,
@@ -404,6 +417,21 @@ async fn run_driver(
         tokio::select! {
             command = commands.recv(), if pending_command.is_none() => {
                 let command = command.expect("app controller command mailbox closed unexpectedly");
+                if let Command::Shutdown(respond) = command {
+                    let dependencies = shutdown.take().expect("app controller has no formal shutdown ownership");
+                    run_shutdown(
+                        camera,
+                        commands,
+                        camera_projection,
+                        inspection_projection,
+                        inspection_events,
+                        snapshots,
+                        app_state,
+                        dependencies,
+                        respond,
+                    ).await;
+                    return;
+                }
                 let (operation, command_seq) = (operation(&command), command_sequences.next());
                 command_status = CommandStatus::Executing { command_seq, operation };
                 publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
@@ -525,6 +553,7 @@ async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                     }
+                    Command::Shutdown(_) => unreachable!("Shutdown is handled before foreground sequencing"),
                 }
             }
             completion = async { scheme_task.as_mut().expect("guarded Scheme Manager task missing").await }, if scheme_task.is_some() => {
@@ -612,6 +641,217 @@ async fn run_driver(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn run_shutdown(
+    camera: CameraActorClient,
+    mut commands: mpsc::Receiver<Command>,
+    mut camera_projection: watch::Receiver<CameraActorProjection>,
+    mut inspection_projection: watch::Receiver<InspectionActorProjection>,
+    mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
+    snapshots: watch::Sender<AppViewSnapshot>,
+    app_state: AppState,
+    shutdown: AppControllerShutdownDependencies,
+    first_waiter: oneshot::Sender<ShutdownCompleted>,
+) {
+    snapshots.send_replace(compose_snapshot(
+        ApplicationLifecycle::ShuttingDown,
+        None,
+        *camera_projection.borrow(),
+        &inspection_projection.borrow(),
+        CommandStatus::Idle,
+    ));
+    let mut waiters = vec![first_waiter];
+
+    let stop = camera.stop();
+    tokio::pin!(stop);
+    let stop_response = wait_with_deadline(
+        &mut stop,
+        shutdown.camera_stop_deadline,
+        "camera stop",
+        &mut commands,
+        &mut inspection_events,
+        &mut camera_projection,
+        &mut inspection_projection,
+        &mut waiters,
+        false,
+    )
+    .await;
+    assert_eq!(
+        stop_response,
+        StopCameraResponse::CameraStopped,
+        "Running application camera was not started during shutdown"
+    );
+
+    let inspection_for_cancel = shutdown.inspection_client.clone();
+    let cancel = inspection_for_cancel.cancel_current_for_shutdown(CancelCurrentForShutdown);
+    tokio::pin!(cancel);
+    let cancel_response = wait_without_deadline(
+        &mut cancel,
+        &mut commands,
+        &mut inspection_events,
+        &mut camera_projection,
+        &mut inspection_projection,
+        &mut waiters,
+        false,
+    )
+    .await;
+    assert!(matches!(
+        cancel_response,
+        CancelCurrentForShutdownResponse::InspectionBecameIdle(_)
+    ));
+
+    let worker_close = shutdown.inspection_worker.close();
+    tokio::pin!(worker_close);
+    wait_with_deadline(
+        &mut worker_close,
+        shutdown.worker_close_deadline,
+        "inspection worker close",
+        &mut commands,
+        &mut inspection_events,
+        &mut camera_projection,
+        &mut inspection_projection,
+        &mut waiters,
+        false,
+    )
+    .await
+    .unwrap_or_else(|error| panic!("inspection worker close failed: {error}"));
+
+    let inspection_for_close = shutdown.inspection_client.clone();
+    let actor_close = inspection_for_close.close();
+    tokio::pin!(actor_close);
+    wait_with_deadline(
+        &mut actor_close,
+        shutdown.actor_close_deadline,
+        "inspection actor close",
+        &mut commands,
+        &mut inspection_events,
+        &mut camera_projection,
+        &mut inspection_projection,
+        &mut waiters,
+        true,
+    )
+    .await;
+    shutdown
+        .inspection_driver
+        .await
+        .expect("inspection actor driver panicked or was cancelled");
+
+    drop(app_state);
+    shutdown.store_shutdown.clear();
+    drop(shutdown.inspection_client);
+    // Releasing the stopped camera communication boundary is a reliable completion fact while
+    // the controller continues servicing the shutdown mailbox.
+    let camera_finish = shutdown.camera_shutdown.finish(shutdown.camera_driver);
+    tokio::pin!(camera_finish);
+    wait_without_deadline(
+        &mut camera_finish,
+        &mut commands,
+        &mut inspection_events,
+        &mut camera_projection,
+        &mut inspection_projection,
+        &mut waiters,
+        true,
+    )
+    .await;
+    drop(inspection_projection);
+    drop(inspection_events);
+
+    snapshots.send_replace(compose_snapshot(
+        ApplicationLifecycle::Terminated,
+        None,
+        CameraActorProjection::Stopped,
+        &InspectionActorProjection::Idle,
+        CommandStatus::Idle,
+    ));
+    for waiter in waiters {
+        waiter
+            .send(ShutdownCompleted)
+            .unwrap_or_else(|_| panic!("Shutdown requester dropped response"));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn wait_with_deadline<T>(
+    future: &mut (impl Future<Output = T> + Unpin),
+    deadline: std::time::Duration,
+    stage: &'static str,
+    commands: &mut mpsc::Receiver<Command>,
+    events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
+    camera_projection: &mut watch::Receiver<CameraActorProjection>,
+    inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
+    waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
+    allow_inspection_close: bool,
+) -> T {
+    let elapsed = tokio::time::sleep(deadline);
+    tokio::pin!(elapsed);
+    loop {
+        tokio::select! {
+            biased;
+            result = &mut *future => return result,
+            () = &mut elapsed => panic!("{stage} deadline elapsed before reliable confirmation"),
+            command = commands.recv() => reject_during_shutdown(command, waiters),
+            event = events.recv() => if event.is_none() && !allow_inspection_close { panic!("inspection event channel closed before actor close") },
+            changed = camera_projection.changed() => changed.expect("camera projection closed before camera shutdown release"),
+            changed = inspection_projection.changed() => if changed.is_err() && !allow_inspection_close { panic!("inspection projection closed before actor close") },
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn wait_without_deadline<T>(
+    future: &mut (impl Future<Output = T> + Unpin),
+    commands: &mut mpsc::Receiver<Command>,
+    events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
+    camera_projection: &mut watch::Receiver<CameraActorProjection>,
+    inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
+    waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
+    allow_channel_close: bool,
+) -> T {
+    loop {
+        tokio::select! {
+            result = &mut *future => return result,
+            command = commands.recv() => reject_during_shutdown(command, waiters),
+            event = events.recv() => if event.is_none() && !allow_channel_close { panic!("inspection event channel closed before actor close") },
+            changed = camera_projection.changed() => if changed.is_err() && !allow_channel_close { panic!("camera projection closed before shutdown release") },
+            changed = inspection_projection.changed() => if changed.is_err() && !allow_channel_close { panic!("inspection projection closed before actor close") },
+        }
+    }
+}
+
+fn reject_during_shutdown(
+    command: Option<Command>,
+    waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
+) {
+    let command = command.expect("app controller command mailbox closed during shutdown");
+    match command {
+        Command::Shutdown(respond) => waiters.push(respond),
+        Command::EnterEditMode(_, respond) => respond
+            .send(EnterEditModeResponse::ShuttingDown)
+            .expect("EnterEditMode requester dropped response"),
+        Command::EnterProductionMode(_, respond) => respond
+            .send(EnterProductionModeResponse::ShuttingDown)
+            .expect("EnterProductionMode requester dropped response"),
+        Command::ModifyDraft { respond, .. } => respond
+            .send(ModifyDraftResponse::ShuttingDown)
+            .expect("ModifyDraft requester dropped response"),
+        Command::ValidateDraft(respond) => respond
+            .send(ValidateDraftResponse::ShuttingDown)
+            .expect("ValidateDraft requester dropped response"),
+        Command::SaveDraft(respond) => respond
+            .send(SaveDraftResponse::ShuttingDown)
+            .expect("SaveDraft requester dropped response"),
+        Command::StartTestInspection(respond) => respond
+            .send(StartTestInspectionResponse::ShuttingDown)
+            .expect("StartTestInspection requester dropped response"),
+        Command::StartProductionInspection(respond) => respond
+            .send(StartProductionInspectionResponse::ShuttingDown)
+            .expect("StartProductionInspection requester dropped response"),
+        Command::ReturnHome(respond) => respond
+            .send(ReturnHomeResponse::ShuttingDown)
+            .expect("ReturnHome requester dropped response"),
+    }
+}
+
 const fn operation(command: &Command) -> ForegroundOperation {
     match command {
         Command::EnterEditMode(_, _) => ForegroundOperation::EnteringEditMode,
@@ -622,6 +862,7 @@ const fn operation(command: &Command) -> ForegroundOperation {
         Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,
         Command::StartProductionInspection(_) => ForegroundOperation::StartingProductionInspection,
         Command::ReturnHome(_) => ForegroundOperation::ReturningHome,
+        Command::Shutdown(_) => panic!("Shutdown has no foreground operation"),
     }
 }
 
@@ -736,7 +977,9 @@ mod tests {
     use crate::{
         camera::{
             actor::spawn_camera_actor,
-            fake::{FakeBarrier, FakeCameraFactory, FakeCaptureStep},
+            fake::{
+                FakeBarrier, FakeCameraFactory, FakeCaptureStep, FakePixelFormat, FakeSourceImage,
+            },
         },
         domain::{
             frame::{Frame, Rgb8Image},
@@ -932,6 +1175,318 @@ mod tests {
         }
     }
 
+    mod shutdown {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_close() {
+            let barrier = FakeBarrier::new();
+            let (factory, _) = FakeCameraFactory::scripted(
+                [
+                    FakeCaptureStep::Block(barrier.clone()),
+                    FakeCaptureStep::Image(FakeSourceImage {
+                        width: 1,
+                        height: 1,
+                        stride: 3,
+                        format: FakePixelFormat::Rgb8,
+                        bytes: vec![0, 0, 0],
+                    }),
+                ],
+                false,
+            );
+            let mut application =
+                crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+            let first_client = application.client.clone();
+            let second_client = application.client.clone();
+            let first = tokio::spawn(async move { first_client.shutdown().await });
+
+            application
+                .snapshots
+                .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::ShuttingDown)
+                .await
+                .expect("shutdown snapshot sender closed");
+
+            assert_eq!(
+                application
+                    .client
+                    .enter_edit_mode(PathBuf::from("ignored"))
+                    .await,
+                EnterEditModeResponse::ShuttingDown
+            );
+            assert_eq!(
+                application
+                    .client
+                    .enter_production_mode(PathBuf::from("ignored"))
+                    .await,
+                EnterProductionModeResponse::ShuttingDown
+            );
+            assert_eq!(
+                application
+                    .client
+                    .modify_draft(0, DraftMutation::SetName("ignored".into()))
+                    .await,
+                ModifyDraftResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.client.validate_draft().await,
+                ValidateDraftResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.client.save_draft().await,
+                SaveDraftResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.client.start_test_inspection().await,
+                StartTestInspectionResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.client.start_production_inspection().await,
+                StartProductionInspectionResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.client.return_home().await,
+                ReturnHomeResponse::ShuttingDown
+            );
+            assert_eq!(
+                application.snapshots.borrow().lifecycle,
+                ApplicationLifecycle::ShuttingDown
+            );
+            let second = tokio::spawn(async move { second_client.shutdown().await });
+
+            barrier.release();
+            assert_eq!(first.await.unwrap(), ShutdownCompleted);
+            assert_eq!(second.await.unwrap(), ShutdownCompleted);
+            application
+                .snapshots
+                .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::Terminated)
+                .await
+                .expect("terminated snapshot sender closed");
+            assert!(matches!(
+                application.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Unavailable
+            ));
+            assert_eq!(
+                application.snapshots.borrow().command_status,
+                CommandStatus::Idle
+            );
+            drop(application.runtime);
+        }
+
+        #[derive(Clone, Copy)]
+        enum ShutdownOrigin {
+            Home,
+            Edit,
+            Production,
+        }
+
+        async fn shutdown_from(origin: ShutdownOrigin) {
+            let barrier = FakeBarrier::new();
+            let (factory, _) = FakeCameraFactory::scripted(
+                [
+                    FakeCaptureStep::Block(barrier.clone()),
+                    FakeCaptureStep::Image(FakeSourceImage {
+                        width: 1,
+                        height: 1,
+                        stride: 3,
+                        format: FakePixelFormat::Rgb8,
+                        bytes: vec![0, 0, 0],
+                    }),
+                ],
+                false,
+            );
+            let mut application =
+                crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+            let config = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(config.path(), VALID_EMPTY).unwrap();
+            match origin {
+                ShutdownOrigin::Home => {}
+                ShutdownOrigin::Edit => assert!(matches!(
+                    application
+                        .client
+                        .enter_edit_mode(config.path().into())
+                        .await,
+                    EnterEditModeResponse::EnteredEditMode(_)
+                )),
+                ShutdownOrigin::Production => assert!(matches!(
+                    application
+                        .client
+                        .enter_production_mode(config.path().into())
+                        .await,
+                    EnterProductionModeResponse::EnteredProductionMode(_)
+                )),
+            }
+            let client = application.client.clone();
+            let completed = tokio::spawn(async move { client.shutdown().await });
+            application
+                .snapshots
+                .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::ShuttingDown)
+                .await
+                .expect("shutdown snapshot sender closed");
+            assert!(matches!(
+                application.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Unavailable
+            ));
+            barrier.release();
+            assert_eq!(completed.await.unwrap(), ShutdownCompleted);
+            assert_eq!(
+                application.snapshots.borrow().lifecycle,
+                ApplicationLifecycle::Terminated
+            );
+            drop(application.runtime);
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn shutdown_can_start_from_home() {
+            shutdown_from(ShutdownOrigin::Home).await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn shutdown_can_start_from_edit_mode() {
+            shutdown_from(ShutdownOrigin::Edit).await;
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn shutdown_can_start_from_production_mode() {
+            shutdown_from(ShutdownOrigin::Production).await;
+        }
+
+        #[tokio::test]
+        async fn shutdown_wait_boundary_discards_late_inspection_events() {
+            let (_commands_tx, mut commands) = mpsc::channel(1);
+            let (events_tx, mut events) = mpsc::unbounded_channel();
+            let (_camera_tx, mut camera) = watch::channel(CameraActorProjection::Stopped);
+            let (_inspection_tx, mut inspection) = watch::channel(InspectionActorProjection::Idle);
+            let mut waiters = Vec::new();
+            let (release_tx, release_rx) = oneshot::channel::<()>();
+            let mut confirmation = Box::pin(async move { release_rx.await.unwrap() });
+            let presentation_frame = frame(1);
+            let weak_frame = Arc::downgrade(&presentation_frame);
+            let metadata = metadata(ModeSessionIdGenerator::new().next(), &presentation_frame);
+            events_tx
+                .send(InspectionEvent::InspectionCompleted {
+                    presentation: completed(metadata, Arc::clone(&presentation_frame)),
+                })
+                .unwrap();
+            drop(presentation_frame);
+            let waiter = tokio::spawn(async move {
+                wait_without_deadline(
+                    &mut confirmation,
+                    &mut commands,
+                    &mut events,
+                    &mut camera,
+                    &mut inspection,
+                    &mut waiters,
+                    false,
+                )
+                .await;
+            });
+            while weak_frame.upgrade().is_some() {
+                tokio::task::yield_now().await;
+            }
+            release_tx.send(()).unwrap();
+            waiter.await.unwrap();
+        }
+
+        async fn deadline_race(stage: &'static str, confirmation_first: bool) -> (bool, bool) {
+            let (_commands_tx, mut commands) = mpsc::channel(1);
+            let (_events_tx, mut events) = mpsc::unbounded_channel();
+            let (_camera_tx, mut camera_projection) =
+                watch::channel(CameraActorProjection::Stopped);
+            let (_inspection_tx, mut inspection_projection) =
+                watch::channel(InspectionActorProjection::Idle);
+            let (completed_tx, completed_rx) = oneshot::channel();
+            let mut waiters = vec![completed_tx];
+            let task = tokio::spawn(async move {
+                if confirmation_first {
+                    let mut confirmation = std::future::ready(());
+                    wait_with_deadline(
+                        &mut confirmation,
+                        std::time::Duration::ZERO,
+                        stage,
+                        &mut commands,
+                        &mut events,
+                        &mut camera_projection,
+                        &mut inspection_projection,
+                        &mut waiters,
+                        false,
+                    )
+                    .await;
+                    for waiter in waiters {
+                        let _ = waiter.send(ShutdownCompleted);
+                    }
+                } else {
+                    let mut confirmation = std::future::pending::<()>();
+                    wait_with_deadline(
+                        &mut confirmation,
+                        std::time::Duration::ZERO,
+                        stage,
+                        &mut commands,
+                        &mut events,
+                        &mut camera_projection,
+                        &mut inspection_projection,
+                        &mut waiters,
+                        false,
+                    )
+                    .await;
+                }
+            });
+            let panicked = task.await.unwrap_err().is_panic();
+            (panicked, completed_rx.await.is_ok())
+        }
+
+        macro_rules! deadline_race_tests {
+            ($confirmation:ident, $deadline:ident, $stage:literal) => {
+                #[tokio::test]
+                async fn $confirmation() {
+                    let (_commands_tx, mut commands) = mpsc::channel(1);
+                    let (_events_tx, mut events) = mpsc::unbounded_channel();
+                    let (_camera_tx, mut camera) = watch::channel(CameraActorProjection::Stopped);
+                    let (_inspection_tx, mut inspection) =
+                        watch::channel(InspectionActorProjection::Idle);
+                    let mut waiters = Vec::new();
+                    let mut confirmation = std::future::ready(());
+                    wait_with_deadline(
+                        &mut confirmation,
+                        std::time::Duration::ZERO,
+                        $stage,
+                        &mut commands,
+                        &mut events,
+                        &mut camera,
+                        &mut inspection,
+                        &mut waiters,
+                        false,
+                    )
+                    .await;
+                }
+
+                #[tokio::test]
+                async fn $deadline() {
+                    let (panicked, shutdown_succeeded) = deadline_race($stage, false).await;
+                    assert!(panicked, "deadline-first App Controller task must panic");
+                    assert!(
+                        !shutdown_succeeded,
+                        "fatal shutdown must not complete its waiter"
+                    );
+                }
+            };
+        }
+
+        deadline_race_tests!(
+            camera_confirmation_precedes_deadline_deterministically,
+            camera_deadline_precedes_confirmation_panics_without_completion,
+            "camera stop"
+        );
+        deadline_race_tests!(
+            worker_confirmation_precedes_deadline_deterministically,
+            worker_deadline_precedes_confirmation_panics_without_completion,
+            "inspection worker close"
+        );
+        deadline_race_tests!(
+            actor_confirmation_precedes_deadline_deterministically,
+            actor_deadline_precedes_confirmation_panics_without_completion,
+            "inspection actor close"
+        );
+    }
     mod commands {
         use super::*;
         #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
