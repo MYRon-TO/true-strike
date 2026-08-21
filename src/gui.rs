@@ -1,5 +1,9 @@
 //! iced GUI that is restricted to application commands and latest-value read boundaries.
 
+pub mod edit;
+pub mod expression;
+pub mod form;
+
 use std::{
     fmt,
     path::PathBuf,

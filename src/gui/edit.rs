@@ -1,0 +1,229 @@
+//! Pure edit-screen synchronization, mutation helpers, and error targeting.
+
+use crate::{
+    app_controller::{message::ModifyDraftResponse, snapshot::DraftConfigSnapshot},
+    domain::id::StageId,
+    inspection::{message::InspectionKind, presentation::InspectionPresentation},
+    scheme::{ConfigLocation, DecisionRuleLocation, DraftMutation, StageLocation},
+};
+
+use super::{expression::DecisionRuleForm, form::ColorMeanMatchForm};
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct EditFormState {
+    pub source_version: u64,
+    pub name: String,
+    pub stages: Vec<StageFormState>,
+    pub decision_rule: DecisionRuleForm,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct StageFormState {
+    pub stage_id: StageId,
+    pub enabled: bool,
+    pub parameters: Option<ColorMeanMatchForm>,
+}
+
+impl EditFormState {
+    pub fn from_snapshot(snapshot: &DraftConfigSnapshot) -> Self {
+        Self {
+            source_version: snapshot.draft_version,
+            name: snapshot.name.clone(),
+            stages: snapshot
+                .stages
+                .iter()
+                .map(|stage| StageFormState {
+                    stage_id: stage.stage_id.clone(),
+                    enabled: stage.enabled,
+                    parameters: ColorMeanMatchForm::from_parameters(&stage.parameters),
+                })
+                .collect(),
+            decision_rule: DecisionRuleForm::from_rule(&snapshot.decision_rule),
+        }
+    }
+
+    pub fn set_name_mutation(&self) -> DraftMutation {
+        DraftMutation::SetName(self.name.clone())
+    }
+    pub fn remove_stage(stage_id: StageId) -> DraftMutation {
+        DraftMutation::RemoveStage(stage_id)
+    }
+    pub fn set_enabled(stage_id: StageId, enabled: bool) -> DraftMutation {
+        DraftMutation::SetStageEnabled { stage_id, enabled }
+    }
+    pub fn move_stage(stage_id: StageId, before_stage_id: Option<StageId>) -> DraftMutation {
+        DraftMutation::MoveStage {
+            stage_id,
+            before_stage_id,
+        }
+    }
+    pub fn decision_rule_mutation(&self) -> Result<DraftMutation, &'static str> {
+        self.decision_rule
+            .build()
+            .map(DraftMutation::SetDecisionRule)
+            .map_err(|error| error.0)
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ModifyObservation {
+    response_version: Option<u64>,
+    observed_version: Option<u64>,
+}
+
+impl ModifyObservation {
+    pub fn start() -> Self {
+        Self::default()
+    }
+    pub fn observe_snapshot(&mut self, version: u64) {
+        self.observed_version = Some(version);
+    }
+    pub fn observe_response(&mut self, response: &ModifyDraftResponse) -> ModifyOutcome {
+        match response {
+            ModifyDraftResponse::DraftModified(version) => {
+                self.response_version = Some(*version);
+                ModifyOutcome::PendingOrComplete(self.is_complete())
+            }
+            ModifyDraftResponse::DraftVersionConflict { expected, actual } => {
+                ModifyOutcome::Failed(format!(
+                    "DraftVersionConflict: expected {expected}, actual {actual}"
+                ))
+            }
+            ModifyDraftResponse::ConfigInvalid {
+                code, diagnostic, ..
+            } => ModifyOutcome::Failed(format!("ConfigInvalid ({code}): {diagnostic}")),
+            ModifyDraftResponse::InvalidMode(_) => {
+                ModifyOutcome::Failed("InvalidMode: draft is no longer editable".into())
+            }
+        }
+    }
+    pub fn is_complete(&self) -> bool {
+        matches!((self.response_version, self.observed_version), (Some(target), Some(observed)) if observed >= target)
+    }
+    pub fn target_version(&self) -> Option<u64> {
+        self.response_version
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModifyOutcome {
+    PendingOrComplete(bool),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ErrorTarget {
+    Root,
+    SchemeId,
+    Revision,
+    Name,
+    Stages,
+    Stage { index: u64, area: StageErrorArea },
+    DecisionRule(DecisionErrorArea),
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StageErrorArea {
+    Whole,
+    StageId,
+    OperatorId,
+    Enabled,
+    Parameters,
+}
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DecisionErrorArea {
+    Whole,
+    Kind,
+    Expression,
+}
+
+pub fn error_target(location: &ConfigLocation) -> ErrorTarget {
+    match location {
+        ConfigLocation::Root => ErrorTarget::Root,
+        ConfigLocation::SchemeId => ErrorTarget::SchemeId,
+        ConfigLocation::Revision => ErrorTarget::Revision,
+        ConfigLocation::Name => ErrorTarget::Name,
+        ConfigLocation::Stages => ErrorTarget::Stages,
+        ConfigLocation::Stage { index, location } => ErrorTarget::Stage {
+            index: *index,
+            area: match location {
+                StageLocation::Self_ => StageErrorArea::Whole,
+                StageLocation::StageId => StageErrorArea::StageId,
+                StageLocation::OperatorId => StageErrorArea::OperatorId,
+                StageLocation::Enabled => StageErrorArea::Enabled,
+                StageLocation::Parameters(_) => StageErrorArea::Parameters,
+            },
+        },
+        ConfigLocation::DecisionRule(location) => ErrorTarget::DecisionRule(match location {
+            DecisionRuleLocation::Self_ => DecisionErrorArea::Whole,
+            DecisionRuleLocation::Kind => DecisionErrorArea::Kind,
+            DecisionRuleLocation::Expression(_) => DecisionErrorArea::Expression,
+        }),
+    }
+}
+
+pub fn presentation_kind(presentation: &InspectionPresentation) -> InspectionKind {
+    presentation.metadata().inspection_kind()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scheme::{ExpressionPath, ParameterPath};
+
+    #[test]
+    fn response_first_snapshot_first_and_skipped_version_all_complete() {
+        let response = ModifyDraftResponse::DraftModified(4);
+        let mut response_first = ModifyObservation::start();
+        assert_eq!(
+            response_first.observe_response(&response),
+            ModifyOutcome::PendingOrComplete(false)
+        );
+        response_first.observe_snapshot(4);
+        assert!(response_first.is_complete());
+
+        let mut snapshot_first = ModifyObservation::start();
+        snapshot_first.observe_snapshot(4);
+        assert_eq!(
+            snapshot_first.observe_response(&response),
+            ModifyOutcome::PendingOrComplete(true)
+        );
+
+        let mut skipped = ModifyObservation::start();
+        skipped.observe_snapshot(7);
+        skipped.observe_response(&response);
+        assert!(skipped.is_complete());
+    }
+
+    #[test]
+    fn failure_does_not_claim_success() {
+        let mut state = ModifyObservation::start();
+        assert!(matches!(
+            state.observe_response(&ModifyDraftResponse::DraftVersionConflict {
+                expected: 1,
+                actual: 2
+            }),
+            ModifyOutcome::Failed(_)
+        ));
+        assert!(!state.is_complete());
+    }
+
+    #[test]
+    fn config_location_is_mapped_structurally() {
+        assert_eq!(
+            error_target(&ConfigLocation::Stage {
+                index: 2,
+                location: StageLocation::Parameters(ParameterPath::root())
+            }),
+            ErrorTarget::Stage {
+                index: 2,
+                area: StageErrorArea::Parameters
+            }
+        );
+        assert_eq!(
+            error_target(&ConfigLocation::DecisionRule(
+                DecisionRuleLocation::Expression(ExpressionPath::root())
+            )),
+            ErrorTarget::DecisionRule(DecisionErrorArea::Expression)
+        );
+    }
+}
