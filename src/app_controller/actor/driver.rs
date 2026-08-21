@@ -104,7 +104,7 @@ pub(super) async fn run_driver(
                             } else {
                                 match scheme_manager.apply_mutation(&edit.draft_config, mutation) {
                                     Ok(candidate) => {
-                                        let version = edit.draft_version.checked_add(1).expect("draft_version exhausted");
+                                        let version = increment_version(edit.draft_version, "draft_version exhausted");
                                         edit.draft_config = candidate;
                                         edit.draft_version = version;
                                         ModifyDraftResponse::DraftModified(version)
@@ -134,8 +134,8 @@ pub(super) async fn run_driver(
                     }
                     Command::SaveDraft(respond) => {
                         if let AppState::EditMode(edit) = &app_state {
-                            let revision = edit.draft_config.revision.checked_add(1).expect("scheme revision exhausted");
-                            let draft_version = edit.draft_version.checked_add(1).expect("draft_version exhausted");
+                            let revision = increment_version(edit.draft_config.revision, "scheme revision exhausted");
+                            let draft_version = increment_version(edit.draft_version, "draft_version exhausted");
                             let mut saved_config = edit.draft_config.clone();
                             saved_config.revision = revision;
                             let path = edit.config_path.clone();
@@ -273,6 +273,22 @@ pub(super) async fn run_driver(
                     }
                 }
             }
+        }
+    }
+}
+
+fn increment_version(version: u64, exhausted_message: &'static str) -> u64 {
+    version.checked_add(1).expect(exhausted_message)
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::increment_version;
+
+    #[test]
+    fn draft_version_and_scheme_revision_exhaustion_are_fatal() {
+        for message in ["draft_version exhausted", "scheme revision exhausted"] {
+            assert!(std::panic::catch_unwind(|| increment_version(u64::MAX, message)).is_err());
         }
     }
 }
