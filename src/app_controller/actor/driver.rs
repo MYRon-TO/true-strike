@@ -7,6 +7,7 @@ use super::super::state::{EditMode, Home, ProductionMode};
 use super::shutdown::run_shutdown;
 use crate::camera::message::StartCameraResponse;
 use crate::domain::id::CommandSeqGenerator;
+use tracing::info;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_driver(
@@ -44,6 +45,7 @@ pub(super) async fn run_driver(
     startup
         .send(())
         .expect("application startup requester dropped confirmation");
+    info!("application running");
 
     let command_sequences = CommandSeqGenerator::new();
     let mode_sessions = ModeSessionIdGenerator::new();

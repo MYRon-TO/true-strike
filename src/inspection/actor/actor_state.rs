@@ -2,6 +2,9 @@
 
 use super::*;
 
+use crate::inspection::result::InspectionError;
+use tracing::{error, info};
+
 pub(super) struct ActorState {
     pub(super) lifecycle: InspectionActorLifecycle,
     pub(super) task: InspectionTaskState,
@@ -70,6 +73,13 @@ impl ActorState {
             execution_timer,
         });
         self.projection.send_replace(self.task.projection());
+        info!(
+            "inspection accepted: id={:?}, session={:?}, kind={:?}, frame={:?}",
+            metadata.inspection_id(),
+            metadata.mode_session_id(),
+            metadata.inspection_kind(),
+            metadata.frame_id()
+        );
         SubmitInspectionResponse::Accepted(metadata)
     }
 
@@ -89,6 +99,7 @@ impl ActorState {
         running.cancellation.cancel();
         running.execution_timer.abort();
         let inspection_id = running.metadata.inspection_id();
+        info!("inspection cancellation: id={inspection_id:?}, reason={reason:?}");
         let mailbox = self.mailbox.clone();
         let wait = self.timer.wait_until(cancellation_deadline);
         let cancellation_timer = tokio::spawn(async move {
@@ -173,21 +184,36 @@ impl ActorState {
             }
             InspectionTaskState::Running(context) => {
                 let event = match outcome {
-                    WorkerOutcome::Completed(_, result) => InspectionEvent::InspectionCompleted {
-                        presentation: InspectionPresentation::new(
-                            context.metadata.clone(),
-                            Arc::clone(&context.frame),
-                            InspectionPresentationOutcome::Completed(result),
-                        ),
-                    },
-                    WorkerOutcome::Failed(_, error) => InspectionEvent::InspectionFailed {
-                        presentation: InspectionPresentation::new(
-                            context.metadata.clone(),
-                            Arc::clone(&context.frame),
-                            InspectionPresentationOutcome::Failed(error),
-                        ),
-                    },
+                    WorkerOutcome::Completed(_, result) => {
+                        info!("inspection completed: id={outcome_id:?}");
+                        InspectionEvent::InspectionCompleted {
+                            presentation: InspectionPresentation::new(
+                                context.metadata.clone(),
+                                Arc::clone(&context.frame),
+                                InspectionPresentationOutcome::Completed(result),
+                            ),
+                        }
+                    }
+                    WorkerOutcome::Failed(_, error) => {
+                        let code = match &error {
+                            InspectionError::OperatorExecutionFailed { code, .. }
+                            | InspectionError::DecisionEvaluationFailed { code, .. } => {
+                                code.as_str()
+                            }
+                        };
+                        info!("inspection failed: id={outcome_id:?}, code={code}");
+                        InspectionEvent::InspectionFailed {
+                            presentation: InspectionPresentation::new(
+                                context.metadata.clone(),
+                                Arc::clone(&context.frame),
+                                InspectionPresentationOutcome::Failed(error),
+                            ),
+                        }
+                    }
                     WorkerOutcome::Cancelled(_) => {
+                        error!(
+                            "inspection invariant violated: running inspection produced a cancelled worker outcome (id={outcome_id:?})"
+                        );
                         panic!("running inspection produced a cancelled worker outcome")
                     }
                 };
@@ -208,6 +234,7 @@ impl ActorState {
                 let inspection_id = context.running.metadata.inspection_id();
                 let metadata = context.running.metadata.clone();
                 let fixed_reason = context.fixed_reason;
+                info!("inspection cancelled: id={inspection_id:?}, reason={fixed_reason:?}");
                 let waiters = context.shutdown_waiters;
                 context.running.execution_timer.abort();
                 context.cancellation_timer.abort();
@@ -227,6 +254,7 @@ impl ActorState {
                         });
                 }
                 if fixed_reason == CancellationReason::Timeout {
+                    info!("inspection timed out: id={:?}", metadata.inspection_id());
                     self.events
                         .send(InspectionEvent::InspectionTimedOut { metadata })
                         .expect("inspection event receiver unexpectedly closed");

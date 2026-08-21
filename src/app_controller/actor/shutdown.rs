@@ -4,6 +4,7 @@ use super::*;
 
 use crate::camera::message::StopCameraResponse;
 use crate::inspection::message::{CancelCurrentForShutdown, CancelCurrentForShutdownResponse};
+use tracing::{error, info};
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_shutdown(
@@ -18,8 +19,10 @@ pub(super) async fn run_shutdown(
     first_waiter: oneshot::Sender<ShutdownCompleted>,
 ) {
     publish_shutdown_snapshot(&snapshots, &camera_projection, &inspection_projection);
+    info!("shutdown: ShuttingDown committed");
     let mut waiters = vec![first_waiter];
 
+    info!("shutdown: camera stop requested");
     let stop = camera.stop();
     tokio::pin!(stop);
     let stop_response = wait_with_deadline(
@@ -40,8 +43,10 @@ pub(super) async fn run_shutdown(
         StopCameraResponse::CameraStopped,
         "Running application camera was not started during shutdown"
     );
+    info!("shutdown: camera stopped");
 
     let inspection_for_cancel = shutdown.inspection_client.clone();
+    info!("shutdown: inspection cancellation requested");
     let cancel = inspection_for_cancel.cancel_current_for_shutdown(CancelCurrentForShutdown);
     tokio::pin!(cancel);
     let cancel_response = wait_without_deadline(
@@ -59,7 +64,9 @@ pub(super) async fn run_shutdown(
         cancel_response,
         CancelCurrentForShutdownResponse::InspectionBecameIdle(_)
     ));
+    info!("shutdown: inspection became idle");
 
+    info!("shutdown: inspection worker close requested");
     let worker_close = shutdown.inspection_worker.close();
     tokio::pin!(worker_close);
     wait_with_deadline(
@@ -76,8 +83,10 @@ pub(super) async fn run_shutdown(
     )
     .await
     .unwrap_or_else(|error| panic!("inspection worker close failed: {error}"));
+    info!("shutdown: inspection worker closed");
 
     let inspection_for_close = shutdown.inspection_client.clone();
+    info!("shutdown: inspection actor close requested");
     let actor_close = inspection_for_close.close();
     tokio::pin!(actor_close);
     wait_with_deadline(
@@ -93,6 +102,7 @@ pub(super) async fn run_shutdown(
         true,
     )
     .await;
+    info!("shutdown: inspection actor closed");
     shutdown
         .inspection_driver
         .await
@@ -129,6 +139,7 @@ pub(super) async fn run_shutdown(
             .send(ShutdownCompleted)
             .unwrap_or_else(|_| panic!("Shutdown requester dropped response"));
     }
+    info!("shutdown: Terminated committed, ShutdownCompleted");
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -150,7 +161,10 @@ pub(super) async fn wait_with_deadline<T>(
         tokio::select! {
             biased;
             result = &mut *future => return result,
-            () = &mut elapsed => panic!("{stage} deadline elapsed before reliable confirmation"),
+            () = &mut elapsed => {
+                error!("shutdown: {stage} deadline elapsed before reliable confirmation");
+                panic!("{stage} deadline elapsed before reliable confirmation")
+            },
             command = commands.recv() => reject_during_shutdown(command, waiters),
             event = events.recv(), if !allow_inspection_close => { drop(event.expect("inspection event channel closed before actor close")); },
             changed = camera_projection.changed() => {
