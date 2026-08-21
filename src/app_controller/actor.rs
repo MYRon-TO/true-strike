@@ -21,16 +21,20 @@ use crate::{
             SubmitInspection, SubmitInspectionResponse,
         },
     },
-    scheme::{AppCommandError, LoadedProductionScheme, SchemeManager},
+    scheme::{
+        AppCommandError, DraftMutation, InspectionSchemeConfig, LoadedEditScheme,
+        LoadedProductionScheme, SchemeManager,
+    },
 };
 
 use super::{
     message::{
-        EnterProductionModeResponse, InvalidMode, ReturnHomeResponse,
-        StartProductionInspectionResponse,
+        EnterEditModeResponse, EnterProductionModeResponse, InvalidMode, ModifyDraftResponse,
+        ReturnHomeResponse, SaveDraftResponse, StartProductionInspectionResponse,
+        StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
-    state::{AppMode, AppState, ApplicationLifecycle, Home, ProductionMode},
+    state::{AppMode, AppState, ApplicationLifecycle, EditMode, Home, ProductionMode},
 };
 
 const COMMAND_MAILBOX_CAPACITY: usize = 16;
@@ -53,22 +57,80 @@ impl InspectionCommands for InspectionActorClient {
 }
 
 enum Command {
+    EnterEditMode(PathBuf, oneshot::Sender<EnterEditModeResponse>),
     EnterProductionMode(PathBuf, oneshot::Sender<EnterProductionModeResponse>),
+    ModifyDraft {
+        expected_draft_version: u64,
+        mutation: DraftMutation,
+        respond: oneshot::Sender<ModifyDraftResponse>,
+    },
+    ValidateDraft(oneshot::Sender<ValidateDraftResponse>),
+    SaveDraft(oneshot::Sender<SaveDraftResponse>),
+    StartTestInspection(oneshot::Sender<StartTestInspectionResponse>),
     StartProductionInspection(oneshot::Sender<StartProductionInspectionResponse>),
     ReturnHome(oneshot::Sender<ReturnHomeResponse>),
 }
 
 #[derive(Debug)]
 enum InternalMessage {
+    EditLoaded {
+        command_seq: CommandSeq,
+        result: Result<LoadedEditScheme, AppCommandError>,
+    },
     SchemeLoaded {
         command_seq: CommandSeq,
         result: Result<LoadedProductionScheme, AppCommandError>,
     },
+    DraftValidated {
+        command_seq: CommandSeq,
+        result: Result<(), AppCommandError>,
+    },
+    DraftSaved {
+        command_seq: CommandSeq,
+        result: Result<(), AppCommandError>,
+    },
+    TestPlanBuilt {
+        command_seq: CommandSeq,
+        result: Result<Arc<crate::scheme::InspectionPlan>, AppCommandError>,
+    },
 }
 
-struct PendingEnter {
-    command_seq: CommandSeq,
-    respond: oneshot::Sender<EnterProductionModeResponse>,
+enum PendingCommand {
+    EnterEdit {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<EnterEditModeResponse>,
+    },
+    EnterProduction {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<EnterProductionModeResponse>,
+    },
+    Validate {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<ValidateDraftResponse>,
+    },
+    Save {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<SaveDraftResponse>,
+        saved_config: InspectionSchemeConfig,
+        draft_version: u64,
+    },
+    Test {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<StartTestInspectionResponse>,
+        mode_session_id: crate::domain::id::ModeSessionId,
+    },
+}
+
+impl PendingCommand {
+    const fn command_seq(&self) -> CommandSeq {
+        match self {
+            Self::EnterEdit { command_seq, .. }
+            | Self::EnterProduction { command_seq, .. }
+            | Self::Validate { command_seq, .. }
+            | Self::Save { command_seq, .. }
+            | Self::Test { command_seq, .. } => *command_seq,
+        }
+    }
 }
 
 /// Cloneable reliable command boundary for the application controller.
@@ -78,6 +140,68 @@ pub struct AppControllerClient {
 }
 
 impl AppControllerClient {
+    pub async fn enter_edit_mode(&self, path: PathBuf) -> EnterEditModeResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::EnterEditMode(path, respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped EnterEditMode response")
+    }
+
+    pub async fn modify_draft(
+        &self,
+        expected_draft_version: u64,
+        mutation: DraftMutation,
+    ) -> ModifyDraftResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::ModifyDraft {
+                expected_draft_version,
+                mutation,
+                respond,
+            })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped ModifyDraft response")
+    }
+
+    pub async fn validate_draft(&self) -> ValidateDraftResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::ValidateDraft(respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped ValidateDraft response")
+    }
+
+    pub async fn save_draft(&self) -> SaveDraftResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::SaveDraft(respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped SaveDraft response")
+    }
+
+    pub async fn start_test_inspection(&self) -> StartTestInspectionResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::StartTestInspection(respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped StartTestInspection response")
+    }
     pub async fn enter_production_mode(&self, path: PathBuf) -> EnterProductionModeResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox
@@ -223,128 +347,187 @@ async fn run_driver(
 
     let command_sequences = CommandSeqGenerator::new();
     let mode_sessions = ModeSessionIdGenerator::new();
-    let mut pending_enter: Option<PendingEnter> = None;
-    let mut scheme_load_task: Option<JoinHandle<InternalMessage>> = None;
+    let mut pending_command: Option<PendingCommand> = None;
+    let mut scheme_task: Option<JoinHandle<InternalMessage>> = None;
     loop {
         tokio::select! {
-            command = commands.recv(), if pending_enter.is_none() => {
+            command = commands.recv(), if pending_command.is_none() => {
                 let command = command.expect("app controller command mailbox closed unexpectedly");
                 let (operation, command_seq) = (operation(&command), command_sequences.next());
                 command_status = CommandStatus::Executing { command_seq, operation };
                 publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
-
-                // Step 3 establishes dispatch and ordering only. These are the complete guards whose
-                // business operations do not begin until their approved later steps.
                 match command {
-                    Command::EnterProductionMode(path, respond) => {
-                        if lifecycle != ApplicationLifecycle::Running || app_state.mode() != AppMode::Home {
-                            let result = EnterProductionModeResponse::InvalidMode(InvalidMode {
-                                command: super::message::AppCommandKind::EnterProductionMode,
-                                actual: app_state.mode(),
-                                expected: AppMode::Home,
-                            });
-                            command_status = CommandStatus::Idle;
-                            publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
-                            respond.send(result).expect("EnterProductionMode requester dropped response");
+                    Command::EnterEditMode(path, respond) => {
+                        if app_state.mode() != AppMode::Home {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnterEditModeResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::EnterEditMode, app_state.mode(), AppMode::Home))).expect("EnterEditMode requester dropped response");
                         } else {
-                            pending_enter = Some(PendingEnter { command_seq, respond });
+                            pending_command = Some(PendingCommand::EnterEdit { command_seq, respond });
                             let manager = scheme_manager.clone();
-                            scheme_load_task = Some(tokio::spawn(async move {
-                                let result = manager.load_for_production(path).await;
-                                InternalMessage::SchemeLoaded { command_seq, result }
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::EditLoaded { command_seq, result: manager.load_for_edit(path).await }
                             }));
                         }
                     }
+                    Command::EnterProductionMode(path, respond) => {
+                        if app_state.mode() != AppMode::Home {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
+                        } else {
+                            pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
+                            let manager = scheme_manager.clone();
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::SchemeLoaded { command_seq, result: manager.load_for_production(path).await }
+                            }));
+                        }
+                    }
+                    Command::ModifyDraft { expected_draft_version, mutation, respond } => {
+                        let response = if let AppState::EditMode(edit) = &mut app_state {
+                            if expected_draft_version != edit.draft_version {
+                                ModifyDraftResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version }
+                            } else {
+                                match scheme_manager.apply_mutation(&edit.draft_config, mutation) {
+                                    Ok(candidate) => {
+                                        let version = edit.draft_version.checked_add(1).expect("draft_version exhausted");
+                                        edit.draft_config = candidate;
+                                        edit.draft_version = version;
+                                        ModifyDraftResponse::DraftModified(version)
+                                    }
+                                    Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ModifyDraftResponse::ConfigInvalid { location, code, diagnostic },
+                                    Err(error) => panic!("mutation returned unrelated error: {error:?}"),
+                                }
+                            }
+                        } else {
+                            ModifyDraftResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::ModifyDraft, app_state.mode(), AppMode::EditMode))
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ModifyDraft requester dropped response");
+                    }
+                    Command::ValidateDraft(respond) => {
+                        if let AppState::EditMode(edit) = &app_state {
+                            pending_command = Some(PendingCommand::Validate { command_seq, respond });
+                            let manager = scheme_manager.clone();
+                            let config = edit.draft_config.clone();
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::DraftValidated { command_seq, result: manager.validate_draft(config).await }
+                            }));
+                        } else {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(ValidateDraftResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::ValidateDraft, app_state.mode(), AppMode::EditMode))).expect("ValidateDraft requester dropped response");
+                        }
+                    }
+                    Command::SaveDraft(respond) => {
+                        if let AppState::EditMode(edit) = &app_state {
+                            let revision = edit.draft_config.revision.checked_add(1).expect("scheme revision exhausted");
+                            let draft_version = edit.draft_version.checked_add(1).expect("draft_version exhausted");
+                            let mut saved_config = edit.draft_config.clone();
+                            saved_config.revision = revision;
+                            let path = edit.config_path.clone();
+                            pending_command = Some(PendingCommand::Save { command_seq, respond, saved_config: saved_config.clone(), draft_version });
+                            let manager = scheme_manager.clone();
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::DraftSaved { command_seq, result: manager.save_draft(path, saved_config).await }
+                            }));
+                        } else {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(SaveDraftResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::SaveDraft, app_state.mode(), AppMode::EditMode))).expect("SaveDraft requester dropped response");
+                        }
+                    }
+                    Command::StartTestInspection(respond) => {
+                        if let AppState::EditMode(edit) = &app_state {
+                            let mode_session_id = edit.mode_session_id;
+                            let config = edit.draft_config.clone();
+                            pending_command = Some(PendingCommand::Test { command_seq, respond, mode_session_id });
+                            let manager = scheme_manager.clone();
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config).await }
+                            }));
+                        } else {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(StartTestInspectionResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::StartTestInspection, app_state.mode(), AppMode::EditMode))).expect("StartTestInspection requester dropped response");
+                        }
+                    }
                     Command::StartProductionInspection(respond) => {
-                        let result = if lifecycle != ApplicationLifecycle::Running {
-                            StartProductionInspectionResponse::InvalidMode(InvalidMode {
-                                command: super::message::AppCommandKind::StartProductionInspection,
-                                actual: app_state.mode(),
-                                expected: AppMode::ProductionMode,
-                            })
-                        } else if let AppState::ProductionMode(production) = &app_state {
+                        let result = if let AppState::ProductionMode(production) = &app_state {
                             let mode_session_id = production.mode_session_id;
                             let plan = Arc::clone(&production.production_plan);
                             if let Some(frame) = latest_frame.latest() {
-                                match inspection.submit(SubmitInspection {
-                                    mode_session_id,
-                                    inspection_kind: InspectionKind::Production,
-                                    frame,
-                                    plan,
-                                }).await {
+                                match inspection.submit(SubmitInspection { mode_session_id, inspection_kind: InspectionKind::Production, frame, plan }).await {
                                     SubmitInspectionResponse::Accepted(metadata) => StartProductionInspectionResponse::InspectionAccepted(metadata),
                                     SubmitInspectionResponse::Busy(metadata) => StartProductionInspectionResponse::Busy(metadata),
                                 }
-                            } else {
-                                StartProductionInspectionResponse::NoFrame
-                            }
+                            } else { StartProductionInspectionResponse::NoFrame }
                         } else {
-                            StartProductionInspectionResponse::InvalidMode(InvalidMode {
-                                command: super::message::AppCommandKind::StartProductionInspection,
-                                actual: app_state.mode(),
-                                expected: AppMode::ProductionMode,
-                            })
+                            StartProductionInspectionResponse::InvalidMode(invalid_mode(super::message::AppCommandKind::StartProductionInspection, app_state.mode(), AppMode::ProductionMode))
                         };
-                        command_status = CommandStatus::Idle;
-                        publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(result).expect("StartProductionInspection requester dropped response");
                     }
                     Command::ReturnHome(respond) => {
-                        let closed_session = match &app_state {
-                            AppState::Home(_) => None,
-                            AppState::EditMode(edit) => Some(edit.mode_session_id),
-                            AppState::ProductionMode(production) => Some(production.mode_session_id),
-                        };
+                        let closed_session = app_state.mode_session_id();
                         if let Some(mode_session_id) = closed_session {
                             app_state = AppState::Home(Home);
                             publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                             inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
                         }
-                        command_status = CommandStatus::Idle;
-                        publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                     }
                 }
             }
-            completion = async {
-                scheme_load_task
-                    .as_mut()
-                    .expect("guarded Scheme Manager task missing")
-                    .await
-            }, if scheme_load_task.is_some() => {
-                let message = completion.unwrap_or_else(|error| {
-                    panic!("Scheme Manager waiting task failed: {error}")
-                });
-                scheme_load_task.take();
-                let InternalMessage::SchemeLoaded { command_seq, result } = message;
-                let pending = pending_enter.take().expect("Scheme Manager completion without current command");
-                assert_eq!(pending.command_seq, command_seq, "Scheme Manager completion generation mismatch");
-                let response = match result {
-                    Ok(loaded) => {
-                        let mode_session_id = mode_sessions.next();
-                        app_state = AppState::ProductionMode(ProductionMode {
-                            mode_session_id,
-                            config_path: loaded.config_path,
-                            loaded_config: loaded.config,
-                            production_plan: loaded.plan,
-                            presentation: None,
-                        });
-                        EnterProductionModeResponse::EnteredProductionMode(mode_session_id)
+            completion = async { scheme_task.as_mut().expect("guarded Scheme Manager task missing").await }, if scheme_task.is_some() => {
+                let message = completion.unwrap_or_else(|error| panic!("Scheme Manager waiting task failed: {error}"));
+                scheme_task.take();
+                let pending = pending_command.take().expect("Scheme Manager completion without current command");
+                assert_eq!(pending.command_seq(), internal_command_seq(&message), "Scheme Manager completion generation mismatch");
+                match (pending, message) {
+                    (PendingCommand::EnterEdit { respond, .. }, InternalMessage::EditLoaded { result, .. }) => {
+                        let response = match result {
+                            Ok(loaded) => { let id = mode_sessions.next(); app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: loaded.config_path, draft_config: loaded.config, draft_version: 0, presentation: None }); EnterEditModeResponse::EnteredEditMode(id) }
+                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => EnterEditModeResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(error) => panic!("edit load returned unrelated error: {error:?}"),
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("EnterEditMode requester dropped response");
                     }
-                    Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => {
-                        EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic }
+                    (PendingCommand::EnterProduction { respond, .. }, InternalMessage::SchemeLoaded { result, .. }) => {
+                        let response = match result {
+                            Ok(loaded) => { let id = mode_sessions.next(); app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, presentation: None }); EnterProductionModeResponse::EnteredProductionMode(id) }
+                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(error) => panic!("production load returned unrelated error: {error:?}"),
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("EnterProductionMode requester dropped response");
                     }
-                    Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => {
-                        EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic }
+                    (PendingCommand::Validate { respond, .. }, InternalMessage::DraftValidated { result, .. }) => {
+                        let response = match result { Ok(()) => ValidateDraftResponse::DraftValid, Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ValidateDraftResponse::ConfigInvalid { location, code, diagnostic }, Err(error) => panic!("validation returned unrelated error: {error:?}") };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ValidateDraft requester dropped response");
                     }
-                    Err(AppCommandError::ConfigSaveFailed { .. }) => {
-                        panic!("Scheme Manager returned an unrelated save error")
+                    (PendingCommand::Save { respond, saved_config, draft_version, .. }, InternalMessage::DraftSaved { result, .. }) => {
+                        let response = match result {
+                            Ok(()) => { let AppState::EditMode(edit) = &mut app_state else { panic!("save completion outside EditMode") }; edit.draft_config = saved_config; edit.draft_version = draft_version; SaveDraftResponse::DraftSaved { scheme_id: edit.draft_config.scheme_id.clone(), revision: edit.draft_config.revision, draft_version } }
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => SaveDraftResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(AppCommandError::ConfigSaveFailed { config_path, phase, diagnostic }) => SaveDraftResponse::ConfigSaveFailed { config_path, phase, diagnostic },
+                            Err(error) => panic!("save returned unrelated error: {error:?}"),
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("SaveDraft requester dropped response");
                     }
-                };
-                command_status = CommandStatus::Idle;
-                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
-                pending.respond.send(response).expect("EnterProductionMode requester dropped response");
+                    (PendingCommand::Test { respond, mode_session_id, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
+                        let response = match result {
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => StartTestInspectionResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(error) => panic!("test plan returned unrelated error: {error:?}"),
+                            Ok(plan) => if let Some(frame) = latest_frame.latest() { match inspection.submit(SubmitInspection { mode_session_id, inspection_kind: InspectionKind::Test, frame, plan }).await { SubmitInspectionResponse::Accepted(metadata) => StartTestInspectionResponse::InspectionAccepted(metadata), SubmitInspectionResponse::Busy(metadata) => StartTestInspectionResponse::Busy(metadata) } } else { StartTestInspectionResponse::NoFrame },
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("StartTestInspection requester dropped response");
+                    }
+                    _ => panic!("Scheme Manager completion type mismatch"),
+                }
             }
             changed = camera_projection.changed() => {
                 changed.expect("camera projection sender closed unexpectedly");
@@ -361,13 +544,17 @@ async fn run_driver(
                     | InspectionEvent::InspectionFailed { presentation } => Some(presentation),
                     InspectionEvent::InspectionTimedOut { .. } => None,
                 };
-                if lifecycle == ApplicationLifecycle::Running
-                    && let (Some(presentation), AppState::ProductionMode(production)) =
-                        (presentation, &mut app_state)
-                    && presentation.metadata().mode_session_id() == production.mode_session_id
-                {
-                    production.presentation = Some(Arc::new(presentation));
-                    publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                if lifecycle == ApplicationLifecycle::Running && let Some(presentation) = presentation {
+                    let session = presentation.metadata().mode_session_id();
+                    let slot = match &mut app_state {
+                        AppState::EditMode(edit) if edit.mode_session_id == session => Some(&mut edit.presentation),
+                        AppState::ProductionMode(production) if production.mode_session_id == session => Some(&mut production.presentation),
+                        _ => None,
+                    };
+                    if let Some(slot) = slot {
+                        *slot = Some(Arc::new(presentation));
+                        publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                    }
                 }
             }
         }
@@ -376,10 +563,56 @@ async fn run_driver(
 
 const fn operation(command: &Command) -> ForegroundOperation {
     match command {
+        Command::EnterEditMode(_, _) => ForegroundOperation::EnteringEditMode,
         Command::EnterProductionMode(_, _) => ForegroundOperation::EnteringProductionMode,
+        Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
+        Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
+        Command::SaveDraft(_) => ForegroundOperation::SavingDraft,
+        Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,
         Command::StartProductionInspection(_) => ForegroundOperation::StartingProductionInspection,
         Command::ReturnHome(_) => ForegroundOperation::ReturningHome,
     }
+}
+
+const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
+    match message {
+        InternalMessage::EditLoaded { command_seq, .. }
+        | InternalMessage::SchemeLoaded { command_seq, .. }
+        | InternalMessage::DraftValidated { command_seq, .. }
+        | InternalMessage::DraftSaved { command_seq, .. }
+        | InternalMessage::TestPlanBuilt { command_seq, .. } => *command_seq,
+    }
+}
+
+const fn invalid_mode(
+    command: super::message::AppCommandKind,
+    actual: AppMode,
+    expected: AppMode,
+) -> InvalidMode {
+    InvalidMode {
+        command,
+        actual,
+        expected,
+    }
+}
+
+fn finish(
+    snapshots: &watch::Sender<AppViewSnapshot>,
+    lifecycle: ApplicationLifecycle,
+    app_state: &AppState,
+    camera_projection: &watch::Receiver<CameraActorProjection>,
+    inspection_projection: &watch::Receiver<InspectionActorProjection>,
+    command_status: &mut CommandStatus,
+) {
+    *command_status = CommandStatus::Idle;
+    publish(
+        snapshots,
+        lifecycle,
+        app_state,
+        *camera_projection.borrow(),
+        &inspection_projection.borrow(),
+        *command_status,
+    );
 }
 
 fn publish(
@@ -1146,6 +1379,156 @@ mod tests {
                 app.snapshots.borrow().inspection_status,
                 crate::app_controller::snapshot::InspectionStatus::Idle
             ));
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+    }
+
+    mod enter_edit {
+        use super::*;
+
+        pub(super) async fn enter(
+            app: &AppControllerClient,
+            path: &std::path::Path,
+        ) -> ModeSessionId {
+            match app.enter_edit_mode(path.into()).await {
+                EnterEditModeResponse::EnteredEditMode(session) => session,
+                response => panic!("unexpected response: {response:?}"),
+            }
+        }
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn edit_entry_and_modify_use_complete_versioned_snapshots() {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), VALID_EMPTY).unwrap();
+            let (mut app, camera, barrier, _projection, _events) = controller();
+            app.wait_until_running().await;
+            let session = enter(&app.client, file.path()).await;
+            assert!(matches!(&app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Edit(edit)
+                if edit.mode_session_id == session && edit.draft.draft_version == 0 && edit.draft.stages.is_empty()));
+            assert_eq!(
+                app.client
+                    .modify_draft(9, DraftMutation::SetName("ignored".into()))
+                    .await,
+                ModifyDraftResponse::DraftVersionConflict {
+                    expected: 9,
+                    actual: 0
+                }
+            );
+            assert_eq!(
+                app.client
+                    .modify_draft(0, DraftMutation::SetName("Edited".into()))
+                    .await,
+                ModifyDraftResponse::DraftModified(1)
+            );
+            assert!(matches!(&app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Edit(edit)
+                if edit.draft.draft_version == 1 && edit.draft.name == "Edited"));
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+    }
+
+    mod validate_draft {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn invalid_draft_can_be_repaired_and_saved_without_partial_commit() {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), VALID_EMPTY).unwrap();
+            let (mut app, camera, barrier, _projection, _events) = controller();
+            app.wait_until_running().await;
+            enter_edit::enter(&app.client, file.path()).await;
+            let dangling = crate::scheme::DecisionRule::Expression(
+                crate::scheme::Expression::StageOutputRef {
+                    stage_id: crate::domain::id::StageId::new("missing").unwrap(),
+                    field_id: crate::domain::id::DecisionFieldId::new("matched").unwrap(),
+                },
+            );
+            assert_eq!(
+                app.client
+                    .modify_draft(0, DraftMutation::SetDecisionRule(dangling))
+                    .await,
+                ModifyDraftResponse::DraftModified(1)
+            );
+            assert!(matches!(
+                app.client.validate_draft().await,
+                ValidateDraftResponse::ConfigInvalid { .. }
+            ));
+            assert!(matches!(
+                app.client.save_draft().await,
+                SaveDraftResponse::ConfigInvalid { .. }
+            ));
+            assert!(matches!(&app.snapshots.borrow().screen,
+                crate::app_controller::snapshot::Screen::Edit(edit)
+                if edit.draft.revision == 1 && edit.draft.draft_version == 1));
+            assert_eq!(
+                app.client
+                    .modify_draft(
+                        1,
+                        DraftMutation::SetDecisionRule(crate::scheme::DecisionRule::AlwaysPass)
+                    )
+                    .await,
+                ModifyDraftResponse::DraftModified(2)
+            );
+            assert_eq!(
+                app.client.validate_draft().await,
+                ValidateDraftResponse::DraftValid
+            );
+            assert!(matches!(
+                app.client.save_draft().await,
+                SaveDraftResponse::DraftSaved {
+                    revision: 2,
+                    draft_version: 3,
+                    ..
+                }
+            ));
+            barrier.release();
+            app.completion.abort();
+            camera.completion.abort();
+        }
+    }
+
+    mod test_inspection {
+        use super::*;
+
+        #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+        async fn test_request_uses_test_kind_and_actor_decides_busy() {
+            let file = tempfile::NamedTempFile::new().unwrap();
+            std::fs::write(file.path(), VALID_EMPTY).unwrap();
+            let (mut app, camera, barrier, writer, inspection, _projection, _events) =
+                recording_controller();
+            app.wait_until_running().await;
+            let session = enter_edit::enter(&app.client, file.path()).await;
+            let current_frame = frame(12);
+            writer.publish(current_frame.clone());
+            let active = crate::inspection::message::InspectionMetadata::new(
+                InspectionIdGenerator::new().next(),
+                session,
+                InspectionKind::Test,
+                current_frame.frame_id(),
+                SchemeId::new("empty_production").unwrap(),
+                1,
+                UtcTimestamp::new(2, 0).unwrap(),
+            );
+            inspection.respond_with(SubmitInspectionResponse::Busy(active.clone()));
+            assert_eq!(
+                app.client.start_test_inspection().await,
+                StartTestInspectionResponse::Busy(active)
+            );
+            let requests = inspection.requests.lock().unwrap();
+            assert_eq!(requests.len(), 1);
+            assert_eq!(requests[0].inspection_kind, InspectionKind::Test);
+            assert_eq!(requests[0].mode_session_id, session);
+            drop(requests);
+            assert_eq!(
+                app.client.return_home().await,
+                ReturnHomeResponse::ReturnedHome
+            );
+            assert_eq!(&*inspection.cancellations.lock().unwrap(), &[session]);
             barrier.release();
             app.completion.abort();
             camera.completion.abort();
