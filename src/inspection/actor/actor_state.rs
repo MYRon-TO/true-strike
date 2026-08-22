@@ -201,7 +201,7 @@ impl ActorState {
                                 code.as_str()
                             }
                         };
-                        info!("inspection failed: id={outcome_id:?}, code={code}");
+                        info!("inspection failed: id={outcome_id:?}, code={code}, error={error:?}");
                         InspectionEvent::InspectionFailed {
                             presentation: InspectionPresentation::new(
                                 context.metadata.clone(),

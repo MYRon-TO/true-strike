@@ -130,24 +130,24 @@ impl ExpressionNodeForm {
                 LiteralKind::Bool => ExpressionValue::Bool(
                     value
                         .parse()
-                        .map_err(|_| ExpressionFormError("Bool literal must be true or false"))?,
+                        .map_err(|_| ExpressionFormError("Bool 字面量必须是 true 或 false"))?,
                 ),
                 LiteralKind::Int64 => ExpressionValue::Int64(
                     value
                         .parse()
-                        .map_err(|_| ExpressionFormError("Int64 literal is invalid"))?,
+                        .map_err(|_| ExpressionFormError("Int64 字面量格式无效"))?,
                 ),
                 LiteralKind::Float64 => ExpressionValue::Float64(
                     value
                         .parse::<f64>()
                         .ok()
                         .and_then(FiniteF64::new)
-                        .ok_or(ExpressionFormError("Float64 literal must be finite"))?,
+                        .ok_or(ExpressionFormError("Float64 字面量必须是有限数值"))?,
                 ),
                 LiteralKind::String => {
                     if value.chars().count() > 256 {
                         return Err(ExpressionFormError(
-                            "String literal exceeds 256 Unicode scalar values",
+                            "String 字面量不能超过 256 个 Unicode 标量值",
                         ));
                     }
                     ExpressionValue::String(value.clone())
@@ -155,9 +155,9 @@ impl ExpressionNodeForm {
             }),
             Self::StageOutputRef { stage_id, field_id } => Expression::StageOutputRef {
                 stage_id: StageId::new(stage_id.clone())
-                    .map_err(|_| ExpressionFormError("StageId is invalid"))?,
+                    .map_err(|_| ExpressionFormError("stage_id 格式无效"))?,
                 field_id: DecisionFieldId::new(field_id.clone())
-                    .map_err(|_| ExpressionFormError("DecisionFieldId is invalid"))?,
+                    .map_err(|_| ExpressionFormError("field_id 格式无效"))?,
             },
             Self::Not(value) => Expression::Not(Box::new(value.build()?)),
             Self::And(values) => Expression::And(build_many(values)?),
@@ -176,12 +176,12 @@ impl ExpressionNodeForm {
 
     pub fn summary(&self) -> &'static str {
         match self {
-            Self::Literal { .. } => "Literal",
-            Self::StageOutputRef { .. } => "StageOutputRef",
-            Self::Not(_) => "Not",
-            Self::And(_) => "And",
-            Self::Or(_) => "Or",
-            Self::Compare { .. } => "Compare",
+            Self::Literal { .. } => "字面量",
+            Self::StageOutputRef { .. } => "阶段输出引用",
+            Self::Not(_) => "非 Not",
+            Self::And(_) => "与 And",
+            Self::Or(_) => "或 Or",
+            Self::Compare { .. } => "比较",
         }
     }
 
@@ -270,7 +270,7 @@ impl ExpressionNodeForm {
 
 fn build_many(values: &[ExpressionNodeForm]) -> Result<Vec<Expression>, ExpressionFormError> {
     if !(2..=64).contains(&values.len()) {
-        return Err(ExpressionFormError("And/Or require 2 to 64 operands"));
+        return Err(ExpressionFormError("And/Or 需要 2 至 64 个操作数"));
     }
     values.iter().map(ExpressionNodeForm::build).collect()
 }

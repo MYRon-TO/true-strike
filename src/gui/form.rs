@@ -170,7 +170,7 @@ fn parse_finite(text: &str, field: ColorField) -> Result<FiniteF64, FormError> {
     if text.trim() != text || text.is_empty() {
         return Err(FormError {
             field,
-            message: "enter an explicit Float64 value",
+            message: "请输入明确的 Float64 数值",
         });
     }
     text.parse::<f64>()
@@ -178,7 +178,7 @@ fn parse_finite(text: &str, field: ColorField) -> Result<FiniteF64, FormError> {
         .and_then(FiniteF64::new)
         .ok_or(FormError {
             field,
-            message: "value must be a finite Float64",
+            message: "数值必须是有限的 Float64",
         })
 }
 

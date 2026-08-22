@@ -27,7 +27,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 if observation.is_complete() {
                     shell.command_in_flight = false;
                     shell.modify_observation = None;
-                    shell.notice = Some("Draft modified".into());
+                    shell.notice = Some("草稿修改成功".into());
                     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
                     shell.selected_expression_path.clear();
                 }

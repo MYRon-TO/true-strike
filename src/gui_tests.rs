@@ -1,23 +1,177 @@
 use super::*;
 
+fn metadata(kind: InspectionKind) -> crate::inspection::message::InspectionMetadata {
+    use crate::domain::{
+        id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId},
+        time::UtcTimestamp,
+    };
+    crate::inspection::message::InspectionMetadata::new(
+        InspectionIdGenerator::new().next(),
+        ModeSessionIdGenerator::new().next(),
+        kind,
+        FrameIdGenerator::new().next(),
+        SchemeId::new("scheme").unwrap(),
+        1,
+        UtcTimestamp::new(1, 0).unwrap(),
+    )
+}
+
 #[test]
-fn response_text_keeps_business_error_classes_distinct() {
-    assert!(
-        inspection_response_text(&StartProductionInspectionResponse::NoFrame)
-            .starts_with("NoFrame")
-    );
-    let load = EnterProductionModeResponse::ConfigLoadFailed {
+fn status_text_maps_every_closed_variant_without_internal_ids() {
+    use crate::{
+        app_controller::snapshot::{ForegroundOperation, PreviousSessionActivity},
+        domain::id::CommandSeqGenerator,
+        inspection::message::CancellationReason,
+    };
+
+    assert_eq!(texts::camera_status_text(CameraStatus::Starting), "启动中");
+    assert_eq!(texts::camera_status_text(CameraStatus::Capturing), "采集中");
+    assert_eq!(texts::camera_status_text(CameraStatus::Stopping), "停止中");
+    assert_eq!(texts::camera_status_text(CameraStatus::Stopped), "已停止");
+
+    let current = metadata(InspectionKind::Test);
+    let statuses = [
+        (InspectionStatus::Unavailable, "不可用"),
+        (InspectionStatus::Idle, "空闲"),
+        (InspectionStatus::Running(current.clone()), "执行中"),
+        (
+            InspectionStatus::Cancelling {
+                metadata: current.clone(),
+                reason: CancellationReason::Timeout,
+            },
+            "取消中",
+        ),
+        (
+            InspectionStatus::BusyWithPreviousSession {
+                metadata: current,
+                activity: PreviousSessionActivity::Running,
+            },
+            "上一会话仍忙",
+        ),
+    ];
+    for (status, expected) in statuses {
+        assert_eq!(texts::inspection_status_text(&status), expected);
+    }
+
+    let sequence = CommandSeqGenerator::new().next();
+    let operations = [
+        ForegroundOperation::EnteringEditMode,
+        ForegroundOperation::EnteringProductionMode,
+        ForegroundOperation::ReturningHome,
+        ForegroundOperation::ModifyingDraft,
+        ForegroundOperation::ValidatingDraft,
+        ForegroundOperation::SavingDraft,
+        ForegroundOperation::StartingTestInspection,
+        ForegroundOperation::StartingProductionInspection,
+    ];
+    for operation in operations {
+        let displayed = texts::command_status_text(CommandStatus::Executing {
+            command_seq: sequence,
+            operation,
+        });
+        assert!(displayed.starts_with("正在"));
+        assert!(!displayed.contains("command_seq"));
+        assert!(
+            !displayed
+                .chars()
+                .any(|character| character.is_ascii_digit())
+        );
+    }
+}
+
+#[test]
+fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics() {
+    use crate::scheme::{
+        ConfigLoadPhase, ConfigLocation, ConfigSavePhase, ParameterPath, StageLocation,
+    };
+
+    let no_frame = inspection_response_text(&StartProductionInspectionResponse::NoFrame);
+    let busy = inspection_response_text(&StartProductionInspectionResponse::Busy(metadata(
+        InspectionKind::Production,
+    )));
+    let load = enter_response_text(&EnterProductionModeResponse::ConfigLoadFailed {
         config_path: "missing.json".into(),
-        phase: crate::scheme::ConfigLoadPhase::Open,
-        diagnostic: "missing".into(),
+        phase: ConfigLoadPhase::Open,
+        diagnostic: "private load diagnostic".into(),
+    });
+    let invalid = enter_response_text(&EnterProductionModeResponse::ConfigInvalid {
+        location: ConfigLocation::Stage {
+            index: 2,
+            location: StageLocation::Parameters(ParameterPath::root()),
+        },
+        code: "config.stage.invalid".into(),
+        diagnostic: "private validation diagnostic".into(),
+    });
+    let save = texts::save_response_text(&SaveDraftResponse::ConfigSaveFailed {
+        config_path: "scheme.json".into(),
+        phase: ConfigSavePhase::ReplaceOriginal,
+        diagnostic: "private save diagnostic".into(),
+    });
+
+    assert!(no_frame.starts_with("无可用帧"));
+    assert!(busy.starts_with("检查繁忙"));
+    assert!(load.starts_with("配置加载失败"));
+    assert!(invalid.starts_with("配置无效"));
+    assert!(invalid.contains("第 3 个阶段的参数字段"));
+    assert!(invalid.contains("config.stage.invalid"));
+    assert!(save.starts_with("保存失败"));
+    for text in [&load, &invalid, &save] {
+        assert!(!text.contains("private"));
+    }
+}
+
+#[test]
+fn result_text_distinguishes_kind_pass_fail_and_execution_failure() {
+    use crate::{
+        domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp},
+        inspection::{
+            presentation::{InspectionPresentation, InspectionPresentationOutcome},
+            result::{
+                DecisionRuleKind, InspectionCoreOutput, InspectionDecision, InspectionError,
+                Visualization,
+            },
+        },
     };
-    let invalid = EnterProductionModeResponse::ConfigInvalid {
-        location: crate::scheme::ConfigLocation::Root,
-        code: "invalid".into(),
-        diagnostic: "bad".into(),
+    use std::sync::Arc;
+
+    let presentation = |kind, outcome| {
+        let frame = Arc::new(Frame::new(
+            FrameIdGenerator::new().next(),
+            UtcTimestamp::new(1, 0).unwrap(),
+            Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
+        ));
+        InspectionPresentation::new(metadata(kind), frame, outcome)
     };
-    assert!(enter_response_text(&load).starts_with("ConfigLoadFailed"));
-    assert!(enter_response_text(&invalid).starts_with("ConfigInvalid"));
+    let completed = |decision| {
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision,
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        })
+    };
+    let pass = presentation(InspectionKind::Test, completed(InspectionDecision::Pass));
+    let fail = presentation(
+        InspectionKind::Production,
+        completed(InspectionDecision::Fail),
+    );
+    let failed = presentation(
+        InspectionKind::Test,
+        InspectionPresentationOutcome::Failed(InspectionError::DecisionEvaluationFailed {
+            decision_rule_kind: DecisionRuleKind::Expression,
+            code: "decision.failed".into(),
+            diagnostic: "private execution diagnostic".into(),
+        }),
+    );
+
+    let pass_text = texts::presentation_outcome_text(&pass);
+    let fail_text = texts::presentation_outcome_text(&fail);
+    let failed_text = texts::presentation_outcome_text(&failed);
+    assert!(pass_text.contains("测试检查") && pass_text.contains("结果：通过"));
+    assert!(fail_text.contains("生产检查") && fail_text.contains("结果：不通过"));
+    assert!(failed_text.contains("结果：执行失败"));
+    assert!(failed_text.contains("decision.failed"));
+    assert!(!failed_text.contains("private execution diagnostic"));
 }
 
 #[test]

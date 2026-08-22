@@ -1,8 +1,8 @@
 use super::*;
 
 use super::texts::{
-    enter_edit_response_text, enter_response_text, inspection_response_text, save_response_text,
-    test_response_text, validate_response_text,
+    enter_edit_response_text, enter_response_text, form_error_text, inspection_response_text,
+    save_response_text, test_response_text, validate_response_text,
 };
 
 pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -50,7 +50,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Task::perform(
                 async {
                     rfd::AsyncFileDialog::new()
-                        .add_filter("JSON scheme", &["json"])
+                        .add_filter("JSON 方案文件", &["json"])
                         .pick_file()
                         .await
                         .map(|file| file.path().to_path_buf())
@@ -130,10 +130,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             {
                 Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
                 Err(error) => {
-                    shell.notice = Some(format!(
-                        "Local Float64 error ({:?}): {}",
-                        error.field, error.message
-                    ));
+                    shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));
                     Task::none()
                 }
             }
@@ -203,7 +200,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 return Task::none();
             };
             let Some(parameters) = stage.parameters.as_ref() else {
-                shell.notice = Some("Only color_mean_match is editable in v1".into());
+                shell.notice = Some("当前版本仅支持编辑 color_mean_match 阶段".into());
                 return Task::none();
             };
             let result = if matches!(message, Message::SubmitStageParameters(_)) {
@@ -214,10 +211,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             match result {
                 Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
                 Err(error) => {
-                    shell.notice = Some(format!(
-                        "Local Float64 error ({:?}): {}",
-                        error.field, error.message
-                    ));
+                    shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));
                     Task::none()
                 }
             }
@@ -300,7 +294,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             match form.decision_rule_mutation() {
                 Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
                 Err(error) => {
-                    shell.notice = Some(format!("Local expression error: {error}"));
+                    shell.notice = Some(format!("表达式错误：{error}"));
                     Task::none()
                 }
             }
@@ -330,11 +324,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             };
             match observation.observe_response(&response) {
                 ModifyOutcome::PendingOrComplete(true) => {
-                    finish_modify(shell, Some("Draft modified".into()))
+                    finish_modify(shell, Some("草稿修改成功".into()))
                 }
                 ModifyOutcome::PendingOrComplete(false) => {
-                    shell.notice =
-                        Some("Draft response received; waiting for committed snapshot".into());
+                    shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
                 ModifyOutcome::Failed(error) => finish_modify(shell, Some(error)),
             }
