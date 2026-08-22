@@ -46,7 +46,7 @@
 
 ## 文档索引
 
-- [系统范围](./core/Scope.md)：v1 目标、功能范围和版本边界；
+- [系统范围（v1）](./core/Scope/v1.md)：v1 目标、功能范围和版本边界；
 - [系统架构](./core/Architecture.md)：组件、状态所有权、依赖方向和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
   - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序；

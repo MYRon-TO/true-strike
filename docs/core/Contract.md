@@ -12,7 +12,7 @@
 - 错误和结果语义；
 - 系统级不变量。
 
-本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)，版本边界见 [Scope.md](./Scope.md)。
+本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)，版本边界见 [Scope v1](./Scope/v1.md)。
 
 ## 2. 设计方法与基础约束
 
