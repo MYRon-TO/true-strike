@@ -6,6 +6,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     };
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
+        shell.stage_selection.reconcile(&runtime.snapshot.screen);
         if runtime.snapshot.lifecycle != ApplicationLifecycle::Running {
             let lifecycle = runtime.snapshot.lifecycle;
             return shutdown::observe_lifecycle(shell, lifecycle);

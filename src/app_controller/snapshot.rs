@@ -2,9 +2,10 @@
 
 use std::{path::PathBuf, sync::Arc};
 
+use crate::scheme::{NormalizedRoi, operators::color_mean_match::parse_validated};
 use crate::{
     camera::message::CameraActorProjection,
-    domain::id::{CommandSeq, ModeSessionId, SchemeId},
+    domain::id::{CommandSeq, ModeSessionId, SchemeId, StageId},
     inspection::{
         message::{CancellationReason, InspectionActorProjection, InspectionMetadata},
         presentation::InspectionPresentation,
@@ -49,7 +50,15 @@ pub struct ProductionScreenSnapshot {
     pub scheme_id: SchemeId,
     pub scheme_revision: u64,
     pub scheme_name: String,
+    pub stages: Vec<ProductionStagePreview>,
     pub presentation: Option<Arc<InspectionPresentation>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProductionStagePreview {
+    pub stage_id: StageId,
+    pub enabled: bool,
+    pub roi: NormalizedRoi,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -159,6 +168,24 @@ fn compose_screen(app_state: &AppState) -> Screen {
             scheme_id: state.loaded_config.scheme_id.clone(),
             scheme_revision: state.loaded_config.revision,
             scheme_name: state.loaded_config.name.clone(),
+            stages: state
+                .loaded_config
+                .stages
+                .iter()
+                .filter(|stage| stage.enabled)
+                .map(|stage| {
+                    assert_eq!(
+                        stage.operator_id.as_str(),
+                        "color_mean_match",
+                        "valid production stage must support ROI projection"
+                    );
+                    ProductionStagePreview {
+                        stage_id: stage.stage_id.clone(),
+                        enabled: stage.enabled,
+                        roi: parse_validated(&stage.parameters).roi,
+                    }
+                })
+                .collect(),
             presentation: state.presentation.clone(),
         }),
     }
@@ -223,11 +250,17 @@ mod tests {
     use crate::{
         app_controller::state::{EditMode, Home, ProductionMode},
         domain::{
-            id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator},
+            id::{
+                FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, OperatorId,
+                StageId,
+            },
             time::UtcTimestamp,
         },
         inspection::message::InspectionKind,
-        scheme::{DecisionRule, InspectionSchemeConfig, OperatorRegistry, build_inspection_plan},
+        scheme::{
+            DecisionRule, InspectionSchemeConfig, OperatorRegistry, StageConfig,
+            build_inspection_plan,
+        },
     };
 
     fn metadata(mode_session_id: ModeSessionId) -> InspectionMetadata {
@@ -243,11 +276,15 @@ mod tests {
     }
 
     fn production_state() -> AppState {
+        production_state_with_stages(vec![])
+    }
+
+    fn production_state_with_stages(stages: Vec<StageConfig>) -> AppState {
         let config = InspectionSchemeConfig {
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 4,
             name: "Owned scheme".into(),
-            stages: vec![],
+            stages,
             decision_rule: DecisionRule::AlwaysPass,
         };
         let plan = build_inspection_plan(&config, &OperatorRegistry::formal()).unwrap();
@@ -258,6 +295,27 @@ mod tests {
             production_plan: Arc::new(plan),
             presentation: None,
         })
+    }
+
+    fn stage(value: &str, enabled: bool, roi_x: &str) -> StageConfig {
+        let form = crate::gui::form::ColorMeanMatchForm {
+            roi_x: roi_x.into(),
+            roi_y: "0".into(),
+            roi_width: "0.2".into(),
+            roi_height: "0.3".into(),
+            target_h_deg: "0".into(),
+            target_s: "0".into(),
+            target_v: "0".into(),
+            tolerance_h_deg: "0".into(),
+            tolerance_s: "0".into(),
+            tolerance_v: "0".into(),
+        };
+        StageConfig {
+            stage_id: StageId::new(value).unwrap(),
+            operator_id: OperatorId::new("color_mean_match").unwrap(),
+            enabled,
+            parameters: form.parameters().unwrap(),
+        }
     }
 
     fn edit_state() -> AppState {
@@ -403,6 +461,38 @@ mod tests {
         assert_eq!(screen.scheme_revision, 4);
         assert_eq!(screen.scheme_name, "Owned scheme");
         assert!(screen.presentation.is_none());
+        assert!(screen.stages.is_empty());
+    }
+
+    #[test]
+    fn production_stage_projection_filters_preserves_order_roi_and_ownership() {
+        let mut state = production_state_with_stages(vec![
+            stage("first", true, "0.1"),
+            stage("disabled", false, "0.2"),
+            stage("last", true, "0.3"),
+        ]);
+        let snapshot = compose_snapshot(
+            ApplicationLifecycle::Running,
+            Some(&state),
+            CameraActorProjection::Capturing,
+            &InspectionActorProjection::Idle,
+            CommandStatus::Idle,
+        );
+        let Screen::Production(screen) = snapshot.screen else {
+            panic!("production screen expected");
+        };
+        assert_eq!(screen.stages.len(), 2);
+        assert_eq!(screen.stages[0].stage_id.as_str(), "first");
+        assert_eq!(screen.stages[0].roi.x, 0.1);
+        assert!(screen.stages[0].enabled);
+        assert_eq!(screen.stages[1].stage_id.as_str(), "last");
+        assert_eq!(screen.stages[1].roi.x, 0.3);
+
+        let AppState::ProductionMode(mode) = &mut state else {
+            unreachable!()
+        };
+        mode.loaded_config.stages.clear();
+        assert_eq!(screen.stages.len(), 2);
     }
 
     #[test]

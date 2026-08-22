@@ -62,6 +62,7 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.edit_form = None;
     shell.insert_form = ColorMeanMatchForm::default();
     shell.selected_expression_path.clear();
+    shell.stage_selection.clear();
     shell.notice = None;
     shell.preview_slot.refresh(None);
     shell.preview = None;

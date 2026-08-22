@@ -26,6 +26,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 .take()
                 .expect("startup result delivered more than once");
             let snapshot = started.snapshots.borrow().clone();
+            shell.stage_selection.reconcile(&snapshot.screen);
             shell.started = Some(GuiRuntime {
                 client: started.client,
                 snapshots: started.snapshots,
@@ -84,6 +85,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.command_in_flight = false;
             shell.notice = Some(enter_edit_response_text(&response));
             let _ = refresh::latest_values(shell);
+            Task::none()
+        }
+        Message::SelectStage(stage_id) => {
+            shell.stage_selection.select(stage_id);
             Task::none()
         }
         Message::EditName(value) => {
@@ -409,6 +414,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.modify_observation = None;
             shell.edit_form = None;
             shell.selected_expression_path.clear();
+            shell.stage_selection.clear();
             shell.insert_form = ColorMeanMatchForm::default();
             shell.candidate_path = None;
             shell.notice = None;

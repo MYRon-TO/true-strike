@@ -1,0 +1,442 @@
+use super::*;
+use iced::widget::{column, row};
+
+use super::views::{presentation_view, preview_view};
+
+pub(super) fn edit_view<'a>(
+    shell: &'a Shell,
+    screen: &'a EditScreenSnapshot,
+) -> Element<'a, Message> {
+    let locked = shell.command_in_flight || shell.modify_observation.is_some();
+    let Some(form) = shell.edit_form.as_ref() else {
+        return container(text("正在等待完整草稿信息…"))
+            .center(Length::Fill)
+            .into();
+    };
+    let selected_index = shell.stage_selection.selected().and_then(|selected| {
+        form.stages
+            .iter()
+            .position(|stage| &stage.stage_id == selected)
+    });
+
+    let mut stage_list = column![text("阶段列表").size(20)].spacing(6);
+    if form.stages.is_empty() {
+        stage_list = stage_list.push(text("方案中没有阶段"));
+    }
+    for (index, stage) in form.stages.iter().enumerate() {
+        let selected = selected_index == Some(index);
+        stage_list = stage_list.push(
+            column![
+                button(text(format!(
+                    "{}{}. {} · {}",
+                    if selected { "▶ " } else { "" },
+                    index + 1,
+                    stage.stage_id.as_str(),
+                    if stage.enabled {
+                        "已启用"
+                    } else {
+                        "已禁用"
+                    }
+                )))
+                .width(Length::Fill)
+                .on_press(Message::SelectStage(stage.stage_id.clone())),
+                row![
+                    button("上移").on_press_maybe(
+                        (!locked && index > 0).then_some(Message::MoveStageUp(index))
+                    ),
+                    button("下移").on_press_maybe(
+                        (!locked && index + 1 < form.stages.len())
+                            .then_some(Message::MoveStageDown(index))
+                    ),
+                    button(if stage.enabled { "禁用" } else { "启用" })
+                        .on_press_maybe((!locked).then_some(Message::ToggleStage(index))),
+                    button("移除").on_press_maybe((!locked).then_some(Message::RemoveStage(index))),
+                ]
+                .spacing(4),
+            ]
+            .spacing(4),
+        );
+    }
+    stage_list = stage_list
+        .push(text("新增 color_mean_match 阶段").size(18))
+        .push(color_form_view(
+            &shell.insert_form,
+            Message::EditInsertField,
+            locked,
+        ))
+        .push(button("在末尾新增阶段").on_press_maybe((!locked).then_some(Message::InsertStage)));
+
+    let parameters: Element<'a, Message> = selected_index.map_or_else(
+        || container(text("未选择阶段")).center_x(Length::Fill).into(),
+        |index| {
+            let stage = &form.stages[index];
+            let mut panel = column![
+                text("当前阶段参数").size(20),
+                text(format!("stage_id：{}", stage.stage_id.as_str())),
+                text(format!(
+                    "状态：{}",
+                    if stage.enabled {
+                        "已启用"
+                    } else {
+                        "已禁用"
+                    }
+                )),
+            ]
+            .spacing(6);
+            if let Some(parameters) = &stage.parameters {
+                panel = panel
+                    .push(color_form_view(
+                        parameters,
+                        move |field, value| Message::EditStageField(index, field, value),
+                        locked,
+                    ))
+                    .push(
+                        row![
+                            button("更新参数").on_press_maybe(
+                                (!locked).then_some(Message::SubmitStageParameters(index))
+                            ),
+                            button("更新阶段定义").on_press_maybe(
+                                (!locked).then_some(Message::SubmitStageDefinition(index))
+                            ),
+                        ]
+                        .spacing(6),
+                    );
+            } else {
+                panel = panel.push(text("当前阶段类型不支持参数编辑"));
+            }
+            panel.into()
+        },
+    );
+
+    let scheme_editor = column![
+        text("方案与判定规则").size(20),
+        row![
+            disableable_input("方案名称", &form.name, Message::EditName, locked),
+            button("修改名称").on_press_maybe((!locked).then_some(Message::SubmitName)),
+        ]
+        .spacing(6),
+        decision_rule_view(&form.decision_rule, &shell.selected_expression_path, locked),
+    ]
+    .spacing(8);
+
+    column![
+        row![
+            column![
+                text("编辑模式").size(28),
+                text(format!("配置文件：{}", screen.config_path.display())),
+                text(format!(
+                    "方案：{} · 修订号 {}",
+                    screen.draft.name, screen.draft.revision
+                )),
+            ]
+            .spacing(3),
+            row![
+                button("校验").on_press_maybe((!locked).then_some(Message::ValidateDraft)),
+                button("测试检查")
+                    .on_press_maybe((!locked).then_some(Message::StartTestInspection)),
+                button("保存").on_press_maybe((!locked).then_some(Message::SaveDraft)),
+                button("返回主页").on_press_maybe((!locked).then_some(Message::ReturnHome)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(20),
+        row![
+            container(scrollable(stage_list))
+                .padding(8)
+                .width(300)
+                .height(Length::Fill),
+            container(
+                column![
+                    text("实时预览").size(20),
+                    preview_view(shell.preview.as_ref()),
+                    text("最近一次测试结果").size(20),
+                    scrollable(presentation_view(
+                        screen.presentation.as_deref(),
+                        shell.presentation.as_ref()
+                    ))
+                    .height(160),
+                ]
+                .spacing(8)
+            )
+            .padding(8)
+            .width(Length::Fill)
+            .height(Length::Fill),
+            container(scrollable(column![parameters, scheme_editor].spacing(16)))
+                .padding(8)
+                .width(430)
+                .height(Length::Fill),
+        ]
+        .spacing(10)
+        .height(Length::Fill),
+    ]
+    .spacing(10)
+    .height(Length::Fill)
+    .into()
+}
+
+fn disableable_input<'a, F>(
+    placeholder: &'a str,
+    value: &'a str,
+    on_input: F,
+    disabled: bool,
+) -> iced::widget::TextInput<'a, Message>
+where
+    F: Fn(String) -> Message + 'a,
+{
+    let input = text_input(placeholder, value);
+    if disabled {
+        input
+    } else {
+        input.on_input(on_input)
+    }
+}
+
+fn color_form_view<'a, F>(
+    form: &'a ColorMeanMatchForm,
+    message: F,
+    disabled: bool,
+) -> iced::widget::Column<'a, Message>
+where
+    F: Fn(ColorField, String) -> Message + Copy + 'a,
+{
+    let field = |label: &'a str, value: &'a str, kind| {
+        let input = text_input(label, value);
+        if disabled {
+            input
+        } else {
+            input.on_input(move |value| message(kind, value))
+        }
+    };
+    column![
+        row![
+            field("ROI 横坐标 roi.x", &form.roi_x, ColorField::RoiX),
+            field("ROI 纵坐标 roi.y", &form.roi_y, ColorField::RoiY)
+        ]
+        .spacing(4),
+        row![
+            field("ROI 宽度 roi.width", &form.roi_width, ColorField::RoiWidth),
+            field(
+                "ROI 高度 roi.height",
+                &form.roi_height,
+                ColorField::RoiHeight
+            )
+        ]
+        .spacing(4),
+        row![
+            field(
+                "目标色相 target.h_deg",
+                &form.target_h_deg,
+                ColorField::TargetHDeg
+            ),
+            field("目标饱和度 target.s", &form.target_s, ColorField::TargetS),
+            field("目标明度 target.v", &form.target_v, ColorField::TargetV)
+        ]
+        .spacing(4),
+        row![
+            field(
+                "容差色相 tolerance.h_deg",
+                &form.tolerance_h_deg,
+                ColorField::ToleranceHDeg
+            ),
+            field(
+                "容差饱和度 tolerance.s",
+                &form.tolerance_s,
+                ColorField::ToleranceS
+            ),
+            field(
+                "容差明度 tolerance.v",
+                &form.tolerance_v,
+                ColorField::ToleranceV
+            )
+        ]
+        .spacing(4),
+    ]
+    .spacing(4)
+}
+
+fn decision_rule_view<'a>(
+    rule: &'a DecisionRuleForm,
+    selected_path: &'a [usize],
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let mut view = column![
+        text("判定规则").size(18),
+        row![
+            button("始终通过").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysPass))
+            ),
+            button("始终不通过").on_press_maybe(
+                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysFail))
+            ),
+            button("表达式").on_press_maybe((!locked).then(|| Message::SetDecisionRule(
+                DecisionRuleForm::Expression(ExpressionNodeForm::default())
+            ))),
+        ]
+        .spacing(4),
+    ]
+    .spacing(6);
+    match rule {
+        DecisionRuleForm::AlwaysPass => view.push(text("始终通过")),
+        DecisionRuleForm::AlwaysFail => view.push(text("始终不通过")),
+        DecisionRuleForm::Expression(root) => {
+            view = view
+                .push(expression_tree_view(root, vec![], selected_path, locked))
+                .push(selected_node_editor(root, selected_path, locked))
+                .push(
+                    button("修改判定规则")
+                        .on_press_maybe((!locked).then_some(Message::SubmitDecisionRule)),
+                );
+            view
+        }
+    }
+}
+
+fn expression_tree_view<'a>(
+    node: &'a ExpressionNodeForm,
+    path: Vec<usize>,
+    selected_path: &[usize],
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let mut view = column![
+        row![
+            text(format!(
+                "{}{} {}",
+                "  ".repeat(path.len()),
+                if path == selected_path { "▶" } else { "" },
+                node.summary()
+            )),
+            button("选择")
+                .on_press_maybe((!locked).then(|| Message::SelectExpressionNode(path.clone())))
+        ]
+        .spacing(4)
+    ]
+    .spacing(3);
+    match node {
+        ExpressionNodeForm::Not(operand) => {
+            let mut child = path;
+            child.push(0);
+            view = view.push(expression_tree_view(operand, child, selected_path, locked));
+        }
+        ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => {
+            view = view.push(
+                button("添加操作数").on_press_maybe(
+                    (!locked && operands.len() < 64)
+                        .then(|| Message::AddExpressionOperand(path.clone())),
+                ),
+            );
+            for (index, operand) in operands.iter().enumerate() {
+                let mut child = path.clone();
+                child.push(index);
+                view = view.push(
+                    row![
+                        expression_tree_view(operand, child, selected_path, locked),
+                        button("移除").on_press_maybe((!locked && operands.len() > 2).then(|| {
+                            Message::RemoveExpressionOperand {
+                                parent: path.clone(),
+                                index,
+                            }
+                        }))
+                    ]
+                    .spacing(4),
+                );
+            }
+        }
+        ExpressionNodeForm::Compare { left, right, .. } => {
+            let mut left_path = path.clone();
+            left_path.push(0);
+            let mut right_path = path;
+            right_path.push(1);
+            view = view
+                .push(expression_tree_view(left, left_path, selected_path, locked))
+                .push(expression_tree_view(
+                    right,
+                    right_path,
+                    selected_path,
+                    locked,
+                ));
+        }
+        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. } => {}
+    }
+    view
+}
+
+fn selected_node_editor<'a>(
+    root: &'a ExpressionNodeForm,
+    selected_path: &[usize],
+    locked: bool,
+) -> iced::widget::Column<'a, Message> {
+    let Some(node) = root.node(selected_path) else {
+        return column![text("选中的节点已不存在")];
+    };
+    let kinds = row![
+        kind_button("字面量", ExpressionNodeKind::Literal, locked),
+        kind_button("阶段输出", ExpressionNodeKind::StageOutputRef, locked),
+        kind_button("非", ExpressionNodeKind::Not, locked),
+        kind_button("与", ExpressionNodeKind::And, locked),
+        kind_button("或", ExpressionNodeKind::Or, locked),
+        kind_button("比较", ExpressionNodeKind::Compare, locked),
+    ]
+    .spacing(3);
+    let editor: Element<'a, Message> = match node {
+        ExpressionNodeForm::Literal { value, .. } => column![
+            row![
+                button("Bool").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Bool))
+                ),
+                button("Int64").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Int64))
+                ),
+                button("Float64").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Float64))
+                ),
+                button("String").on_press_maybe(
+                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::String))
+                ),
+            ]
+            .spacing(3),
+            disableable_input("字面量值", value, Message::EditExpressionValue, locked),
+        ]
+        .spacing(4)
+        .into(),
+        ExpressionNodeForm::StageOutputRef { stage_id, field_id } => row![
+            disableable_input("stage_id", stage_id, Message::EditExpressionStageId, locked),
+            disableable_input("field_id", field_id, Message::EditExpressionFieldId, locked),
+        ]
+        .spacing(4)
+        .into(),
+        ExpressionNodeForm::Compare { operator, .. } => column![
+            text(format!("比较运算符：{operator:?}")),
+            row![
+                compare_button("Eq", crate::scheme::ComparisonOperator::Eq, locked),
+                compare_button("Ne", crate::scheme::ComparisonOperator::Ne, locked),
+                compare_button("Lt", crate::scheme::ComparisonOperator::Lt, locked),
+                compare_button("Le", crate::scheme::ComparisonOperator::Le, locked),
+                compare_button("Gt", crate::scheme::ComparisonOperator::Gt, locked),
+                compare_button("Ge", crate::scheme::ComparisonOperator::Ge, locked),
+            ]
+            .spacing(3)
+        ]
+        .spacing(4)
+        .into(),
+        ExpressionNodeForm::Not(_) => text("Not 包含一个子节点").into(),
+        ExpressionNodeForm::And(values) | ExpressionNodeForm::Or(values) => {
+            text(format!("{} 个操作数", values.len())).into()
+        }
+    };
+    column![text("选中节点编辑器"), kinds, editor].spacing(5)
+}
+
+fn kind_button(
+    label: &str,
+    kind: ExpressionNodeKind,
+    locked: bool,
+) -> iced::widget::Button<'_, Message> {
+    button(label).on_press_maybe((!locked).then_some(Message::ReplaceExpressionNode(kind)))
+}
+fn compare_button(
+    label: &str,
+    operator: crate::scheme::ComparisonOperator,
+    locked: bool,
+) -> iced::widget::Button<'_, Message> {
+    button(label).on_press_maybe((!locked).then_some(Message::SetComparisonOperator(operator)))
+}

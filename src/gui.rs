@@ -1,11 +1,13 @@
 //! iced GUI that is restricted to application commands and latest-value read boundaries.
 
 pub mod edit;
+mod edit_views;
 pub mod expression;
 pub mod form;
 mod frames;
 mod refresh;
 mod shutdown;
+mod stage_selection;
 mod texts;
 mod update;
 mod views;
@@ -32,6 +34,7 @@ use iced::{
     widget::{button, container, image, scrollable, text, text_input},
     window,
 };
+use stage_selection::StageSelection;
 use tokio::sync::watch;
 
 use crate::{
@@ -48,7 +51,10 @@ use crate::{
         },
         state::ApplicationLifecycle,
     },
-    domain::{frame::Frame, id::FrameId},
+    domain::{
+        frame::Frame,
+        id::{FrameId, StageId},
+    },
     frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
     inspection::{
         message::InspectionKind,
@@ -76,6 +82,7 @@ struct Shell {
     preview_slot: PreviewFrameSlot,
     preview: Option<(FrameId, image::Handle)>,
     presentation: Option<(FrameId, image::Handle)>,
+    stage_selection: StageSelection,
     shutdown: GuiShutdownState,
     shutdown_waiter_started: bool,
 }
@@ -111,6 +118,7 @@ impl Default for Shell {
             preview_slot: PreviewFrameSlot::new(),
             preview: None,
             presentation: None,
+            stage_selection: StageSelection::default(),
             shutdown: GuiShutdownState::Running,
             shutdown_waiter_started: false,
         }
@@ -131,6 +139,7 @@ enum Message {
     EnteredEdit(EnterEditModeResponse),
     EnterProduction,
     Entered(EnterProductionModeResponse),
+    SelectStage(StageId),
     EditName(String),
     SubmitName,
     EditStageField(usize, ColorField, String),
@@ -182,6 +191,7 @@ impl fmt::Debug for Message {
             Self::EnteredEdit(_) => "EnteredEdit",
             Self::EnterProduction => "EnterProduction",
             Self::Entered(_) => "Entered",
+            Self::SelectStage(_) => "SelectStage",
             Self::EditName(_) => "EditName",
             Self::SubmitName => "SubmitName",
             Self::EditStageField(..) => "EditStageField",
