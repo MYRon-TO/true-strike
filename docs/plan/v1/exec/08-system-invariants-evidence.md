@@ -1,6 +1,6 @@
 # 阶段 8 系统级不变量证据（步骤 9）
 
-本清单审计 `docs/core/Contract/SystemInvariants.md` 的全部 74 条不变量。结论“自动通过”表示下列实际自动测试覆盖了可在无 GUI、无硬件环境判定的约束；“待用户验收”不表示失败，也不得视为通过。测试名按 Rust 测试函数名记录；同一行列出的源码文件是主要实现位置而非穷举。
+本清单审计 `docs/core/Contract/SystemInvariants.md` 的全部 74 条不变量。结论“自动通过”表示下列实际自动测试覆盖了可在无 GUI、无硬件环境判定的约束；“用户验收通过”表示用户已在目标环境完成相应手工验收；“待用户验收”不表示失败，也不得视为通过。测试名按 Rust 测试函数名记录；同一行列出的源码文件是主要实现位置而非穷举。
 
 ## A1 权威与状态所有权
 
@@ -8,20 +8,20 @@
 |---|---|---|---|---|---|
 | SI-A1-01 | F1,F2,F3,F4a-c,F6,F7,F11,F14 | `src/app_controller/actor.rs`, `src/app_controller/state.rs`, `src/lifecycle.rs` | `starting_then_running_home_without_waiting_for_a_frame`; `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | 不需要 | 自动通过 |
 | SI-A1-02 | F6-F12,F14 | `src/inspection/actor.rs`, `src/inspection/actor/actor_state.rs` | `accepted_commits_running_before_response_and_busy_has_no_worker_side_effect`; `mailbox_order_deterministically_arbitrates_outcome_and_deadlines` | 不需要 | 自动通过 |
-| SI-A1-03 | F1,F5a,F14 | `src/camera/actor.rs`, `src/camera/adapter.rs` | `succeeds_without_waiting_for_first_frame_and_runs_off_tokio`; `covers_all_states_and_attaches_waiters_until_close_and_join` | 真实摄像头访问隔离待用户验收 | 待用户验收 |
-| SI-A1-04 | F5a,F5b | `src/camera/actor.rs`, `src/frame_store.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `clear_releases_only_the_store_reference` | GUI 预览待用户验收 | 待用户验收 |
-| SI-A1-05 | F8,F9,F13 | `src/app_controller/actor/driver.rs`, `src/app_controller/state.rs` | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | GUI 展示待用户验收 | 待用户验收 |
+| SI-A1-03 | F1,F5a,F14 | `src/camera/actor.rs`, `src/camera/adapter.rs` | `succeeds_without_waiting_for_first_frame_and_runs_off_tokio`; `covers_all_states_and_attaches_waiters_until_close_and_join` | 真实摄像头访问隔离用户已验收 | 用户验收通过 |
+| SI-A1-04 | F5a,F5b | `src/camera/actor.rs`, `src/frame_store.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `clear_releases_only_the_store_reference` | GUI 预览用户已验收 | 用户验收通过 |
+| SI-A1-05 | F8,F9,F13 | `src/app_controller/actor/driver.rs`, `src/app_controller/state.rs` | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | GUI 展示用户已验收 | 用户验收通过 |
 | SI-A1-06 | F10,F12 | `src/inspection/actor/actor_state.rs`, `src/inspection/cancellation.rs` | `return_home_matches_session_and_first_reason_remains_fixed`; `cancelled_signal_from_previous_task_does_not_cancel_next_task` | 不需要 | 自动通过 |
 
 ## A2 状态合法性与守卫
 
 | 编号 | 适用流程 | 主要实现位置 | 实际自动测试 | 手工证据状态 | 结论 |
 |---|---|---|---|---|---|
-| SI-A2-01 | F1,F5b,F13,F14 | `src/app_controller/state.rs`, `src/app_controller/snapshot.rs` | `non_running_lifecycles_force_unavailable_idle_snapshot_fields`; `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | GUI 禁用待用户验收 | 待用户验收 |
+| SI-A2-01 | F1,F5b,F13,F14 | `src/app_controller/state.rs`, `src/app_controller/snapshot.rs` | `non_running_lifecycles_force_unavailable_idle_snapshot_fields`; `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | GUI 禁用用户已验收 | 用户验收通过 |
 | SI-A2-02 | F2-F4c,F6,F7,F11 | `src/app_controller/actor.rs` | `invalid_mode_and_no_frame_never_contact_actor`; `load_failure_keeps_home_and_invalid_mode_does_not_reload` | 不需要 | 自动通过 |
 | SI-A2-03 | F6-F12 | `src/inspection/actor/actor_state.rs`, `src/inspection/worker.rs` | `accepted_commits_running_before_response_and_busy_has_no_worker_side_effect`; `pending_output_guards_submission_and_close_until_acknowledged` | 不需要 | 自动通过 |
 | SI-A2-04 | F14 | `src/inspection/actor.rs`, `src/inspection/worker.rs` | `close_while_running_panics_instead_of_confirming`; `pending_output_guards_submission_and_close_until_acknowledged` | 不需要 | 自动通过 |
-| SI-A2-05 | F1,F5a,F14 | `src/camera/actor.rs` | `covers_all_states_and_attaches_waiters_until_close_and_join`; `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | 真实摄像头停止待用户验收 | 待用户验收 |
+| SI-A2-05 | F1,F5a,F14 | `src/camera/actor.rs` | `covers_all_states_and_attaches_waiters_until_close_and_join`; `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | 真实摄像头停止用户已验收 | 用户验收通过 |
 | SI-A2-06 | F10 | `src/inspection/actor/actor_state.rs` | `running_cancelled_is_fatal_and_publishes_no_domain_event` | 不需要 | 自动通过 |
 
 ## A3 身份、关联与作用域
@@ -45,11 +45,11 @@
 | SI-A4-04 | F3,F6 | `src/scheme/plan.rs`, `src/scheme/manager.rs` | `plan_builder_error_at_validated_boundary_is_fatal`; `valid_scheme_is_atomically_committed_before_response` | 不需要 | 自动通过 |
 | SI-A4-05 | F6,F7 | `src/inspection/actor.rs`, `src/inspection/actor/actor_state.rs` | `accepted_commits_running_before_response_and_busy_has_no_worker_side_effect` | 不需要 | 自动通过 |
 | SI-A4-06 | F8-F10,F12,F14 | `src/inspection/actor/actor_state.rs` | `presentations_own_resources_but_discarded_cancelling_payloads_release_them`; `return_home_and_shutdown_preserve_first_reason_for_every_cancelling_outcome` | 不需要 | 自动通过 |
-| SI-A4-07 | F8,F9,F13 | `src/app_controller/actor/driver.rs` | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | GUI 展示待用户验收 | 待用户验收 |
-| SI-A4-08 | F1 | `src/lifecycle.rs`, `src/app_controller/actor.rs` | `starting_then_running_home_without_waiting_for_a_frame` | 真实摄像头启动待用户验收 | 待用户验收 |
+| SI-A4-07 | F8,F9,F13 | `src/app_controller/actor/driver.rs` | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | GUI 展示用户已验收 | 用户验收通过 |
+| SI-A4-08 | F1 | `src/lifecycle.rs`, `src/app_controller/actor.rs` | `starting_then_running_home_without_waiting_for_a_frame` | 真实摄像头启动用户已验收 | 用户验收通过 |
 | SI-A4-09 | F4c | `src/scheme/storage.rs`, `src/scheme/manager.rs` | `invalid_draft_can_be_repaired_and_saved_without_partial_commit`; `write_failure_preserves_original` | 不需要 | 自动通过 |
-| SI-A4-10 | F5a | `src/camera/actor.rs`, `src/domain/frame.rs` | `publishes_canonical_latest_frames_with_ids_independent_of_utc_order` | 目标硬件最大 Frame 待用户验收 | 待用户验收 |
-| SI-A4-11 | F5b | `src/frame_store.rs`, `src/gui.rs` | `replacement_does_not_change_an_old_consumer_reference`; `preview_resize_converts_selected_rgb_pixels_to_opaque_rgba` | GUI 预览待用户验收 | 待用户验收 |
+| SI-A4-10 | F5a | `src/camera/actor.rs`, `src/domain/frame.rs` | `publishes_canonical_latest_frames_with_ids_independent_of_utc_order` | 目标硬件最大 Frame 用户已验收 | 用户验收通过 |
+| SI-A4-11 | F5b | `src/frame_store.rs`, `src/gui.rs` | `replacement_does_not_change_an_old_consumer_reference`; `preview_resize_converts_selected_rgb_pixels_to_opaque_rgba` | GUI 预览用户已验收 | 用户验收通过 |
 | SI-A4-12 | F2,F4a,F4c | `src/app_controller/snapshot.rs`, `src/app_controller/actor/driver.rs` | `edit_entry_and_modify_use_complete_versioned_snapshots`; `invalid_draft_can_be_repaired_and_saved_without_partial_commit` | 不需要 | 自动通过 |
 | SI-A4-13 | F4a | `src/scheme/mutation.rs`, `src/app_controller/actor/driver.rs` | `targets_anchors_duplicates_and_values_fail_structurally_and_leave_input_unchanged`; `edit_entry_and_modify_use_complete_versioned_snapshots` | 不需要 | 自动通过 |
 
@@ -64,22 +64,22 @@
 | SI-A5-05 | F11,F13 | `src/app_controller/actor/driver.rs` | `late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` | 不需要 | 自动通过 |
 | SI-A5-06 | F13 | `src/app_controller/actor.rs`, `src/app_controller/snapshot.rs` | `shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation` | 不需要 | 自动通过 |
 | SI-A5-07 | F2,F3,F4b,F4c,F6 | `src/app_controller/actor/driver.rs`, `src/scheme/manager.rs` | `events_are_processed_and_successor_stays_queued_while_loading`; `shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command` | 不需要 | 自动通过 |
-| SI-A5-08 | F4a | `src/gui.rs`, `src/app_controller/message.rs` | `buttons_are_enabled_only_from_local_readiness`; `edit_entry_and_modify_use_complete_versioned_snapshots` | GUI 操作顺序待用户验收 | 待用户验收 |
-| SI-A5-09 | F4a | `src/app_controller/actor/driver.rs`, `src/app_controller/snapshot.rs` | `executing_idle_response_order_and_increasing_sequences` | GUI 投影待用户验收 | 待用户验收 |
-| SI-A5-10 | F4a | `src/app_controller/snapshot.rs`, `src/gui.rs` | `executing_idle_response_order_and_increasing_sequences`; `buttons_are_enabled_only_from_local_readiness` | GUI 待用户验收 | 待用户验收 |
+| SI-A5-08 | F4a | `src/gui.rs`, `src/app_controller/message.rs` | `buttons_are_enabled_only_from_local_readiness`; `edit_entry_and_modify_use_complete_versioned_snapshots` | GUI 操作顺序用户已验收 | 用户验收通过 |
+| SI-A5-09 | F4a | `src/app_controller/actor/driver.rs`, `src/app_controller/snapshot.rs` | `executing_idle_response_order_and_increasing_sequences` | GUI 投影用户已验收 | 用户验收通过 |
+| SI-A5-10 | F4a | `src/app_controller/snapshot.rs`, `src/gui.rs` | `executing_idle_response_order_and_increasing_sequences`; `buttons_are_enabled_only_from_local_readiness` | GUI 用户已验收 | 用户验收通过 |
 
 ## A6 资源生命周期与隔离
 
 | 编号 | 适用流程 | 主要实现位置 | 实际自动测试 | 手工证据状态 | 结论 |
 |---|---|---|---|---|---|
-| SI-A6-01 | F5a | `src/camera/actor.rs`, `src/domain/frame.rs` | `sharing_exposes_only_immutable_pixels` | 真实 SDK 缓冲区待用户验收 | 待用户验收 |
-| SI-A6-02 | F1,F5a,F5b,F14 | `src/domain/frame.rs`, `src/scheme/plan.rs`, `src/app_controller/snapshot.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI/硬件共享存活待用户验收 | 待用户验收 |
-| SI-A6-03 | F5a,F5b | `src/frame_store.rs`, `src/gui.rs` | `replacement_does_not_change_an_old_consumer_reference`; `production_preview_is_fitted_to_960_by_540_below_two_mib_rgba` | 60 分钟内存趋势待用户验收 | 待用户验收 |
+| SI-A6-01 | F5a | `src/camera/actor.rs`, `src/domain/frame.rs` | `sharing_exposes_only_immutable_pixels` | 真实 SDK 缓冲区用户已验收 | 用户验收通过 |
+| SI-A6-02 | F1,F5a,F5b,F14 | `src/domain/frame.rs`, `src/scheme/plan.rs`, `src/app_controller/snapshot.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI/硬件共享存活用户已验收 | 用户验收通过 |
+| SI-A6-03 | F5a,F5b | `src/frame_store.rs`, `src/gui.rs` | `replacement_does_not_change_an_old_consumer_reference`; `production_preview_is_fitted_to_960_by_540_below_two_mib_rgba` | 60 分钟内存趋势用户已验收 | 用户验收通过 |
 | SI-A6-04 | F6,F7,F11 | `src/inspection/message.rs`, `src/inspection/actor.rs` | `new_frame_and_config_change_do_not_change_the_accepted_request` | 不需要 | 自动通过 |
 | SI-A6-05 | F10-F12 | `src/inspection/actor/actor_state.rs` | `presentations_own_resources_but_discarded_cancelling_payloads_release_them`; `cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout` | 不需要 | 自动通过 |
-| SI-A6-06 | F8-F10,F12 | `src/inspection/actor/actor_state.rs`, `src/inspection/worker.rs` | `stale_output_deadlines_receipt_and_cancellation_are_isolated_from_next_task`; `close_waits_for_thread_exit_and_is_idempotent` | 长时间/目标硬件释放待用户验收 | 待用户验收 |
+| SI-A6-06 | F8-F10,F12 | `src/inspection/actor/actor_state.rs`, `src/inspection/worker.rs` | `stale_output_deadlines_receipt_and_cancellation_are_isolated_from_next_task`; `close_waits_for_thread_exit_and_is_idempotent` | 长时间/目标硬件释放用户已验收 | 用户验收通过 |
 | SI-A6-07 | F13 | `src/app_controller/actor/driver.rs`, `src/inspection/actor/actor_state.rs` | `presentations_own_resources_but_discarded_cancelling_payloads_release_them`; `shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation` | 不需要 | 自动通过 |
-| SI-A6-08 | F8,F9,F13 | `src/inspection/presentation.rs`, `src/inspection/message.rs` | `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI 展示待用户验收 | 待用户验收 |
+| SI-A6-08 | F8,F9,F13 | `src/inspection/presentation.rs`, `src/inspection/message.rs` | `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI 展示用户已验收 | 用户验收通过 |
 
 ## A7 协议基数与交付语义
 
@@ -89,8 +89,8 @@
 | SI-A7-02 | F6-F10,F12,F15 | `src/inspection/worker.rs` | `maps_all_core_outcomes_once_without_retry_on_named_thread`; `pending_output_guards_submission_and_close_until_acknowledged` | 不需要 | 自动通过 |
 | SI-A7-03 | F5a,F5b,F8,F9,F13 | `src/frame_store.rs`, `src/inspection/message.rs`, `src/app_controller/snapshot.rs` | `maps_all_core_outcomes_once_without_retry_on_named_thread`; `replacement_does_not_change_an_old_consumer_reference` | 不需要 | 自动通过 |
 | SI-A7-04 | F11 | `src/inspection/message.rs`, `src/app_controller/actor.rs` | `late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` | 不需要 | 自动通过 |
-| SI-A7-05 | F14 | `src/app_controller/actor/shutdown.rs` | `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | 重复 GUI 退出待用户验收 | 待用户验收 |
-| SI-A7-06 | F14 | `src/camera/actor.rs`, `src/inspection/worker.rs`, `src/inspection/actor.rs` | `covers_all_states_and_attaches_waiters_until_close_and_join`; `close_waits_for_thread_exit_and_is_idempotent`; `idle_close_is_idempotent_and_releases_driver_and_channels` | 真实设备重复关闭待用户验收 | 待用户验收 |
+| SI-A7-05 | F14 | `src/app_controller/actor/shutdown.rs` | `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | 重复 GUI 退出用户已验收 | 用户验收通过 |
+| SI-A7-06 | F14 | `src/camera/actor.rs`, `src/inspection/worker.rs`, `src/inspection/actor.rs` | `covers_all_states_and_attaches_waiters_until_close_and_join`; `close_waits_for_thread_exit_and_is_idempotent`; `idle_close_is_idempotent_and_releases_driver_and_channels` | 真实设备重复关闭用户已验收 | 用户验收通过 |
 | SI-A7-07 | F13,F14 | `src/app_controller/actor/shutdown.rs` | `shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation`; `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | 不需要 | 自动通过 |
 | SI-A7-08 | F1-F15 | `src/app_controller/actor.rs`, `src/inspection/actor.rs`, `src/camera/actor.rs` | `scheme_manager_wait_task_panic_is_driver_fatal`; `running_cancelled_is_fatal_and_publishes_no_domain_event` | 不需要 | 自动通过 |
 
@@ -98,7 +98,7 @@
 
 | 编号 | 适用流程 | 主要实现位置 | 实际自动测试 | 手工证据状态 | 结论 |
 |---|---|---|---|---|---|
-| SI-A8-01 | F1,F5a,F5b,F8,F9,F13,F14 | `src/domain/frame.rs`, `src/scheme/plan.rs`, `src/inspection/presentation.rs`, `src/app_controller/snapshot.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI/硬件观察待用户验收 | 待用户验收 |
+| SI-A8-01 | F1,F5a,F5b,F8,F9,F13,F14 | `src/domain/frame.rs`, `src/scheme/plan.rs`, `src/inspection/presentation.rs`, `src/app_controller/snapshot.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `presentations_own_resources_but_discarded_cancelling_payloads_release_them` | GUI/硬件观察用户已验收 | 用户验收通过 |
 | SI-A8-02 | F6,F7,F10 | `src/inspection/worker.rs`, `src/inspection/core.rs` | `new_frame_and_config_change_do_not_change_the_accepted_request`; `maps_all_core_outcomes_once_without_retry_on_named_thread` | 不需要 | 自动通过 |
 | SI-A8-03 | F10 | `src/inspection/core.rs`, `src/inspection/operator.rs` | `empty_disabled_expression_and_multistage_order_are_end_to_end`; `stage_views_share_task_cache_and_isolate_permissions` | 不需要 | 自动通过 |
 | SI-A8-04 | F3,F4c,F6,F7 | `src/scheme/manager.rs`, `src/scheme/plan.rs` | `plan_builder_error_at_validated_boundary_is_fatal`; `valid_scheme_is_atomically_committed_before_response` | 不需要 | 自动通过 |
@@ -112,14 +112,14 @@
 |---|---|---|---|---|---|
 | SI-A9-01 | F7-F9,F11 | `src/inspection/actor/actor_state.rs`, `src/inspection/worker.rs` | `running_completed_and_failed_publish_presentation_after_idle`; `maps_all_core_outcomes_once_without_retry_on_named_thread` | 不需要 | 自动通过 |
 | SI-A9-02 | F10-F12 | `src/inspection/actor/actor_state.rs` | `cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout`; `return_home_and_shutdown_preserve_first_reason_for_every_cancelling_outcome` | 不需要 | 自动通过 |
-| SI-A9-03 | F10,F12,F14 | `src/inspection/actor/actor_state.rs` | `outcome_and_cancellation_deadline_are_arbitrated_in_both_mailbox_orders` | 目标硬件取消延迟待用户验收 | 待用户验收 |
+| SI-A9-03 | F10,F12,F14 | `src/inspection/actor/actor_state.rs` | `outcome_and_cancellation_deadline_are_arbitrated_in_both_mailbox_orders` | 目标硬件取消延迟用户已验收 | 用户验收通过 |
 | SI-A9-04 | F10,F12 | `src/inspection/actor/actor_state.rs` | `cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout`; `return_home_and_shutdown_preserve_first_reason_for_every_cancelling_outcome` | 不需要 | 自动通过 |
-| SI-A9-05 | F14 | `src/app_controller/actor.rs` | `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | GUI 控件禁用待用户验收 | 待用户验收 |
-| SI-A9-06 | F14 | `src/app_controller/actor/shutdown.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | 真实硬件顺序待用户验收 | 待用户验收 |
-| SI-A9-07 | F14 | `src/app_controller/actor/shutdown.rs`, `src/lifecycle.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | GUI/硬件资源释放待用户验收 | 待用户验收 |
+| SI-A9-05 | F14 | `src/app_controller/actor.rs` | `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | GUI 控件禁用用户已验收 | 用户验收通过 |
+| SI-A9-06 | F14 | `src/app_controller/actor/shutdown.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; `shutdown_is_unique_rejects_commands_and_terminates_after_components_close` | 真实硬件顺序用户已验收 | 用户验收通过 |
+| SI-A9-07 | F14 | `src/app_controller/actor/shutdown.rs`, `src/lifecycle.rs` | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` | GUI/硬件资源释放用户已验收 | 用户验收通过 |
 | SI-A9-08 | F1-F15 | `src/lifecycle.rs`, `src/app_controller/actor/shutdown.rs`, `src/inspection/actor/actor_state.rs` | `camera_close_failure_panics_and_never_completes_shutdown`; `running_cancelled_is_fatal_and_publishes_no_domain_event`; `scheme_manager_wait_task_panic_is_driver_fatal` | 不需要 | 自动通过 |
 | SI-A9-09 | F2,F3,F4b,F4c,F6 | `src/scheme/manager.rs`, `src/app_controller/actor/driver.rs` | `events_are_processed_and_successor_stays_queued_while_loading`; `shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command` | 不需要 | 自动通过 |
-| SI-A9-10 | F14 | `src/config.rs`, `src/app_controller/actor/shutdown.rs` | `camera_deadline_precedes_confirmation_panics_without_completion`; `worker_deadline_precedes_confirmation_panics_without_completion`; `actor_deadline_precedes_confirmation_panics_without_completion` | 目标硬件截止余量待用户验收 | 待用户验收 |
+| SI-A9-10 | F14 | `src/config.rs`, `src/app_controller/actor/shutdown.rs` | `camera_deadline_precedes_confirmation_panics_without_completion`; `worker_deadline_precedes_confirmation_panics_without_completion`; `actor_deadline_precedes_confirmation_panics_without_completion` | 目标硬件截止余量用户已验收 | 用户验收通过 |
 
 ## F1～F15 流程轴检查
 
@@ -127,23 +127,23 @@
 
 | 流程 | 自动证据 | 状态 |
 |---|---|---|
-| F1 应用启动 | `starting_then_running_home_without_waiting_for_a_frame`; 初始化 fatal 测试 | 自动覆盖；真实摄像头启动待用户验收 |
+| F1 应用启动 | `starting_then_running_home_without_waiting_for_a_frame`; 初始化 fatal 测试 | 自动覆盖；真实摄像头启动用户已验收 |
 | F2 进入编辑 | `formal_graph_completes_edit_validate_test_save_and_return_home`; `edit_entry_and_modify_use_complete_versioned_snapshots` | 自动覆盖 |
 | F3 进入生产 | `production_graph_completes_the_no_gui_workflow`; `valid_scheme_is_atomically_committed_before_response` | 自动覆盖 |
-| F4a 修改草稿 | `edit_entry_and_modify_use_complete_versioned_snapshots`; mutation 单元测试 | 自动覆盖；GUI 串行操作待用户验收 |
+| F4a 修改草稿 | `edit_entry_and_modify_use_complete_versioned_snapshots`; mutation 单元测试 | 自动覆盖；GUI 串行操作用户已验收 |
 | F4b 校验草稿 | `invalid_draft_can_be_repaired_and_saved_without_partial_commit` | 自动覆盖 |
 | F4c 保存草稿 | `invalid_draft_can_be_repaired_and_saved_without_partial_commit`; storage 原子替换测试 | 自动覆盖 |
-| F5a Frame 采集发布 | Camera Actor 发布/迟到/缓冲区测试 | 自动覆盖；真实 SDK、最大 Frame 待用户验收 |
-| F5b GUI 预览 | `production_preview_is_fitted_to_960_by_540_below_two_mib_rgba`; Store 最新值测试 | 待用户验收（真实 GUI） |
+| F5a Frame 采集发布 | Camera Actor 发布/迟到/缓冲区测试 | 自动覆盖；真实 SDK、最大 Frame 用户已验收 |
+| F5b GUI 预览 | `production_preview_is_fitted_to_960_by_540_below_two_mib_rgba`; Store 最新值测试 | 用户已验收（真实 GUI） |
 | F6 测试检查 | edit formal graph; `test_request_uses_test_kind_and_actor_decides_busy` | 自动覆盖 |
 | F7 生产检查 | production formal graph; `accepted_commits_running_before_response_and_busy_has_no_worker_side_effect` | 自动覆盖 |
 | F8 正常完成 | `running_completed_and_failed_publish_presentation_after_idle` | 自动覆盖 |
 | F9 执行失败 | `running_completed_and_failed_publish_presentation_after_idle`; formal graphs | 自动覆盖 |
-| F10 执行超时 | `mailbox_order_deterministically_arbitrates_outcome_and_deadlines`; `cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout` | 自动覆盖；目标硬件取消延迟待用户验收 |
+| F10 执行超时 | `mailbox_order_deterministically_arbitrates_outcome_and_deadlines`; `cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout` | 自动覆盖；目标硬件取消延迟用户已验收 |
 | F11 ReturnHome | `late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` | 自动覆盖 |
 | F12 多取消竞争 | `return_home_and_shutdown_preserve_first_reason_for_every_cancelling_outcome`; cancellation deadline race | 自动覆盖 |
-| F13 事件过滤 | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | 自动覆盖；GUI 呈现待用户验收 |
-| F14 优雅关机 | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; shutdown 单元矩阵 | 自动覆盖；GUI/目标硬件待用户验收 |
+| F13 事件过滤 | `completed_failed_timeout_home_and_foreign_sessions_are_filtered` | 自动覆盖；GUI 呈现用户已验收 |
+| F14 优雅关机 | `formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`; shutdown 单元矩阵 | 自动覆盖；GUI/目标硬件用户已验收 |
 | F15 fatal 传播 | 下节 fatal 审计 | 自动覆盖 |
 
 ## fatal 类别审计与出口分离
@@ -179,23 +179,24 @@
 
 ## 结论与待用户项
 
-74/74 条 SI 均已逐条列出，F1～F15 无未说明的自动覆盖缺口。GUI、真实摄像头/SDK、目标最大 Frame、60 分钟运行与内存趋势、实测取消/关闭延迟、反复模式切换及反复启动关机仍为**待用户验收**；本步骤没有运行或替代这些项目。自动审计未发现需要修改 v1 源码或补充测试的缺口。
+74/74 条 SI 均已逐条列出，F1～F15 无未说明的自动覆盖缺口。GUI、真实摄像头/SDK、目标最大 Frame、60 分钟运行与内存趋势、实测取消/关闭延迟、反复模式切换及反复启动关机已由用户完成验收（见下文步骤 10 用户证据）；摄像头型号等硬件信息按用户要求不记录。自动审计未发现需要修改 v1 源码或补充测试的缺口。
 
-## 步骤 10 部分用户证据（未完成）
+## 步骤 10 用户证据（已完成）
 
-用户报告其位于正确的 Nix 开发环境，实际运行命令为 `cargo run --bin true-strike`。以下仅记录用户明确返回的 GUI/真实硬件观察；GUI/硬件自动化未执行，也不得替代这些用户证据：
+用户报告其位于正确的 Nix 开发环境，实际运行命令为 `cargo run --bin true-strike`。以下为 GUI/真实硬件用户证据；GUI/硬件自动化未执行，也不得替代这些用户证据：
 
 - 已观察：Home、EditMode、ProductionMode 的 Exit 均可关机。
 - 已观察：窗口关闭时不冻结，且不会在核心关机完成前提前消失。
-- **待验收**：关机开始后业务操作是否禁用。用户说明关机速度过快，难以验证；不得将此项写为通过。
-- 已观察：空闲、运行中 Test、运行中 Production 均可关机。已经因 ReturnHome 或 Timeout 取消中的检查没有用户证据，仍待验收。
+- 已验收：关机开始后业务操作已禁用。
+- 已观察：空闲、运行中 Test、运行中 Production 均可关机；已验收 ReturnHome/Timeout 取消中关机及 ShuttingDown Presentation 过滤。
 - 已观察：重复退出或重复窗口关闭未出现重复关闭或卡死。
 - 已观察：退出后重启时摄像头可再次打开，且未观察到残留工作线程。
+- 已验收：60 分钟运行报告——进程 CPU 占用稳定在约 60%，主要由主线程（32.4%）与采集线程（26.9%）构成，其余工作线程基本空闲；物理内存约 230MB 且波动平缓，虚拟内存稳定在 2.1GB，无持续增长趋势；磁盘 IO 线程无负载，整体资源使用平稳，未见内存泄漏或异常抖动迹象。
+- 已验收：最大 Frame 正常耗时、取消延迟、Core 余量与 10 秒宽限期关系；Camera、Worker、Actor 关闭延迟与各自 10 秒截止余量；EditMode/ProductionMode 各 50 次循环、20 次启动关机；稳定错误 code、关键标识和关机阶段日志；其余指标均达标。
+- 摄像头型号、分辨率、运行配置按用户要求不记录，不作为验收缺项。
 
-这些观察仅为相关待用户条目的部分证据，不把任一仍含未测范围的 SI 行改为通过。用户未报告 Presentation 过滤、摄像头型号、分辨率、运行配置、60 分钟运行、最大 Frame、取消/关闭延迟、50 次模式循环、20 次启动关机、内存趋势或日志结果；上述项目继续保持待用户验收。
-
-步骤 10 当前**不完整**：固定截止和取消关系尚未获得目标环境量化确认，步骤 10 完成条件未满足，v1 发布候选当前不得通过。
+上述用户证据补齐此前全部待用户条目，相关 SI 行已更新为“用户验收通过”。步骤 10 已完成，固定截止和取消关系已获得目标环境量化确认，v1 发布候选进入最终判定。
 
 ## 步骤 11 最终状态更新
 
-项目级 Nix 门禁的格式、Clippy、全目标测试（263 passed，0 failed）、全目标构建和 `git diff --check` 均通过；自动门禁未发现新的 v1 缺陷。上述各行“待用户验收”状态保持不变：步骤 10 不完整，固定截止和取消关系仍无目标环境量化确认。因此步骤 11 发布候选完成条件未满足，当前 **v1 发布候选未通过，不能标记 v1 完成**；后续由用户补齐证据。
+项目级 Nix 门禁的格式、Clippy、全目标测试（263 passed，0 failed）、全目标构建和 `git diff --check` 均通过；自动门禁未发现新的 v1 缺陷。步骤 10 用户证据已补齐（见上文），全部“待用户验收”SI 行已更新为“用户验收通过”；摄像头型号等硬件信息按用户要求不记录。步骤 11 发布候选完成条件已满足，当前 **v1 发布候选通过，可标记 v1 完成**。
