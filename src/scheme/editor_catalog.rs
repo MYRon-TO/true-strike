@@ -62,6 +62,11 @@ impl OperatorEditorCatalog {
             .iter()
             .find(|entry| &entry.operator_id == operator_id)
     }
+
+    #[cfg(test)]
+    pub(crate) fn from_entries_for_test(entries: Vec<OperatorEditorEntry>) -> Self {
+        Self { entries }
+    }
 }
 
 impl From<&OperatorRegistry> for OperatorEditorCatalog {

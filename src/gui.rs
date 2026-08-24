@@ -8,6 +8,7 @@ mod frames;
 mod interaction;
 mod leave;
 mod preview_geometry;
+pub mod reference_candidates;
 mod refresh;
 mod result_views;
 mod roi;
