@@ -12,7 +12,7 @@ use true_strike::{
         snapshot::Screen,
     },
     camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
-    domain::id::{OperatorId, StageId},
+    domain::id::{DecisionFieldId, OperatorId, StageId},
     domain::time::UtcClock,
     inspection::{
         message::InspectionKind, presentation::InspectionPresentationOutcome,
@@ -20,8 +20,8 @@ use true_strike::{
     },
     lifecycle::start_application_with_camera_factory,
     scheme::{
-        ConfigLocation, DecisionRule, DraftMutation, OperatorRegistry, StageLocation, decode,
-        validate_config,
+        ConfigLocation, DecisionRule, DraftMutation, Expression, OperatorRegistry, StageLocation,
+        decode, validate_config,
     },
 };
 
@@ -114,6 +114,16 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     assert_eq!(
         application.client.start_test_inspection().await,
         StartTestInspectionResponse::NoFrame
+    );
+    assert_eq!(
+        application
+            .client
+            .modify_draft(9, DraftMutation::SetName("stale".into()))
+            .await,
+        ModifyDraftResponse::DraftVersionConflict {
+            expected: 9,
+            actual: 0,
+        }
     );
     assert_eq!(
         application
@@ -332,6 +342,124 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         application.snapshots.borrow().screen,
         Screen::Home
     ));
+    assert_eq!(
+        application.client.shutdown().await,
+        true_strike::app_controller::message::ShutdownCompleted
+    );
+    drop(application.runtime);
+}
+
+#[tokio::test]
+async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
+    let gate = FrameGate::default();
+    let application =
+        start_application_with_camera_factory(Arc::new(FakeFactory(gate.clone()))).await;
+    let directory = support::temp_directory();
+    let path = directory.path().join("typed-reference.json");
+    support::write_utf8(
+        &path,
+        r#"{
+  "format_version": 2,
+  "scheme_id": "typed_reference",
+  "revision": 1,
+  "name": "Typed reference",
+  "stages": [
+    {"stage_id":"stage_a","display_name":"First","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}},
+    {"stage_id":"stage_b","display_name":"Second","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.2,"y":0.2,"width":0.6,"height":0.6},"target":{"h_deg":60.0,"s":0.4,"v":0.4},"tolerance":{"h_deg":5.0,"s":0.1,"v":0.1}}}
+  ],
+  "decision_rule": {"kind":"expression","expression":{"kind":"stage_output_ref","stage_id":"stage_b","field_id":"matched"}}
+}"#,
+    )
+    .unwrap();
+
+    let session = match application.client.enter_edit_mode(path.clone()).await {
+        EnterEditModeResponse::EnteredEditMode(session) => session,
+        response => panic!("unexpected edit entry: {response:?}"),
+    };
+    let (original_parameters, original_rule) = {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("Edit expected");
+        };
+        assert_eq!(edit.mode_session_id, session);
+        (
+            edit.draft.stages[0].parameters.clone(),
+            edit.draft.decision_rule.clone(),
+        )
+    };
+
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                0,
+                DraftMutation::SetStageDisplayName {
+                    stage_id: StageId::new("stage_a").unwrap(),
+                    display_name: "Renamed first".into(),
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("Edit expected after rename");
+        };
+        assert_eq!(
+            edit.draft.stages[0].stage_id,
+            StageId::new("stage_a").unwrap()
+        );
+        assert_eq!(edit.draft.stages[0].parameters, original_parameters);
+        assert_eq!(edit.draft.decision_rule, original_rule);
+    }
+    assert_eq!(
+        application.client.validate_draft().await,
+        ValidateDraftResponse::DraftValid
+    );
+    assert!(matches!(
+        application.client.save_draft().await,
+        SaveDraftResponse::DraftSaved {
+            revision: 2,
+            draft_version: 2,
+            ..
+        }
+    ));
+
+    let saved = decode(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(saved.stages[0].stage_id, StageId::new("stage_a").unwrap());
+    assert_eq!(saved.stages[0].display_name, "Renamed first");
+    assert_eq!(saved.stages[0].parameters, original_parameters);
+    assert!(matches!(
+        saved.decision_rule,
+        DecisionRule::Expression(Expression::StageOutputRef { stage_id, field_id })
+            if stage_id == StageId::new("stage_b").unwrap()
+                && field_id == DecisionFieldId::new("matched").unwrap()
+    ));
+
+    assert_eq!(
+        application.client.return_home().await,
+        ReturnHomeResponse::ReturnedHome
+    );
+    assert!(matches!(
+        application.client.enter_edit_mode(path).await,
+        EnterEditModeResponse::EnteredEditMode(_)
+    ));
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("Edit expected after reload");
+        };
+        assert_eq!(edit.draft.revision, 2);
+        assert_eq!(
+            edit.draft.stages[0].stage_id,
+            StageId::new("stage_a").unwrap()
+        );
+        assert_eq!(edit.draft.stages[0].display_name, "Renamed first");
+        assert_eq!(edit.draft.decision_rule, original_rule);
+    }
+
+    gate.publish();
     assert_eq!(
         application.client.shutdown().await,
         true_strike::app_controller::message::ShutdownCompleted
