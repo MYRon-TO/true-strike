@@ -3,6 +3,7 @@
 pub mod edit;
 mod edit_views;
 pub mod expression;
+mod expression_reference_view;
 mod expression_selection;
 pub mod form;
 mod frames;
@@ -183,15 +184,10 @@ enum Message {
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
     AddExpressionOperand(Vec<usize>),
-    RemoveExpressionOperand {
-        parent: Vec<usize>,
-        index: usize,
-    },
+    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
-    #[allow(dead_code)]
     SelectExpressionStage(StageId),
-    #[allow(dead_code)]
     SelectExpressionField(DecisionFieldId),
     SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,

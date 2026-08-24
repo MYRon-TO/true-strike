@@ -4,7 +4,8 @@ use super::*;
 use crate::domain::id::{DecisionFieldId, StageId};
 use crate::gui::expression::StageOutputRefForm;
 use crate::gui::reference_candidates::{
-    ReferenceCandidate, reference_candidate_for_ids, reference_candidates_for_expression,
+    ReferenceCandidate, generate_reference_candidates, reference_candidate_for_ids,
+    reference_candidates_for_expression,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -42,6 +43,30 @@ pub(super) fn select_field_from_candidates(
 }
 
 pub(super) fn select_stage(shell: &mut Shell, stage_id: StageId) -> bool {
+    let (snapshot, catalog) = {
+        let Some(runtime) = shell.started.as_ref() else {
+            return false;
+        };
+        let Some(form) = shell.edit_form.as_ref() else {
+            return false;
+        };
+        let DecisionRuleForm::Expression(_) = &form.decision_rule else {
+            return false;
+        };
+        let Screen::Edit(screen) = &runtime.snapshot.screen else {
+            return false;
+        };
+        (screen.draft.clone(), runtime._editor_catalog.clone())
+    };
+    let Ok(candidates) = generate_reference_candidates(&snapshot, &catalog) else {
+        return false;
+    };
+    if !candidates
+        .iter()
+        .any(|candidate| candidate.stage_id == stage_id)
+    {
+        return false;
+    }
     let Some(reference) = selected_reference_mut(shell) else {
         return false;
     };

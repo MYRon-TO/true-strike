@@ -134,6 +134,10 @@ pub(super) fn edit_view<'a>(
         },
     );
 
+    let catalog = shell
+        .started
+        .as_ref()
+        .map(|runtime| runtime._editor_catalog.as_ref());
     let scheme_editor = column![
         text("方案与判定规则").size(20),
         row![
@@ -141,7 +145,13 @@ pub(super) fn edit_view<'a>(
             button("修改名称").on_press_maybe((!locked).then_some(Message::SubmitName)),
         ]
         .spacing(6),
-        decision_rule_view(&form.decision_rule, &shell.selected_expression_path, locked),
+        decision_rule_view(
+            &form.decision_rule,
+            &shell.selected_expression_path,
+            &screen.draft,
+            catalog,
+            locked,
+        ),
     ]
     .spacing(8);
 
@@ -296,6 +306,8 @@ where
 fn decision_rule_view<'a>(
     rule: &'a DecisionRuleForm,
     selected_path: &'a [usize],
+    snapshot: &'a crate::app_controller::snapshot::DraftConfigSnapshot,
+    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
     locked: bool,
 ) -> iced::widget::Column<'a, Message> {
     let mut view = column![
@@ -320,7 +332,13 @@ fn decision_rule_view<'a>(
         DecisionRuleForm::Expression(root) => {
             view = view
                 .push(expression_tree_view(root, vec![], selected_path, locked))
-                .push(selected_node_editor(root, selected_path, locked))
+                .push(selected_node_editor(
+                    root,
+                    selected_path,
+                    snapshot,
+                    catalog,
+                    locked,
+                ))
                 .push(
                     button("修改判定规则")
                         .on_press_maybe((!locked).then_some(Message::SubmitDecisionRule)),
@@ -401,7 +419,9 @@ fn expression_tree_view<'a>(
 
 fn selected_node_editor<'a>(
     root: &'a ExpressionNodeForm,
-    selected_path: &[usize],
+    selected_path: &'a [usize],
+    snapshot: &'a crate::app_controller::snapshot::DraftConfigSnapshot,
+    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
     locked: bool,
 ) -> iced::widget::Column<'a, Message> {
     let Some(node) = root.node(selected_path) else {
@@ -437,22 +457,19 @@ fn selected_node_editor<'a>(
         ]
         .spacing(4)
         .into(),
-        ExpressionNodeForm::StageOutputRef { reference } => {
-            let stage = reference
-                .stage_id
-                .as_ref()
-                .map_or_else(|| "未选择".to_string(), |id| id.as_str().to_string());
-            let field = reference
-                .field_id
-                .as_ref()
-                .map_or_else(|| "未选择".to_string(), |id| id.as_str().to_string());
-            column![
-                text(format!("阶段：{stage}；字段：{field}")),
-                text("将在下一步通过下拉选择"),
-            ]
-            .spacing(2)
-            .into()
-        }
+        ExpressionNodeForm::StageOutputRef { reference } => catalog.map_or_else(
+            || text("正在等待表达式引用目录…").into(),
+            |catalog| {
+                expression_reference_view::stage_output_ref_view(
+                    reference,
+                    root,
+                    selected_path,
+                    snapshot,
+                    catalog,
+                    locked,
+                )
+            },
+        ),
         ExpressionNodeForm::Compare { operator, .. } => column![
             text(format!("比较运算符：{operator:?}")),
             row![
