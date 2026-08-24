@@ -12,6 +12,7 @@
 4. **SI-A1-04 最新帧单一写入者**：Camera Actor 必须是 Latest Frame Store 的唯一写入者；GUI 和 App Controller 只能读取 Store。
 5. **SI-A1-05 展示对象单一领域真值**：App Controller 当前模式的 `optional_presentation` 必须是最近一次 InspectionPresentation 的唯一领域真值；GUI 只能持有不可变最新快照，不得成为第二状态所有者。
 6. **SI-A1-06 取消信号单一控制者**：只有 Inspection Actor 可以设置当前任务的 CancellationSignal；Worker、Inspection Core 和算子只能观察，不得复位或替换该信号。
+7. **SI-A1-07 草稿提交单一权威**：App Controller 必须是 Draft Config 与编辑会话 `draft_version` 的唯一提交者；GUI 只能持有包含完整 StageConfig（包括 `display_name`）的不可变快照，不得直接修改草稿或成为第二提交者。
 
 ## 2. A2 状态合法性与守卫
 
@@ -46,6 +47,7 @@
 11. **SI-A4-11 最新值替换一致性**：Latest Frame Store 和 GUI 预览替换最新 Frame 时，必须在同一逻辑提交边界建立新引用并释放自身旧引用；替换不得修改旧 Frame 或使其他持有者失效。
 12. **SI-A4-12 草稿投影提交一致性**：进入 EditMode 时必须发布 `draft_version = 0` 的完整草稿；成功修改 Draft Config，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整草稿和版本生成编辑屏幕投影，并在对应成功响应完成前提交新的 `AppViewSnapshot`；失败不得发布包含未提交草稿值或版本的快照。
 13. **SI-A4-13 单次草稿修改原子性**：一次 `ModifyDraft` 只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
+14. **SI-A4-14 阶段名称修改原子性**：`SetStageDisplayName` 必须先定位目标阶段，再校验新名称；成功只能替换目标 `display_name` 并使 `draft_version` 递增一次，不得改变 StageId、任何 StageId 引用、阶段顺序、OperatorId、参数、启用状态或 DecisionRule。目标不存在、名称校验失败或其他业务失败时，草稿与版本必须保持不变，且不得发布部分草稿快照。
 
 ## 5. A5 顺序、串行化与竞争裁决
 
@@ -59,6 +61,7 @@
 8. **SI-A5-08 v1 编辑串行观察**：GUI 同一时间最多允许一个 `ModifyDraft` 在途，命令必须携带当前 `draft_version`。提交后必须禁止下一次草稿编辑；成功时必须同时观察到可靠响应和版本等于响应版本的编辑屏幕快照后才能继续，观察到更高版本时也视为目标提交已被观察，且不得假定响应与快照的到达顺序；失败时在收到失败响应后继续使用未改变的当前快照。
 9. **SI-A5-09 命令状态投影边界**：App Controller 开始处理前台命令时必须先发布 `Executing(command_seq, operation)`；等待期间发布的快照保持同一执行状态；命令成功或业务失败时必须先提交领域变化，再发布 `Idle`，最后完成可靠响应。排队命令不得改变当前投影，最新值通道可以跳过短暂状态。
 10. **SI-A5-10 命令状态非协议依据**：`command_status` 和 `command_seq` 只用于观察当前前台命令及区分投影世代，不得用于证明命令成功、失败或完成，也不提供取消、截止或恢复能力。
+11. **SI-A5-11 名称修改乱序观察**：`SetStageDisplayName` 的可靠成功响应与对应 `draft_version` 的完整不可变草稿快照不规定 GUI 观察顺序；观察到更高版本也表示目标提交已被观察。旧快照仍物理存活不得使旧版本重新取得逻辑有效性。
 
 ## 6. A6 资源生命周期与隔离
 
@@ -70,6 +73,7 @@
 6. **SI-A6-06 任务资源终止**：每个任务终止时，Inspection Actor 必须撤销或失效任务计时器，Actor 和 Worker 必须释放各自持有的 Frame、Inspection Plan、CancellationSignal 和执行临时资源；进程因致命错误终止时除外。
 7. **SI-A6-07 过滤与丢弃释放**：申请被拒绝、WorkerOutcome 过期、消息被丢弃或 InspectionEvent 被过滤时，接收边界必须释放该申请或消息持有的全部载荷，不得恢复已经释放的领域资源。
 8. **SI-A6-08 Presentation 独立存活**：InspectionPresentation 必须持有关联 Frame，并能独立于 Inspection Actor 的任务上下文继续存活；超时、返回 Home 和关机取消不得构造 Presentation。
+9. **SI-A6-09 Plan 展示身份固定**：Inspection Plan 的每个可执行阶段必须保留构建时的 `display_name`；任务接受后，后续草稿名称修改或配置文件变化不得改变该任务的展示身份。`display_name` 不得参与阶段身份、引用、输出关联或执行裁决。
 
 ## 7. A7 协议基数与交付语义
 
@@ -91,6 +95,7 @@
 5. **SI-A8-05 空执行方案显式判定**：生产方案和测试方案均不得以空引用表示缺少方案；可执行阶段列表可以为空，但判定规则必须存在，空执行方案不得采用隐式默认判定。
 6. **SI-A8-06 阶段输出与派生产物隔离**：已提交阶段输出和已发布派生产物不得修改；阶段失败或取消不得提交部分输出；同一 ArtifactKind 只能有一个注册生产语义，算子只能通过 Provider 按构建期绑定的键请求产物，任务级缓存不得跨检查共享。
 7. **SI-A8-07 展示元数据无重复真值**：InspectionCompleted 和 InspectionFailed 的 InspectionMetadata 只能由其 InspectionPresentation 携带；InspectionTimedOut 的 InspectionMetadata 只能由事件自身携带；InspectionResult 和 InspectionError 不得保存重复副本。
+8. **SI-A8-08 草稿快照不可变边界**：包含 `display_name` 的 DraftConfigSnapshot 发布后必须保持不可变；GUI 持有旧快照可以延长名称值的物理存活期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期。
 
 ## 9. A9 进展、终止与故障边界
 

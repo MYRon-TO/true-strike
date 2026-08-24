@@ -103,14 +103,44 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 ## 6. Draft Config 与配置临时资源
 
+跨组件所称完整草稿及其只读投影使用同一内容结构：
+
+```text
+Draft Config
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+DraftConfigSnapshot
+├── draft_version: u64
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+StageConfig
+├── stage_id: StageId
+├── display_name: String
+├── operator_id: OperatorId
+├── enabled: bool
+└── parameters: ParameterValue
+```
+
+`display_name` 是完整 StageConfig 的必填展示值；它不替代 `stage_id` 的身份和引用职责。
+
 - Draft Config 和编辑会话 `draft_version` 由 EditMode 唯一持有，是当前草稿内容与提交版本的唯一权威可变状态；`draft_version` 不进入配置文件；
 - 编辑屏幕投影携带当前 Draft Config 和 `draft_version` 的完整不可变值快照，GUI 可以独立持有旧快照，但不得通过快照修改草稿；
-- 草稿快照可以使用不可变共享引用或结构共享实现，不要求每次深拷贝，但不得借用 EditMode 内部状态，也不得与可变 Draft Config 形成可变别名；
-- 修改草稿采用候选值先校验、单个 DraftMutation 后提交；成功时 Draft Config 与递增后的 `draft_version` 全有或全无地提交，失败不得改变二者；
-- 进入 EditMode 时发布 `draft_version = 0` 的草稿快照；成功修改草稿，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，并根据同一提交后的 Draft Config 和版本生成新的编辑屏幕投影；
+- 草稿快照可以使用不可变共享引用或结构共享实现，不要求每次深拷贝，但不得借用 EditMode 内部状态，也不得与可变 Draft Config 形成可变别名；GUI 只能持有不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者；
+- 修改草稿采用候选值先校验、单个 DraftMutation 后提交；`SetStageDisplayName` 必须先定位目标阶段，目标不存在时即使名称无效也先返回 `stage.not_found`，定位成功后才校验名称；成功时只修改目标名称，Draft Config 与只递增一次的 `draft_version` 全有或全无地提交，失败不得改变二者或发布部分草稿快照；
+- 进入 EditMode 时发布 `draft_version = 0` 的草稿快照；成功修改草稿，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，并根据同一提交后的 Draft Config 和版本生成新的编辑屏幕投影；可靠成功响应与对应版本快照不保证 GUI 观察顺序，观察到更高版本也表示目标提交已被观察；
 - 修改、校验和测试检查不写配置文件，也不创建或修改生产方案；
 - 测试检查的方案构建输入来自命令处理边界上的当前草稿快照；后续草稿修改不影响已接受任务；
-- 返回 Home 或关机资源释放时，EditMode 释放 Draft Config 和 `draft_version`；已经发布且仍被 GUI 持有的不可变草稿快照可以独立存活，直至对应 `AppViewSnapshot` 引用被替换或释放；
+- 返回 Home 或关机资源释放时，EditMode 释放 Draft Config 和 `draft_version`；已经发布且仍被 GUI 持有的不可变草稿快照可以独立存活，直至对应 `AppViewSnapshot` 引用被替换或释放；旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期，也不得绕过 `draft_version` 的乱序观察协议；
 - 配置读取结果、解析中间值、部分构建结果和待保存配置均为同步操作的临时资源，失败时不得进入 AppState。
 
 保存草稿时：
@@ -126,6 +156,8 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 ## 7. Inspection Plan
 
 Inspection Plan 由 Scheme Manager 从有效配置完整构建，是不可变的跨组件资源。部分构建结果不得作为 Inspection Plan 发布。
+
+Plan 的每个可执行阶段克隆并固定构建时的 `stage_id` 与 `display_name`。`display_name` 只作为展示身份；后续草稿名称修改或配置文件变化不得改变已构建 Plan，也不得改变已接受任务所见的展示身份。引用、输出关联和执行裁决继续只使用 `stage_id`。
 
 ### 7.1 生产方案
 

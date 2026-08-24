@@ -342,6 +342,7 @@ AppViewSnapshot
 │   │   │   ├── revision: u64
 │   │   │   ├── name
 │   │   │   ├── stages: StageConfig[]
+│   │   │   │   └── stage_id + display_name + operator_id + enabled + parameters
 │   │   │   └── decision_rule: DecisionRule
 │   │   └── optional_presentation
 │   └── Production(ProductionScreenSnapshot)
@@ -414,9 +415,37 @@ v1 不为 Scheme Manager 操作提供进度回报，因此 ForegroundOperation �
 
 App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。
 
-`DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影，包含完整 `StageConfig` 及其参数和判定规则。它不得借用 AppState，也不得提供修改 App Controller 所持草稿的能力；实现可以使用不可变共享引用或结构共享。
+`DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 
-进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序。
+```text
+Draft Config
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+DraftConfigSnapshot
+├── draft_version: u64
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+StageConfig
+├── stage_id: StageId
+├── display_name: String
+├── operator_id: OperatorId
+├── enabled: bool
+└── parameters: ParameterValue
+```
+
+其中 `display_name` 是完整 StageConfig 的必填展示值；身份、引用和执行仍只使用 `stage_id`。快照不得借用 AppState，也不得提供修改 App Controller 所持草稿的能力；实现可以使用不可变共享引用或结构共享。GUI 只持有这种不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者。
+
+进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序：成功响应可能先于或后于对应版本快照被 GUI 观察到；观察到更高版本也表示该提交已被覆盖并已观察。旧快照中的 `display_name` 值可以因 GUI 引用而继续物理存活，但这不延长旧草稿版本的逻辑有效期，也不得用于提交基于旧版本的修改。
 
 一次性命令响应不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
 

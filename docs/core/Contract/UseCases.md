@@ -92,6 +92,36 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 
 ## 5. 修改配置草稿
 
+本用例所称完整草稿及其快照使用同一结构：
+
+```text
+Draft Config
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+DraftConfigSnapshot
+├── draft_version: u64
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+StageConfig
+├── stage_id: StageId
+├── display_name: String
+├── operator_id: OperatorId
+├── enabled: bool
+└── parameters: ParameterValue
+```
+
+`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。
+
 - **触发方**：GUI。
 - **接收方**：App Controller。
 - **前置状态**：EditMode。
@@ -99,16 +129,16 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 - **处理过程**：
   1. 确认当前 AppState 为 EditMode；
   2. 比较 `expected_draft_version` 与当前 `draft_version`；不一致时停止；
-  3. 基于当前草稿形成只包含该 mutation 的候选值；
-  4. 按 mutation 类型执行字段级校验；
+  3. 基于当前草稿形成只包含该 mutation 的候选值；对于 `SetStageDisplayName { stage_id, display_name }`，必须先按 `stage_id` 定位目标，目标不存在时立即返回 `stage.not_found`，即使名称本身无效也不得提前校验名称；
+  4. 按 mutation 类型执行字段级校验；目标名称只在成功定位后按阶段展示名称规则校验，并使用 `StageLocation::DisplayName`；
   5. 校验成功后，将候选 Draft Config 和递增后的 `draft_version` 原子地提交；
   6. 根据同一提交后的完整草稿和版本生成并提交新的编辑屏幕快照；
   7. 按命令状态终止边界发布 `Idle`，返回 `DraftModified(draft_version)`。
-- **成功结果**：内存草稿和新编辑屏幕快照均包含新字段值及相同的新 `draft_version`。
-- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照。
+- **成功结果**：内存草稿和新编辑屏幕快照均包含新字段值及相同的新 `draft_version`。`SetStageDisplayName` 只替换目标阶段的 `display_name`，并与仅递增一次的 `draft_version` 在单一提交边界提交；StageId、全部引用、阶段顺序、OperatorId、参数、启用状态和 DecisionRule 均保持不变。
+- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照或任何部分草稿快照。
 - **状态转换**：成功时保持 EditMode，原子更新其 Draft Config 和 `draft_version`；失败时保持命令处理前的 AppState。
 - **完成边界**：修改后的 Draft Config、`draft_version`、对应编辑屏幕快照和 `Idle` 已经依次提交，`DraftModified(draft_version)` 随后完成。
-- **异步后续**：GUI 对快照与响应的观察顺序不确定；最新值通道可以跳过中间快照。
+- **异步后续**：GUI 对快照与响应的观察顺序不确定；可靠成功响应可以先于或后于对应 `draft_version` 的快照被观察，最新值通道可以跳过中间快照，观察到更高版本也表示目标提交已被观察。GUI 持有旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期或据此绕过版本协议。
 - **资源变化**：不修改配置文件，不创建或修改生产方案，也不清除现有展示对象；新快照持有完整草稿和版本的不可变值投影。
 - **并发关系**：修改、校验、保存和测试命令按 App Controller 的串行顺序执行；单次修改不可被其他命令或事件打断。v1 GUI 同一时间最多允许一个 `ModifyDraft` 在途；成功时须收到可靠响应并观察到 `draft_version` 等于响应版本的快照后才能发起下一次草稿编辑，已经观察到更高版本时也视为目标提交已被观察；失败时收到失败响应即可基于未改变的当前快照恢复编辑。
 
@@ -178,7 +208,7 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 - **状态转换**：成功时 AppState 保持 EditMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
 - **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
-- **资源变化**：临时方案只属于本次命令和对应任务，不进入 EditMode；申请被拒绝时，申请携带的 Frame 和 Inspection Plan 共享引用随申请销毁而释放。
+- **资源变化**：临时方案只属于本次命令和对应任务，不进入 EditMode；申请被拒绝时，申请携带的 Frame 和 Inspection Plan 共享引用随申请销毁而释放。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续草稿名称修改或配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不校验草稿、不构建方案、不读取帧，也不联系 Inspection Actor。模式匹配时，方案构建完成后才申请检查并判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。
 
 完整校验成功的草稿无法构建为完整 Inspection Plan 时直接 `panic`。内部任务提交失败属于内部基础设施失效，同样直接 `panic`。
@@ -199,7 +229,7 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 - **状态转换**：成功时 AppState 保持 ProductionMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
 - **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
-- **资源变化**：任务获得 Frame 和生产方案的独立共享引用；申请被拒绝时只释放本次申请持有的引用，ProductionMode 继续持有生产方案。
+- **资源变化**：任务获得 Frame 和生产方案的独立共享引用；申请被拒绝时只释放本次申请持有的引用，ProductionMode 继续持有生产方案。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不取得方案、不读取帧，也不联系 Inspection Actor。模式匹配时，检查申请到达 Inspection Actor 后才判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。
 
 模式匹配检查以 App Controller 开始处理命令时的 AppState 为准。“立即返回 `InvalidMode`”不越过此前排队的命令。
