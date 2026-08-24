@@ -11,7 +11,7 @@
 | --- | --- | --- | --- | --- |
 | 1. 固定 v2 配置和阶段领域规约 | 完成 | `c4db058` | `git diff --check` 通过；当前格式 v1 残留检索通过 | 无 |
 | 2. 同步消息、用例、资源和系统不变量 | 完成 | `ad9c067` | `git diff --check` 通过；完整草稿结构交叉检查通过 | 无 |
-| 3. 增加名称校验和结构化错误基础 | 未开始 | — | — | — |
+| 3. 增加名称校验和结构化错误基础 | 完成 | `152c2a2` | `cargo test scheme::`、fmt、clippy 通过 | 无 |
 | 4. 迁移 StageConfig、严格 v2 codec 和 fixtures | 未开始 | — | — | — |
 | 5. 实现 SetStageDisplayName 草稿修改闭环 | 未开始 | — | — | — |
 | 6. 在 Inspection Plan 中固定显示名称 | 未开始 | — | — | — |
