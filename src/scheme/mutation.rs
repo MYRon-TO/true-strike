@@ -7,6 +7,7 @@ use super::error::{AppCommandError, ConfigLocation, DecisionRuleLocation, StageL
 use super::expression::{FieldCheck, check_expression_fields};
 use super::model::{DecisionRule, DraftMutation, InspectionSchemeConfig, StageConfig};
 use super::registry::{OperatorConfigRegistry, validate_parameters};
+use super::validation::validate_stage_display_name;
 
 /// Applies one mutation to a cloned configuration and returns the complete candidate.
 /// The input configuration is never modified.
@@ -67,6 +68,16 @@ pub fn apply_draft_mutation(
         DraftMutation::SetStageEnabled { stage_id, enabled } => {
             let index = stage_index(&candidate, &stage_id)?;
             candidate.stages[index].enabled = enabled;
+        }
+        DraftMutation::SetStageDisplayName {
+            stage_id,
+            display_name,
+        } => {
+            let index = stage_index(&candidate, &stage_id)?;
+            let location = ConfigLocation::stage(index, StageLocation::DisplayName)
+                .expect("stage index must fit u64");
+            validate_stage_display_name(&display_name, location)?;
+            candidate.stages[index].display_name = display_name;
         }
         DraftMutation::ReplaceStageDefinition {
             stage_id,

@@ -1,9 +1,12 @@
 use super::*;
 
-use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId};
+use crate::domain::id::{
+    DecisionFieldId, OperatorId, ParameterFieldId, SchemeId, StageOutputFieldId,
+};
 use crate::scheme::model::{Expression, ExpressionValue, ParameterValue};
 use crate::scheme::registry::{
-    OperatorConfigDescriptor, ParameterContract, ParameterSchema, StageOutputType,
+    DecisionFieldDescriptor, OperatorConfigDescriptor, ParameterContract, ParameterField,
+    ParameterSchema, StageOutputFieldDescriptor, StageOutputType,
 };
 
 struct Registry(Vec<OperatorConfigDescriptor>);
@@ -20,16 +23,44 @@ fn oid(value: &str) -> OperatorId {
     OperatorId::new(value).unwrap()
 }
 fn registry() -> Registry {
-    Registry(vec![OperatorConfigDescriptor {
-        operator_id: oid("bool_op"),
-        parameter_contract: ParameterContract {
-            schema: ParameterSchema::Bool,
-            validation_rules: vec![],
+    Registry(vec![
+        OperatorConfigDescriptor {
+            operator_id: oid("bool_op"),
+            parameter_contract: ParameterContract {
+                schema: ParameterSchema::Bool,
+                validation_rules: vec![],
+            },
+            stage_output_type: StageOutputType("bool".into()),
+            stage_output_fields: vec![StageOutputFieldDescriptor {
+                field_id: StageOutputFieldId::new("matched").unwrap(),
+                value_type: ExpressionType::Bool,
+            }],
+            decision_fields: vec![DecisionFieldDescriptor {
+                field_id: DecisionFieldId::new("result").unwrap(),
+                output_field_id: StageOutputFieldId::new("matched").unwrap(),
+                value_type: ExpressionType::Bool,
+            }],
         },
-        stage_output_type: StageOutputType("bool".into()),
-        stage_output_fields: vec![],
-        decision_fields: vec![],
-    }])
+        OperatorConfigDescriptor {
+            operator_id: oid("ref_op"),
+            parameter_contract: ParameterContract {
+                schema: ParameterSchema::Object {
+                    fields: vec![ParameterField {
+                        field_id: ParameterFieldId::new("input").unwrap(),
+                        required: true,
+                        schema: ParameterSchema::StageOutputReference {
+                            expected_stage_output_type: StageOutputType("bool".into()),
+                            expected_field_type: ExpressionType::Bool,
+                        },
+                    }],
+                },
+                validation_rules: vec![],
+            },
+            stage_output_type: StageOutputType("bool".into()),
+            stage_output_fields: vec![],
+            decision_fields: vec![],
+        },
+    ])
 }
 fn stage(id: &str) -> StageConfig {
     StageConfig {
@@ -260,4 +291,119 @@ fn reference_dependent_decision_rule_is_accepted_at_field_level() {
     .unwrap();
     assert_eq!(candidate.decision_rule, rule);
     assert!(super::super::validation::validate_config(&candidate, &registry()).is_err());
+}
+
+#[test]
+fn set_stage_display_name_validates_after_lookup_and_only_changes_the_name() {
+    let registry = registry();
+    let mut original = config();
+    original.decision_rule = DecisionRule::Expression(Expression::StageOutputRef {
+        stage_id: sid("a"),
+        field_id: DecisionFieldId::new("result").unwrap(),
+    });
+    original.stages[1].operator_id = oid("ref_op");
+    original.stages[1].parameters = ParameterValue::Object(vec![(
+        "input".into(),
+        ParameterValue::Object(vec![
+            ("stage_id".into(), ParameterValue::String("a".into())),
+            ("field_id".into(), ParameterValue::String("matched".into())),
+        ]),
+    )]);
+    let before = original.clone();
+    assert!(super::super::validation::validate_config(&original, &registry).is_ok());
+
+    let renamed = apply_draft_mutation(
+        &original,
+        DraftMutation::SetStageDisplayName {
+            stage_id: sid("a"),
+            display_name: original.stages[1].display_name.clone(),
+        },
+        &registry,
+    )
+    .unwrap();
+    assert_eq!(renamed.stages[0].display_name, "Stage b");
+    assert_eq!(renamed.stages[0].stage_id, before.stages[0].stage_id);
+    assert_eq!(renamed.stages[0].operator_id, before.stages[0].operator_id);
+    assert_eq!(renamed.stages[0].enabled, before.stages[0].enabled);
+    assert_eq!(renamed.stages[0].parameters, before.stages[0].parameters);
+    assert_eq!(renamed.stages[1].parameters, before.stages[1].parameters);
+    assert_eq!(renamed.stages[1], before.stages[1]);
+    assert_eq!(renamed.decision_rule, before.decision_rule);
+    assert_eq!(original, before);
+
+    for (display_name, expected_code) in [
+        (String::new(), "stage.display_name.empty"),
+        ("x".repeat(129), "stage.display_name.too_long"),
+        ("bad\nname".into(), "stage.display_name.invalid_character"),
+    ] {
+        let error = apply_draft_mutation(
+            &original,
+            DraftMutation::SetStageDisplayName {
+                stage_id: sid("a"),
+                display_name,
+            },
+            &registry,
+        )
+        .unwrap_err();
+        let AppCommandError::ConfigInvalid { location, code, .. } = error else {
+            panic!("ConfigInvalid expected")
+        };
+        assert_eq!(code, expected_code);
+        assert_eq!(
+            location,
+            ConfigLocation::stage(0, StageLocation::DisplayName).unwrap()
+        );
+        assert_eq!(original, before);
+    }
+
+    let error = apply_draft_mutation(
+        &original,
+        DraftMutation::SetStageDisplayName {
+            stage_id: sid("missing"),
+            display_name: String::new(),
+        },
+        &registry,
+    )
+    .unwrap_err();
+    let AppCommandError::ConfigInvalid { location, code, .. } = error else {
+        panic!("ConfigInvalid expected")
+    };
+    assert_eq!(code, "stage.not_found");
+    assert_eq!(location, ConfigLocation::Stages);
+}
+
+#[test]
+fn other_stage_mutations_preserve_display_names() {
+    let registry = registry();
+    let original = config();
+    let mutations = [
+        DraftMutation::SetStageEnabled {
+            stage_id: sid("a"),
+            enabled: false,
+        },
+        DraftMutation::ReplaceStageDefinition {
+            stage_id: sid("a"),
+            operator_id: oid("bool_op"),
+            parameters: ParameterValue::Bool(false),
+        },
+        DraftMutation::ReplaceStageParameters {
+            stage_id: sid("a"),
+            parameters: ParameterValue::Bool(false),
+        },
+        DraftMutation::MoveStage {
+            stage_id: sid("a"),
+            before_stage_id: None,
+        },
+    ];
+    for mutation in mutations {
+        let candidate = apply_draft_mutation(&original, mutation, &registry).unwrap();
+        for stage in &candidate.stages {
+            let prior = original
+                .stages
+                .iter()
+                .find(|item| item.stage_id == stage.stage_id)
+                .unwrap();
+            assert_eq!(stage.display_name, prior.display_name);
+        }
+    }
 }

@@ -36,6 +36,10 @@ pub enum DraftMutation {
         stage_id: StageId,
         enabled: bool,
     },
+    SetStageDisplayName {
+        stage_id: StageId,
+        display_name: String,
+    },
     ReplaceStageDefinition {
         stage_id: StageId,
         operator_id: OperatorId,
