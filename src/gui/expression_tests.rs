@@ -3,8 +3,10 @@ use super::*;
 #[test]
 fn all_closed_expression_nodes_and_operators_build_without_text_dsl() {
     let reference = ExpressionNodeForm::StageOutputRef {
-        stage_id: "stage".into(),
-        field_id: "matched".into(),
+        reference: StageOutputRefForm {
+            stage_id: Some(StageId::new("stage").unwrap()),
+            field_id: Some(DecisionFieldId::new("matched").unwrap()),
+        },
     };
     let logical = ExpressionNodeForm::And(vec![
         reference.clone(),
@@ -54,6 +56,57 @@ fn rule_round_trip_preserves_structure() {
 }
 
 #[test]
+fn stage_output_ref_round_trip_preserves_typed_ids_and_display_text_is_irrelevant() {
+    let stage_id = StageId::new("source_stage").unwrap();
+    let field_id = DecisionFieldId::new("matched_value").unwrap();
+    let rule = DecisionRule::Expression(Expression::StageOutputRef {
+        stage_id: stage_id.clone(),
+        field_id: field_id.clone(),
+    });
+    let form = DecisionRuleForm::from_rule(&rule);
+    assert_eq!(form.build().unwrap(), rule);
+    assert_eq!(
+        form,
+        DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
+            reference: StageOutputRefForm {
+                stage_id: Some(stage_id),
+                field_id: Some(field_id),
+            },
+        })
+    );
+}
+
+#[test]
+fn unselected_stage_output_ref_is_a_local_error_and_never_builds_empty_ids() {
+    let mut reference = StageOutputRefForm::default();
+    assert_eq!(
+        ExpressionNodeForm::StageOutputRef {
+            reference: reference.clone(),
+        }
+        .build(),
+        Err(ExpressionFormError("阶段输出引用必须先选择阶段"))
+    );
+    reference.stage_id = Some(StageId::new("stage").unwrap());
+    assert_eq!(
+        ExpressionNodeForm::StageOutputRef { reference }.build(),
+        Err(ExpressionFormError("阶段输出引用必须先选择字段"))
+    );
+}
+
+#[test]
+fn selecting_a_stage_uses_typed_id_and_clears_the_previous_field() {
+    let mut reference = StageOutputRefForm {
+        stage_id: Some(StageId::new("old_stage").unwrap()),
+        field_id: Some(DecisionFieldId::new("old_field").unwrap()),
+    };
+    reference.select_stage(StageId::new("new_stage").unwrap());
+    assert_eq!(reference.stage_id.as_ref().unwrap().as_str(), "new_stage");
+    assert_eq!(reference.field_id, None);
+    reference.select_field(DecisionFieldId::new("selected_field").unwrap());
+    assert_eq!(reference.field_id.unwrap().as_str(), "selected_field");
+}
+
+#[test]
 fn invalid_local_values_do_not_produce_ast() {
     assert!(
         ExpressionNodeForm::Literal {
@@ -93,7 +146,7 @@ fn prefix_tree_paths_replace_and_resize_nested_nodes() {
 
 #[test]
 fn selected_paths_use_bool_for_root_and_logic_nodes() {
-    let no_references = |_: &str, _: &str| None;
+    let no_references = |_: &StageId, _: &DecisionFieldId| None;
     let cases = [
         ExpressionNodeForm::Not(Box::default()),
         ExpressionNodeForm::And(vec![
@@ -119,7 +172,7 @@ fn selected_paths_use_bool_for_root_and_logic_nodes() {
 
 #[test]
 fn equality_and_ordering_constraints_cover_all_operators_without_conversion() {
-    let no_references = |_: &str, _: &str| None;
+    let no_references = |_: &StageId, _: &DecisionFieldId| None;
     for operator in [ComparisonOperator::Eq, ComparisonOperator::Ne] {
         for (kind, expected) in [
             (LiteralKind::Bool, ExpressionType::Bool),
@@ -169,8 +222,10 @@ fn equality_and_ordering_constraints_cover_all_operators_without_conversion() {
             operator,
             left: Box::default(),
             right: Box::new(ExpressionNodeForm::StageOutputRef {
-                stage_id: "unknown".into(),
-                field_id: "field".into(),
+                reference: StageOutputRefForm {
+                    stage_id: Some(StageId::new("unknown").unwrap()),
+                    field_id: Some(DecisionFieldId::new("field").unwrap()),
+                },
             }),
         };
         assert_eq!(
@@ -189,8 +244,10 @@ fn equality_and_ordering_constraints_cover_all_operators_without_conversion() {
 #[test]
 fn local_reference_resolution_distinguishes_valid_invalid_and_unknown_types() {
     let reference = ExpressionNodeForm::StageOutputRef {
-        stage_id: "stage".into(),
-        field_id: "field".into(),
+        reference: StageOutputRefForm {
+            stage_id: Some(StageId::new("stage").unwrap()),
+            field_id: Some(DecisionFieldId::new("field").unwrap()),
+        },
     };
     let expression = ExpressionNodeForm::Compare {
         operator: ComparisonOperator::Eq,
@@ -202,7 +259,7 @@ fn local_reference_resolution_distinguishes_valid_invalid_and_unknown_types() {
     };
     assert_eq!(
         expression.candidate_type_constraint(&[0], |stage, field| {
-            (stage == "stage" && field == "field").then_some(ExpressionType::Bool)
+            (stage.as_str() == "stage" && field.as_str() == "field").then_some(ExpressionType::Bool)
         }),
         Ok(CandidateTypeConstraint::Exact(ExpressionType::Bool))
     );

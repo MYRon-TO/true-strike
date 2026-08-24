@@ -3,6 +3,7 @@
 pub mod edit;
 mod edit_views;
 pub mod expression;
+mod expression_selection;
 pub mod form;
 mod frames;
 mod interaction;
@@ -65,7 +66,7 @@ use crate::{
     },
     domain::{
         frame::Frame,
-        id::{FrameId, StageId},
+        id::{DecisionFieldId, FrameId, StageId},
     },
     frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
     inspection::{
@@ -182,11 +183,16 @@ enum Message {
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
     AddExpressionOperand(Vec<usize>),
-    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
+    RemoveExpressionOperand {
+        parent: Vec<usize>,
+        index: usize,
+    },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
-    EditExpressionStageId(String),
-    EditExpressionFieldId(String),
+    #[allow(dead_code)]
+    SelectExpressionStage(StageId),
+    #[allow(dead_code)]
+    SelectExpressionField(DecisionFieldId),
     SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,
     SubmitMutation(DraftMutation),
@@ -245,8 +251,8 @@ impl fmt::Debug for Message {
             Self::RemoveExpressionOperand { .. } => "RemoveExpressionOperand",
             Self::SetLiteralKind(_) => "SetLiteralKind",
             Self::EditExpressionValue(_) => "EditExpressionValue",
-            Self::EditExpressionStageId(_) => "EditExpressionStageId",
-            Self::EditExpressionFieldId(_) => "EditExpressionFieldId",
+            Self::SelectExpressionStage(_) => "SelectExpressionStage",
+            Self::SelectExpressionField(_) => "SelectExpressionField",
             Self::SetComparisonOperator(_) => "SetComparisonOperator",
             Self::SubmitDecisionRule => "SubmitDecisionRule",
             Self::SubmitMutation(_) => "SubmitMutation",

@@ -303,19 +303,16 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             }
             Task::none()
         }
-        Message::EditExpressionStageId(value) => {
-            if let Some(ExpressionNodeForm::StageOutputRef { stage_id, .. }) =
-                selected_expression_node_mut(shell)
-            {
-                *stage_id = value;
+        Message::SelectExpressionStage(stage_id) => {
+            if expression_selection::select_stage(shell, stage_id) {
+                shell.notice = None;
             }
             Task::none()
         }
-        Message::EditExpressionFieldId(value) => {
-            if let Some(ExpressionNodeForm::StageOutputRef { field_id, .. }) =
-                selected_expression_node_mut(shell)
-            {
-                *field_id = value;
+        Message::SelectExpressionField(field_id) => {
+            match expression_selection::select_field(shell, field_id) {
+                Ok(()) => shell.notice = None,
+                Err(error) => shell.notice = Some(format!("表达式引用选择错误：{error}")),
             }
             Task::none()
         }

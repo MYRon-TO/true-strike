@@ -1,5 +1,5 @@
 use super::*;
-use crate::gui::expression::LiteralKind;
+use crate::gui::expression::{LiteralKind, StageOutputRefForm};
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
     domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId},
@@ -338,8 +338,10 @@ fn expression_filter_matches_each_exact_type_and_preserves_order() {
     let any = ExpressionNodeForm::Compare {
         operator: crate::scheme::ComparisonOperator::Eq,
         left: Box::new(ExpressionNodeForm::StageOutputRef {
-            stage_id: "missing".into(),
-            field_id: "field".into(),
+            reference: StageOutputRefForm {
+                stage_id: Some(StageId::new("missing").unwrap()),
+                field_id: Some(DecisionFieldId::new("field").unwrap()),
+            },
         }),
         right: Box::default(),
     };
@@ -404,6 +406,20 @@ fn numeric_filter_rejects_cross_numeric_types_and_reports_context_conflict() {
         Err(ReferenceCandidateError::ExpressionTypeConflict {
             value_type: ExpressionType::String
         })
+    );
+}
+
+#[test]
+fn typed_candidate_selection_rejects_wrong_stage_even_when_labels_match() {
+    let candidates = vec![candidate("matched", ExpressionType::Bool)];
+    let same_label_stage = StageId::new("other_stage").unwrap();
+    let field_id = DecisionFieldId::new("matched").unwrap();
+    assert!(reference_candidate_for_ids(&candidates, &same_label_stage, &field_id).is_none());
+    let mut relabeled = candidates[0].clone();
+    relabeled.stage_display_name = "Different display text".into();
+    assert!(
+        reference_candidate_for_ids(&[relabeled], &StageId::new("stage").unwrap(), &field_id)
+            .is_some()
     );
 }
 

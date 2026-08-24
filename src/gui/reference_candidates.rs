@@ -27,6 +27,18 @@ impl ReferenceCandidate {
     }
 }
 
+/// Finds a candidate by its typed IDs without consulting its display label.
+#[must_use]
+pub fn reference_candidate_for_ids<'a>(
+    candidates: &'a [ReferenceCandidate],
+    stage_id: &StageId,
+    field_id: &DecisionFieldId,
+) -> Option<&'a ReferenceCandidate> {
+    candidates
+        .iter()
+        .find(|candidate| &candidate.stage_id == stage_id && &candidate.field_id == field_id)
+}
+
 /// Reasons why a candidate query can legitimately have no choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReferenceCandidateEmptyReason {
@@ -182,8 +194,7 @@ pub fn filter_reference_candidates(
             candidates
                 .iter()
                 .find(|candidate| {
-                    candidate.stage_id.as_str() == stage_id
-                        && candidate.field_id.as_str() == field_id
+                    candidate.stage_id == *stage_id && candidate.field_id == *field_id
                 })
                 .map(|candidate| candidate.value_type)
         })

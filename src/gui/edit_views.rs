@@ -437,12 +437,22 @@ fn selected_node_editor<'a>(
         ]
         .spacing(4)
         .into(),
-        ExpressionNodeForm::StageOutputRef { stage_id, field_id } => row![
-            disableable_input("stage_id", stage_id, Message::EditExpressionStageId, locked),
-            disableable_input("field_id", field_id, Message::EditExpressionFieldId, locked),
-        ]
-        .spacing(4)
-        .into(),
+        ExpressionNodeForm::StageOutputRef { reference } => {
+            let stage = reference
+                .stage_id
+                .as_ref()
+                .map_or_else(|| "未选择".to_string(), |id| id.as_str().to_string());
+            let field = reference
+                .field_id
+                .as_ref()
+                .map_or_else(|| "未选择".to_string(), |id| id.as_str().to_string());
+            column![
+                text(format!("阶段：{stage}；字段：{field}")),
+                text("将在下一步通过下拉选择"),
+            ]
+            .spacing(2)
+            .into()
+        }
         ExpressionNodeForm::Compare { operator, .. } => column![
             text(format!("比较运算符：{operator:?}")),
             row![

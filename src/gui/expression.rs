@@ -51,6 +51,23 @@ pub enum CandidateTypeConstraintError {
     OrderingRequiresNumeric(ExpressionType),
 }
 
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct StageOutputRefForm {
+    pub stage_id: Option<StageId>,
+    pub field_id: Option<DecisionFieldId>,
+}
+
+impl StageOutputRefForm {
+    pub fn select_stage(&mut self, stage_id: StageId) {
+        self.stage_id = Some(stage_id);
+        self.field_id = None;
+    }
+
+    pub fn select_field(&mut self, field_id: DecisionFieldId) {
+        self.field_id = Some(field_id);
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ExpressionNodeForm {
     Literal {
@@ -58,8 +75,7 @@ pub enum ExpressionNodeForm {
         value: String,
     },
     StageOutputRef {
-        stage_id: String,
-        field_id: String,
+        reference: StageOutputRefForm,
     },
     Not(Box<Self>),
     And(Vec<Self>),
@@ -118,7 +134,7 @@ impl ExpressionNodeForm {
     pub fn candidate_type_constraint(
         &self,
         path: &[usize],
-        reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+        reference_type: impl Fn(&StageId, &DecisionFieldId) -> Option<ExpressionType> + Copy,
     ) -> Result<CandidateTypeConstraint, CandidateTypeConstraintError> {
         constraint_at(
             self,
@@ -133,7 +149,7 @@ impl ExpressionNodeForm {
     #[must_use]
     pub fn known_type(
         &self,
-        reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+        reference_type: impl Fn(&StageId, &DecisionFieldId) -> Option<ExpressionType> + Copy,
     ) -> Option<ExpressionType> {
         known_type(self, reference_type)
     }
@@ -159,8 +175,10 @@ impl ExpressionNodeForm {
                 },
             },
             Expression::StageOutputRef { stage_id, field_id } => Self::StageOutputRef {
-                stage_id: stage_id.as_str().into(),
-                field_id: field_id.as_str().into(),
+                reference: StageOutputRefForm {
+                    stage_id: Some(stage_id.clone()),
+                    field_id: Some(field_id.clone()),
+                },
             },
             Expression::Not(value) => Self::Not(Box::new(Self::from_expression(value))),
             Expression::And(values) => {
@@ -208,11 +226,15 @@ impl ExpressionNodeForm {
                     ExpressionValue::String(value.clone())
                 }
             }),
-            Self::StageOutputRef { stage_id, field_id } => Expression::StageOutputRef {
-                stage_id: StageId::new(stage_id.clone())
-                    .map_err(|_| ExpressionFormError("stage_id 格式无效"))?,
-                field_id: DecisionFieldId::new(field_id.clone())
-                    .map_err(|_| ExpressionFormError("field_id 格式无效"))?,
+            Self::StageOutputRef { reference } => Expression::StageOutputRef {
+                stage_id: reference
+                    .stage_id
+                    .clone()
+                    .ok_or(ExpressionFormError("阶段输出引用必须先选择阶段"))?,
+                field_id: reference
+                    .field_id
+                    .clone()
+                    .ok_or(ExpressionFormError("阶段输出引用必须先选择字段"))?,
             },
             Self::Not(value) => Expression::Not(Box::new(value.build()?)),
             Self::And(values) => Expression::And(build_many(values)?),
@@ -288,8 +310,7 @@ impl ExpressionNodeForm {
         match kind {
             ExpressionNodeKind::Literal => Self::default(),
             ExpressionNodeKind::StageOutputRef => Self::StageOutputRef {
-                stage_id: String::new(),
-                field_id: String::new(),
+                reference: StageOutputRefForm::default(),
             },
             ExpressionNodeKind::Not => Self::Not(Box::default()),
             ExpressionNodeKind::And => Self::And(vec![Self::default(), Self::default()]),
@@ -334,7 +355,7 @@ fn constraint_at(
     node: &ExpressionNodeForm,
     path: &[usize],
     expected: CandidateTypeConstraint,
-    reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+    reference_type: impl Fn(&StageId, &DecisionFieldId) -> Option<ExpressionType> + Copy,
 ) -> Result<CandidateTypeConstraint, CandidateTypeConstraintError> {
     if path.is_empty() {
         return Ok(expected);
@@ -414,7 +435,7 @@ fn constraint_at(
 
 fn known_type(
     node: &ExpressionNodeForm,
-    reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+    reference_type: impl Fn(&StageId, &DecisionFieldId) -> Option<ExpressionType> + Copy,
 ) -> Option<ExpressionType> {
     match node {
         ExpressionNodeForm::Literal { kind, .. } => Some(match kind {
@@ -423,9 +444,11 @@ fn known_type(
             LiteralKind::Float64 => ExpressionType::Float64,
             LiteralKind::String => ExpressionType::String,
         }),
-        ExpressionNodeForm::StageOutputRef { stage_id, field_id } => {
-            reference_type(stage_id, field_id)
-        }
+        ExpressionNodeForm::StageOutputRef { reference } => reference
+            .stage_id
+            .as_ref()
+            .zip(reference.field_id.as_ref())
+            .and_then(|(stage_id, field_id)| reference_type(stage_id, field_id)),
         ExpressionNodeForm::Not(_) | ExpressionNodeForm::And(_) | ExpressionNodeForm::Or(_) => {
             Some(ExpressionType::Bool)
         }
