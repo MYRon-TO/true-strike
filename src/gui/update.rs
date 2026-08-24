@@ -35,6 +35,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 client: started.client,
                 snapshots: started.snapshots,
                 latest_frame: started.latest_frame,
+                _editor_catalog: started.editor_catalog,
                 snapshot,
                 _runtime: started.runtime,
             });

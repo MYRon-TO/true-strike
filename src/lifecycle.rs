@@ -17,7 +17,7 @@ use crate::{
     },
     frame_store::{LatestFrameReader, latest_frame_store_with_shutdown},
     inspection::actor::spawn as spawn_inspection,
-    scheme::{OperatorRegistry, SchemeManager},
+    scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
 
 /// The only application capabilities made available to the GUI.
@@ -25,6 +25,7 @@ pub struct StartedApplication {
     pub client: AppControllerClient,
     pub snapshots: watch::Receiver<AppViewSnapshot>,
     pub latest_frame: LatestFrameReader,
+    pub editor_catalog: Arc<OperatorEditorCatalog>,
     /// Opaque ownership of every supervised background component.
     pub runtime: ApplicationRuntime,
 }
@@ -59,7 +60,8 @@ pub async fn start_application_with_camera_factory(
     validate_before_resource_creation(config, || ());
 
     let registry = Arc::new(OperatorRegistry::formal());
-    let scheme_manager = SchemeManager::new(registry);
+    let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(&registry));
+    let scheme_manager = SchemeManager::new(Arc::clone(&registry));
     let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
 
     let time = Arc::new(SystemTimeDriver::new());
@@ -98,6 +100,7 @@ pub async fn start_application_with_camera_factory(
         client: controller.client,
         snapshots: controller.snapshots,
         latest_frame,
+        editor_catalog,
         runtime: ApplicationRuntime {
             app_controller: controller.completion,
         },
@@ -146,5 +149,27 @@ mod tests {
         let ApplicationRuntime { app_controller } = runtime;
         app_controller.abort();
         let _ = app_controller.await;
+    }
+
+    #[tokio::test]
+    async fn startup_exposes_formal_editor_catalog() {
+        let (factory, receipts) = crate::camera::fake::FakeCameraFactory::scripted([], false);
+        let started = start_application_with_camera_factory(Arc::new(factory)).await;
+
+        let entries: Vec<_> = started.editor_catalog.entries().collect();
+        assert_eq!(entries.len(), 1);
+        assert_eq!(
+            entries[0].operator_id,
+            crate::scheme::OperatorRegistry::formal()
+                .descriptors()
+                .next()
+                .unwrap()
+                .config
+                .operator_id
+        );
+        assert_eq!(entries[0].display_name, "ROI 颜色均值匹配");
+        assert!(receipts.try_recv().is_ok());
+
+        started.runtime.cleanup_for_test().await;
     }
 }

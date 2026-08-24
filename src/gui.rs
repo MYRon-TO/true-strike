@@ -71,7 +71,7 @@ use crate::{
         result::InspectionDecision,
     },
     lifecycle::{ApplicationRuntime, StartedApplication},
-    scheme::DraftMutation,
+    scheme::{DraftMutation, OperatorEditorCatalog},
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -113,6 +113,7 @@ struct GuiRuntime {
     client: AppControllerClient,
     snapshots: watch::Receiver<AppViewSnapshot>,
     latest_frame: LatestFrameReader,
+    _editor_catalog: Arc<OperatorEditorCatalog>,
     snapshot: AppViewSnapshot,
     _runtime: ApplicationRuntime,
 }
