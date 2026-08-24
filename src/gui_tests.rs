@@ -102,6 +102,14 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
         code: "config.stage.invalid".into(),
         diagnostic: "private validation diagnostic".into(),
     });
+    let display_name_invalid = enter_response_text(&EnterProductionModeResponse::ConfigInvalid {
+        location: ConfigLocation::Stage {
+            index: 1,
+            location: StageLocation::DisplayName,
+        },
+        code: "stage.display_name.invalid".into(),
+        diagnostic: "private display diagnostic".into(),
+    });
     let save = texts::save_response_text(&SaveDraftResponse::ConfigSaveFailed {
         config_path: "scheme.json".into(),
         phase: ConfigSavePhase::ReplaceOriginal,
@@ -114,6 +122,7 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
     assert!(invalid.starts_with("配置无效"));
     assert!(invalid.contains("第 3 个阶段的参数字段"));
     assert!(invalid.contains("config.stage.invalid"));
+    assert!(display_name_invalid.contains("第 2 个阶段的显示名称字段"));
     assert!(save.starts_with("保存失败"));
     for text in [&load, &invalid, &save] {
         assert!(!text.contains("private"));
@@ -317,6 +326,13 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
         command_in_flight: true,
         notice: Some("old notice".into()),
         presentation: None,
+        edit_error: Some(EditError {
+            target: ErrorTarget::Stage {
+                index: 0,
+                area: StageErrorArea::DisplayName,
+            },
+            message: "old name error".into(),
+        }),
         ..Shell::default()
     };
     let _ = update(&mut shell, Message::Exit);
@@ -331,6 +347,7 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
     assert!(!shell.command_in_flight);
     assert!(shell.notice.is_none());
     assert!(shell.edit_form.is_none());
+    assert!(shell.edit_error.is_none());
     assert!(shell.preview.is_none());
     assert!(shell.presentation.is_none());
 }

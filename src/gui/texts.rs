@@ -250,6 +250,7 @@ fn config_location_text(location: &ConfigLocation) -> String {
         ErrorTarget::Stage { index, area } => {
             let area = match area {
                 StageErrorArea::Whole => "阶段定义",
+                StageErrorArea::DisplayName => "显示名称字段",
                 StageErrorArea::StageId => "stage_id 字段",
                 StageErrorArea::OperatorId => "算子标识字段",
                 StageErrorArea::Enabled => "启用状态字段",

@@ -60,6 +60,7 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
     shell.edit_form = None;
+    shell.edit_error = None;
     shell.insert_form = ColorMeanMatchForm::default();
     shell.selected_expression_path.clear();
     shell.stage_selection.clear();

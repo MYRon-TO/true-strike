@@ -15,6 +15,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     shell.unsaved_changes = false;
                     shell.leave_state = None;
                     shell.roi_selection.cancel();
+                    shell.edit_error = None;
                 }
                 let selected = shell.stage_selection.selected();
                 let stale_roi = match &shell.roi_selection {
@@ -77,6 +78,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     shell.unsaved_changes = true;
                     shell.notice = Some("草稿修改成功".into());
                     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                    shell.edit_error = None;
                     shell.selected_expression_path.clear();
                 }
             } else if shell
@@ -85,10 +87,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .is_none_or(|form| form.source_version != screen.draft.draft_version)
             {
                 shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                shell.edit_error = None;
                 shell.selected_expression_path.clear();
             }
         } else {
             shell.edit_form = None;
+            shell.edit_error = None;
             shell.selected_expression_path.clear();
         }
     }

@@ -88,12 +88,14 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::EnteredEdit(response) => {
             shell.command_in_flight = false;
+            shell.edit_error = None;
             shell.notice = Some(enter_edit_response_text(&response));
             let _ = refresh::latest_values(shell);
             Task::none()
         }
         Message::SelectStage(stage_id) => {
             shell.stage_selection.select(stage_id);
+            shell.edit_error = None;
             shell.roi_selection.cancel();
             Task::none()
         }
@@ -102,6 +104,33 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 form.name = value;
             }
             Task::none()
+        }
+        Message::EditStageDisplayName(value) => {
+            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+                return Task::none();
+            };
+            if let Some(stage) = shell.edit_form.as_mut().and_then(|form| {
+                form.stages
+                    .iter_mut()
+                    .find(|stage| stage.stage_id == stage_id)
+            }) {
+                stage.display_name = value;
+                shell.edit_error = None;
+            }
+            Task::none()
+        }
+        Message::SubmitStageDisplayName => {
+            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+                return Task::none();
+            };
+            let Some(mutation) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stage_display_name_mutation(stage_id))
+            else {
+                return Task::none();
+            };
+            update(shell, Message::SubmitMutation(mutation))
         }
         Message::SubmitName => {
             let Some(mutation) = shell
@@ -330,6 +359,12 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             )
         }
         Message::Modified(response) => {
+            let error_target = match &response {
+                ModifyDraftResponse::ConfigInvalid { location, .. } => {
+                    Some(edit::error_target(location))
+                }
+                _ => None,
+            };
             let Some(observation) = shell.modify_observation.as_mut() else {
                 return Task::none();
             };
@@ -340,7 +375,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 ModifyOutcome::PendingOrComplete(false) => {
                     shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
-                ModifyOutcome::Failed(error) => finish_modify(shell, false, Some(error)),
+                ModifyOutcome::Failed(error) => {
+                    finish_modify(shell, false, Some(error.clone()));
+                    shell.edit_error = error_target.map(|target| EditError {
+                        target,
+                        message: error,
+                    });
+                }
             }
             Task::none()
         }
@@ -385,6 +426,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::Entered(response) => {
             shell.command_in_flight = false;
+            shell.edit_error = None;
             shell.notice = Some(enter_response_text(&response));
             Task::none()
         }
@@ -408,6 +450,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::ReturnedHome(ReturnHomeResponse::ReturnedHome) => {
             shell.command_in_flight = false;
             shell.modify_observation = None;
+            shell.edit_error = None;
             shell.roi_selection.cancel();
             shell.unsaved_changes = false;
             shell.edit_session_id = None;
@@ -454,6 +497,7 @@ where
 fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
+    shell.edit_error = None;
     shell.roi_selection.cancel();
     if succeeded {
         shell.unsaved_changes = true;

@@ -32,7 +32,9 @@ use std::{
     time::Duration,
 };
 
-use edit::{EditFormState, ModifyObservation, ModifyOutcome};
+use edit::{
+    EditError, EditFormState, ErrorTarget, ModifyObservation, ModifyOutcome, StageErrorArea,
+};
 use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
 use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
 use frames::PreviewImage;
@@ -86,6 +88,7 @@ struct Shell {
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
     edit_form: Option<EditFormState>,
+    edit_error: Option<EditError>,
     insert_form: ColorMeanMatchForm,
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
@@ -128,6 +131,7 @@ impl Default for Shell {
             command_in_flight: false,
             modify_observation: None,
             edit_form: None,
+            edit_error: None,
             insert_form: ColorMeanMatchForm::default(),
             selected_expression_path: vec![],
             notice: None,
@@ -163,6 +167,8 @@ enum Message {
     SelectStage(StageId),
     EditName(String),
     SubmitName,
+    EditStageDisplayName(String),
+    SubmitStageDisplayName,
     EditStageField(usize, ColorField, String),
     EditInsertField(ColorField, String),
     InsertStage,
@@ -221,6 +227,8 @@ impl fmt::Debug for Message {
             Self::SelectStage(_) => "SelectStage",
             Self::EditName(_) => "EditName",
             Self::SubmitName => "SubmitName",
+            Self::EditStageDisplayName(_) => "EditStageDisplayName",
+            Self::SubmitStageDisplayName => "SubmitStageDisplayName",
             Self::EditStageField(..) => "EditStageField",
             Self::EditInsertField(..) => "EditInsertField",
             Self::InsertStage => "InsertStage",

@@ -49,6 +49,16 @@ impl EditFormState {
     pub fn set_name_mutation(&self) -> DraftMutation {
         DraftMutation::SetName(self.name.clone())
     }
+
+    pub fn stage_display_name_mutation(&self, stage_id: StageId) -> Option<DraftMutation> {
+        self.stages
+            .iter()
+            .find(|stage| stage.stage_id == stage_id)
+            .map(|stage| DraftMutation::SetStageDisplayName {
+                stage_id,
+                display_name: stage.display_name.clone(),
+            })
+    }
     pub fn remove_stage(stage_id: StageId) -> DraftMutation {
         DraftMutation::RemoveStage(stage_id)
     }
@@ -120,9 +130,16 @@ pub enum ErrorTarget {
     Stage { index: u64, area: StageErrorArea },
     DecisionRule(DecisionErrorArea),
 }
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EditError {
+    pub target: ErrorTarget,
+    pub message: String,
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StageErrorArea {
     Whole,
+    DisplayName,
     StageId,
     OperatorId,
     Enabled,
@@ -147,7 +164,7 @@ pub fn error_target(location: &ConfigLocation) -> ErrorTarget {
             area: match location {
                 StageLocation::Self_ => StageErrorArea::Whole,
                 StageLocation::StageId => StageErrorArea::StageId,
-                StageLocation::DisplayName => StageErrorArea::Whole,
+                StageLocation::DisplayName => StageErrorArea::DisplayName,
                 StageLocation::OperatorId => StageErrorArea::OperatorId,
                 StageLocation::Enabled => StageErrorArea::Enabled,
                 StageLocation::Parameters(_) => StageErrorArea::Parameters,
@@ -208,6 +225,35 @@ mod tests {
     }
 
     #[test]
+    fn stage_display_name_mutation_is_single_and_stage_scoped() {
+        let stage_id = StageId::new("stage_a").unwrap();
+        let form = EditFormState {
+            source_version: 3,
+            name: "scheme".into(),
+            stages: vec![StageFormState {
+                stage_id: stage_id.clone(),
+                display_name: "Renamed".into(),
+                enabled: true,
+                parameters: None,
+            }],
+            decision_rule: DecisionRuleForm::AlwaysPass,
+        };
+
+        assert_eq!(
+            form.stage_display_name_mutation(stage_id.clone()),
+            Some(DraftMutation::SetStageDisplayName {
+                stage_id: stage_id.clone(),
+                display_name: "Renamed".into(),
+            })
+        );
+        assert_eq!(form.stages[0].stage_id, stage_id);
+        assert_eq!(
+            form.stage_display_name_mutation(StageId::new("missing").unwrap()),
+            None
+        );
+    }
+
+    #[test]
     fn config_location_is_mapped_structurally() {
         assert_eq!(
             error_target(&ConfigLocation::Stage {
@@ -217,6 +263,16 @@ mod tests {
             ErrorTarget::Stage {
                 index: 2,
                 area: StageErrorArea::Parameters
+            }
+        );
+        assert_eq!(
+            error_target(&ConfigLocation::Stage {
+                index: 1,
+                location: StageLocation::DisplayName,
+            }),
+            ErrorTarget::Stage {
+                index: 1,
+                area: StageErrorArea::DisplayName,
             }
         );
         assert_eq!(

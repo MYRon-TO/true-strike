@@ -69,6 +69,16 @@ pub(super) fn edit_view<'a>(
         || container(text("未选择阶段")).center_x(Length::Fill).into(),
         |index| {
             let stage = &form.stages[index];
+            let name_error = shell
+                .edit_error
+                .as_ref()
+                .and_then(|error| match &error.target {
+                    ErrorTarget::Stage {
+                        index: error_index,
+                        area: StageErrorArea::DisplayName,
+                    } if *error_index == index as u64 => Some(error.message.as_str()),
+                    _ => None,
+                });
             let mut panel = column![
                 text("当前阶段参数").size(20),
                 text(format!("stage_id：{}", stage.stage_id.as_str())),
@@ -83,6 +93,22 @@ pub(super) fn edit_view<'a>(
                 )),
             ]
             .spacing(6);
+            panel = panel.push(
+                row![
+                    disableable_input(
+                        "阶段显示名称",
+                        &stage.display_name,
+                        Message::EditStageDisplayName,
+                        locked,
+                    ),
+                    button("提交阶段名称")
+                        .on_press_maybe((!locked).then_some(Message::SubmitStageDisplayName),),
+                ]
+                .spacing(6),
+            );
+            if let Some(error) = name_error {
+                panel = panel.push(text(error));
+            }
             if let Some(parameters) = &stage.parameters {
                 panel = panel
                     .push(color_form_view(

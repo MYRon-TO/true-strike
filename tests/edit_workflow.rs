@@ -19,7 +19,10 @@ use true_strike::{
         result::InspectionDecision,
     },
     lifecycle::start_application_with_camera_factory,
-    scheme::{DecisionRule, DraftMutation, OperatorRegistry, decode, validate_config},
+    scheme::{
+        ConfigLocation, DecisionRule, DraftMutation, OperatorRegistry, StageLocation, decode,
+        validate_config,
+    },
 };
 
 #[derive(Clone, Default)]
@@ -268,6 +271,56 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
                 .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
                 .collect::<Vec<_>>(),
             [("stage_b", "Second stage"), ("stage_a", "Renamed stage")]
+        );
+    }
+
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                0,
+                DraftMutation::SetStageDisplayName {
+                    stage_id: StageId::new("stage_b").unwrap(),
+                    display_name: "Renamed stage".into(),
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    let invalid_name = application
+        .client
+        .modify_draft(
+            1,
+            DraftMutation::SetStageDisplayName {
+                stage_id: StageId::new("stage_a").unwrap(),
+                display_name: "".into(),
+            },
+        )
+        .await;
+    assert!(matches!(
+        invalid_name,
+        ModifyDraftResponse::ConfigInvalid {
+            location: ConfigLocation::Stage {
+                index: 1,
+                location: StageLocation::DisplayName,
+            },
+            ref code,
+            ..
+        } if code == "stage.display_name.empty"
+    ));
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("Edit expected after failed name mutation");
+        };
+        assert_eq!(edit.draft.draft_version, 1);
+        assert_eq!(
+            edit.draft
+                .stages
+                .iter()
+                .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
+                .collect::<Vec<_>>(),
+            [("stage_b", "Renamed stage"), ("stage_a", "Renamed stage")]
         );
     }
 
