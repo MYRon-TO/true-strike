@@ -4,7 +4,7 @@
 
 ## 1. 设计边界
 
-每种可注册算子必须具有一个完整且可自校验的描述符：
+每种可注册算子必须具有一个完整且可自校验的描述符；v2 额外为 GUI 编辑器目录保留稳定用户显示名：
 
 ```text
 OperatorDescriptor
@@ -14,10 +14,11 @@ OperatorDescriptor
 ├── output_contract: OutputContract
 ├── build_contract: BuildContract
 ├── execution_contract: ExecutionContract
-└── cancellation_contract: CancellationContract
+├── cancellation_contract: CancellationContract
+└── editor_display_name: String
 ```
 
-描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。注册表发布后不可变。
+描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。v2 还要求 `editor_display_name` 为 1～128 个 Unicode 标量值、不得包含控制字符；不同算子可以复用同一显示名，且该字段不参与 OperatorId、构建、执行、校验或结果关联。注册表发布后不可变。
 
 ## 2. 参数契约
 

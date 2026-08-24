@@ -1,6 +1,6 @@
 # 配置、方案与算子规约
 
-本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
+本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。v2 阶段编辑仅在此处固定算子目录、候选和过滤边界，不引入新的语法或执行能力。
 
 本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。v1 注册的具体算子由独立算子文档定义。
 
@@ -49,7 +49,7 @@ DecisionRule
 - 阶段输出、执行错误和可视化数据使用 StageId 关联其来源；
 - StageId 标识配置中的阶段实例，OperatorId 标识算子类型，二者不得互相替代。
 
-`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。
+`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。`OperatorDescriptor.editor_display_name` 的展示目录来源于已验证且不可变的算子注册表，不属于配置数据。
 
 配置数组顺序定义启用阶段的执行顺序。v1 不根据阶段引用自动重排阶段。
 
@@ -106,7 +106,7 @@ DraftMutation
 | `RemoveStage` | 目标阶段存在 | 其他阶段或判定规则是否仍引用该阶段 |
 | `MoveStage` | 目标和锚点存在，且锚点不是目标自身 | 移动后的阶段引用顺序 |
 | `SetStageEnabled` | 目标阶段存在 | 启用状态变化造成的跨阶段引用有效性 |
-| `SetStageDisplayName` | 先确认目标阶段存在，再校验新名称；位置使用 `StageLocation::DisplayName` | 无跨字段事项 |
+| `SetStageDisplayName` | 先确认目标阶段存在，再校验新名称；位置使用 `StageLocation::DisplayName`，GUI 映射到独立 `StageErrorArea::DisplayName` | 无跨字段事项 |
 | `ReplaceStageDefinition` | 目标存在；新 OperatorId 已注册；参数符合新算子的参数模式 | 后续阶段和判定规则的输出引用兼容性 |
 | `ReplaceStageParameters` | 目标存在；参数符合当前算子的参数模式 | 参数中跨阶段引用的存在性、顺序和类型 |
 | `SetDecisionRule` | 规则变体、表达式结构、字面量和不依赖阶段类型环境即可判定的类型关系合法 | 被引用阶段的存在性、启用状态、判定字段存在性及完整表达式类型 |
@@ -234,7 +234,7 @@ Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行
 
 ### 2.3 判定规则有效性
 
-`decision_rule` 是必填字段，不存在空值或隐式默认规则：
+`decision_rule` 是必填字段，不存在空值或隐式默认规则；v2 仅固定 GUI 候选过滤所需的局部类型约束，不扩展表达式语法；目录、候选、过滤、表单和失效状态的完整封闭模型见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
 
 - `Expression(expression)` 是符合[判定表达式语法与类型规约](./DecisionExpression.md)的类型化声明式表达式；
 - `AlwaysPass` 是始终产生 `Pass` 的规则；
@@ -254,7 +254,7 @@ DecisionRule 在所有启用阶段完成后求值，因此可以引用配置中�
 
 ## 3. 算子注册表
 
-程序维护固定的算子注册表。注册表在应用初始化完成后必须不可变，每种算子必须提供符合[算子描述符规约](./OperatorDescriptor.md)的完整描述符：
+程序维护固定的算子注册表。注册表在应用初始化完成后必须不可变，每种算子必须提供符合[算子描述符规约](./OperatorDescriptor.md)的完整描述符；GUI 需要的只读编辑目录必须从该已验证注册表纯构造，且不能反向取得注册表或执行能力。目录结构、候选和表单协议见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
 
 ```text
 OperatorDescriptor
@@ -264,7 +264,8 @@ OperatorDescriptor
 ├── output_contract
 ├── build_contract
 ├── execution_contract
-└── cancellation_contract
+├── cancellation_contract
+└── editor_display_name: String
 ```
 
 输出契约必须声明封闭的 StageOutput 名义类型，并显式列出可供 DecisionRule 读取的顶层判定字段。DecisionFieldId 必须匹配 `[a-z][a-z0-9_]{0,63}`，在同一个 OutputContract 中唯一且稳定；其 ExpressionType 必须与被映射 StageOutput 字段完全一致。没有判定字段时使用空数组。

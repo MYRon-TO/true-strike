@@ -123,6 +123,8 @@ AppCommand
 
 `DraftVersionConflict` 表示命令依据的草稿版本已经过期，不属于配置内容错误；App Controller 不执行 mutation，也不改变草稿、`draft_version` 或快照。`DraftModified` 和 `DraftSaved` 返回的 `draft_version` 标识各自已经提交的草稿版本。
 
+`ModifyDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
+
 ## 4. 检查申请
 
 ### 4.1 SubmitInspection
@@ -413,7 +415,7 @@ App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前�
 
 v1 不为 Scheme Manager 操作提供进度回报，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
-App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。
+App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。v2 不把只读算子编辑目录放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
 
 `DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 

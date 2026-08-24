@@ -1,0 +1,154 @@
+# 算子编辑目录与引用候选规约
+
+本文固定 v2 GUI 只读算子目录、引用候选、局部类型过滤、StageOutputRef 本地表单和失效状态。它只描述编辑辅助行为，不改变算子执行、配置完整校验或表达式语法。
+
+## 1. 设计边界
+
+GUI 只能通过应用启动后注入的只读目录获得算子元数据；不得取得 `OperatorRegistry`、Builder、ExecutableOperator、BuildContract、CancellationSignal、Artifact Provider 或任何执行能力。目录只提供不可变查询，不提供增删改接口。应用启动时从同一个 `Arc<OperatorRegistry>` 构造 `Arc<OperatorEditorCatalog>`；`SchemeManager` 继续持有注册表；`StartedApplication` 只向 GUI 提供目录；目录不进入 `AppViewSnapshot`。
+
+目录和候选只由已验证且不可变的数据纯构造；构造失败直接 `panic`。GUI 只使用目录做候选过滤，不把过滤结果当作权威校验。
+
+## 2. 目录模型
+
+```text
+OperatorEditorCatalog
+└── entries: OperatorEditorEntry[]
+    ├── operator_id: OperatorId
+    ├── display_name: String
+    └── decision_fields: OperatorEditorDecisionField[]
+        ├── field_id: DecisionFieldId
+        └── value_type: ExpressionType
+```
+
+```text
+OperatorEditorEntry
+├── operator_id: OperatorId
+├── display_name: String
+└── decision_fields: OperatorEditorDecisionField[]
+```
+
+```text
+OperatorEditorDecisionField
+├── field_id: DecisionFieldId
+└── value_type: ExpressionType
+```
+
+约束：
+
+- 目录只能从已验证且不可变的 `OperatorRegistry` 纯构造；
+- 算子顺序保持注册表声明顺序；
+- 字段顺序保持 `OutputContract.decision_fields` 声明顺序；
+- 只复制 `OperatorId`、`editor_display_name`、`DecisionFieldId` 和 `ExpressionType`；
+- 不复制或暴露参数模式、Builder、ExecutableOperator、BuildContract、取消对象、Artifact Provider 或注册表引用；
+- 目录条目必须与同源注册表的 OperatorId、字段 ID 和字段类型完全一致；
+- 构造发现不一致直接 `panic`，GUI 不修补、不回退映射、不猜测替代字段；
+- `display_name` 来自 `editor_display_name`，不得由 `operator_id` 格式化、翻译或推断。
+
+## 3. 引用候选模型
+
+```text
+ReferenceCandidate
+├── stage_id: StageId
+├── stage_display_name: String
+├── operator_id: OperatorId
+├── field_id: DecisionFieldId
+└── value_type: ExpressionType
+```
+
+候选生成输入仅为：
+
+- 当前 `DraftConfigSnapshot` 中的阶段值；
+- `OperatorEditorCatalog`。
+
+生成规则：
+
+- 只为已启用阶段生成候选；
+- 不应用阶段前向引用限制；
+- 保持配置阶段顺序和目录字段顺序；
+- 不读取实际 StageOutput，不执行算子，不调用完整配置校验；
+- 同名阶段在展示文本中必须同时包含 `stage_id`；
+- 草稿阶段的 `OperatorId` 在目录中不存在时返回显式 `ReferenceCandidateError`，不得静默跳过；
+- 空候选必须区分：没有启用阶段、启用阶段没有判定字段、没有兼容类型字段、目录与草稿不一致。
+
+```text
+ReferenceCandidateError
+├── MissingOperator
+├── CatalogInconsistent
+├── NoEnabledStage
+├── NoDecisionField
+└── NoCompatibleField
+```
+
+## 4. 局部类型约束
+
+```text
+CandidateTypeConstraint
+├── Any
+├── Exact(ExpressionType)
+└── Numeric
+```
+
+约束计算：
+
+- 表达式根节点期望 `Bool`；
+- `Not`、`And`、`Or` 的子节点期望 `Bool`；
+- `Lt`、`Le`、`Gt`、`Ge` 的任一侧基础约束为 `Numeric`；
+- `Eq`、`Ne` 在另一侧类型可由局部结构确定时使用相同的 `Exact` 类型，否则为 `Any`；
+- 顺序比较另一侧已知为 `Int64` 或 `Float64` 时，使用对应 `Exact` 类型；
+- 顺序比较另一侧已知为 `Bool` 或 `String` 时没有兼容候选，并给出明确原因；
+- 局部已知类型包括字面量、逻辑/比较节点的固定 Bool 结果，以及能由当前目录和草稿解析的已有引用；
+- 已有引用失效或局部结构不足时不得猜测，退回父节点能够确定的最宽约束；
+- 不执行 `Int64`/`Float64` 或其他隐式转换；
+- GUI 只做过滤，不改变 Scheme Manager 的完整校验权威。
+
+过滤规则：
+
+- 先计算目标位置的 `CandidateTypeConstraint`；
+- 再按 `ExpressionType` 与约束匹配候选；
+- 过滤结果保持原候选顺序；
+- 无兼容字段与表达式上下文本身已明显冲突必须返回不同原因。
+
+## 5. StageOutputRef 本地表单
+
+```text
+StageOutputRefForm
+├── stage_id: Optional<StageId>
+└── field_id: Optional<DecisionFieldId>
+```
+
+规则：
+
+- 从权威 AST 建立表单时保留原始类型化 StageId 和 DecisionFieldId，即使引用当前失效；
+- 新建引用节点时两个值均为未选择，不生成空字符串标识；
+- 选择阶段时直接保存选项携带的 StageId，并将字段重置为未选择；
+- 选择字段时直接保存选项携带的 DecisionFieldId，不解析展示文本；
+- 构造 `SetDecisionRule` 前，未选择状态作为本地表单错误处理；
+- 不自动选择第一个阶段或字段；
+- 只有用户选择新候选后才替换已有失效引用。
+
+## 6. 失效状态
+
+```text
+ReferenceStatus
+├── Valid
+├── StageUnselected
+├── FieldUnselected
+├── StageMissing
+├── StageDisabled
+├── FieldMissing
+└── CatalogInconsistent
+```
+
+规则：
+
+- `StageMissing`、`StageDisabled` 和 `FieldMissing` 必须显示明确中文提示，并继续显示原 `StageId` 和 `FieldId`；
+- `CatalogInconsistent` 表示目录与草稿不一致，必须保持原 ID，不得自动修复；
+- `StageUnselected` 与 `FieldUnselected` 是本地表单错误，不向权威配置写入空字符串；
+- GUI 不得根据展示文本反解析 StageId 或 FieldId。
+
+## 7. 与其他规约的关系
+
+- `DecisionExpression.md` 固定 AST、操作符和值类型；
+- `SchemeAndOperators.md` 固定配置阶段、字段级校验和完整配置校验；
+- `Messages.md` 和 `Resources.md` 固定目录只读注入、快照边界和 GUI 所有权；
+- `UseCases.md` 固定草稿修改、保存和失败恢复协议。

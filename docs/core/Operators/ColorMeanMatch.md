@@ -6,6 +6,8 @@
 
 ```text
 operator_id = color_mean_match
+
+editor_display_name = ROI 颜色均值匹配
 stage_output_type = color_mean_match.output.v1
 ```
 
@@ -21,8 +23,12 @@ stage_output_type = color_mean_match.output.v1
 
 ## 2. OperatorDescriptor
 
+该显示名为稳定用户可见名，供只读编辑目录展示；它不参与执行、校验或结果关联。
+
 ```text
 OperatorDescriptor
+
+├── editor_display_name: ROI 颜色均值匹配
 ├── operator_id: color_mean_match
 ├── parameter_contract: ColorMeanMatchParameters
 ├── input_contract

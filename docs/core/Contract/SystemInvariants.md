@@ -14,6 +14,8 @@
 6. **SI-A1-06 取消信号单一控制者**：只有 Inspection Actor 可以设置当前任务的 CancellationSignal；Worker、Inspection Core 和算子只能观察，不得复位或替换该信号。
 7. **SI-A1-07 草稿提交单一权威**：App Controller 必须是 Draft Config 与编辑会话 `draft_version` 的唯一提交者；GUI 只能持有包含完整 StageConfig（包括 `display_name`）的不可变快照，不得直接修改草稿或成为第二提交者。
 
+GUI 只读算子目录只能作为查询视图存在，不得反向取得注册表或执行能力。
+
 ## 2. A2 状态合法性与守卫
 
 1. **SI-A2-01 生命周期与业务状态一致**：`AppState` 只在 ApplicationLifecycle 为 `Running` 时有效；进入 `ShuttingDown` 后，原 AppState 不得继续作为可观察或可操作的业务状态，ApplicationLifecycle 不得恢复为 `Running`。
@@ -46,8 +48,12 @@
 10. **SI-A4-10 Frame 完整发布**：Camera Actor 只有在图像数据和摄像头元数据完整复制、`frame_id` 分配且不可变 Frame 构造完成后，才能将该 Frame 发布到 Latest Frame Store；部分 Frame 不得对消费者可见。
 11. **SI-A4-11 最新值替换一致性**：Latest Frame Store 和 GUI 预览替换最新 Frame 时，必须在同一逻辑提交边界建立新引用并释放自身旧引用；替换不得修改旧 Frame 或使其他持有者失效。
 12. **SI-A4-12 草稿投影提交一致性**：进入 EditMode 时必须发布 `draft_version = 0` 的完整草稿；成功修改 Draft Config，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整草稿和版本生成编辑屏幕投影，并在对应成功响应完成前提交新的 `AppViewSnapshot`；失败不得发布包含未提交草稿值或版本的快照。
+
+只读算子编辑目录不进入快照，也不改变草稿版本协议。
 13. **SI-A4-13 单次草稿修改原子性**：一次 `ModifyDraft` 只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
 14. **SI-A4-14 阶段名称修改原子性**：`SetStageDisplayName` 必须先定位目标阶段，再校验新名称；成功只能替换目标 `display_name` 并使 `draft_version` 递增一次，不得改变 StageId、任何 StageId 引用、阶段顺序、OperatorId、参数、启用状态或 DecisionRule。目标不存在、名称校验失败或其他业务失败时，草稿与版本必须保持不变，且不得发布部分草稿快照。
+
+Stage 的 display_name 只影响展示，不改变引用或执行身份。
 
 ## 5. A5 顺序、串行化与竞争裁决
 
@@ -94,6 +100,8 @@
 4. **SI-A8-04 方案执行稳定**：Inspection Actor、Inspection Worker 和 Inspection Core 不得构建或修改 Inspection Plan；完整校验成功后实际构建的方案必须完整成功，否则直接 `panic`。
 5. **SI-A8-05 空执行方案显式判定**：生产方案和测试方案均不得以空引用表示缺少方案；可执行阶段列表可以为空，但判定规则必须存在，空执行方案不得采用隐式默认判定。
 6. **SI-A8-06 阶段输出与派生产物隔离**：已提交阶段输出和已发布派生产物不得修改；阶段失败或取消不得提交部分输出；同一 ArtifactKind 只能有一个注册生产语义，算子只能通过 Provider 按构建期绑定的键请求产物，任务级缓存不得跨检查共享。
+
+GUI 只读算子目录不是任务资源，也不携带执行能力。
 7. **SI-A8-07 展示元数据无重复真值**：InspectionCompleted 和 InspectionFailed 的 InspectionMetadata 只能由其 InspectionPresentation 携带；InspectionTimedOut 的 InspectionMetadata 只能由事件自身携带；InspectionResult 和 InspectionError 不得保存重复副本。
 8. **SI-A8-08 草稿快照不可变边界**：包含 `display_name` 的 DraftConfigSnapshot 发布后必须保持不可变；GUI 持有旧快照可以延长名称值的物理存活期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期。
 

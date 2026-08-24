@@ -62,6 +62,8 @@ Latest Frame Store 在 Camera Actor 启动前创建，初始为空。Camera Acto
 
 高频预览 Frame 不进入 AppViewSnapshot。GUI 按自身刷新节奏从 Latest Frame Store 读取，并使用替换式最新值语义：
 
+v2 的只读算子编辑目录也不进入快照，只作为 GUI 查询资源：
+
 - GUI 最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
 - 读取到新的 `frame_id` 时，以新引用替换旧引用并释放旧引用；
 - `frame_id` 未变化时可以继续使用已有引用；
@@ -289,11 +291,17 @@ Actor Projection 和 AppViewSnapshot 是不可变最新值资源：
 
 - Actor Projection 不得持有任务 Frame、Inspection Plan、CancellationSignal、计时器或响应句柄；
 - App Controller 将领域状态、当前命令状态和组件投影纯组合为 AppViewSnapshot；组合过程不产生副作用；
+
+只读算子编辑目录不属于 AppViewSnapshot。
 - AppViewSnapshot 不得借用 AppState，可以持有独立值或不可变共享引用；编辑屏幕中的 DraftConfigSnapshot 必须是包含 `draft_version` 的完整草稿值投影；
+
+v2 的 OperatorEditorCatalog 必须由已验证注册表纯构造，并只能以只读共享引用交给 GUI，不得回流为注册表或执行对象；
 - App Controller 的发布边界只保留最新快照，被替换或被跳过的快照释放其引用；
 - GUI 收到快照后以替换方式更新本地值，不积压快照历史；
 - GUI 只在单次 `view` 构造中借用本地快照；
 - GUI 持有旧快照可以延长 DraftConfigSnapshot、InspectionPresentation 和其关联 Frame 的物理生命周期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期；
+
+只读算子编辑目录也必须保持不可变，且不得含执行能力。
 - 一次性命令响应不进入可跳过的快照，高频预览 Frame 也不进入完整快照；
 - `command_status` 是不持有命令响应句柄、Scheme Manager 临时资源或检查申请资源的纯值投影；`command_seq` 只标识投影世代；
 - 发布方关闭和 GUI 退出时，各自释放持有的最新快照。
