@@ -170,6 +170,7 @@ InspectionSchemeConfig
 
 StageConfig
 ├── stage_id
+├── display_name
 ├── operator_id
 ├── enabled
 └── parameters
@@ -179,9 +180,25 @@ StageConfig
 
 ### 5.2 Inspection Plan
 
-Inspection Plan 是从有效配置构建的不可变执行方案。它按线性顺序描述要执行的算子及最终判定规则。
+Inspection Plan 是从有效配置构建的不可变执行方案。它按线性顺序描述要执行的算子及最终判定规则。每个可执行阶段保留构建时的 `stage_id` 和 `display_name`：前者是引用、输出关联、内部选择和执行裁决的唯一阶段身份，后者只用于展示且允许重复；后续草稿或文件变化不改变既有 Plan 的展示身份。
 
 生产方案由 ProductionMode 持有；测试方案只由对应的单次检查任务持有。两者均不使用空值表示缺少方案，但阶段列表可以为空。
+
+生产模式向 GUI 发布的阶段预览采用封闭结构，不泄漏任意参数值或可执行对象：
+
+```text
+ProductionStagePreview
+├── stage_id
+├── display_name
+├── enabled
+└── visualization: ProductionStageVisualization
+
+ProductionStageVisualization
+├── ColorRoi(NormalizedRoi)
+└── None
+```
+
+当前 `color_mean_match` 映射为 `ColorRoi`，其他已注册算子映射为 `None`。该快照不得暴露任意 `ParameterValue`、可执行算子、`OperatorDescriptor` 或 Inspection Plan。GUI 展示阶段时优先显示 `display_name` 并同时显示 `stage_id` 以区分重复名称；GUI 的内部选择仍只使用 `stage_id`。
 
 ### 5.3 Scheme Manager
 
@@ -288,7 +305,7 @@ GUI 使用 iced 实现，负责：
 - 显示摄像头状态；
 - 选择配置文件；
 - 预览最新帧；
-- 编辑配置草稿；
+- 展示和编辑配置草稿（当前阶段名称只读展示，不提供名称编辑控件）；
 - 发起测试或生产检查；
 - 显示检查状态、结果和错误。
 

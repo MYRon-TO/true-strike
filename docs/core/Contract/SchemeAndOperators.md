@@ -18,6 +18,7 @@ InspectionSchemeConfig
 
 StageConfig
 ├── stage_id: StageId
+├── display_name: String
 ├── operator_id: OperatorId
 ├── enabled: bool
 └── parameters
@@ -48,6 +49,8 @@ DecisionRule
 - 阶段输出、执行错误和可视化数据使用 StageId 关联其来源；
 - StageId 标识配置中的阶段实例，OperatorId 标识算子类型，二者不得互相替代。
 
+`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。
+
 配置数组顺序定义启用阶段的执行顺序。v1 不根据阶段引用自动重排阶段。
 
 ### 1.1 草稿字段权限与版本
@@ -75,6 +78,9 @@ DraftMutation
 ├── SetStageEnabled
 │   ├── stage_id
 │   └── enabled
+├── SetStageDisplayName
+│   ├── stage_id
+│   └── display_name
 ├── ReplaceStageDefinition
 │   ├── stage_id
 │   ├── operator_id
@@ -85,7 +91,7 @@ DraftMutation
 └── SetDecisionRule(decision_rule)
 ```
 
-`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、算子替换和参数替换均不得改变目标 StageId。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，v1 不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
+`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、展示名称修改、算子替换和参数替换均不得改变目标 StageId。`SetStageDisplayName { stage_id, display_name }` 必须先定位目标阶段；目标不存在时返回既有 `stage.not_found` 及最近的结构化父位置，即使新名称本身无效也不得先校验名称。找到阶段后才按本章规则校验 `display_name`。成功时只替换目标阶段名称，并与新的 `draft_version` 全有或全无地提交一次；失败不得改变草稿、版本或快照。该修改不得改变 StageId、阶段顺序、OperatorId、启用状态、参数、DecisionRule 或任何 StageId 引用。其他阶段 mutation 必须保留已有 `display_name`。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，v1 不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
 
 一次 `ModifyDraft` 只能携带一个 DraftMutation 变体。App Controller 必须先基于当前草稿形成候选值并完成该变体规定的字段级校验，再全有或全无地提交 Draft Config 和新的 `draft_version`。失败时必须丢弃候选值，不得改变草稿、`draft_version` 或草稿快照。
 
@@ -100,6 +106,7 @@ DraftMutation
 | `RemoveStage` | 目标阶段存在 | 其他阶段或判定规则是否仍引用该阶段 |
 | `MoveStage` | 目标和锚点存在，且锚点不是目标自身 | 移动后的阶段引用顺序 |
 | `SetStageEnabled` | 目标阶段存在 | 启用状态变化造成的跨阶段引用有效性 |
+| `SetStageDisplayName` | 先确认目标阶段存在，再校验新名称；位置使用 `StageLocation::DisplayName` | 无跨字段事项 |
 | `ReplaceStageDefinition` | 目标存在；新 OperatorId 已注册；参数符合新算子的参数模式 | 后续阶段和判定规则的输出引用兼容性 |
 | `ReplaceStageParameters` | 目标存在；参数符合当前算子的参数模式 | 参数中跨阶段引用的存在性、顺序和类型 |
 | `SetDecisionRule` | 规则变体、表达式结构、字面量和不依赖阶段类型环境即可判定的类型关系合法 | 被引用阶段的存在性、启用状态、判定字段存在性及完整表达式类型 |
@@ -123,6 +130,7 @@ ConfigLocation
 StageLocation
 ├── Self
 ├── StageId
+├── DisplayName
 ├── OperatorId
 ├── Enabled
 └── Parameters(path: ParameterPath)
@@ -166,6 +174,9 @@ ExpressionPathSegment
 name.empty
 name.too_long
 name.invalid_character
+stage.display_name.empty
+stage.display_name.too_long
+stage.display_name.invalid_character
 stage.not_found
 stage.anchor_not_found
 stage.invalid_id
@@ -190,7 +201,7 @@ decision_rule.invalid_operand_type
 
 Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行校验。校验必须按以下层级进行，遇到首个问题时停止并返回 `ConfigInvalid`：
 
-1. `scheme_id`、`revision`、`name` 和 `stages` 满足字段值约束；
+1. `scheme_id`、`revision` 和 `name` 满足字段值约束，然后按阶段数组顺序校验每个 `display_name`；
 2. StageId 在整份配置中唯一；
 3. 每个 OperatorId 均能在算子注册表中唯一查得；
 4. 每个阶段的参数均能按对应算子声明解析为类型化参数并通过校验；
@@ -292,6 +303,7 @@ InspectionPlan
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── executable_stages: ExecutableStage[]
+│   └── stage_id + display_name + executable definition
 └── decision_rule: ExecutableDecisionRule
 ```
 
@@ -319,7 +331,7 @@ InspectionPlan
 
 ### 4.3 可检查性和实现边界
 
-Inspection Plan 是不可变的跨组件契约，其方案身份、revision、阶段顺序、StageId、OperatorId 和判定规则种类必须可检查。
+Inspection Plan 是不可变的跨组件契约，其方案身份、revision、阶段顺序、StageId、构建时的 `display_name`、OperatorId 和判定规则种类必须可检查。每个可执行阶段克隆并保留对应启用 StageConfig 构建时的 `display_name`；后续草稿或文件变化不改变已构建 Plan 的展示身份。`display_name` 只供展示，重复名称不影响构建；阶段引用、输出关联、内部选择和执行裁决始终只按 `stage_id`。
 
 函数指针、trait object、闭包或其他动态分派机制可以作为 Plan 的内部实现，但不得：
 
@@ -415,7 +427,7 @@ initial_context
 - 本阶段失败或取消时，本阶段尚未提交的输出和临时资源全部释放；
 - 所有阶段成功后才求值 DecisionRule。
 
-每个 Executable Stage 恰好对应一个启用配置阶段，并保留其 StageId。一个阶段成功后必须恰好向累计输出表提交一个符合其输出契约的 StageOutput；重复 StageId 或输出类型不符属于内部不变量破坏。
+每个 Executable Stage 恰好对应一个启用配置阶段，并保留其 StageId 和构建时的 `display_name`。一个阶段成功后必须恰好向累计输出表提交一个符合其输出契约的 StageOutput；重复 StageId 或输出类型不符属于内部不变量破坏。
 
 ## 7. 通用派生产物缓存
 

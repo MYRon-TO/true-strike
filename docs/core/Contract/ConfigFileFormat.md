@@ -1,14 +1,14 @@
 # 配置文件格式规约
 
-本文定义视觉检测系统 v1 配置文件的磁盘序列化格式、结构化字段、判定表达式和阶段输出引用的表示、读取错误边界以及格式演进规则。内存配置的有效性、方案构建和算子公共契约见[配置、方案与算子规约](./SchemeAndOperators.md)，判定表达式的抽象语法和类型规则见[判定表达式语法与类型规约](./DecisionExpression.md)，具体算子的参数结构见对应算子规约。
+本文定义视觉检测系统当前 v2 配置文件的磁盘序列化格式、结构化字段、判定表达式和阶段输出引用的表示、读取错误边界以及格式演进规则。内存配置的有效性、方案构建和算子公共契约见[配置、方案与算子规约](./SchemeAndOperators.md)，判定表达式的抽象语法和类型规则见[判定表达式语法与类型规约](./DecisionExpression.md)，具体算子的参数结构见对应算子规约。
 
 ## 1. 格式边界
 
-v1 配置文件使用严格 JSON，必须满足：
+v2 配置文件使用严格 JSON，必须满足：
 
 - 文件编码为 UTF-8，不得包含字节顺序标记；
 - 顶层值必须是 Object；
-- `format_version` 必须存在且值为 JSON 整数 `1`；
+- `format_version` 必须存在且值为 JSON 整数 `2`；v1、未知版本、缺失版本以及字符串、浮点数等非整数版本均在 Decode 阶段失败；
 - Object 中不得出现重复字段；
 - 除算子 `parameters` 中由 ParameterSchema 解释的字段外，各结构不得出现未声明字段；
 - 读取不得依赖 Object 字段顺序；
@@ -19,19 +19,20 @@ v1 配置文件使用严格 JSON，必须满足：
 
 ## 2. 顶层结构
 
-v1 顶层结构为：
+v2 顶层结构为：
 
 ```text
-ConfigFileV1
-├── format_version: 1
+ConfigFileV2
+├── format_version: 2
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name: String
-├── stages: StageConfigV1[]
-└── decision_rule: DecisionRuleV1
+├── stages: StageConfigV2[]
+└── decision_rule: DecisionRule
 
-StageConfigV1
+StageConfigV2
 ├── stage_id: StageId
+├── display_name: String
 ├── operator_id: OperatorId
 ├── enabled: Bool
 └── parameters: ParameterValue
@@ -43,13 +44,14 @@ StageConfigV1
 
 ```json
 {
-  "format_version": 1,
+  "format_version": 2,
   "scheme_id": "scheme_a",
   "revision": 1,
   "name": "颜色检查",
   "stages": [
     {
       "stage_id": "color_check",
+      "display_name": "颜色检查阶段",
       "operator_id": "color_mean_match",
       "enabled": true,
       "parameters": {
@@ -85,6 +87,8 @@ StageConfigV1
 
 数组顺序具有业务意义。`stages` 的顺序就是配置阶段顺序，不得由读取器或保存器重排。
 
+`display_name` 是必填展示字段，只用于展示，不参与身份、唯一性、引用或执行裁决；同一方案内允许重复。其领域约束为 1～128 个 Unicode 标量值、不得包含 Unicode 控制字符、允许首尾空白，且不执行裁剪、大小写折叠或 Unicode 规范化。违反约束在完整配置校验阶段分别返回 `stage.display_name.empty`、`stage.display_name.too_long` 或 `stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`；完整配置按阶段数组顺序检查名称。详细首错和 mutation 语义见[配置、方案与算子规约](./SchemeAndOperators.md#1-配置模型与术语)。
+
 ## 3. 参数值表示
 
 `parameters` 保留 JSON 的 Bool、Number、String、Object、Array 和 Null 结构，随后由对应算子的 ParameterSchema 解释和校验。外围 JSON 解码不得根据 `operator_id` 修改、补全或丢弃参数值。
@@ -96,7 +100,7 @@ StageConfigV1
 - Int64 参数只接受能够精确表示为 `i64` 的整数值；
 - Float64 参数只接受能够表示为有限 `f64` 的浮点值；
 - 整数值与浮点值之间不得隐式转换；Float64 的整数数值必须写为 `0.0`、`1.0` 或其他带小数部分或指数部分的形式；
-- v1 ParameterSchema 不接受 Null；参数中出现 Null 时，JSON 解码仍然成功，后续参数校验返回 `ConfigInvalid`。
+- 当前 ParameterSchema 不接受 Null；参数中出现 Null 时，JSON 解码仍然成功，后续参数校验返回 `ConfigInvalid`。
 
 Object 未声明字段、缺失字段、值类型错误、数值范围错误及跨字段关系错误均由算子参数契约分类为 `ConfigInvalid`，不得在外围 JSON 解码阶段改写为 `ConfigLoadFailed`。
 
@@ -282,7 +286,7 @@ ConfigLoadPhase
 └── Decode
 ```
 
-`ConfigLoadPhase` 的变体名称和语义是 v1 稳定接口。
+`ConfigLoadPhase` 的变体名称和语义是稳定接口。
 
 错误分类如下：
 
@@ -292,7 +296,7 @@ ConfigLoadPhase
 | 文件读取失败 | `ConfigLoadFailed(..., Read, ...)` |
 | UTF-8 无效、存在 BOM 或 JSON 语法无效 | `ConfigLoadFailed(..., Decode, ...)` |
 | 重复字段、外围未知字段、外围必填字段缺失或类型错误 | `ConfigLoadFailed(..., Decode, ...)` |
-| `format_version` 缺失、类型错误或不是 `1` | `ConfigLoadFailed(..., Decode, ...)` |
+| `format_version` 缺失、非 JSON 整数或不是 `2` | `ConfigLoadFailed(..., Decode, ...)` |
 | 未知 DecisionRule、Expression 节点或比较操作符 | `ConfigLoadFailed(..., Decode, ...)` |
 | `revision` 或显式字面量数值无法表示为声明的基础数值类型 | `ConfigLoadFailed(..., Decode, ...)` |
 | SchemeId、StageId 或 OperatorId 词法无效 | `ConfigInvalid` |
@@ -319,13 +323,13 @@ ConfigSavePhase
 └── ReplaceOriginal
 ```
 
-`Serialize` 表示无法按本文格式生成完整待写入字节；`WriteTemporaryFile` 包括临时文件创建、打开、写入和关闭失败；`ReplaceOriginal` 表示临时文件无法原子替换原文件。`ConfigSavePhase` 的变体名称和语义是 v1 稳定接口。保存失败必须返回 `ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)`，且不得改变原文件或内存草稿已经提交的 `revision` 和 `draft_version`。
+`Serialize` 表示无法按本文格式生成完整待写入字节；`WriteTemporaryFile` 包括临时文件创建、打开、写入和关闭失败；`ReplaceOriginal` 表示临时文件无法原子替换原文件。`ConfigSavePhase` 的变体名称和语义是稳定接口。保存失败必须返回 `ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)`，且不得改变原文件或内存草稿已经提交的 `revision` 和 `draft_version`。
 
-保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v1 输出必须满足：
+保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v2 输出必须满足：
 
-- 写出 `format_version = 1`；
+- 写出 `format_version = 2`；
 - 顶层字段依次为 `format_version`、`scheme_id`、`revision`、`name`、`stages`、`decision_rule`；
-- Stage 字段依次为 `stage_id`、`operator_id`、`enabled`、`parameters`；
+- Stage 字段依次为 `stage_id`、`display_name`、`operator_id`、`enabled`、`parameters`；
 - DecisionRule 和 Expression 节点以本规约各示例及字段表的顺序写出字段；
 - 参数 Object 按对应 ParameterSchema 的字段声明顺序写出，数组保持配置顺序；
 - 使用两个空格缩进、LF 换行和一个末尾换行；
@@ -337,17 +341,16 @@ ConfigSavePhase
 
 ## 9. 格式演进
 
-v1 格式演进遵循：
+当前格式演进遵循：
 
-- v1 读取器只接受 `format_version = 1`；
-- 未知格式版本返回 `ConfigLoadFailed(..., Decode, ...)`，不得尝试猜测或降级解析；
-- v1 不保留未知字段；
+- 当前读取器只接受 JSON 整数 `format_version = 2`；
+- 其他格式版本返回 `ConfigLoadFailed(..., Decode, ...)`，不得尝试猜测解析；
+- 当前格式不保留未知字段；
 - 改变字段名称、字段类型、嵌套结构、DecisionRule 表示、Expression AST 表示、StageOutputReference 表示或数值编码时，必须使用新的 `format_version`；
-- 新格式的兼容读取、迁移和回写不属于 v1；
 - 保存器只写出当前实现支持的唯一格式版本；
 - 算子参数模式的业务演进由算子身份和算子规约管理，不得通过改变同一 `format_version` 的外围 JSON 解释绕过算子兼容性要求。
 
-## 10. v1 格式不变量
+## 10. v2 格式不变量
 
 1. 一份配置文件只表示一份 InspectionSchemeConfig。
 2. `format_version` 与方案 `revision` 相互独立。
@@ -355,4 +358,4 @@ v1 格式演进遵循：
 4. Int64 和 Float64 在磁盘上可区分，且不执行隐式数值转换。
 5. 外围结构解码失败与完整配置校验失败分别归入 `ConfigLoadFailed` 和 `ConfigInvalid`。
 6. 保存器不得补默认值、重排阶段或表达式操作数，读取器不得接受未声明的外围扩展。
-7. v1 不迁移、不兼容读取也不保留未知格式版本或未知字段。
+7. v2 不保留未知格式版本或未知字段。
