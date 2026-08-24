@@ -13,6 +13,7 @@ pub(crate) mod storage;
 pub mod validation;
 
 pub use codec::{ConfigDecodeError, decode, encode};
+pub use editor_catalog::{OperatorEditorCatalog, OperatorEditorDecisionField, OperatorEditorEntry};
 pub use error::{
     AppCommandError, ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DecisionRuleLocation,
     ExpressionCheckError, ExpressionErrorCode, ExpressionPath, ExpressionPathSegment,
@@ -45,3 +46,5 @@ pub use registry::{
     StageOutputFieldDescriptor, StageOutputType, VisualizationDescriptor,
 };
 pub use validation::validate_config;
+
+pub mod editor_catalog;

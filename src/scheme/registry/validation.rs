@@ -22,12 +22,21 @@ fn valid_output_type(value: &str) -> bool {
         })
 }
 
+fn valid_editor_display_name(value: &str) -> bool {
+    let scalar_count = value.chars().count();
+    (1..=128).contains(&scalar_count) && !value.chars().any(char::is_control)
+}
+
 pub(super) fn validate_descriptors(
     descriptors: &[OperatorDescriptor],
     artifact_descriptors: &[DerivedArtifactDescriptor],
     grace: std::time::Duration,
 ) {
     for (index, descriptor) in descriptors.iter().enumerate() {
+        assert!(
+            valid_editor_display_name(&descriptor.editor_display_name),
+            "invalid editor display name"
+        );
         assert!(
             !descriptors[..index]
                 .iter()

@@ -366,6 +366,7 @@ pub fn descriptor() -> OperatorDescriptor {
         },
         parameter_error_codes: parameter_error_descriptors(),
         artifact_error_codes: vec![],
+        editor_display_name: "ROI 颜色均值匹配".into(),
     }
 }
 

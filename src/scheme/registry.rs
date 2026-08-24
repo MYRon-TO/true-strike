@@ -222,6 +222,7 @@ pub struct OperatorDescriptor {
     pub cancellation_contract: CancellationContract,
     pub parameter_error_codes: Vec<ParameterErrorDescriptor>,
     pub artifact_error_codes: Vec<String>,
+    pub editor_display_name: String,
 }
 
 /// Immutable after construction; intentionally has no mutation API.

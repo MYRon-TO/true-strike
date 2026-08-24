@@ -132,7 +132,7 @@ fn never_build(
     panic!("test builder is never invoked")
 }
 
-fn full_descriptor(id_value: &str) -> OperatorDescriptor {
+pub(crate) fn full_descriptor(id_value: &str) -> OperatorDescriptor {
     let operator_id = OperatorId::new(id_value).unwrap();
     let output_field = StageOutputFieldDescriptor {
         field_id: StageOutputFieldId::new("matched").unwrap(),
@@ -194,6 +194,7 @@ fn full_descriptor(id_value: &str) -> OperatorDescriptor {
             path: ParameterPath::root(),
         }],
         artifact_error_codes: vec!["artifact.test.execution.failed".into()],
+        editor_display_name: format!("Display {id_value}"),
     }
 }
 
@@ -213,6 +214,10 @@ fn valid_registry_has_deterministic_read_only_queries() {
         "second"
     );
     assert!(registry.get(&OperatorId::new("missing").unwrap()).is_none());
+    assert_eq!(
+        registry.descriptors().next().unwrap().editor_display_name,
+        "Display first"
+    );
 }
 
 #[test]
@@ -312,4 +317,28 @@ fn duplicate_fields_invalid_types_and_incomplete_contracts_are_rejected() {
         ))
         .is_err()
     );
+}
+
+#[test]
+#[should_panic(expected = "invalid editor display name")]
+fn empty_editor_display_names_are_rejected() {
+    let mut descriptor = full_descriptor("bad_display_empty");
+    descriptor.editor_display_name = String::new();
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
+}
+
+#[test]
+#[should_panic(expected = "invalid editor display name")]
+fn oversized_editor_display_names_are_rejected() {
+    let mut descriptor = full_descriptor("bad_display_oversized");
+    descriptor.editor_display_name = "x".repeat(129);
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
+}
+
+#[test]
+#[should_panic(expected = "invalid editor display name")]
+fn control_character_editor_display_names_are_rejected() {
+    let mut descriptor = full_descriptor("bad_display_control");
+    descriptor.editor_display_name = "bad\nname".into();
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
