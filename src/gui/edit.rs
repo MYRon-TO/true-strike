@@ -20,6 +20,7 @@ pub struct EditFormState {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageFormState {
     pub stage_id: StageId,
+    pub display_name: String,
     pub enabled: bool,
     pub parameters: Option<ColorMeanMatchForm>,
 }
@@ -34,8 +35,11 @@ impl EditFormState {
                 .iter()
                 .map(|stage| StageFormState {
                     stage_id: stage.stage_id.clone(),
+                    display_name: stage.display_name.clone(),
                     enabled: stage.enabled,
-                    parameters: ColorMeanMatchForm::from_parameters(&stage.parameters),
+                    parameters: (stage.operator_id.as_str() == "color_mean_match")
+                        .then(|| ColorMeanMatchForm::from_parameters(&stage.parameters))
+                        .flatten(),
                 })
                 .collect(),
             decision_rule: DecisionRuleForm::from_rule(&snapshot.decision_rule),

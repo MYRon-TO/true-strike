@@ -57,8 +57,15 @@ pub struct ProductionScreenSnapshot {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProductionStagePreview {
     pub stage_id: StageId,
+    pub display_name: String,
     pub enabled: bool,
-    pub roi: NormalizedRoi,
+    pub visualization: ProductionStageVisualization,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ProductionStageVisualization {
+    ColorRoi(NormalizedRoi),
+    None,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -173,17 +180,17 @@ fn compose_screen(app_state: &AppState) -> Screen {
                 .stages
                 .iter()
                 .filter(|stage| stage.enabled)
-                .map(|stage| {
-                    assert_eq!(
-                        stage.operator_id.as_str(),
-                        "color_mean_match",
-                        "valid production stage must support ROI projection"
-                    );
-                    ProductionStagePreview {
-                        stage_id: stage.stage_id.clone(),
-                        enabled: stage.enabled,
-                        roi: parse_validated(&stage.parameters).roi,
-                    }
+                .map(|stage| ProductionStagePreview {
+                    stage_id: stage.stage_id.clone(),
+                    display_name: stage.display_name.clone(),
+                    enabled: stage.enabled,
+                    visualization: if stage.operator_id.as_str() == "color_mean_match" {
+                        ProductionStageVisualization::ColorRoi(
+                            parse_validated(&stage.parameters).roi,
+                        )
+                    } else {
+                        ProductionStageVisualization::None
+                    },
                 })
                 .collect(),
             presentation: state.presentation.clone(),
@@ -439,62 +446,7 @@ mod tests {
         ));
     }
 
-    #[test]
-    fn starting_camera_and_production_owned_display_fields_are_composed() {
-        let starting = compose_camera_status(
-            ApplicationLifecycle::Starting,
-            CameraActorProjection::Capturing,
-        );
-        assert_eq!(starting, CameraStatus::Starting);
-
-        let snapshot = compose_snapshot(
-            ApplicationLifecycle::Running,
-            Some(&production_state()),
-            CameraActorProjection::Capturing,
-            &InspectionActorProjection::Idle,
-            CommandStatus::Idle,
-        );
-        let Screen::Production(screen) = snapshot.screen else {
-            panic!("production screen expected");
-        };
-        assert_eq!(screen.config_path, PathBuf::from("scheme.json"));
-        assert_eq!(screen.scheme_id.as_str(), "scheme");
-        assert_eq!(screen.scheme_revision, 4);
-        assert_eq!(screen.scheme_name, "Owned scheme");
-        assert!(screen.presentation.is_none());
-        assert!(screen.stages.is_empty());
-    }
-
-    #[test]
-    fn production_stage_projection_filters_preserves_order_roi_and_ownership() {
-        let mut state = production_state_with_stages(vec![
-            stage("first", true, "0.1"),
-            stage("disabled", false, "0.2"),
-            stage("last", true, "0.3"),
-        ]);
-        let snapshot = compose_snapshot(
-            ApplicationLifecycle::Running,
-            Some(&state),
-            CameraActorProjection::Capturing,
-            &InspectionActorProjection::Idle,
-            CommandStatus::Idle,
-        );
-        let Screen::Production(screen) = snapshot.screen else {
-            panic!("production screen expected");
-        };
-        assert_eq!(screen.stages.len(), 2);
-        assert_eq!(screen.stages[0].stage_id.as_str(), "first");
-        assert_eq!(screen.stages[0].roi.x, 0.1);
-        assert!(screen.stages[0].enabled);
-        assert_eq!(screen.stages[1].stage_id.as_str(), "last");
-        assert_eq!(screen.stages[1].roi.x, 0.3);
-
-        let AppState::ProductionMode(mode) = &mut state else {
-            unreachable!()
-        };
-        mode.loaded_config.stages.clear();
-        assert_eq!(screen.stages.len(), 2);
-    }
+    include!("snapshot_tests.rs");
 
     #[test]
     fn snapshot_clone_survives_after_app_state_is_dropped() {

@@ -26,9 +26,10 @@ pub(super) fn edit_view<'a>(
         stage_list = stage_list.push(
             column![
                 button(text(format!(
-                    "{}{}. {} · {}",
+                    "{}{}. {} · stage_id: {} · {}",
                     if selected { "▶ " } else { "" },
                     index + 1,
+                    stage.display_name,
                     stage.stage_id.as_str(),
                     if stage.enabled {
                         "已启用"
@@ -71,6 +72,7 @@ pub(super) fn edit_view<'a>(
             let mut panel = column![
                 text("当前阶段参数").size(20),
                 text(format!("stage_id：{}", stage.stage_id.as_str())),
+                text(format!("名称：{}", stage.display_name)),
                 text(format!(
                     "状态：{}",
                     if stage.enabled {

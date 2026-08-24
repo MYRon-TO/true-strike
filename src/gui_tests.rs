@@ -272,6 +272,22 @@ fn buttons_are_enabled_only_from_local_readiness() {
 }
 
 #[test]
+fn production_stage_label_contains_display_name_and_stage_id() {
+    use crate::app_controller::snapshot::{ProductionStagePreview, ProductionStageVisualization};
+    use crate::domain::id::StageId;
+
+    let stage = ProductionStagePreview {
+        stage_id: StageId::new("stable_id").unwrap(),
+        display_name: "Readable name".into(),
+        enabled: true,
+        visualization: ProductionStageVisualization::None,
+    };
+    let label = views::production_stage_label(&stage, false);
+    assert!(label.contains("Readable name"));
+    assert!(label.contains("stable_id"));
+}
+
+#[test]
 fn explicit_exit_and_window_close_enter_the_same_waiting_state() {
     let mut explicit = Shell::default();
     let _ = update(&mut explicit, Message::Exit);

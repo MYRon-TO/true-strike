@@ -112,7 +112,7 @@ mod tests {
     use crate::{
         app_controller::snapshot::{
             DraftConfigSnapshot, EditScreenSnapshot, ProductionScreenSnapshot,
-            ProductionStagePreview,
+            ProductionStagePreview, ProductionStageVisualization,
         },
         domain::id::{ModeSessionIdGenerator, SchemeId},
         scheme::{DecisionRule, NormalizedRoi, StageConfig},
@@ -177,13 +177,14 @@ mod tests {
                 .iter()
                 .map(|value| ProductionStagePreview {
                     stage_id: id(value),
+                    display_name: "Duplicate name".into(),
                     enabled: true,
-                    roi: NormalizedRoi {
+                    visualization: ProductionStageVisualization::ColorRoi(NormalizedRoi {
                         x: 0.0,
                         y: 0.0,
                         width: 1.0,
                         height: 1.0,
-                    },
+                    }),
                 })
                 .collect(),
             presentation: None,
@@ -214,6 +215,17 @@ mod tests {
         assert_eq!(state.selected(), Some(&id("b")));
         state.reconcile(&edit(session, &["x", "b"]));
         assert_eq!(state.selected(), Some(&id("b")));
+    }
+
+    #[test]
+    fn duplicate_display_names_still_select_by_stage_id() {
+        let session = ModeSessionIdGenerator::new().next();
+        let mut state = StageSelection::default();
+        state.reconcile(&production(session, &["first", "second"]));
+        state.select(id("second"));
+        assert_eq!(state.selected(), Some(&id("second")));
+        state.reconcile(&production(session, &["second", "first"]));
+        assert_eq!(state.selected(), Some(&id("second")));
     }
 
     #[test]

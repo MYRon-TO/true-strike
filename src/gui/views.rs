@@ -112,11 +112,7 @@ fn production_view<'a>(
             column![text("启用阶段").size(20)].spacing(8),
             |list, stage| {
                 let selected = shell.stage_selection.selected() == Some(&stage.stage_id);
-                let label = format!(
-                    "{}{} · 已启用",
-                    if selected { "▶ " } else { "" },
-                    stage.stage_id.as_str()
-                );
+                let label = production_stage_label(stage, selected);
                 list.push(
                     button(text(label))
                         .width(Length::Fill)
@@ -190,6 +186,18 @@ fn production_view<'a>(
     .spacing(12)
     .height(Length::Fill)
     .into()
+}
+
+pub(super) fn production_stage_label(
+    stage: &crate::app_controller::snapshot::ProductionStagePreview,
+    selected: bool,
+) -> String {
+    format!(
+        "{}{} · stage_id: {} · 已启用",
+        if selected { "▶ " } else { "" },
+        stage.display_name,
+        stage.stage_id.as_str()
+    )
 }
 
 fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> Element<'a, Message> {

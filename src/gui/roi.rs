@@ -70,7 +70,12 @@ pub fn authoritative_production_roi(
         .stages
         .iter()
         .find(|stage| &stage.stage_id == selected && stage.enabled)?;
-    Some((stage.stage_id.clone(), stage.roi.into(), true))
+    let crate::app_controller::snapshot::ProductionStageVisualization::ColorRoi(roi) =
+        stage.visualization
+    else {
+        return None;
+    };
+    Some((stage.stage_id.clone(), roi.into(), true))
 }
 
 impl From<NormalizedRoi> for NormalizedRect {
