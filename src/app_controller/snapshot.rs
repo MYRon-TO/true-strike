@@ -312,6 +312,7 @@ mod tests {
         };
         StageConfig {
             stage_id: StageId::new(value).unwrap(),
+            display_name: format!("Stage {value}"),
             operator_id: OperatorId::new("color_mean_match").unwrap(),
             enabled,
             parameters: form.parameters().unwrap(),

@@ -44,6 +44,7 @@ fn descriptor() -> OperatorConfigDescriptor {
 fn stage(id: &str, enabled: bool, parameters: ParameterValue) -> StageConfig {
     StageConfig {
         stage_id: StageId::new(id).unwrap(),
+        display_name: format!("Stage {id}"),
         operator_id: OperatorId::new("consumer").unwrap(),
         enabled,
         parameters,

@@ -98,7 +98,7 @@ async fn production_graph_completes_the_no_gui_workflow() {
     let config_path = directory.path().join("production.json");
     support::write_utf8(
         &config_path,
-        include_str!("fixtures/config/core_documented_v1.json"),
+        include_str!("fixtures/config/core_documented_v2.json"),
     )
     .unwrap();
     assert!(matches!(

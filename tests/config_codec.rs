@@ -7,7 +7,7 @@ use true_strike::scheme::{
 
 #[test]
 fn documented_fixture_materializes_with_numeric_categories_and_order() {
-    let config = decode(include_bytes!("fixtures/config/documented_v1.json")).unwrap();
+    let config = decode(include_bytes!("fixtures/config/documented_v2.json")).unwrap();
     let ParameterValue::Object(fields) = &config.stages[0].parameters else {
         panic!("object")
     };
@@ -19,9 +19,9 @@ fn documented_fixture_materializes_with_numeric_categories_and_order() {
 
 #[test]
 fn all_object_levels_reject_duplicates() {
-    let parameter_duplicate = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[{"stage_id":"a","operator_id":"a","enabled":true,"parameters":{"x":1,"x":2}}],"decision_rule":{"kind":"always_pass"}}"#;
+    let parameter_duplicate = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[{"stage_id":"a","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{"x":1,"x":2}}],"decision_rule":{"kind":"always_pass"}}"#;
     assert!(decode(parameter_duplicate).is_err());
-    let expression_duplicate = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"not","operand":{"kind":"literal","kind":"literal","type":"bool","value":true}}}}"#;
+    let expression_duplicate = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"not","operand":{"kind":"literal","kind":"literal","type":"bool","value":true}}}}"#;
     assert!(decode(expression_duplicate).is_err());
 }
 
@@ -29,7 +29,7 @@ fn all_object_levels_reject_duplicates() {
 fn constant_decision_rules_reject_extra_fields() {
     for kind in ["always_pass", "always_fail"] {
         let input = format!(
-            r#"{{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{{"kind":"{kind}","extra":true}}}}"#
+            r#"{{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{{"kind":"{kind}","extra":true}}}}"#
         );
         let error = decode(input.as_bytes()).unwrap_err();
         assert_eq!(error.phase(), ConfigLoadPhase::Decode);
@@ -38,24 +38,57 @@ fn constant_decision_rules_reject_extra_fields() {
 
 #[test]
 fn strict_syntax_required_fields_and_outer_field_order_are_enforced() {
-    let trailing_comma = br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"},}"#;
+    let trailing_comma = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"},}"#;
     assert_eq!(
         decode(trailing_comma).unwrap_err().phase(),
         ConfigLoadPhase::Decode
     );
 
-    let missing_name = br#"{"format_version":1,"scheme_id":"a","revision":1,"stages":[],"decision_rule":{"kind":"always_pass"}}"#;
+    let missing_name = br#"{"format_version":2,"scheme_id":"a","revision":1,"stages":[],"decision_rule":{"kind":"always_pass"}}"#;
     assert_eq!(
         decode(missing_name).unwrap_err().phase(),
         ConfigLoadPhase::Decode
     );
 
-    let reordered = br#"{"decision_rule":{"kind":"always_pass"},"stages":[],"name":"a","revision":1,"scheme_id":"a","format_version":1}"#;
+    let reordered = br#"{"decision_rule":{"kind":"always_pass"},"stages":[],"name":"a","revision":1,"scheme_id":"a","format_version":2}"#;
     let config = decode(reordered).expect("outer object field order must not be significant");
     assert_eq!(config.scheme_id.as_str(), "a");
     assert_eq!(config.revision, 1);
     assert!(config.stages.is_empty());
     assert!(matches!(config.decision_rule, DecisionRule::AlwaysPass));
+}
+
+#[test]
+fn version_and_stage_display_name_wire_contract_is_strict() {
+    let versions: &[&[u8]] = &[
+        include_bytes!("fixtures/config/rejected_v1.json"),
+        br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2.0,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":"2","scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+    ];
+    for input in versions {
+        assert_eq!(decode(input).unwrap_err().phase(), ConfigLoadPhase::Decode);
+    }
+
+    let valid = r#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"s","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#;
+    for invalid in [
+        valid.replace("\"display_name\":\"Stage\",", ""),
+        valid.replace(
+            "\"display_name\":\"Stage\"",
+            "\"display_name\":\"Stage\",\"display_name\":\"Again\"",
+        ),
+        valid.replace("\"display_name\":\"Stage\"", "\"display_name\":1"),
+        valid.replace(
+            "\"display_name\":\"Stage\"",
+            "\"display_name\":\"Stage\",\"extra\":true",
+        ),
+    ] {
+        assert_eq!(
+            decode(invalid.as_bytes()).unwrap_err().phase(),
+            ConfigLoadPhase::Decode
+        );
+    }
 }
 
 #[test]
@@ -148,6 +181,7 @@ fn encode_is_canonical_validated_and_round_trips() {
         name: "颜色 \"检查\"".into(),
         stages: vec![StageConfig {
             stage_id: StageId::new("stage_a").unwrap(),
+            display_name: "Stage A".into(),
             operator_id: OperatorId::new("codec_operator").unwrap(),
             enabled: true,
             parameters: ParameterValue::Object(vec![
@@ -175,7 +209,7 @@ fn encode_is_canonical_validated_and_round_trips() {
     };
 
     let bytes = encode(&config, &registry).unwrap();
-    assert_eq!(bytes, include_bytes!("fixtures/config/canonical_v1.json"));
+    assert_eq!(bytes, include_bytes!("fixtures/config/canonical_v2.json"));
     assert_eq!(encode(&config, &registry).unwrap(), bytes);
     let decoded = decode(&bytes).unwrap();
     validate_config(&decoded, &registry).unwrap();
@@ -206,7 +240,7 @@ fn empty_stages_and_terminal_newline_are_byte_stable_for_constant_rules() {
             decision_rule: rule,
         };
         let expected = format!(
-            "{{\n  \"format_version\": 1,\n  \"scheme_id\": \"empty_scheme\",\n  \"revision\": 1,\n  \"name\": \"Empty\",\n  \"stages\": [],\n  \"decision_rule\": {{\n    \"kind\": \"{kind}\"\n  }}\n}}\n"
+            "{{\n  \"format_version\": 2,\n  \"scheme_id\": \"empty_scheme\",\n  \"revision\": 1,\n  \"name\": \"Empty\",\n  \"stages\": [],\n  \"decision_rule\": {{\n    \"kind\": \"{kind}\"\n  }}\n}}\n"
         );
         let bytes = encode(&config, &registry).unwrap();
         assert_eq!(bytes, expected.as_bytes());

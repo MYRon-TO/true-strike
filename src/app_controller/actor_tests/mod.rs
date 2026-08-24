@@ -68,7 +68,7 @@ use crate::{
 };
 
 const VALID_EMPTY: &[u8] = br#"{
-        "format_version": 1,
+        "format_version": 2,
         "scheme_id": "empty_production",
         "revision": 1,
         "name": "Empty production",

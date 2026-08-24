@@ -3,7 +3,7 @@ mod decode_tests {
 
     fn minimal(extra: &str) -> String {
         format!(
-            r#"{{"format_version":1,"scheme_id":" Invalid ","revision":0,"name":"","stages":[],"decision_rule":{{"kind":"always_pass"}}{extra}}}"#
+            r#"{{"format_version":2,"scheme_id":" Invalid ","revision":0,"name":"","stages":[],"decision_rule":{{"kind":"always_pass"}}{extra}}}"#
         )
     }
 
@@ -35,7 +35,7 @@ mod decode_tests {
         assert!(decode(b"\xef\xbb\xbf{}").is_err());
         assert!(decode(b"{/*x*/}").is_err());
         assert!(decode(minimal(",\"unknown\":1").as_bytes()).is_err());
-        assert!(decode(br#"{"format_version":1,"format_version":1,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).is_err());
+        assert!(decode(br#"{"format_version":2,"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).is_err());
     }
 
     #[test]
@@ -69,7 +69,7 @@ mod encode_tests {
 
     #[test]
     fn encode_rejects_invalid_config_before_producing_bytes() {
-        let config = decode(br#"{"format_version":1,"scheme_id":"a","revision":0,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
+        let config = decode(br#"{"format_version":2,"scheme_id":"a","revision":0,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
         assert!(encode(&config, &EmptyRegistry).is_err());
     }
 }

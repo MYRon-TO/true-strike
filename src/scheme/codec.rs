@@ -1,4 +1,4 @@
-//! Strict, in-memory JSON decoding for v1 scheme configurations.
+//! Strict, in-memory JSON decoding for v2 scheme configurations.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -40,7 +40,7 @@ impl fmt::Display for ConfigDecodeError {
 
 impl std::error::Error for ConfigDecodeError {}
 
-/// Decodes one complete v1 configuration without performing file I/O or domain validation.
+/// Decodes one complete v2 configuration without performing file I/O or domain validation.
 pub fn decode(bytes: &[u8]) -> Result<InspectionSchemeConfig, ConfigDecodeError> {
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(error("UTF-8 BOM is not permitted"));
@@ -48,9 +48,11 @@ pub fn decode(bytes: &[u8]) -> Result<InspectionSchemeConfig, ConfigDecodeError>
     let text =
         std::str::from_utf8(bytes).map_err(|cause| error(format!("invalid UTF-8: {cause}")))?;
     let wire: ConfigFile = serde_json::from_str(text)
-        .map_err(|cause| error(format!("invalid v1 configuration JSON: {cause}")))?;
-    if wire.format_version.as_str() != "1" {
-        return Err(error("format_version must be the JSON integer 1"));
+        .map_err(|cause| error(format!("invalid v2 configuration JSON: {cause}")))?;
+    if wire.format_version.as_str() != "2" {
+        return Err(error(
+            "format_version must be the JSON integer 2; only version 2 is supported",
+        ));
     }
     Ok(InspectionSchemeConfig {
         scheme_id: SchemeId::from_unchecked_lexeme(wire.scheme_id),
@@ -65,13 +67,13 @@ pub fn decode(bytes: &[u8]) -> Result<InspectionSchemeConfig, ConfigDecodeError>
     })
 }
 
-/// Validates and deterministically encodes one complete v1 configuration in memory.
+/// Validates and deterministically encodes one complete v2 configuration in memory.
 pub fn encode(
     config: &InspectionSchemeConfig,
     registry: &impl OperatorConfigRegistry,
 ) -> Result<Vec<u8>, AppCommandError> {
     validate_config(config, registry)?;
-    let mut out = String::from("{\n  \"format_version\": 1,\n  \"scheme_id\": ");
+    let mut out = String::from("{\n  \"format_version\": 2,\n  \"scheme_id\": ");
     string(&mut out, config.scheme_id.as_str());
     out.push_str(",\n  \"revision\": ");
     out.push_str(&config.revision.to_string());
@@ -84,6 +86,8 @@ pub fn encode(
         }
         out.push_str("\n    {\n      \"stage_id\": ");
         string(&mut out, stage.stage_id.as_str());
+        out.push_str(",\n      \"display_name\": ");
+        string(&mut out, &stage.display_name);
         out.push_str(",\n      \"operator_id\": ");
         string(&mut out, stage.operator_id.as_str());
         out.push_str(if stage.enabled {
@@ -314,6 +318,7 @@ struct ConfigFile {
 #[serde(deny_unknown_fields)]
 struct StageWire {
     stage_id: String,
+    display_name: String,
     operator_id: String,
     enabled: bool,
     parameters: Parameter,
@@ -323,6 +328,7 @@ impl StageWire {
     fn materialize(self) -> StageConfig {
         StageConfig {
             stage_id: StageId::from_unchecked_lexeme(self.stage_id),
+            display_name: self.display_name,
             operator_id: OperatorId::from_unchecked_lexeme(self.operator_id),
             enabled: self.enabled,
             parameters: self.parameters.0,

@@ -31,7 +31,7 @@ fn frame(rgb: [u8; 3]) -> Frame {
 }
 
 fn documented_config() -> InspectionSchemeConfig {
-    decode(include_bytes!("fixtures/config/core_documented_v1.json")).unwrap()
+    decode(include_bytes!("fixtures/config/core_documented_v2.json")).unwrap()
 }
 
 fn inspect_config(

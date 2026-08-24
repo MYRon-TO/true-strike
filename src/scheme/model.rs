@@ -1,4 +1,4 @@
-//! Declarative v1 scheme configuration and decision-expression model.
+//! Declarative v2 scheme configuration and decision-expression model.
 
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId};
 
@@ -14,6 +14,7 @@ pub struct InspectionSchemeConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StageConfig {
     pub stage_id: StageId,
+    pub display_name: String,
     pub operator_id: OperatorId,
     pub enabled: bool,
     pub parameters: ParameterValue,

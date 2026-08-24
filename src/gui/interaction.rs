@@ -2,6 +2,7 @@
 
 use super::*;
 
+#[allow(clippy::result_large_err)] // StageConfig is intentionally an indivisible message payload.
 pub fn handle(shell: &mut Shell, message: Message) -> Result<Task<Message>, Message> {
     match message {
         Message::RoiPressed(point) => Ok(roi_pressed(shell, point)),

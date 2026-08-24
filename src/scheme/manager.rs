@@ -228,7 +228,7 @@ mod tests {
     use crate::scheme::error::ConfigLocation;
 
     const VALID_EMPTY: &[u8] = br#"{
-        "format_version": 1,
+        "format_version": 2,
         "scheme_id": "empty_production",
         "revision": 1,
         "name": "Empty production",
@@ -389,7 +389,7 @@ mod tests {
     #[tokio::test]
     async fn first_static_validation_error_is_returned_unchanged() {
         let file = temp_file(
-            br#"{"format_version":1,"scheme_id":" invalid ","revision":0,"name":"","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+            br#"{"format_version":2,"scheme_id":" invalid ","revision":0,"name":"","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         );
         let error = manager()
             .load_for_production(file.path().to_path_buf())
@@ -410,7 +410,7 @@ mod tests {
     #[should_panic(expected = "validated scheme failed plan construction")]
     fn plan_builder_error_at_validated_boundary_is_fatal() {
         let invalid = decode(
-            br#"{"format_version":1,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+            br#"{"format_version":2,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         )
         .unwrap();
         let registry = OperatorRegistry::formal();

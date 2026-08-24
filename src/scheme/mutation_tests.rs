@@ -34,6 +34,7 @@ fn registry() -> Registry {
 fn stage(id: &str) -> StageConfig {
     StageConfig {
         stage_id: sid(id),
+        display_name: format!("Stage {id}"),
         operator_id: oid("bool_op"),
         enabled: true,
         parameters: ParameterValue::Bool(true),
@@ -213,6 +214,7 @@ fn insert_rejects_invalid_id_before_duplicate_without_changing_input() {
     let invalid_id = StageId::from_unchecked_lexeme("Bad Id");
     original.stages.push(StageConfig {
         stage_id: invalid_id.clone(),
+        display_name: "Invalid stage".into(),
         operator_id: oid("bool_op"),
         enabled: true,
         parameters: ParameterValue::Bool(true),
@@ -223,6 +225,7 @@ fn insert_rejects_invalid_id_before_duplicate_without_changing_input() {
             before_stage_id: Some(sid("b")),
             stage: StageConfig {
                 stage_id: invalid_id,
+                display_name: "Invalid stage".into(),
                 operator_id: oid("bool_op"),
                 enabled: true,
                 parameters: ParameterValue::Bool(true),

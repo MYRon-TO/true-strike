@@ -122,7 +122,7 @@ fn assert_config_invalid(bytes: &[u8], expected_code: &str) {
 #[test]
 fn documented_example_validates_encodes_and_round_trips_logically() {
     let registry = registry();
-    let decoded = decode(include_bytes!("fixtures/config/core_documented_v1.json")).unwrap();
+    let decoded = decode(include_bytes!("fixtures/config/core_documented_v2.json")).unwrap();
     validate_config(&decoded, &registry).unwrap();
     let canonical = encode(&decoded, &registry).unwrap();
     assert!(canonical.ends_with(b"\n"));
@@ -137,9 +137,9 @@ fn documented_example_validates_encodes_and_round_trips_logically() {
 fn complete_samples_cover_empty_disabled_and_all_decision_rule_forms() {
     let registry = registry();
     let cases = [
-        br#"{"format_version":1,"scheme_id":"empty","revision":1,"name":"Empty","stages":[],"decision_rule":{"kind":"always_pass"}}"#.as_slice(),
-        br#"{"format_version":1,"scheme_id":"disabled","revision":1,"name":"Disabled","stages":[{"stage_id":"off","operator_id":"noop","enabled":false,"parameters":{}}],"decision_rule":{"kind":"always_fail"}}"#.as_slice(),
-        br#"{"format_version":1,"scheme_id":"expression","revision":1,"name":"Expression","stages":[{"stage_id":"check","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}}],"decision_rule":{"kind":"expression","expression":{"kind":"stage_output_ref","stage_id":"check","field_id":"matched"}}}"#.as_slice(),
+        br#"{"format_version":2,"scheme_id":"empty","revision":1,"name":"Empty","stages":[],"decision_rule":{"kind":"always_pass"}}"#.as_slice(),
+        br#"{"format_version":2,"scheme_id":"disabled","revision":1,"name":"Disabled","stages":[{"stage_id":"off","display_name":"Stage","operator_id":"noop","enabled":false,"parameters":{}}],"decision_rule":{"kind":"always_fail"}}"#.as_slice(),
+        br#"{"format_version":2,"scheme_id":"expression","revision":1,"name":"Expression","stages":[{"stage_id":"check","display_name":"Stage","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}}],"decision_rule":{"kind":"expression","expression":{"kind":"stage_output_ref","stage_id":"check","field_id":"matched"}}}"#.as_slice(),
     ];
     for bytes in cases {
         let config = decode(bytes).unwrap();
@@ -154,44 +154,58 @@ fn decode_and_config_invalid_are_distinct_classification_matrices() {
     let decode_failures: &[&[u8]] = &[
         b"\xef\xbb\xbf{}",
         b"{",
-        br#"{"format_version":1,"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"},"extra":true}"#,
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"unknown"}}"#,
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"compare","operator":"unknown","left":{"kind":"literal","type":"bool","value":true},"right":{"kind":"literal","type":"bool","value":true}}}}"#,
-        br#"{"format_version":1,"scheme_id":"a","revision":1.0,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"},"extra":true}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"unknown"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"compare","operator":"unknown","left":{"kind":"literal","type":"bool","value":true},"right":{"kind":"literal","type":"bool","value":true}}}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1.0,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
     ];
     for bytes in decode_failures {
         assert!(decode(bytes).is_err(), "input should fail Decode");
     }
 
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"A","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"A","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         "scheme.invalid_id",
     );
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"a","revision":0,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":0,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         "revision.invalid",
     );
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":" A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":" A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         "name.invalid_character",
     );
 
     let too_long_name = "x".repeat(129);
     let too_long = format!(
-        r#"{{"format_version":1,"scheme_id":"a","revision":1,"name":"{too_long_name}","stages":[],"decision_rule":{{"kind":"always_pass"}}}}"#
+        r#"{{"format_version":2,"scheme_id":"a","revision":1,"name":"{too_long_name}","stages":[],"decision_rule":{{"kind":"always_pass"}}}}"#
     );
     assert_config_invalid(too_long.as_bytes(), "name.too_long");
+
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":{}},{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"Bad Id","display_name":"","operator_id":"missing","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
+        "stage.display_name.empty",
+    );
+    assert_config_invalid(
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","display_name":"bad\nname","operator_id":"noop","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
+        "stage.display_name.invalid_character",
+    );
+    let too_long_display_name = "界".repeat(129);
+    let too_long_stage = format!(
+        r#"{{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{{"stage_id":"x","display_name":"{too_long_display_name}","operator_id":"noop","enabled":true,"parameters":{{}}}}],"decision_rule":{{"kind":"always_pass"}}}}"#
+    );
+    assert_config_invalid(too_long_stage.as_bytes(), "stage.display_name.too_long");
+    assert_config_invalid(
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","display_name":"Stage","operator_id":"noop","enabled":true,"parameters":{}},{"stage_id":"x","display_name":"Stage","operator_id":"noop","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
         "stage.duplicate_id",
     );
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","operator_id":"missing","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","display_name":"Stage","operator_id":"missing","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#,
         "operator.unknown",
     );
     assert_config_invalid(
-        br#"{"format_version":1,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","operator_id":"noop","enabled":true,"parameters":null}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"x","display_name":"Stage","operator_id":"noop","enabled":true,"parameters":null}],"decision_rule":{"kind":"always_pass"}}"#,
         "operator.noop.parameter.invalid_type",
     );
 }
@@ -199,7 +213,7 @@ fn decode_and_config_invalid_are_distinct_classification_matrices() {
 #[test]
 fn reference_output_type_mismatch_has_structured_location_and_stable_code() {
     let config = decode(
-        br#"{"format_version":1,"scheme_id":"refs","revision":1,"name":"References","stages":[{"stage_id":"source_stage","operator_id":"source","enabled":true,"parameters":{}},{"stage_id":"consumer_stage","operator_id":"consumer","enabled":true,"parameters":{"input":{"stage_id":"source_stage","field_id":"value"}}}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":2,"scheme_id":"refs","revision":1,"name":"References","stages":[{"stage_id":"source_stage","display_name":"Stage","operator_id":"source","enabled":true,"parameters":{}},{"stage_id":"consumer_stage","display_name":"Stage","operator_id":"consumer","enabled":true,"parameters":{"input":{"stage_id":"source_stage","field_id":"value"}}}],"decision_rule":{"kind":"always_pass"}}"#,
     )
     .unwrap();
 
@@ -230,7 +244,7 @@ fn reference_output_type_mismatch_has_structured_location_and_stable_code() {
 
 #[test]
 fn documented_numbers_keep_float_category() {
-    let config = decode(include_bytes!("fixtures/config/core_documented_v1.json")).unwrap();
+    let config = decode(include_bytes!("fixtures/config/core_documented_v2.json")).unwrap();
     let ParameterValue::Object(parameters) = &config.stages[0].parameters else {
         panic!("parameters must be an object");
     };

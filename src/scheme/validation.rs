@@ -34,6 +34,10 @@ pub fn validate_config(
     }
     validate_name(&config.name)?;
     for (index, stage) in config.stages.iter().enumerate() {
+        validate_stage_display_name(
+            &stage.display_name,
+            stage_location(index, StageLocation::DisplayName),
+        )?;
         if !stage.stage_id.is_valid() {
             return invalid(
                 stage_location(index, StageLocation::StageId),

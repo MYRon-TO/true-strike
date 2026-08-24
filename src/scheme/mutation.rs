@@ -76,6 +76,7 @@ pub fn apply_draft_mutation(
             let index = stage_index(&candidate, &stage_id)?;
             let replacement = StageConfig {
                 stage_id: candidate.stages[index].stage_id.clone(),
+                display_name: candidate.stages[index].display_name.clone(),
                 operator_id,
                 enabled: candidate.stages[index].enabled,
                 parameters,

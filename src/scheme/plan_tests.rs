@@ -94,6 +94,7 @@ fn synthetic_descriptor(operator_id: &str, panic_during_build: bool) -> Operator
 fn synthetic_stage(operator_id: &str, id: &str, source: &str, scale: i64) -> StageConfig {
     StageConfig {
         stage_id: StageId::new(id).unwrap(),
+        display_name: format!("Stage {id}"),
         operator_id: OperatorId::new(operator_id).unwrap(),
         enabled: true,
         parameters: ParameterValue::Object(vec![
@@ -159,6 +160,7 @@ fn color_stage(id: &str, enabled: bool) -> StageConfig {
     let f = |v| ParameterValue::Float64(FiniteF64::new(v).unwrap());
     StageConfig {
         stage_id: StageId::new(id).unwrap(),
+        display_name: format!("Stage {id}"),
         operator_id: OperatorId::new("color_mean_match").unwrap(),
         enabled,
         parameters: ParameterValue::Object(vec![

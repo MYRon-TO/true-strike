@@ -80,7 +80,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     support::write_utf8(
         &path,
         r#"{
-  "format_version": 1,
+  "format_version": 2,
   "scheme_id": "edit_scheme",
   "revision": 1,
   "name": "Original",

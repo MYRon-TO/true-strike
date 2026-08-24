@@ -149,6 +149,7 @@ impl ColorMeanMatchForm {
             before_stage_id,
             stage: StageConfig {
                 stage_id,
+                display_name: "Color mean match".into(),
                 operator_id: OperatorId::new(COLOR_MEAN_MATCH_OPERATOR_ID)
                     .expect("the v1 operator id is valid"),
                 enabled: true,

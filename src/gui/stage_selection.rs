@@ -153,6 +153,7 @@ mod tests {
                     .iter()
                     .map(|value| StageConfig {
                         stage_id: id(value),
+                        display_name: format!("Stage {value}"),
                         operator_id: crate::domain::id::OperatorId::new("color_mean_match")
                             .unwrap(),
                         enabled: true,
