@@ -41,6 +41,7 @@ impl ConfigLocation {
 pub enum StageLocation {
     Self_,
     StageId,
+    DisplayName,
     OperatorId,
     Enabled,
     Parameters(ParameterPath),

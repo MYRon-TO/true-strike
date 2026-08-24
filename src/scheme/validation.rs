@@ -136,6 +136,36 @@ fn validate_name(name: &str) -> Result<(), AppCommandError> {
     Ok(())
 }
 
+/// Validates a stage display name while preserving the caller's structural location.
+pub fn validate_stage_display_name(
+    display_name: &str,
+    location: ConfigLocation,
+) -> Result<(), AppCommandError> {
+    let length = display_name.chars().count();
+    if length == 0 {
+        return invalid(
+            location,
+            "stage.display_name.empty",
+            "stage display name must not be empty",
+        );
+    }
+    if length > 128 {
+        return invalid(
+            location,
+            "stage.display_name.too_long",
+            "stage display name exceeds 128 Unicode scalar values",
+        );
+    }
+    if display_name.chars().any(char::is_control) {
+        return invalid(
+            location,
+            "stage.display_name.invalid_character",
+            "stage display name contains a control character",
+        );
+    }
+    Ok(())
+}
+
 fn validate_references(
     config: &InspectionSchemeConfig,
     descriptors: &[&OperatorConfigDescriptor],

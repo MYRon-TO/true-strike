@@ -143,6 +143,7 @@ pub fn error_target(location: &ConfigLocation) -> ErrorTarget {
             area: match location {
                 StageLocation::Self_ => StageErrorArea::Whole,
                 StageLocation::StageId => StageErrorArea::StageId,
+                StageLocation::DisplayName => StageErrorArea::Whole,
                 StageLocation::OperatorId => StageErrorArea::OperatorId,
                 StageLocation::Enabled => StageErrorArea::Enabled,
                 StageLocation::Parameters(_) => StageErrorArea::Parameters,
