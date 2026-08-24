@@ -12,6 +12,7 @@ use true_strike::{
         snapshot::Screen,
     },
     camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    domain::id::{OperatorId, StageId},
     domain::time::UtcClock,
     inspection::{
         message::InspectionKind, presentation::InspectionPresentationOutcome,
@@ -84,7 +85,10 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
   "scheme_id": "edit_scheme",
   "revision": 1,
   "name": "Original",
-  "stages": [{"stage_id":"stage_a","display_name":"Original stage","operator_id":"color_mean_match","enabled":false,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}}],
+  "stages": [
+    {"stage_id":"stage_a","display_name":"Original stage","operator_id":"color_mean_match","enabled":false,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}},
+    {"stage_id":"stage_b","display_name":"Second stage","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.2,"y":0.2,"width":0.6,"height":0.6},"target":{"h_deg":60.0,"s":0.4,"v":0.4},"tolerance":{"h_deg":5.0,"s":0.1,"v":0.1}}}
+  ],
   "decision_rule": {"kind": "always_pass"}
 }"#,
     )
@@ -94,14 +98,15 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
-    {
+    let replacement_parameters = {
         let snapshot = application.snapshots.borrow();
         let Screen::Edit(initial) = &snapshot.screen else {
             panic!("Edit expected")
         };
         assert_eq!(initial.mode_session_id, session);
         assert_eq!(initial.draft.draft_version, 0);
-    }
+        initial.draft.stages[0].parameters.clone()
+    };
 
     assert_eq!(
         application.client.start_test_inspection().await,
@@ -120,7 +125,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
             .modify_draft(
                 1,
                 DraftMutation::SetStageDisplayName {
-                    stage_id: true_strike::domain::id::StageId::new("stage_a").unwrap(),
+                    stage_id: StageId::new("stage_a").unwrap(),
                     display_name: "Renamed stage".into(),
                 },
             )
@@ -133,6 +138,46 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
             .modify_draft(2, DraftMutation::SetDecisionRule(DecisionRule::AlwaysFail))
             .await,
         ModifyDraftResponse::DraftModified(3)
+    );
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                3,
+                DraftMutation::SetStageEnabled {
+                    stage_id: StageId::new("stage_b").unwrap(),
+                    enabled: false,
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(4)
+    );
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                4,
+                DraftMutation::MoveStage {
+                    stage_id: StageId::new("stage_b").unwrap(),
+                    before_stage_id: Some(StageId::new("stage_a").unwrap()),
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(5)
+    );
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                5,
+                DraftMutation::ReplaceStageDefinition {
+                    stage_id: StageId::new("stage_a").unwrap(),
+                    operator_id: OperatorId::new("color_mean_match").unwrap(),
+                    parameters: replacement_parameters,
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(6)
     );
     assert_eq!(
         application.client.validate_draft().await,
@@ -152,7 +197,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         application.client.save_draft().await,
         SaveDraftResponse::DraftSaved {
             revision: 2,
-            draft_version: 4,
+            draft_version: 7,
             ..
         }
     ));
@@ -161,8 +206,70 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     validate_config(&config, &OperatorRegistry::formal()).unwrap();
     assert_eq!(config.revision, 2);
     assert_eq!(config.name, "Unsaved");
-    assert_eq!(config.stages[0].display_name, "Renamed stage");
+    assert_eq!(
+        config
+            .stages
+            .iter()
+            .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
+            .collect::<Vec<_>>(),
+        [("stage_b", "Second stage"), ("stage_a", "Renamed stage")]
+    );
+    assert!(config.stages.iter().all(|stage| !stage.enabled));
+    assert_eq!(config.stages[1].operator_id.as_str(), "color_mean_match");
     assert_eq!(config.decision_rule, DecisionRule::AlwaysFail);
+
+    for (draft_version, stage_id) in [(7, "stage_b"), (8, "stage_a")] {
+        assert_eq!(
+            application
+                .client
+                .modify_draft(
+                    draft_version,
+                    DraftMutation::RemoveStage(StageId::new(stage_id).unwrap()),
+                )
+                .await,
+            ModifyDraftResponse::DraftModified(draft_version + 1)
+        );
+    }
+    assert_eq!(
+        application.client.validate_draft().await,
+        ValidateDraftResponse::DraftValid
+    );
+    assert!(matches!(
+        application.client.start_test_inspection().await,
+        StartTestInspectionResponse::InspectionAccepted(_)
+    ));
+    wait_for_test_result(&mut application).await;
+
+    // Returning home cancels the unsaved empty draft. Reloading must recover the saved v2 revision,
+    // stage order, and display names rather than the discarded edits.
+    assert_eq!(
+        application.client.return_home().await,
+        ReturnHomeResponse::ReturnedHome
+    );
+    assert!(matches!(
+        application.snapshots.borrow().screen,
+        Screen::Home
+    ));
+    assert!(matches!(
+        application.client.enter_edit_mode(path).await,
+        EnterEditModeResponse::EnteredEditMode(_)
+    ));
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(reloaded) = &snapshot.screen else {
+            panic!("Edit expected after reload")
+        };
+        assert_eq!(reloaded.draft.revision, 2);
+        assert_eq!(
+            reloaded
+                .draft
+                .stages
+                .iter()
+                .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
+                .collect::<Vec<_>>(),
+            [("stage_b", "Second stage"), ("stage_a", "Renamed stage")]
+        );
+    }
 
     assert_eq!(
         application.client.return_home().await,

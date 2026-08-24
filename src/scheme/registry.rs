@@ -258,7 +258,7 @@ impl OperatorRegistry {
         }
     }
 
-    /// Builds the immutable v1 registry containing the sole qualified formal operator.
+    /// Builds the immutable formal registry containing the sole qualified operator.
     #[must_use]
     pub fn formal() -> Self {
         Self::new(
