@@ -26,3 +26,15 @@
 - 生产模式阶段展示和颜色 ROI：通过。
 - 非颜色已注册算子：当前正式注册表无可用手工入口；经用户选择，以自动化 `ProductionStageVisualization::None` 投影测试替代并通过。
 - v1 配置加载失败，应用不崩溃并保持原模式：通过。
+
+## 最终项目级验收
+
+- 阶段状态：完成。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `cargo test --all-targets --all-features`：通过；255 个库测试及全部集成、示例测试通过。
+- `git diff --check`：通过。
+- 完整差异复核：通过；实现范围仅覆盖阶段 1。
+- 当前配置只接受并保存 `format_version = 2`；v1 仅保留为拒绝输入。
+- 工作区：干净。
+- 遗留问题：shutdown 相关测试在分步验证中出现过瞬态失败，完整重跑及最终验收均通过。
