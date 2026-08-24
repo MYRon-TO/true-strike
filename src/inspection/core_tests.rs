@@ -192,6 +192,7 @@ fn synthetic_stage(
         .unwrap_or_default();
     ExecutableStage::synthetic(
         StageId::new(id).unwrap(),
+        name.to_owned(),
         OperatorId::new("synthetic").unwrap(),
         output_contract(),
         Arc::new(SyntheticOperator {

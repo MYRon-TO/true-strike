@@ -211,6 +211,35 @@ fn empty_and_disabled_schemes_build_without_publishing_stages() {
 }
 
 #[test]
+fn executable_stage_names_are_snapshotted_and_disabled_stages_are_omitted() {
+    let mut first = color_stage("first", true);
+    first.display_name = "Shared display name".into();
+    let mut disabled = color_stage("disabled", false);
+    disabled.display_name = "Not executable".into();
+    let mut second = color_stage("second", true);
+    second.display_name = "Shared display name".into();
+    let mut source = config(vec![first, disabled, second], DecisionRule::AlwaysPass);
+
+    let plan = build_inspection_plan(&source, &OperatorRegistry::formal()).unwrap();
+    source.stages[0].display_name = "Changed after build".into();
+    drop(source);
+
+    assert_eq!(
+        plan.executable_stages()
+            .iter()
+            .map(|stage| (stage.stage_id().as_str(), stage.display_name()))
+            .collect::<Vec<_>>(),
+        [
+            ("first", "Shared display name"),
+            ("second", "Shared display name"),
+        ]
+    );
+    let debug = format!("{:?}", &plan.executable_stages()[0]);
+    assert!(debug.contains("display_name: \"Shared display name\""));
+    assert!(!debug.contains("operator:"));
+}
+
+#[test]
 fn stages_and_expression_references_are_bound_in_stable_order() {
     let field_id = DecisionFieldId::new("matched").unwrap();
     let expression = Expression::StageOutputRef {
@@ -218,9 +247,13 @@ fn stages_and_expression_references_are_bound_in_stable_order() {
         field_id: field_id.clone(),
     };
     let registry = OperatorRegistry::formal();
+    let mut first = color_stage("first", true);
+    first.display_name = "First display".into();
+    let mut second = color_stage("second", true);
+    second.display_name = "Second display".into();
     let plan = build_inspection_plan(
         &config(
-            vec![color_stage("first", true), color_stage("second", true)],
+            vec![first, second],
             DecisionRule::Expression(expression.clone()),
         ),
         &registry,
@@ -234,6 +267,13 @@ fn stages_and_expression_references_are_bound_in_stable_order() {
             .collect::<Vec<_>>(),
         ["first", "second"]
     );
+    assert_eq!(
+        plan.executable_stages()
+            .iter()
+            .map(ExecutableStage::display_name)
+            .collect::<Vec<_>>(),
+        ["First display", "Second display"]
+    );
     let ExecutableDecisionRule::Expression {
         original,
         executable: ExecutableExpression::StageOutputRef(bound),
@@ -243,6 +283,7 @@ fn stages_and_expression_references_are_bound_in_stable_order() {
     };
     assert_eq!(original, &expression);
     assert_eq!(bound.executable_stage_index, 0);
+    assert_eq!(bound.stage_id.as_str(), "first");
     assert_eq!(bound.decision_field_id, field_id);
 }
 

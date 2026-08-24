@@ -35,6 +35,7 @@ pub struct BoundArtifactKey {
 #[derive(Clone)]
 pub struct ExecutableStage {
     stage_id: StageId,
+    display_name: String,
     operator_id: OperatorId,
     output_type: StageOutputType,
     output_contract: OutputContract,
@@ -49,6 +50,7 @@ impl std::fmt::Debug for ExecutableStage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("ExecutableStage")
             .field("stage_id", &self.stage_id)
+            .field("display_name", &self.display_name)
             .field("operator_id", &self.operator_id)
             .field("output_type", &self.output_type)
             .field("prior_outputs", &self.prior_outputs)
@@ -60,6 +62,9 @@ impl std::fmt::Debug for ExecutableStage {
 impl ExecutableStage {
     pub fn stage_id(&self) -> &StageId {
         &self.stage_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
     }
     pub fn operator_id(&self) -> &OperatorId {
         &self.operator_id
@@ -89,6 +94,7 @@ impl ExecutableStage {
     #[cfg(test)]
     pub(crate) fn synthetic(
         stage_id: StageId,
+        display_name: String,
         operator_id: OperatorId,
         output_contract: OutputContract,
         operator: Arc<dyn ExecutableOperator>,
@@ -97,6 +103,7 @@ impl ExecutableStage {
         Self {
             output_type: output_contract.stage_output_type.clone(),
             stage_id,
+            display_name,
             operator_id,
             output_contract,
             operator,
@@ -257,6 +264,7 @@ pub fn build_inspection_plan(
         let operator = (descriptor.build_contract.builder)(&stage.parameters);
         stages.push(ExecutableStage {
             stage_id: stage.stage_id.clone(),
+            display_name: stage.display_name.clone(),
             operator_id: stage.operator_id.clone(),
             output_type: descriptor.output_contract.stage_output_type.clone(),
             output_contract: descriptor.output_contract.clone(),
