@@ -3,8 +3,11 @@
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
     domain::id::{DecisionFieldId, OperatorId, StageId},
+    gui::expression::{CandidateTypeConstraintError, ExpressionNodeForm},
     scheme::{ExpressionType, OperatorEditorCatalog, OperatorEditorEntry},
 };
+
+pub use crate::gui::expression::CandidateTypeConstraint;
 
 /// A typed choice for a decision-expression stage-output reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -46,6 +49,10 @@ pub enum ReferenceCandidateError {
     NoEnabledStage,
     NoDecisionField,
     NoCompatibleField,
+    InvalidExpressionPath,
+    ExpressionTypeConflict {
+        value_type: ExpressionType,
+    },
 }
 
 impl ReferenceCandidateError {
@@ -55,7 +62,10 @@ impl ReferenceCandidateError {
             Self::NoEnabledStage => Some(ReferenceCandidateEmptyReason::NoEnabledStage),
             Self::NoDecisionField => Some(ReferenceCandidateEmptyReason::NoDecisionField),
             Self::NoCompatibleField => Some(ReferenceCandidateEmptyReason::NoCompatibleField),
-            Self::MissingOperator { .. } | Self::CatalogInconsistent { .. } => None,
+            Self::MissingOperator { .. }
+            | Self::CatalogInconsistent { .. }
+            | Self::InvalidExpressionPath
+            | Self::ExpressionTypeConflict { .. } => None,
         }
     }
 }
@@ -155,6 +165,58 @@ pub fn generate_reference_candidates(
         return Err(ReferenceCandidateError::NoDecisionField);
     }
     Ok(candidates)
+}
+
+/// Filters candidates for one selected expression node while preserving candidate order.
+///
+/// This only uses local expression structure and the currently available candidates. It does
+/// not run complete decision-rule or configuration validation.
+#[must_use = "use the filtered candidates or explicit error"]
+pub fn filter_reference_candidates(
+    expression: &ExpressionNodeForm,
+    selected_path: &[usize],
+    candidates: &[ReferenceCandidate],
+) -> Result<Vec<ReferenceCandidate>, ReferenceCandidateError> {
+    let constraint = expression
+        .candidate_type_constraint(selected_path, |stage_id, field_id| {
+            candidates
+                .iter()
+                .find(|candidate| {
+                    candidate.stage_id.as_str() == stage_id
+                        && candidate.field_id.as_str() == field_id
+                })
+                .map(|candidate| candidate.value_type)
+        })
+        .map_err(|error| match error {
+            CandidateTypeConstraintError::InvalidPath => {
+                ReferenceCandidateError::InvalidExpressionPath
+            }
+            CandidateTypeConstraintError::OrderingRequiresNumeric(value_type) => {
+                ReferenceCandidateError::ExpressionTypeConflict { value_type }
+            }
+        })?;
+
+    let filtered: Vec<_> = candidates
+        .iter()
+        .filter(|candidate| constraint.accepts(candidate.value_type))
+        .cloned()
+        .collect();
+    if filtered.is_empty() {
+        return Err(ReferenceCandidateError::NoCompatibleField);
+    }
+    Ok(filtered)
+}
+
+/// Generates and then filters candidates for the selected expression path.
+#[must_use = "use the filtered candidates or explicit error"]
+pub fn reference_candidates_for_expression(
+    snapshot: &DraftConfigSnapshot,
+    catalog: &OperatorEditorCatalog,
+    expression: &ExpressionNodeForm,
+    selected_path: &[usize],
+) -> Result<Vec<ReferenceCandidate>, ReferenceCandidateError> {
+    let candidates = generate_reference_candidates(snapshot, catalog)?;
+    filter_reference_candidates(expression, selected_path, &candidates)
 }
 
 /// Classifies a form's optional typed IDs without repairing or selecting either ID.
@@ -259,331 +321,5 @@ fn catalog_entry_is_consistent(entry: &OperatorEditorEntry) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        app_controller::snapshot::DraftConfigSnapshot,
-        domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId},
-        scheme::{DecisionRule, OperatorEditorDecisionField, OperatorEditorEntry, ParameterValue},
-    };
-
-    fn snapshot(stages: Vec<crate::scheme::StageConfig>) -> DraftConfigSnapshot {
-        DraftConfigSnapshot {
-            draft_version: 1,
-            scheme_id: SchemeId::new("scheme").unwrap(),
-            revision: 1,
-            name: "Draft".into(),
-            stages,
-            decision_rule: DecisionRule::AlwaysPass,
-        }
-    }
-
-    fn stage(id: &str, name: &str, operator: &str, enabled: bool) -> crate::scheme::StageConfig {
-        crate::scheme::StageConfig {
-            stage_id: StageId::new(id).unwrap(),
-            display_name: name.into(),
-            operator_id: OperatorId::new(operator).unwrap(),
-            enabled,
-            parameters: ParameterValue::Null,
-        }
-    }
-
-    type TestOperator = (
-        &'static str,
-        &'static str,
-        Vec<(&'static str, ExpressionType)>,
-    );
-
-    fn catalog_with_operators(operators: Vec<TestOperator>) -> OperatorEditorCatalog {
-        OperatorEditorCatalog::from_entries_for_test(
-            operators
-                .into_iter()
-                .map(|(operator_id, display_name, fields)| OperatorEditorEntry {
-                    operator_id: OperatorId::new(operator_id).unwrap(),
-                    display_name: display_name.into(),
-                    decision_fields: fields
-                        .into_iter()
-                        .map(|(field_id, value_type)| OperatorEditorDecisionField {
-                            field_id: DecisionFieldId::new(field_id).unwrap(),
-                            value_type,
-                        })
-                        .collect(),
-                })
-                .collect(),
-        )
-    }
-
-    fn catalog_with_fields(fields: Vec<(&'static str, ExpressionType)>) -> OperatorEditorCatalog {
-        catalog_with_operators(vec![("color_mean_match", "Color match", fields)])
-    }
-
-    fn formal_catalog() -> OperatorEditorCatalog {
-        OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::formal())
-    }
-
-    #[test]
-    fn enabled_stages_are_candidates_and_disabled_stages_are_not() {
-        let catalog = formal_catalog();
-        let result = reference_candidates(
-            &snapshot(vec![
-                stage("first", "First", "color_mean_match", true),
-                stage("disabled", "Disabled", "color_mean_match", false),
-            ]),
-            &catalog,
-        )
-        .unwrap();
-
-        assert!(
-            result
-                .iter()
-                .all(|candidate| candidate.stage_id.as_str() == "first")
-        );
-    }
-
-    #[test]
-    fn candidates_allow_a_later_enabled_stage_and_preserve_order() {
-        let catalog = catalog_with_operators(vec![
-            (
-                "first_operator",
-                "Same",
-                vec![
-                    ("first_bool", ExpressionType::Bool),
-                    ("first_int", ExpressionType::Int64),
-                ],
-            ),
-            (
-                "later_operator",
-                "Same",
-                vec![
-                    ("later_float", ExpressionType::Float64),
-                    ("later_string", ExpressionType::String),
-                ],
-            ),
-        ]);
-        let result = reference_candidates(
-            &snapshot(vec![
-                stage("first", "Same", "first_operator", true),
-                stage("later", "Same", "later_operator", true),
-            ]),
-            &catalog,
-        )
-        .unwrap();
-
-        let actual: Vec<_> = result
-            .iter()
-            .map(|candidate| {
-                (
-                    candidate.stage_id.as_str(),
-                    candidate.field_id.as_str(),
-                    candidate.value_type,
-                )
-            })
-            .collect();
-        assert_eq!(
-            actual,
-            vec![
-                ("first", "first_bool", ExpressionType::Bool),
-                ("first", "first_int", ExpressionType::Int64),
-                ("later", "later_float", ExpressionType::Float64),
-                ("later", "later_string", ExpressionType::String),
-            ]
-        );
-        assert!(result[0].display_label().contains("first"));
-        assert!(result[2].display_label().contains("later"));
-        assert!(!result[0].display_label().contains("later"));
-        assert!(!result[2].display_label().contains("first"));
-    }
-
-    #[test]
-    fn empty_candidate_reasons_distinguish_no_enabled_and_no_fields() {
-        let empty = OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::new(
-            vec![],
-            std::time::Duration::from_secs(1),
-        ));
-        let error = reference_candidates(&snapshot(vec![]), &empty).unwrap_err();
-        assert_eq!(
-            error.empty_reason(),
-            Some(ReferenceCandidateEmptyReason::NoEnabledStage)
-        );
-
-        let error = reference_candidates(
-            &snapshot(vec![stage("disabled", "Disabled", "missing", false)]),
-            &empty,
-        )
-        .unwrap_err();
-        assert_eq!(error, ReferenceCandidateError::NoEnabledStage);
-    }
-
-    #[test]
-    fn enabled_stage_without_decision_fields_has_a_distinct_empty_reason() {
-        let catalog = catalog_with_fields(vec![]);
-        let error = reference_candidates(
-            &snapshot(vec![stage("empty", "Empty", "color_mean_match", true)]),
-            &catalog,
-        )
-        .unwrap_err();
-        assert_eq!(error, ReferenceCandidateError::NoDecisionField);
-        assert_eq!(
-            error.empty_reason(),
-            Some(ReferenceCandidateEmptyReason::NoDecisionField)
-        );
-    }
-
-    #[test]
-    fn malformed_catalog_is_reported_instead_of_using_a_substitute_field() {
-        let catalog = catalog_with_fields(vec![
-            ("matched", ExpressionType::Bool),
-            ("matched", ExpressionType::Int64),
-        ]);
-        let error = reference_candidates(
-            &snapshot(vec![stage(
-                "inconsistent",
-                "Inconsistent",
-                "color_mean_match",
-                true,
-            )]),
-            &catalog,
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            ReferenceCandidateError::CatalogInconsistent { .. }
-        ));
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![stage(
-                    "inconsistent",
-                    "Inconsistent",
-                    "color_mean_match",
-                    true,
-                )]),
-                &catalog,
-                Some(&StageId::new("inconsistent").unwrap()),
-                Some(&DecisionFieldId::new("matched").unwrap()),
-            ),
-            ReferenceStatus::CatalogInconsistent { .. }
-        ));
-    }
-
-    #[test]
-    fn missing_operator_is_explicit_and_never_skipped() {
-        let catalog = formal_catalog();
-        let error = reference_candidates(
-            &snapshot(vec![stage("unknown", "Unknown", "not_registered", true)]),
-            &catalog,
-        )
-        .unwrap_err();
-        assert!(matches!(
-            error,
-            ReferenceCandidateError::MissingOperator { .. }
-        ));
-    }
-
-    #[test]
-    fn statuses_preserve_original_ids_and_never_auto_select() {
-        let catalog = formal_catalog();
-        let stage_id = StageId::new("removed").unwrap();
-        let field_id = DecisionFieldId::new("matched").unwrap();
-        assert!(matches!(
-            reference_status(&snapshot(vec![]), &catalog, Some(&stage_id), Some(&field_id)),
-            ReferenceStatus::StageMissing { stage_id: id, field_id: Some(actual) }
-                if id == stage_id && actual == field_id
-        ));
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![stage(
-                    "disabled",
-                    "Disabled",
-                    "color_mean_match",
-                    false
-                )]),
-                &catalog,
-                Some(&StageId::new("disabled").unwrap()),
-                Some(&field_id),
-            ),
-            ReferenceStatus::StageDisabled { .. }
-        ));
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![stage("present", "Present", "color_mean_match", true)]),
-                &catalog,
-                Some(&StageId::new("present").unwrap()),
-                Some(&DecisionFieldId::new("gone").unwrap()),
-            ),
-            ReferenceStatus::FieldMissing { .. }
-        ));
-        assert!(matches!(
-            reference_status(&snapshot(vec![]), &catalog, None, Some(&field_id)),
-            ReferenceStatus::StageUnselected { field_id: Some(actual) } if actual == field_id
-        ));
-    }
-
-    #[test]
-    fn registered_operator_replacement_reports_field_missing_and_preserves_ids() {
-        let catalog = catalog_with_operators(vec![
-            (
-                "original_operator",
-                "Original",
-                vec![("matched", ExpressionType::Bool)],
-            ),
-            (
-                "replacement_operator",
-                "Replacement",
-                vec![("other", ExpressionType::Float64)],
-            ),
-        ]);
-        let stage_id = StageId::new("present").unwrap();
-        let field_id = DecisionFieldId::new("matched").unwrap();
-
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![
-                    stage("present", "Present", "original_operator", true,)
-                ]),
-                &catalog,
-                Some(&stage_id),
-                Some(&field_id),
-            ),
-            ReferenceStatus::Valid { .. }
-        ));
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![stage(
-                    "present",
-                    "Present",
-                    "replacement_operator",
-                    true,
-                )]),
-                &catalog,
-                Some(&stage_id),
-                Some(&field_id),
-            ),
-            ReferenceStatus::FieldMissing {
-                stage_id: actual_stage,
-                field_id: actual_field,
-            } if actual_stage == stage_id && actual_field == field_id
-        ));
-    }
-
-    #[test]
-    fn valid_and_field_unselected_statuses_are_explicit() {
-        let catalog = catalog_with_fields(vec![("matched", ExpressionType::Bool)]);
-        let stage_id = StageId::new("present").unwrap();
-        let field_id = DecisionFieldId::new("matched").unwrap();
-        assert!(matches!(
-            reference_status(
-                &snapshot(vec![stage("present", "Present", "color_mean_match", true)]),
-                &catalog,
-                Some(&stage_id),
-                Some(&field_id),
-            ),
-            ReferenceStatus::Valid {
-                candidate: ReferenceCandidate { .. }
-            }
-        ));
-        assert_eq!(
-            reference_status(&snapshot(vec![]), &catalog, Some(&stage_id), None),
-            ReferenceStatus::FieldUnselected { stage_id }
-        );
-    }
-}
+#[path = "reference_candidates_tests.rs"]
+mod tests;

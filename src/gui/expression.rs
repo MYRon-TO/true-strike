@@ -2,7 +2,9 @@
 
 use crate::{
     domain::id::{DecisionFieldId, StageId},
-    scheme::{ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64},
+    scheme::{
+        ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue, FiniteF64,
+    },
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,6 +23,32 @@ pub enum ExpressionNodeKind {
     And,
     Or,
     Compare,
+}
+
+/// The type constraint used when offering stage-output references at an expression node.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidateTypeConstraint {
+    Any,
+    Exact(ExpressionType),
+    Numeric,
+}
+
+impl CandidateTypeConstraint {
+    #[must_use]
+    pub fn accepts(self, value_type: ExpressionType) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Exact(expected) => value_type == expected,
+            Self::Numeric => matches!(value_type, ExpressionType::Int64 | ExpressionType::Float64),
+        }
+    }
+}
+
+/// A local expression-context problem that prevents a meaningful candidate query.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CandidateTypeConstraintError {
+    InvalidPath,
+    OrderingRequiresNumeric(ExpressionType),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -83,6 +111,33 @@ impl DecisionRuleForm {
 }
 
 impl ExpressionNodeForm {
+    /// Calculates the constraint at `path` without performing complete expression validation.
+    ///
+    /// `reference_type` is intentionally local: an unresolved or invalid reference returns
+    /// `None` and therefore never gets guessed as a particular type.
+    pub fn candidate_type_constraint(
+        &self,
+        path: &[usize],
+        reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+    ) -> Result<CandidateTypeConstraint, CandidateTypeConstraintError> {
+        constraint_at(
+            self,
+            path,
+            CandidateTypeConstraint::Exact(ExpressionType::Bool),
+            reference_type,
+        )
+    }
+
+    /// Returns the locally known type of this node, if its type can be established without
+    /// validating the surrounding expression.
+    #[must_use]
+    pub fn known_type(
+        &self,
+        reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+    ) -> Option<ExpressionType> {
+        known_type(self, reference_type)
+    }
+
     pub fn from_expression(expression: &Expression) -> Self {
         match expression {
             Expression::Literal(value) => match value {
@@ -275,98 +330,109 @@ fn build_many(values: &[ExpressionNodeForm]) -> Result<Vec<Expression>, Expressi
     values.iter().map(ExpressionNodeForm::build).collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+fn constraint_at(
+    node: &ExpressionNodeForm,
+    path: &[usize],
+    expected: CandidateTypeConstraint,
+    reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+) -> Result<CandidateTypeConstraint, CandidateTypeConstraintError> {
+    if path.is_empty() {
+        return Ok(expected);
+    }
 
-    #[test]
-    fn all_closed_expression_nodes_and_operators_build_without_text_dsl() {
-        let reference = ExpressionNodeForm::StageOutputRef {
-            stage_id: "stage".into(),
-            field_id: "matched".into(),
-        };
-        let logical = ExpressionNodeForm::And(vec![
-            reference.clone(),
-            ExpressionNodeForm::Not(Box::default()),
-        ]);
-        assert!(logical.build().is_ok());
-        assert!(
-            ExpressionNodeForm::Or(vec![
-                ExpressionNodeForm::default(),
-                ExpressionNodeForm::default()
-            ])
-            .build()
-            .is_ok()
-        );
-        for operator in [
-            ComparisonOperator::Eq,
-            ComparisonOperator::Ne,
-            ComparisonOperator::Lt,
-            ComparisonOperator::Le,
-            ComparisonOperator::Gt,
-            ComparisonOperator::Ge,
-        ] {
-            assert!(
-                ExpressionNodeForm::Compare {
-                    operator,
-                    left: Box::new(ExpressionNodeForm::Literal {
-                        kind: LiteralKind::Int64,
-                        value: "1".into()
-                    }),
-                    right: Box::new(ExpressionNodeForm::Literal {
-                        kind: LiteralKind::Int64,
-                        value: "2".into()
-                    })
+    let (&index, remainder) = path
+        .split_first()
+        .ok_or(CandidateTypeConstraintError::InvalidPath)?;
+    match node {
+        ExpressionNodeForm::Not(operand) if index == 0 => constraint_at(
+            operand,
+            remainder,
+            CandidateTypeConstraint::Exact(ExpressionType::Bool),
+            reference_type,
+        ),
+        ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => operands
+            .get(index)
+            .ok_or(CandidateTypeConstraintError::InvalidPath)
+            .and_then(|operand| {
+                constraint_at(
+                    operand,
+                    remainder,
+                    CandidateTypeConstraint::Exact(ExpressionType::Bool),
+                    reference_type,
+                )
+            }),
+        ExpressionNodeForm::Compare {
+            operator,
+            left,
+            right,
+        } => {
+            let sibling = match index {
+                0 => right.as_ref(),
+                1 => left.as_ref(),
+                _ => return Err(CandidateTypeConstraintError::InvalidPath),
+            };
+            let constraint = match operator {
+                ComparisonOperator::Eq | ComparisonOperator::Ne => {
+                    known_type(sibling, reference_type)
+                        .map_or(CandidateTypeConstraint::Any, CandidateTypeConstraint::Exact)
                 }
-                .build()
-                .is_ok()
-            );
+                ComparisonOperator::Lt
+                | ComparisonOperator::Le
+                | ComparisonOperator::Gt
+                | ComparisonOperator::Ge => match known_type(sibling, reference_type) {
+                    Some(ExpressionType::Int64) => {
+                        CandidateTypeConstraint::Exact(ExpressionType::Int64)
+                    }
+                    Some(ExpressionType::Float64) => {
+                        CandidateTypeConstraint::Exact(ExpressionType::Float64)
+                    }
+                    Some(value_type) => {
+                        return Err(CandidateTypeConstraintError::OrderingRequiresNumeric(
+                            value_type,
+                        ));
+                    }
+                    None => CandidateTypeConstraint::Numeric,
+                },
+            };
+            if remainder.is_empty() {
+                Ok(constraint)
+            } else {
+                let child = match index {
+                    0 => left.as_ref(),
+                    1 => right.as_ref(),
+                    _ => unreachable!(),
+                };
+                constraint_at(child, remainder, constraint, reference_type)
+            }
+        }
+        ExpressionNodeForm::Not(_) => Err(CandidateTypeConstraintError::InvalidPath),
+        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. } => {
+            Err(CandidateTypeConstraintError::InvalidPath)
         }
     }
+}
 
-    #[test]
-    fn rule_round_trip_preserves_structure() {
-        let rule = DecisionRule::Expression(Expression::Not(Box::new(Expression::Literal(
-            ExpressionValue::Bool(true),
-        ))));
-        assert_eq!(DecisionRuleForm::from_rule(&rule).build().unwrap(), rule);
-    }
-
-    #[test]
-    fn invalid_local_values_do_not_produce_ast() {
-        assert!(
-            ExpressionNodeForm::Literal {
-                kind: LiteralKind::Float64,
-                value: "NaN".into()
-            }
-            .build()
-            .is_err()
-        );
-        assert!(ExpressionNodeForm::And(vec![]).build().is_err());
-    }
-
-    #[test]
-    fn prefix_tree_paths_replace_and_resize_nested_nodes() {
-        let mut root = ExpressionNodeForm::default();
-        assert!(root.replace_at(&[], ExpressionNodeKind::And));
-        assert!(root.replace_at(&[0], ExpressionNodeKind::Not));
-        assert!(root.replace_at(&[0, 0], ExpressionNodeKind::StageOutputRef));
-        assert!(root.add_operand_at(&[]));
-        assert_eq!(
-            match &root {
-                ExpressionNodeForm::And(values) => values.len(),
-                _ => 0,
-            },
-            3
-        );
-        assert!(root.remove_operand_at(&[], 2));
-        assert!(matches!(
-            root.node(&[0, 0]),
-            Some(ExpressionNodeForm::StageOutputRef { .. })
-        ));
-        assert!(
-            root.build().is_err(),
-            "blank structured references remain local errors"
-        );
+fn known_type(
+    node: &ExpressionNodeForm,
+    reference_type: impl Fn(&str, &str) -> Option<ExpressionType> + Copy,
+) -> Option<ExpressionType> {
+    match node {
+        ExpressionNodeForm::Literal { kind, .. } => Some(match kind {
+            LiteralKind::Bool => ExpressionType::Bool,
+            LiteralKind::Int64 => ExpressionType::Int64,
+            LiteralKind::Float64 => ExpressionType::Float64,
+            LiteralKind::String => ExpressionType::String,
+        }),
+        ExpressionNodeForm::StageOutputRef { stage_id, field_id } => {
+            reference_type(stage_id, field_id)
+        }
+        ExpressionNodeForm::Not(_) | ExpressionNodeForm::And(_) | ExpressionNodeForm::Or(_) => {
+            Some(ExpressionType::Bool)
+        }
+        ExpressionNodeForm::Compare { .. } => Some(ExpressionType::Bool),
     }
 }
+
+#[cfg(test)]
+#[path = "expression_tests.rs"]
+mod tests;
