@@ -121,7 +121,7 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
 }
 
 #[test]
-fn result_text_distinguishes_kind_pass_fail_and_execution_failure() {
+fn result_display_distinguishes_pass_fail_and_execution_failure() {
     use crate::{
         domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp},
         inspection::{
@@ -164,14 +164,67 @@ fn result_text_distinguishes_kind_pass_fail_and_execution_failure() {
         }),
     );
 
-    let pass_text = texts::presentation_outcome_text(&pass);
-    let fail_text = texts::presentation_outcome_text(&fail);
-    let failed_text = texts::presentation_outcome_text(&failed);
-    assert!(pass_text.contains("测试检查") && pass_text.contains("结果：通过"));
-    assert!(fail_text.contains("生产检查") && fail_text.contains("结果：不通过"));
-    assert!(failed_text.contains("结果：执行失败"));
-    assert!(failed_text.contains("decision.failed"));
-    assert!(!failed_text.contains("private execution diagnostic"));
+    assert_eq!(
+        result_views::result_tone(&pass),
+        result_views::ResultTone::Pass
+    );
+    assert_eq!(
+        result_views::result_tone(&fail),
+        result_views::ResultTone::Fail
+    );
+    assert_eq!(
+        result_views::result_tone(&failed),
+        result_views::ResultTone::Failed
+    );
+    let InspectionPresentationOutcome::Failed(error) = failed.outcome() else {
+        panic!("expected failed presentation");
+    };
+    let (summary, code) = result_views::inspection_error_display(error);
+    assert!(summary.contains("判定规则"));
+    assert_eq!(code, "decision.failed");
+    assert!(!summary.contains("private execution diagnostic"));
+}
+
+#[test]
+fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it() {
+    use crate::{
+        domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp},
+        inspection::{
+            presentation::{InspectionPresentation, InspectionPresentationOutcome},
+            result::{InspectionCoreOutput, InspectionDecision, Visualization},
+        },
+    };
+    use std::{sync::Arc, time::Instant};
+
+    let frame = Arc::new(Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(1, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
+    ));
+    let presentation = InspectionPresentation::new(
+        metadata(InspectionKind::Test),
+        frame,
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision: InspectionDecision::Pass,
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }),
+    );
+    let started = Instant::now();
+    let mut flash = result_views::ResultFlash::default();
+
+    flash.observe(Some(&presentation), started);
+    assert_eq!(flash.tone(), Some(result_views::ResultTone::Pass));
+    flash.expire(started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1));
+    assert_eq!(flash.tone(), Some(result_views::ResultTone::Pass));
+
+    flash.observe(
+        Some(&presentation),
+        started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1),
+    );
+    flash.expire(started + result_views::RESULT_FLASH_DURATION);
+    assert_eq!(flash.tone(), None);
 }
 
 #[test]

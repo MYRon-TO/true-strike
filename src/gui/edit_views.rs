@@ -1,8 +1,6 @@
 use super::*;
 use iced::widget::{column, row};
 
-use super::views::presentation_view;
-
 pub(super) fn edit_view<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
@@ -160,9 +158,10 @@ pub(super) fn edit_view<'a>(
                         shell.roi_selection.temporary_rect(),
                         !locked && shell.leave_state.is_none(),
                         shell.roi_selection.is_dragging(),
+                        shell.result_flash.tone(),
                     ),
                     text("最近一次测试结果").size(20),
-                    scrollable(presentation_view(
+                    scrollable(result_views::presentation_view(
                         screen.presentation.as_deref(),
                         shell.presentation.as_ref()
                     ))

@@ -418,6 +418,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.candidate_path = None;
             shell.notice = None;
             shell.presentation = None;
+            shell.result_flash.clear();
             shell.preview_slot.refresh(None);
             shell.preview = None;
             Task::none()

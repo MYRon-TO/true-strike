@@ -1,6 +1,7 @@
 use super::*;
 
 pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
+    shell.result_flash.expire(std::time::Instant::now());
     let Some(runtime) = shell.started.as_mut() else {
         return Task::none();
     };
@@ -55,6 +56,17 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .map(frames::presentation_image),
             _ => None,
         };
+        let presentation = match &runtime.snapshot.screen {
+            Screen::Edit(screen) => screen.presentation.clone(),
+            Screen::Production(screen) => screen.presentation.clone(),
+            Screen::Home | Screen::Unavailable => {
+                shell.result_flash.clear();
+                None
+            }
+        };
+        shell
+            .result_flash
+            .observe(presentation.as_deref(), std::time::Instant::now());
         if let Screen::Edit(screen) = &runtime.snapshot.screen {
             if let Some(observation) = shell.modify_observation.as_mut() {
                 observation.observe_snapshot(screen.draft.draft_version);

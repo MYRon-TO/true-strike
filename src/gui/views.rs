@@ -1,9 +1,7 @@
 use super::*;
 
 use super::leave::LeaveState;
-use super::texts::{
-    camera_status_text, command_status_text, inspection_status_text, presentation_outcome_text,
-};
+use super::texts::{camera_status_text, command_status_text, inspection_status_text};
 use iced::widget::{column, row};
 
 pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
@@ -136,6 +134,7 @@ fn production_view<'a>(
             None,
             false,
             false,
+            shell.result_flash.tone(),
         )
     ]
     .spacing(8)
@@ -147,7 +146,10 @@ fn production_view<'a>(
             "当前状态：{}",
             inspection_status_text(&shell.started.as_ref().unwrap().snapshot.inspection_status)
         )),
-        presentation_view(screen.presentation.as_deref(), shell.presentation.as_ref()),
+        result_views::presentation_view(
+            screen.presentation.as_deref(),
+            shell.presentation.as_ref()
+        ),
     ]
     .spacing(8);
 
@@ -209,41 +211,4 @@ fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> El
         }
     };
     container(content).padding(24).center(Length::Fill).into()
-}
-
-pub(super) fn presentation_view<'a>(
-    presentation: Option<&'a InspectionPresentation>,
-    handle: Option<&'a (FrameId, image::Handle)>,
-) -> Element<'a, Message> {
-    let Some(presentation) = presentation else {
-        return text("最近检查：暂无").into();
-    };
-    let mut result = column![text(presentation_outcome_text(presentation))].spacing(6);
-    if let Some((_, handle)) = handle {
-        result = result
-            .push(text("关联检查 Frame"))
-            .push(image(handle.clone()).width(300));
-    }
-    if let InspectionPresentationOutcome::Completed(output) = presentation.outcome() {
-        result = result.push(text("测量明细").size(18));
-        if output.measurements.is_empty() {
-            result = result.push(text("无测量数据"));
-        }
-        for measurement in &output.measurements {
-            let value = match measurement.value {
-                crate::inspection::result::MeasurementValue::Int64(value) => value.to_string(),
-                crate::inspection::result::MeasurementValue::Float64(value) => {
-                    value.get().to_string()
-                }
-            };
-            result = result.push(text(format!(
-                "{} / {}：{} ({:?})",
-                measurement.stage_id.as_str(),
-                measurement.field_id.as_str(),
-                value,
-                measurement.unit
-            )));
-        }
-    }
-    result.into()
 }

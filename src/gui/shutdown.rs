@@ -71,4 +71,5 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.preview_slot.refresh(None);
     shell.preview = None;
     shell.presentation = None;
+    shell.result_flash.clear();
 }

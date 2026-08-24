@@ -1,7 +1,7 @@
 {
   "format_version": 1,
   "scheme_id": "scheme_a",
-  "revision": 7,
+  "revision": 9,
   "name": "颜色检查",
   "stages": [
     {
@@ -31,24 +31,9 @@
   "decision_rule": {
     "kind": "expression",
     "expression": {
-      "kind": "not",
-      "operand": {
-        "kind": "not",
-        "operand": {
-          "kind": "compare",
-          "operator": "eq",
-          "left": {
-            "kind": "literal",
-            "type": "bool",
-            "value": false
-          },
-          "right": {
-            "kind": "literal",
-            "type": "bool",
-            "value": false
-          }
-        }
-      }
+      "kind": "stage_output_ref",
+      "stage_id": "color_check",
+      "field_id": "matched"
     }
   }
 }

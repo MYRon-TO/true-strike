@@ -9,6 +9,7 @@ mod interaction;
 mod leave;
 mod preview_geometry;
 mod refresh;
+mod result_views;
 mod roi;
 mod shutdown;
 mod stage_selection;
@@ -40,6 +41,7 @@ use iced::{
     window,
 };
 use leave::LeaveState;
+use result_views::ResultFlash;
 use roi::RoiSelection;
 use stage_selection::StageSelection;
 use tokio::sync::watch;
@@ -91,6 +93,7 @@ struct Shell {
     presentation: Option<(FrameId, image::Handle)>,
     stage_selection: StageSelection,
     roi_selection: RoiSelection,
+    result_flash: ResultFlash,
     unsaved_changes: bool,
     edit_session_id: Option<crate::domain::id::ModeSessionId>,
     leave_state: Option<LeaveState>,
@@ -131,6 +134,7 @@ impl Default for Shell {
             presentation: None,
             stage_selection: StageSelection::default(),
             roi_selection: RoiSelection::default(),
+            result_flash: ResultFlash::default(),
             unsaved_changes: false,
             edit_session_id: None,
             leave_state: None,

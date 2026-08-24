@@ -90,6 +90,7 @@ pub fn preview<'a>(
     temporary: Option<NormalizedRect>,
     editable: bool,
     dragging: bool,
+    result: Option<result_views::ResultTone>,
 ) -> Element<'a, Message> {
     let Some(frame) = frame else {
         return container(text("无可用帧")).center(Length::Fill).into();
@@ -100,6 +101,7 @@ pub fn preview<'a>(
         temporary,
         editable,
         dragging,
+        result,
     })
 }
 
@@ -109,6 +111,7 @@ struct RoiPreview<'a> {
     temporary: Option<NormalizedRect>,
     editable: bool,
     dragging: bool,
+    result: Option<result_views::ResultTone>,
 }
 
 impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview<'_> {
@@ -235,6 +238,9 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview<'_> {
                 Color::from_rgb8(255, 190, 0),
             );
         }
+        if let Some(tone) = self.result {
+            draw_result_banner(renderer, image, tone, *viewport);
+        }
         iced::advanced::Renderer::end_layer(renderer);
     }
 }
@@ -296,4 +302,51 @@ fn draw_label(
         );
     }
     renderer.fill_text(label_text(), position, color, viewport);
+}
+
+fn draw_result_banner(
+    renderer: &mut iced::Renderer,
+    image: Rectangle,
+    tone: result_views::ResultTone,
+    viewport: Rectangle,
+) {
+    use iced::advanced::Renderer as _;
+
+    let width = (image.width * 0.72).clamp(220.0, 520.0).min(image.width);
+    let height = (image.height * 0.24).clamp(72.0, 120.0).min(image.height);
+    let bounds = Rectangle {
+        x: image.center_x() - width / 2.0,
+        y: image.center_y() - height / 2.0,
+        width,
+        height,
+    };
+    renderer.fill_quad(
+        renderer::Quad {
+            bounds,
+            border: iced::Border {
+                color: Color::WHITE,
+                width: 4.0,
+                radius: 8.0.into(),
+            },
+            snap: true,
+            ..renderer::Quad::default()
+        },
+        tone.background(),
+    );
+    renderer.fill_text(
+        text::Text {
+            content: tone.label().to_owned(),
+            bounds: bounds.size(),
+            size: Pixels((height * 0.48).clamp(34.0, 58.0)),
+            line_height: text::LineHeight::default(),
+            font: Font::DEFAULT,
+            align_x: text::Alignment::Center,
+            align_y: alignment::Vertical::Center,
+            shaping: text::Shaping::Advanced,
+            wrapping: text::Wrapping::None,
+        },
+        Point::new(bounds.center_x(), bounds.center_y()),
+        Color::WHITE,
+        viewport,
+    );
 }

@@ -2,7 +2,6 @@ use super::*;
 
 use crate::{
     app_controller::snapshot::ForegroundOperation,
-    inspection::result::InspectionError,
     scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase},
 };
 
@@ -206,42 +205,6 @@ fn color_field_text(field: ColorField) -> &'static str {
         ColorField::ToleranceHDeg => "HSV 容差色相 h_deg",
         ColorField::ToleranceS => "HSV 容差饱和度 s",
         ColorField::ToleranceV => "HSV 容差明度 v",
-    }
-}
-
-pub(super) fn presentation_outcome_text(presentation: &InspectionPresentation) -> String {
-    let kind = match edit::presentation_kind(presentation) {
-        InspectionKind::Test => "测试检查",
-        InspectionKind::Production => "生产检查",
-    };
-    match presentation.outcome() {
-        InspectionPresentationOutcome::Completed(output) => match output.decision {
-            InspectionDecision::Pass => {
-                format!(
-                    "最近检查：{kind}\n结果：通过\n测量明细：{:?}",
-                    output.measurements
-                )
-            }
-            InspectionDecision::Fail => format!(
-                "最近检查：{kind}\n结果：不通过\n测量明细：{:?}\n缺陷明细：{:?}",
-                output.measurements, output.defects
-            ),
-        },
-        InspectionPresentationOutcome::Failed(error) => {
-            let (summary, code) = inspection_error_summary(error);
-            format!("最近检查：{kind}\n结果：执行失败\n原因：{summary}\n错误码：{code}")
-        }
-    }
-}
-
-fn inspection_error_summary(error: &InspectionError) -> (&'static str, &str) {
-    match error {
-        InspectionError::OperatorExecutionFailed { code, .. } => {
-            ("阶段算子执行失败，请检查阶段参数后重试", code)
-        }
-        InspectionError::DecisionEvaluationFailed { code, .. } => {
-            ("判定规则执行失败，请检查判定规则后重试", code)
-        }
     }
 }
 
