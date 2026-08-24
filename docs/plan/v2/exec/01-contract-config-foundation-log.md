@@ -15,5 +15,14 @@
 | 4. 迁移 StageConfig、严格 v2 codec 和 fixtures | 完成 | `3b944d8` | config codec/domain、scheme codec/validation、全量测试、fmt、clippy 通过 | 无 |
 | 5. 实现 SetStageDisplayName 草稿修改闭环 | 完成 | `8585814` | mutation、App Controller、edit workflow、fmt、clippy 通过 | 首次复核补充阶段参数引用不变测试后通过 |
 | 6. 在 Inspection Plan 中固定显示名称 | 完成 | `60098ee` | scheme plan、inspection core、fmt、clippy 通过 | 无 |
-| 7. 泛化生产快照并只读展示名称 | 未开始 | — | — | — |
+| 7. 泛化生产快照并只读展示名称 | 完成 | `5ebc534` | snapshot、GUI、全量测试、fmt、clippy 通过；GUI 手工门禁通过 | 第 5 项按用户选择以自动化非颜色算子投影测试替代 |
 | 8. 阶段 1 回归与资料清理 | 未开始 | — | — | — |
+
+## GUI 手工测试结果
+
+- 编辑列表显示 `display_name` 与 `stage_id`：通过。
+- 重复 `display_name`、不同 `stage_id` 的阶段可分别正确操作：通过。
+- 编辑界面不存在名称编辑控件：通过。
+- 生产模式阶段展示和颜色 ROI：通过。
+- 非颜色已注册算子：当前正式注册表无可用手工入口；经用户选择，以自动化 `ProductionStageVisualization::None` 投影测试替代并通过。
+- v1 配置加载失败，应用不崩溃并保持原模式：通过。
