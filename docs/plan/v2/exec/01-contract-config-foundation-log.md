@@ -13,7 +13,7 @@
 | 2. 同步消息、用例、资源和系统不变量 | 完成 | `ad9c067` | `git diff --check` 通过；完整草稿结构交叉检查通过 | 无 |
 | 3. 增加名称校验和结构化错误基础 | 完成 | `152c2a2` | `cargo test scheme::`、fmt、clippy 通过 | 无 |
 | 4. 迁移 StageConfig、严格 v2 codec 和 fixtures | 完成 | `3b944d8` | config codec/domain、scheme codec/validation、全量测试、fmt、clippy 通过 | 无 |
-| 5. 实现 SetStageDisplayName 草稿修改闭环 | 未开始 | — | — | — |
+| 5. 实现 SetStageDisplayName 草稿修改闭环 | 完成 | `8585814` | mutation、App Controller、edit workflow、fmt、clippy 通过 | 首次复核补充阶段参数引用不变测试后通过 |
 | 6. 在 Inspection Plan 中固定显示名称 | 未开始 | — | — | — |
 | 7. 泛化生产快照并只读展示名称 | 未开始 | — | — | — |
 | 8. 阶段 1 回归与资料清理 | 未开始 | — | — | — |
