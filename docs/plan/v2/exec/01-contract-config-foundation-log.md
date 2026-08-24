@@ -16,7 +16,7 @@
 | 5. 实现 SetStageDisplayName 草稿修改闭环 | 完成 | `8585814` | mutation、App Controller、edit workflow、fmt、clippy 通过 | 首次复核补充阶段参数引用不变测试后通过 |
 | 6. 在 Inspection Plan 中固定显示名称 | 完成 | `60098ee` | scheme plan、inspection core、fmt、clippy 通过 | 无 |
 | 7. 泛化生产快照并只读展示名称 | 完成 | `5ebc534` | snapshot、GUI、全量测试、fmt、clippy 通过；GUI 手工门禁通过 | 第 5 项按用户选择以自动化非颜色算子投影测试替代 |
-| 8. 阶段 1 回归与资料清理 | 未开始 | — | — | — |
+| 8. 阶段 1 回归与资料清理 | 完成 | `36711a9` | edit/production/shutdown workflow、全量测试、fmt、clippy 通过 | shutdown 瞬态失败完整重跑后通过 |
 
 ## GUI 手工测试结果
 
