@@ -9,6 +9,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
     if !shutdown::allows_message(shell.shutdown, &message) {
         return Task::none();
     }
+    let message = match interaction::handle(shell, message) {
+        Ok(task) => return task,
+        Err(message) => message,
+    };
 
     match message {
         Message::Start => Task::perform(
@@ -41,7 +45,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             }
         }
         Message::Refresh => refresh::latest_values(shell),
-        Message::Exit | Message::WindowClose => shutdown::request(shell),
+        Message::Exit | Message::WindowClose => leave::request(shell, leave::LeaveIntent::Shutdown),
         Message::ShutdownFinished(_) => {
             shell.shutdown = GuiShutdownState::Completed;
             iced::exit()
@@ -89,6 +93,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::SelectStage(stage_id) => {
             shell.stage_selection.select(stage_id);
+            shell.roi_selection.cancel();
             Task::none()
         }
         Message::EditName(value) => {
@@ -329,12 +334,12 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             };
             match observation.observe_response(&response) {
                 ModifyOutcome::PendingOrComplete(true) => {
-                    finish_modify(shell, Some("草稿修改成功".into()))
+                    finish_modify(shell, true, Some("草稿修改成功".into()))
                 }
                 ModifyOutcome::PendingOrComplete(false) => {
                     shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
-                ModifyOutcome::Failed(error) => finish_modify(shell, Some(error)),
+                ModifyOutcome::Failed(error) => finish_modify(shell, false, Some(error)),
             }
             Task::none()
         }
@@ -350,10 +355,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Message::Saved(client.save_draft().await)
         }),
         Message::Saved(response) => {
-            shell.command_in_flight = false;
             shell.notice = Some(save_response_text(&response));
+            let continuation = leave::observe_save(shell, &response);
             let _ = refresh::latest_values(shell);
-            Task::none()
+            continuation.unwrap_or_else(Task::none)
         }
         Message::StartTestInspection => command_task(shell, |client| async move {
             Message::TestInspectionStarted(client.start_test_inspection().await)
@@ -398,20 +403,14 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.notice = Some(inspection_response_text(&response));
             Task::none()
         }
-        Message::ReturnHome => {
-            let Some(runtime) = shell.started.as_ref() else {
-                return Task::none();
-            };
-            shell.command_in_flight = true;
-            let client = runtime.client.clone();
-            Task::perform(
-                async move { client.return_home().await },
-                Message::ReturnedHome,
-            )
-        }
+        Message::ReturnHome => leave::request(shell, leave::LeaveIntent::ReturnHome),
         Message::ReturnedHome(ReturnHomeResponse::ReturnedHome) => {
             shell.command_in_flight = false;
             shell.modify_observation = None;
+            shell.roi_selection.cancel();
+            shell.unsaved_changes = false;
+            shell.edit_session_id = None;
+            shell.leave_state = None;
             shell.edit_form = None;
             shell.selected_expression_path.clear();
             shell.stage_selection.clear();
@@ -424,6 +423,14 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::ReturnedHome(ReturnHomeResponse::ShuttingDown) => Task::none(),
+        Message::RoiPressed(_)
+        | Message::RoiMoved(_)
+        | Message::RoiReleased(_)
+        | Message::LeaveSave
+        | Message::LeaveDiscard
+        | Message::LeaveCancel => {
+            unreachable!("local interaction messages are handled before command dispatch")
+        }
     }
 }
 
@@ -442,9 +449,13 @@ where
     Task::perform(operation(runtime.client.clone()), |message| message)
 }
 
-fn finish_modify(shell: &mut Shell, notice: Option<String>) {
+fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
+    shell.roi_selection.cancel();
+    if succeeded {
+        shell.unsaved_changes = true;
+    }
     shell.notice = notice;
     if let Some(runtime) = shell.started.as_ref()
         && let Screen::Edit(screen) = &runtime.snapshot.screen

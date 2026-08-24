@@ -1,0 +1,299 @@
+//! ROI preview drawing, pointer gestures, and GUI-local selection state.
+
+use super::*;
+use crate::scheme::NormalizedRoi;
+use iced::advanced::text::Renderer as _;
+use iced::advanced::{
+    Clipboard, Layout, Shell as EventShell, Widget, layout, mouse, renderer, text, widget::Tree,
+};
+use iced::{Color, Event, Font, Pixels, Point, Rectangle, Size, alignment, border};
+
+use super::preview_geometry::{self, NormalizedRect};
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub enum RoiSelection {
+    #[default]
+    Idle,
+    Dragging {
+        mode_session_id: crate::domain::id::ModeSessionId,
+        stage_id: StageId,
+        start: Point,
+        current: Point,
+    },
+    Submitting {
+        mode_session_id: crate::domain::id::ModeSessionId,
+        stage_id: StageId,
+        pending_roi: NormalizedRect,
+    },
+}
+
+impl RoiSelection {
+    pub fn temporary_rect(&self) -> Option<NormalizedRect> {
+        match self {
+            Self::Dragging { start, current, .. } => preview_geometry::drag_rect(*start, *current),
+            Self::Submitting { pending_roi, .. } => Some(*pending_roi),
+            Self::Idle => None,
+        }
+    }
+
+    pub fn is_dragging(&self) -> bool {
+        matches!(self, Self::Dragging { .. })
+    }
+    pub fn cancel(&mut self) {
+        *self = Self::Idle;
+    }
+}
+
+pub fn authoritative_edit_roi(
+    screen: &EditScreenSnapshot,
+    selected: Option<&StageId>,
+) -> Option<(StageId, NormalizedRect, bool)> {
+    let selected = selected?;
+    let stage = screen
+        .draft
+        .stages
+        .iter()
+        .find(|stage| &stage.stage_id == selected)?;
+    if stage.operator_id.as_str() != form::COLOR_MEAN_MATCH_OPERATOR_ID {
+        return None;
+    }
+    let parameters = crate::scheme::operators::color_mean_match::parse_validated(&stage.parameters);
+    Some((stage.stage_id.clone(), parameters.roi.into(), stage.enabled))
+}
+
+pub fn authoritative_production_roi(
+    screen: &crate::app_controller::snapshot::ProductionScreenSnapshot,
+    selected: Option<&StageId>,
+) -> Option<(StageId, NormalizedRect, bool)> {
+    let selected = selected?;
+    let stage = screen
+        .stages
+        .iter()
+        .find(|stage| &stage.stage_id == selected && stage.enabled)?;
+    Some((stage.stage_id.clone(), stage.roi.into(), true))
+}
+
+impl From<NormalizedRoi> for NormalizedRect {
+    fn from(value: NormalizedRoi) -> Self {
+        Self {
+            x: value.x,
+            y: value.y,
+            width: value.width,
+            height: value.height,
+        }
+    }
+}
+
+pub fn preview<'a>(
+    frame: Option<&'a PreviewImage>,
+    roi: Option<(StageId, NormalizedRect, bool)>,
+    temporary: Option<NormalizedRect>,
+    editable: bool,
+    dragging: bool,
+) -> Element<'a, Message> {
+    let Some(frame) = frame else {
+        return container(text("无可用帧")).center(Length::Fill).into();
+    };
+    Element::new(RoiPreview {
+        frame,
+        roi,
+        temporary,
+        editable,
+        dragging,
+    })
+}
+
+struct RoiPreview<'a> {
+    frame: &'a PreviewImage,
+    roi: Option<(StageId, NormalizedRect, bool)>,
+    temporary: Option<NormalizedRect>,
+    editable: bool,
+    dragging: bool,
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview<'_> {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fill)
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fill)
+    }
+
+    fn update(
+        &mut self,
+        _tree: &mut Tree,
+        event: &Event,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _renderer: &iced::Renderer,
+        _clipboard: &mut dyn Clipboard,
+        shell: &mut EventShell<'_, Message>,
+        _viewport: &Rectangle,
+    ) {
+        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
+        else {
+            return;
+        };
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if self.editable => {
+                if let Some(point) = cursor
+                    .position()
+                    .and_then(|point| preview_geometry::display_to_normalized(point, image))
+                {
+                    shell.publish(Message::RoiPressed(point));
+                    shell.capture_event();
+                }
+            }
+            Event::Mouse(mouse::Event::CursorMoved { position }) if self.dragging => {
+                shell.publish(Message::RoiMoved(preview_geometry::clamp_to_normalized(
+                    *position, image,
+                )));
+                shell.capture_event();
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.dragging => {
+                let point = cursor
+                    .position()
+                    .map(|point| preview_geometry::clamp_to_normalized(point, image));
+                shell.publish(Message::RoiReleased(point));
+                shell.capture_event();
+            }
+            _ => {}
+        }
+    }
+
+    fn mouse_interaction(
+        &self,
+        _tree: &Tree,
+        layout: Layout<'_>,
+        cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+        _renderer: &iced::Renderer,
+    ) -> mouse::Interaction {
+        if self.editable && cursor.is_over(layout.bounds()) {
+            mouse::Interaction::Crosshair
+        } else {
+            mouse::Interaction::None
+        }
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        viewport: &Rectangle,
+    ) {
+        iced::widget::image::draw(
+            renderer,
+            layout,
+            &self.frame.handle,
+            None,
+            border::Radius::default(),
+            iced::ContentFit::Contain,
+            iced::widget::image::FilterMethod::Linear,
+            iced::Rotation::default(),
+            1.0,
+            1.0,
+        );
+        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
+        else {
+            return;
+        };
+        // WGPU batches quads before images inside one layer. A separate layer is
+        // required so ROI geometry is composited above the preview image.
+        iced::advanced::Renderer::start_layer(renderer, layout.bounds());
+        if let Some((stage_id, roi, enabled)) = &self.roi {
+            let color = if *enabled {
+                Color::from_rgb8(0, 220, 90)
+            } else {
+                Color::from_rgba8(180, 180, 180, 0.65)
+            };
+            let bounds = preview_geometry::normalized_to_display(*roi, image);
+            draw_outline(renderer, bounds, color);
+            draw_label(
+                renderer,
+                stage_id.as_str(),
+                Point::new(bounds.x + 3.0, bounds.y + 2.0),
+                image.width,
+                color,
+                *viewport,
+            );
+        }
+        if let Some(temporary) = self.temporary {
+            draw_outline(
+                renderer,
+                preview_geometry::normalized_to_display(temporary, image),
+                Color::from_rgb8(255, 190, 0),
+            );
+        }
+        iced::advanced::Renderer::end_layer(renderer);
+    }
+}
+
+fn draw_outline(renderer: &mut iced::Renderer, bounds: Rectangle, color: Color) {
+    use iced::advanced::Renderer as _;
+
+    for (width, border_color) in [(5.0, Color::WHITE), (2.0, color)] {
+        renderer.fill_quad(
+            renderer::Quad {
+                bounds,
+                border: iced::Border {
+                    color: border_color,
+                    width,
+                    radius: border::Radius::default(),
+                },
+                snap: true,
+                ..renderer::Quad::default()
+            },
+            Color::TRANSPARENT,
+        );
+    }
+}
+
+fn draw_label(
+    renderer: &mut iced::Renderer,
+    label: &str,
+    position: Point,
+    max_width: f32,
+    color: Color,
+    viewport: Rectangle,
+) {
+    let label_text = || text::Text {
+        content: label.to_owned(),
+        bounds: Size::new(max_width, 20.0),
+        size: Pixels(14.0),
+        line_height: text::LineHeight::default(),
+        font: Font::DEFAULT,
+        align_x: text::Alignment::Left,
+        align_y: alignment::Vertical::Top,
+        shaping: text::Shaping::Advanced,
+        wrapping: text::Wrapping::None,
+    };
+    for offset in [
+        (-1.0, -1.0),
+        (0.0, -1.0),
+        (1.0, -1.0),
+        (-1.0, 0.0),
+        (1.0, 0.0),
+        (-1.0, 1.0),
+        (0.0, 1.0),
+        (1.0, 1.0),
+    ] {
+        renderer.fill_text(
+            label_text(),
+            Point::new(position.x + offset.0, position.y + offset.1),
+            Color::WHITE,
+            viewport,
+        );
+    }
+    renderer.fill_text(label_text(), position, color, viewport);
+}

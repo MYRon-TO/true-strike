@@ -1,5 +1,18 @@
 use super::*;
 
+#[derive(Clone)]
+pub(super) struct PreviewImage {
+    pub handle: image::Handle,
+    pub width: u32,
+    pub height: u32,
+}
+
+impl PreviewImage {
+    pub fn dimensions(&self) -> iced::Size<u32> {
+        iced::Size::new(self.width, self.height)
+    }
+}
+
 pub(super) fn frame_image(frame: &Frame) -> (FrameId, image::Handle) {
     let rgb = frame.image();
     (
@@ -15,17 +28,18 @@ pub(super) fn frame_image(frame: &Frame) -> (FrameId, image::Handle) {
     )
 }
 
-pub(super) fn preview_frame_image(frame: &Frame) -> (FrameId, image::Handle) {
+pub(super) fn preview_frame_image(frame: &Frame) -> PreviewImage {
     let rgb = frame.image();
     let source_width = rgb.width().get();
     let source_height = rgb.height().get();
     let (width, height) = fit_preview_dimensions(source_width, source_height);
     let pixels = resize_rgb8_to_rgba(rgb.pixels(), source_width, source_height, width, height);
 
-    (
-        frame.frame_id(),
-        image::Handle::from_rgba(width, height, pixels),
-    )
+    PreviewImage {
+        handle: image::Handle::from_rgba(width, height, pixels),
+        width,
+        height,
+    }
 }
 
 pub(super) fn fit_preview_dimensions(width: u32, height: u32) -> (u32, u32) {

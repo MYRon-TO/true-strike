@@ -7,6 +7,39 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        match &runtime.snapshot.screen {
+            Screen::Edit(screen) => {
+                if shell.edit_session_id != Some(screen.mode_session_id) {
+                    shell.edit_session_id = Some(screen.mode_session_id);
+                    shell.unsaved_changes = false;
+                    shell.leave_state = None;
+                    shell.roi_selection.cancel();
+                }
+                let selected = shell.stage_selection.selected();
+                let stale_roi = match &shell.roi_selection {
+                    RoiSelection::Dragging {
+                        mode_session_id,
+                        stage_id,
+                        ..
+                    }
+                    | RoiSelection::Submitting {
+                        mode_session_id,
+                        stage_id,
+                        ..
+                    } => *mode_session_id != screen.mode_session_id || selected != Some(stage_id),
+                    RoiSelection::Idle => false,
+                };
+                if stale_roi {
+                    shell.roi_selection.cancel();
+                }
+            }
+            _ => {
+                shell.edit_session_id = None;
+                shell.unsaved_changes = false;
+                shell.leave_state = None;
+                shell.roi_selection.cancel();
+            }
+        }
         if runtime.snapshot.lifecycle != ApplicationLifecycle::Running {
             let lifecycle = runtime.snapshot.lifecycle;
             return shutdown::observe_lifecycle(shell, lifecycle);
@@ -28,6 +61,8 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 if observation.is_complete() {
                     shell.command_in_flight = false;
                     shell.modify_observation = None;
+                    shell.roi_selection.cancel();
+                    shell.unsaved_changes = true;
                     shell.notice = Some("草稿修改成功".into());
                     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
                     shell.selected_expression_path.clear();
@@ -52,7 +87,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .frame()
                 .map(|frame| frames::preview_frame_image(frame));
         }
-        PreviewFrameRefresh::Cleared => shell.preview = None,
+        PreviewFrameRefresh::Cleared => {
+            shell.preview = None;
+            if matches!(shell.roi_selection, RoiSelection::Dragging { .. }) {
+                shell.roi_selection.cancel();
+            }
+        }
         PreviewFrameRefresh::Reused => {}
     }
     Task::none()

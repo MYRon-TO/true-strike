@@ -1,7 +1,7 @@
 use super::*;
 use iced::widget::{column, row};
 
-use super::views::{presentation_view, preview_view};
+use super::views::presentation_view;
 
 pub(super) fn edit_view<'a>(
     shell: &'a Shell,
@@ -125,8 +125,14 @@ pub(super) fn edit_view<'a>(
                 text("编辑模式").size(28),
                 text(format!("配置文件：{}", screen.config_path.display())),
                 text(format!(
-                    "方案：{} · 修订号 {}",
-                    screen.draft.name, screen.draft.revision
+                    "方案：{} · 修订号 {} · {}",
+                    screen.draft.name,
+                    screen.draft.revision,
+                    if shell.unsaved_changes {
+                        "有未保存修改"
+                    } else {
+                        "已保存"
+                    }
                 )),
             ]
             .spacing(3),
@@ -148,7 +154,13 @@ pub(super) fn edit_view<'a>(
             container(
                 column![
                     text("实时预览").size(20),
-                    preview_view(shell.preview.as_ref()),
+                    roi::preview(
+                        shell.preview.as_ref(),
+                        roi::authoritative_edit_roi(screen, shell.stage_selection.selected()),
+                        shell.roi_selection.temporary_rect(),
+                        !locked && shell.leave_state.is_none(),
+                        shell.roi_selection.is_dragging(),
+                    ),
                     text("最近一次测试结果").size(20),
                     scrollable(presentation_view(
                         screen.presentation.as_deref(),

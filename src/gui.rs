@@ -5,7 +5,11 @@ mod edit_views;
 pub mod expression;
 pub mod form;
 mod frames;
+mod interaction;
+mod leave;
+mod preview_geometry;
 mod refresh;
+mod roi;
 mod shutdown;
 mod stage_selection;
 mod texts;
@@ -29,11 +33,14 @@ use std::{
 use edit::{EditFormState, ModifyObservation, ModifyOutcome};
 use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
 use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
+use frames::PreviewImage;
 use iced::{
     Element, Length, Subscription, Task,
     widget::{button, container, image, scrollable, text, text_input},
     window,
 };
+use leave::LeaveState;
+use roi::RoiSelection;
 use stage_selection::StageSelection;
 use tokio::sync::watch;
 
@@ -80,9 +87,13 @@ struct Shell {
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
     preview_slot: PreviewFrameSlot,
-    preview: Option<(FrameId, image::Handle)>,
+    preview: Option<PreviewImage>,
     presentation: Option<(FrameId, image::Handle)>,
     stage_selection: StageSelection,
+    roi_selection: RoiSelection,
+    unsaved_changes: bool,
+    edit_session_id: Option<crate::domain::id::ModeSessionId>,
+    leave_state: Option<LeaveState>,
     shutdown: GuiShutdownState,
     shutdown_waiter_started: bool,
 }
@@ -119,6 +130,10 @@ impl Default for Shell {
             preview: None,
             presentation: None,
             stage_selection: StageSelection::default(),
+            roi_selection: RoiSelection::default(),
+            unsaved_changes: false,
+            edit_session_id: None,
+            leave_state: None,
             shutdown: GuiShutdownState::Running,
             shutdown_waiter_started: false,
         }
@@ -174,6 +189,12 @@ enum Message {
     InspectionStarted(StartProductionInspectionResponse),
     ReturnHome,
     ReturnedHome(ReturnHomeResponse),
+    RoiPressed(iced::Point),
+    RoiMoved(iced::Point),
+    RoiReleased(Option<iced::Point>),
+    LeaveSave,
+    LeaveDiscard,
+    LeaveCancel,
 }
 
 impl fmt::Debug for Message {
@@ -226,6 +247,12 @@ impl fmt::Debug for Message {
             Self::InspectionStarted(_) => "InspectionStarted",
             Self::ReturnHome => "ReturnHome",
             Self::ReturnedHome(_) => "ReturnedHome",
+            Self::RoiPressed(_) => "RoiPressed",
+            Self::RoiMoved(_) => "RoiMoved",
+            Self::RoiReleased(_) => "RoiReleased",
+            Self::LeaveSave => "LeaveSave",
+            Self::LeaveDiscard => "LeaveDiscard",
+            Self::LeaveCancel => "LeaveCancel",
         };
         formatter.write_str(name)
     }

@@ -118,6 +118,19 @@ impl ColorMeanMatchForm {
         })
     }
 
+    pub(super) fn replace_roi(
+        &self,
+        stage_id: StageId,
+        roi: crate::gui::preview_geometry::NormalizedRect,
+    ) -> Result<DraftMutation, FormError> {
+        let mut updated = self.clone();
+        updated.roi_x = roi.x.to_string();
+        updated.roi_y = roi.y.to_string();
+        updated.roi_width = roi.width.to_string();
+        updated.roi_height = roi.height.to_string();
+        updated.replace_parameters(stage_id)
+    }
+
     pub fn replace_definition(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
         Ok(DraftMutation::ReplaceStageDefinition {
             stage_id,
@@ -237,6 +250,38 @@ mod tests {
             complete_form().replace_parameters(id),
             Ok(DraftMutation::ReplaceStageParameters { .. })
         ));
+    }
+
+    #[test]
+    fn roi_replacement_changes_only_roi_and_builds_one_parameter_mutation() {
+        let original = complete_form();
+        let id = StageId::new("stage").unwrap();
+        let roi = crate::gui::preview_geometry::NormalizedRect {
+            x: 0.25,
+            y: 0.125,
+            width: 0.5,
+            height: 0.75,
+        };
+        let mutation = original.replace_roi(id.clone(), roi).unwrap();
+        let DraftMutation::ReplaceStageParameters {
+            stage_id,
+            parameters,
+        } = mutation
+        else {
+            panic!("ROI replacement must build exactly one parameter mutation");
+        };
+        assert_eq!(stage_id, id);
+        let parsed = crate::scheme::operators::color_mean_match::parse_validated(&parameters);
+        assert_eq!(parsed.roi.x, roi.x);
+        assert_eq!(parsed.roi.y, roi.y);
+        assert_eq!(parsed.roi.width, roi.width);
+        assert_eq!(parsed.roi.height, roi.height);
+        assert_eq!(parsed.target.h_deg, 120.0);
+        assert_eq!(parsed.target.s, 0.5);
+        assert_eq!(parsed.target.v, 0.6);
+        assert_eq!(parsed.tolerance.h_deg, 10.0);
+        assert_eq!(parsed.tolerance.s, 0.1);
+        assert_eq!(parsed.tolerance.v, 0.2);
     }
 
     #[test]

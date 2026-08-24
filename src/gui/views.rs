@@ -1,5 +1,6 @@
 use super::*;
 
+use super::leave::LeaveState;
 use super::texts::{
     camera_status_text, command_status_text, inspection_status_text, presentation_outcome_text,
 };
@@ -12,6 +13,9 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
     let Some(runtime) = shell.started.as_ref() else {
         return centered_message("True Strike", "正在启动…");
     };
+    if let Some(state) = shell.leave_state {
+        return leave_confirmation_view(state, shell.notice.as_deref());
+    }
 
     let header = row![
         text("True Strike").size(28),
@@ -126,7 +130,13 @@ fn production_view<'a>(
 
     let preview = column![
         text("实时预览").size(20),
-        preview_view(shell.preview.as_ref())
+        roi::preview(
+            shell.preview.as_ref(),
+            roi::authoritative_production_roi(screen, shell.stage_selection.selected()),
+            None,
+            false,
+            false,
+        )
     ]
     .spacing(8)
     .width(Length::Fill)
@@ -180,21 +190,25 @@ fn production_view<'a>(
     .into()
 }
 
-pub(super) fn preview_view<'a>(
-    preview: Option<&'a (FrameId, image::Handle)>,
-) -> Element<'a, Message> {
-    preview.map_or_else(
-        || container(text("无可用帧")).center(Length::Fill).into(),
-        |(_, handle)| {
-            container(
-                image(handle.clone())
-                    .width(Length::Fill)
-                    .height(Length::Fill),
-            )
-            .center(Length::Fill)
-            .into()
-        },
-    )
+fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> Element<'a, Message> {
+    let content = match state {
+        LeaveState::Confirming(_) => column![
+            text("存在未保存修改").size(24),
+            text("请选择如何处理已提交但尚未保存的草稿修改。"),
+            text(notice.unwrap_or("")),
+            row![
+                button("保存并继续").on_press(Message::LeaveSave),
+                button("放弃修改并继续").on_press(Message::LeaveDiscard),
+                button("取消").on_press(Message::LeaveCancel),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12),
+        LeaveState::Saving(_) => {
+            column![text("正在保存").size(24), text("保存成功后将继续原操作。"),].spacing(12)
+        }
+    };
+    container(content).padding(24).center(Length::Fill).into()
 }
 
 pub(super) fn presentation_view<'a>(
