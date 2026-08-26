@@ -1,11 +1,17 @@
 //! Foreground commands and their reliable one-shot response values.
 
-use std::path::PathBuf;
+use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    domain::id::{ModeSessionId, SchemeId},
+    domain::{
+        frame::Frame,
+        id::{FrameId, ModeSessionId, OperatorId, SchemeId, StageId},
+    },
     inspection::message::InspectionMetadata,
-    scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation},
+    scheme::{
+        ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation, NormalizedRoi,
+        operators::color_measurement::ColorMeasurementError,
+    },
 };
 
 use super::state::AppMode;
@@ -18,6 +24,7 @@ pub enum AppCommandKind {
     ValidateDraft,
     SaveDraft,
     StartTestInspection,
+    ExtractColorTarget,
     StartProductionInspection,
     ReturnHome,
     Shutdown,
@@ -33,6 +40,10 @@ pub enum AppCommand {
     },
     ValidateDraft,
     SaveDraft,
+    ExtractColorTarget {
+        expected_draft_version: u64,
+        stage_id: StageId,
+    },
     StartTestInspection,
     StartProductionInspection,
     ReturnHome,
@@ -48,6 +59,7 @@ impl AppCommand {
             Self::ModifyDraft { .. } => AppCommandKind::ModifyDraft,
             Self::ValidateDraft => AppCommandKind::ValidateDraft,
             Self::SaveDraft => AppCommandKind::SaveDraft,
+            Self::ExtractColorTarget { .. } => AppCommandKind::ExtractColorTarget,
             Self::StartTestInspection => AppCommandKind::StartTestInspection,
             Self::StartProductionInspection => AppCommandKind::StartProductionInspection,
             Self::ReturnHome => AppCommandKind::ReturnHome,
@@ -146,6 +158,41 @@ pub enum SaveDraftResponse {
     },
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub struct ColorTargetCandidate {
+    pub mode_session_id: ModeSessionId,
+    pub source_draft_version: u64,
+    pub source_frame_id: FrameId,
+    pub source_frame: Arc<Frame>,
+    pub stage_id: StageId,
+    pub source_roi: NormalizedRoi,
+    pub mean_r: f64,
+    pub mean_g: f64,
+    pub mean_b: f64,
+    pub target_h_deg: f64,
+    pub target_s: f64,
+    pub target_v: f64,
+    pub pixel_count: i64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExtractColorTargetResponse {
+    Candidate(ColorTargetCandidate),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    DraftVersionConflict {
+        expected: u64,
+        actual: u64,
+    },
+    StageNotFound(StageId),
+    OperatorMismatch {
+        stage_id: StageId,
+        actual_operator_id: OperatorId,
+    },
+    NoFrame,
+    ExtractionFailed(ColorMeasurementError),
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartTestInspectionResponse {
     InspectionAccepted(InspectionMetadata),
@@ -199,6 +246,14 @@ mod tests {
         );
         assert_eq!(AppCommand::SaveDraft.kind(), AppCommandKind::SaveDraft);
         assert_eq!(
+            AppCommand::ExtractColorTarget {
+                expected_draft_version: 3,
+                stage_id: StageId::new("color").unwrap(),
+            }
+            .kind(),
+            AppCommandKind::ExtractColorTarget
+        );
+        assert_eq!(
             AppCommand::StartTestInspection.kind(),
             AppCommandKind::StartTestInspection
         );
@@ -227,6 +282,10 @@ mod tests {
         assert_eq!(
             SaveDraftResponse::ShuttingDown,
             SaveDraftResponse::ShuttingDown
+        );
+        assert_eq!(
+            ExtractColorTargetResponse::ShuttingDown,
+            ExtractColorTargetResponse::ShuttingDown
         );
         assert_eq!(
             StartTestInspectionResponse::ShuttingDown,

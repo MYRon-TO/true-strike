@@ -121,6 +121,14 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ModifyDraft requester dropped response");
                     }
+                    Command::ExtractColorTarget {
+                        expected_draft_version,
+                        stage_id,
+                        respond: _,
+                    } => {
+                        let _ = (expected_draft_version, stage_id);
+                        panic!("ExtractColorTarget step 5 coordination is not connected yet")
+                    }
                     Command::ValidateDraft(respond) => {
                         if let AppState::EditMode(edit) = &app_state {
                             pending_command = Some(PendingCommand::Validate { command_seq, respond });

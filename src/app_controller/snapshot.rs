@@ -21,6 +21,7 @@ pub enum ForegroundOperation {
     StartingProductionInspection,
     EnteringEditMode,
     ModifyingDraft,
+    ExtractingColorTarget,
     ValidatingDraft,
     SavingDraft,
     StartingTestInspection,

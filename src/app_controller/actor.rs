@@ -30,8 +30,8 @@ use crate::{
 
 use super::{
     message::{
-        EnterEditModeResponse, EnterProductionModeResponse, InvalidMode, ModifyDraftResponse,
-        ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+        EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
+        InvalidMode, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
         StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
@@ -107,6 +107,11 @@ enum Command {
         expected_draft_version: u64,
         mutation: DraftMutation,
         respond: oneshot::Sender<ModifyDraftResponse>,
+    },
+    ExtractColorTarget {
+        expected_draft_version: u64,
+        stage_id: crate::domain::id::StageId,
+        respond: oneshot::Sender<ExtractColorTargetResponse>,
     },
     ValidateDraft(oneshot::Sender<ValidateDraftResponse>),
     SaveDraft(oneshot::Sender<SaveDraftResponse>),
@@ -213,6 +218,25 @@ impl AppControllerClient {
         response
             .await
             .expect("app controller dropped ModifyDraft response")
+    }
+
+    pub async fn extract_color_target(
+        &self,
+        expected_draft_version: u64,
+        stage_id: crate::domain::id::StageId,
+    ) -> ExtractColorTargetResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::ExtractColorTarget {
+                expected_draft_version,
+                stage_id,
+                respond,
+            })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped ExtractColorTarget response")
     }
 
     pub async fn validate_draft(&self) -> ValidateDraftResponse {
@@ -381,6 +405,7 @@ const fn operation(command: &Command) -> ForegroundOperation {
         Command::EnterEditMode(_, _) => ForegroundOperation::EnteringEditMode,
         Command::EnterProductionMode(_, _) => ForegroundOperation::EnteringProductionMode,
         Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
+        Command::ExtractColorTarget { .. } => ForegroundOperation::ExtractingColorTarget,
         Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
         Command::SaveDraft(_) => ForegroundOperation::SavingDraft,
         Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,

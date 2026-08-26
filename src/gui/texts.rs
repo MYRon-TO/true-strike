@@ -27,6 +27,7 @@ fn operation_text(operation: ForegroundOperation) -> &'static str {
         ForegroundOperation::EnteringProductionMode => "正在进入生产模式",
         ForegroundOperation::ReturningHome => "正在返回主页",
         ForegroundOperation::ModifyingDraft => "正在修改草稿",
+        ForegroundOperation::ExtractingColorTarget => "正在提取目标颜色",
         ForegroundOperation::ValidatingDraft => "正在校验",
         ForegroundOperation::SavingDraft => "正在保存",
         ForegroundOperation::StartingTestInspection => "正在启动测试检查",

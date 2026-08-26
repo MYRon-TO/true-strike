@@ -73,6 +73,13 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
         SaveDraftResponse::ShuttingDown
     );
     assert_eq!(
+        application
+            .client
+            .extract_color_target(0, crate::domain::id::StageId::new("ignored").unwrap())
+            .await,
+        ExtractColorTargetResponse::ShuttingDown
+    );
+    assert_eq!(
         application.client.start_test_inspection().await,
         StartTestInspectionResponse::ShuttingDown
     );
