@@ -25,6 +25,9 @@
 - Inspection Core 不在 GUI、App Controller 或 Inspection Actor 的执行边界中运行；
 - Scheme Manager 对 App Controller 提供逻辑同步调用，但可能阻塞的配置读取、解析、校验、方案构建和保存必须在独立执行环境中完成；App Controller 异步等待结果，期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理排在当前命令之后的应用命令；
 - v1 不为上述 Scheme Manager 操作设置截止时间，也不保证其有界完成；排在未完成命令之后的 ReturnHome 或 Shutdown 必须保持排队，且不得越过当前命令。
+- `ExtractColorTarget` 在 App Controller 固定会话、草稿版本、StageId、权威 ROI 和最新 Frame 后，必须通过独立阻塞执行环境（例如 `spawn_blocking`）调用共享 ROI 颜色测量；不得在 GUI、App Controller driver、Inspection Actor 或异步运行时执行线程上遍历像素；
+- 颜色提取不复用 Inspection Actor、Inspection Worker、InspectionMetadata 或 InspectionPresentation，也不建立 Authoring Actor；阻塞任务 panic 或 Join 失败是内部错误，直接 `panic`；
+- App Controller 等待提取期间可以处理 InspectionEvent、Camera/Inspection 投影并发布快照，但命令状态保持同一 `Executing(ExtractingColorTarget)`，不得开始后续应用命令；ReturnHome 和 Shutdown 严格 FIFO 排队。本阶段不强制终止已经开始且有界的提取。
 
 ### 1.3 顺序定义
 
@@ -272,3 +275,5 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 15. Inspection Worker 工作线程只在任务已经 `Idle` 后关闭。
 16. 可能阻塞的 Scheme Manager 操作不得阻塞 GUI、Actor 或异步运行时执行线程；v1 不设置其截止时间，后续应用命令不得越过未完成操作。
 17. Camera 停止、Inspection Worker 关闭和 Actor 关闭必须使用应用级固定截止；确认与截止由关机协调方按实际处理顺序裁决。
+18. 颜色提取像素计算只能在独立阻塞执行环境调用与正式算子共享的纯测量逻辑；不得进入 GUI 或 Inspection Actor/Worker 协议。
+19. 提取等待期间可以处理事件和投影，但后续应用命令不得越过；完成后必须先复核固定会话、版本和阶段，再发布 Idle 并完成可靠响应。

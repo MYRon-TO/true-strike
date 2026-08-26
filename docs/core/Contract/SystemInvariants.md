@@ -80,6 +80,7 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 7. **SI-A6-07 过滤与丢弃释放**：申请被拒绝、WorkerOutcome 过期、消息被丢弃或 InspectionEvent 被过滤时，接收边界必须释放该申请或消息持有的全部载荷，不得恢复已经释放的领域资源。
 8. **SI-A6-08 Presentation 独立存活**：InspectionPresentation 必须持有关联 Frame，并能独立于 Inspection Actor 的任务上下文继续存活；超时、返回 Home 和关机取消不得构造 Presentation。
 9. **SI-A6-09 Plan 展示身份固定**：Inspection Plan 的每个可执行阶段必须保留构建时的 `display_name`；任务接受后，后续草稿名称修改或配置文件变化不得改变该任务的展示身份。`display_name` 不得参与阶段身份、引用、输出关联或执行裁决。
+10. **SI-A6-10 颜色候选来源固定**：提取命令固定的 Frame 和 ROI 必须贯穿测量及候选预览；Latest Frame 后续更新不得改变候选来源。候选 Frame 只从 App Controller 成功响应转移给 GUI，并在取消、应用完成或失败、适用性变化及关机时释放。
 
 ## 7. A7 协议基数与交付语义
 
@@ -104,6 +105,8 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 GUI 只读算子目录不是任务资源，也不携带执行能力。
 7. **SI-A8-07 展示元数据无重复真值**：InspectionCompleted 和 InspectionFailed 的 InspectionMetadata 只能由其 InspectionPresentation 携带；InspectionTimedOut 的 InspectionMetadata 只能由事件自身携带；InspectionResult 和 InspectionError 不得保存重复副本。
 8. **SI-A8-08 草稿快照不可变边界**：包含 `display_name` 的 DraftConfigSnapshot 发布后必须保持不可变；GUI 持有旧快照可以延长名称值的物理存活期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期。
+9. **SI-A8-09 颜色测量单一实现**：正式 `color_mean_match` 检查与颜色目标提取必须共享同一 ROI 栅格化、遍历、RGB 均值和 RGB→HSV 纯测量逻辑；GUI 不得执行像素遍历或颜色转换。
+10. **SI-A8-10 候选与草稿隔离**：颜色候选只是 GUI 本地编辑辅助值，不等于草稿或已提交参数，不得进入 AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation；确认只能通过一次既有 `ReplaceStageParameters` 提交 target，并保留 ROI 和 tolerance。
 
 ## 9. A9 进展、终止与故障边界
 

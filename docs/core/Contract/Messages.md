@@ -92,6 +92,7 @@ AppCommand
 ├── EnterProductionMode(config_path)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
+├── ExtractColorTarget(expected_draft_version, stage_id)
 ├── ValidateDraft
 ├── SaveDraft
 ├── StartTestInspection
@@ -111,6 +112,7 @@ AppCommand
 | `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
+| `ExtractColorTarget` | `Candidate(ColorTargetCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict { expected, actual }`、`StageNotFound`、`OperatorMismatch`、`NoFrame`、`ExtractionFailed` |
 | `ValidateDraft` | `DraftValid` | `InvalidMode`、`ConfigInvalid` |
 | `SaveDraft` | `DraftSaved(scheme_id, revision, draft_version)` | `InvalidMode`、`ConfigInvalid`、`ConfigSaveFailed` |
 | `StartTestInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`ConfigInvalid`、`NoFrame`、`Busy(active_metadata)` |
@@ -124,6 +126,33 @@ AppCommand
 `DraftVersionConflict` 表示命令依据的草稿版本已经过期，不属于配置内容错误；App Controller 不执行 mutation，也不改变草稿、`draft_version` 或快照。`DraftModified` 和 `DraftSaved` 返回的 `draft_version` 标识各自已经提交的草稿版本。
 
 `ModifyDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
+
+### 3.3 颜色目标提取响应
+
+```text
+ColorTargetCandidate
+├── mode_session_id: ModeSessionId
+├── source_draft_version: u64
+├── source_frame_id: FrameId
+├── source_frame: Shared<Frame>
+├── stage_id: StageId
+├── source_roi: NormalizedRoi
+├── mean_r, mean_g, mean_b: Float64
+├── target_h_deg, target_s, target_v: Float64
+└── pixel_count: Int64
+
+ExtractColorTargetResponse
+├── Candidate(ColorTargetCandidate)
+├── ShuttingDown
+├── InvalidMode(InvalidMode)
+├── DraftVersionConflict { expected, actual }
+├── StageNotFound(StageId)
+├── OperatorMismatch { stage_id, actual_operator_id }
+├── NoFrame
+└── ExtractionFailed(ColorMeasurementError)
+```
+
+该命令使用一次性可靠响应，成功候选不携带 tolerance。其守卫及读取顺序严格为：生命周期 → EditMode → `draft_version` → 阶段存在 → `operator_id == color_mean_match` → 固定 Latest Frame → 阻塞测量；失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
 
 ## 4. 检查申请
 
@@ -401,6 +430,7 @@ ForegroundOperation
 ├── EnteringProductionMode
 ├── ReturningHome
 ├── ModifyingDraft
+├── ExtractingColorTarget
 ├── ValidatingDraft
 ├── SavingDraft
 ├── StartingTestInspection
@@ -449,7 +479,7 @@ StageConfig
 
 进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序：成功响应可能先于或后于对应版本快照被 GUI 观察到；观察到更高版本也表示该提交已被覆盖并已观察。旧快照中的 `display_name` 值可以因 GUI 引用而继续物理存活，但这不延长旧草稿版本的逻辑有效期，也不得用于提交基于旧版本的修改。
 
-一次性命令响应不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
+一次性命令响应和颜色目标候选不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
 
 ## 10. Camera Actor 控制消息
 

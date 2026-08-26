@@ -52,11 +52,11 @@
 - [v2 开发总计划](./plan/v2/README.md)：v2 实施阶段、依赖、质量门禁和发布边界；
 - [系统架构](./core/Architecture.md)：组件、状态所有权、依赖方向和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
-  - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序；
+  - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
   - [状态机](./core/Contract/StateMachines.md)：应用生命周期、应用模式和 Actor 状态转换；
   - [消息规约](./core/Contract/Messages.md)：异步消息、请求响应、领域事件、投影、只读目录注入和组件控制消息；
-  - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界；
-  - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消和竞争裁决；
+  - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界，包括颜色候选固定 Frame；
+  - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消、颜色提取阻塞边界和竞争裁决；
   - [配置、方案与算子](./core/Contract/SchemeAndOperators.md)：方案构建边界、所有权和算子规约；
   - [配置文件格式](./core/Contract/ConfigFileFormat.md)：当前 v2 配置文件的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
   - [判定表达式](./core/Contract/DecisionExpression.md)：判定表达式的封闭 AST、值类型、操作符、静态类型规则和结构限制；
@@ -66,4 +66,4 @@
   - [系统级不变量](./core/Contract/SystemInvariants.md)：按正确性性质分类的跨组件核心不变量；
   - [系统级不变量整理与维护指南](./core/Contract/SystemInvariantsGuide.md)：双轴检查框架、覆盖矩阵和维护方法。
 - 现有算子：文档统一位于 `./core/operators/` 目录；
-  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的完整具体算子规约；
+  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；

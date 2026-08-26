@@ -147,6 +147,29 @@ StageConfig
 
 字段级校验允许草稿暂时存在跨阶段引用错误，不替代完整配置校验；每种 mutation 的输入、校验范围、稳定错误码和原子边界由配置、方案与算子规约定义。
 
+## 5.1 提取颜色目标候选
+
+- **触发方/接收方**：GUI / App Controller。
+- **前置状态**：ApplicationLifecycle 为 `Running`，AppState 为 EditMode。
+- **输入**：`expected_draft_version`、`stage_id`；只使用权威草稿中该阶段已提交的 ROI，不读取 GUI 尚未提交的 ROI 或参数。
+- **严格处理顺序**：
+  1. 检查生命周期；进入 `ShuttingDown` 时返回 `ShuttingDown`；
+  2. 检查 EditMode，否则返回 `InvalidMode`；
+  3. 比较 `expected_draft_version`，不一致返回 `DraftVersionConflict`；
+  4. 按 StageId 定位阶段，不存在返回 `StageNotFound`；
+  5. 检查 `operator_id == color_mean_match`，否则返回 `OperatorMismatch`；
+  6. 从 Latest Frame Store 固定命令处理边界的最新 `Shared<Frame>`，无帧返回 `NoFrame`；
+  7. 固定当前 `ModeSessionId`、草稿版本、StageId、已提交 ROI 和 Frame，在独立阻塞执行环境调用共享 ROI 颜色测量；显式测量错误返回 `ExtractionFailed`，任务 panic 或 Join 失败直接 `panic`；
+  8. 完成后重新确认生命周期仍为 Running、仍为同一 EditMode 会话，且草稿版本和目标阶段仍匹配；不匹配时释放测量结果和 Frame，并按当前守卫返回对应失败；
+  9. 先发布 `Idle`，再通过可靠响应把候选及固定 Frame 引用转移给 GUI。
+- **成功结果**：候选记录来源会话、草稿版本、StageId、ROI、FrameId、固定 Frame、RGB/HSV 均值和像素数；不携带或计算 tolerance。
+- **失败结果**：按上述首个适用分类返回；不得读取失败点之后的输入，也不得修改草稿、`draft_version`、配置文件或 Presentation。
+- **并发关系**：该命令是 `ForegroundOperation::ExtractingColorTarget`。等待阻塞测量时 App Controller 可以继续处理 InspectionEvent、Camera/Inspection 投影并发布保持同一 Executing 状态的快照，但不得开始后续应用命令；ReturnHome 和 Shutdown 保持 FIFO 排队。本功能不请求或修改 Inspection Actor/Worker 协议，也不强制终止已经开始且有界的测量。
+
+### GUI 候选确认协议
+
+候选是 GUI 本地编辑辅助状态，不是领域草稿。GUI 预览必须使用候选固定的 `source_frame` 与 `source_roi`，Latest Frame 更新不得替换候选来源。取消候选不发送命令。确认前必须核对当前模式会话、选中 StageId 和权威 `draft_version` 与候选来源一致；不一致即释放候选并提示重新提取，不自动重试。确认时以当前权威阶段参数为基础，只替换 target，原样保留 ROI 与 tolerance，并通过既有 `SubmitMutation` / `ModifyObservation` 乱序协议只发送一次 `ReplaceStageParameters`。成功或失败均释放候选 Frame；版本冲突要求重新提取。返回 Home、会话或选择变化、阶段删除或改算子、关机均清除候选。
+
 ## 6. 校验配置草稿
 
 - **触发方**：GUI。

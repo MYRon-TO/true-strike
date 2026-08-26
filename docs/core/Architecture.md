@@ -14,7 +14,7 @@ Camera Actor
     ▼
 Latest Frame Store
     ├────────────────────────────→ GUI 预览
-    └────────────────────────────→ App Controller 固定检查帧
+    └────────────────────────────→ App Controller 固定检查帧或颜色提取帧
 
 GUI
     │ 应用命令
@@ -100,6 +100,7 @@ App Controller 的职责：
 - 校验并原子提交单个 DraftMutation，维护编辑会话 `draft_version`；
 - 维护并发布当前前台命令的 `command_status` 纯值投影；
 - 从 Latest Frame Store 固定检查使用的帧；
+- 处理 `ExtractColorTarget`：严格守卫后固定权威 ROI 和最新 Frame，在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
 - 向 Inspection Actor 提交已经完成模式级准备的检查请求；
 - 接收检查事件，将领域状态纯投影为不可变的 GUI 最新值快照；
 - 返回主页时按被关闭的 `ModeSessionId` 请求取消属于该会话的当前任务，关机时在摄像头停止后取消并等待当前任务。
@@ -297,6 +298,10 @@ InspectionCoreOutput
 
 Inspection Actor 将核心输出、元数据和固定 Frame 组装为应用层 InspectionPresentation；InspectionResult 和 InspectionError 不重复携带元数据。
 
+### 6.5 颜色提取执行边界
+
+颜色提取是 App Controller 前台命令，不是检查任务。App Controller 固定 EditMode 会话、草稿版本、StageId、已提交 ROI 和最新 Frame 后，在独立阻塞执行环境调用与 `color_mean_match` 共用的纯 ROI 颜色测量。它不联系或改变 Inspection Actor/Worker 协议，不创建长期 Authoring Actor，也不生成 InspectionMetadata 或 InspectionPresentation。成功候选只通过可靠响应转移给 GUI，不进入应用快照。
+
 ## 7. GUI
 
 GUI 使用 iced 实现，负责：
@@ -309,9 +314,10 @@ GUI 使用 iced 实现，负责：
 - 预览最新帧；
 - 展示和编辑配置草稿（当前阶段名称只读展示，不提供名称编辑控件）；
 - 发起测试或生产检查；
-- 显示检查状态、结果和错误。
+- 显示检查状态、结果和错误；
+- 本地预览颜色候选，并在适用性确认后通过一次既有 `ReplaceStageParameters` 只提交 target。
 
-GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core；v2 只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
+GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core、ROI 像素遍历或 RGB→HSV 计算；v2 只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
 
 GUI 按自身刷新节奏读取最新帧，允许跳帧且不维护待显示帧队列；只读算子目录不进入快照，单独作为编辑辅助数据读取。
 

@@ -155,6 +155,19 @@ StageConfig
 
 保存成功只保证同一运行环境中原子替换后的文件对后续读取可见；v1 不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。
 
+### 6.1 颜色目标候选与固定 Frame
+
+`ExtractColorTarget` 在通过生命周期、模式、版本、阶段和算子守卫后，从 Latest Frame Store 取得独立 Frame 共享引用，并与会话、版本、StageId 和权威草稿中已提交 ROI 一起固定为本次测量输入。Store 后续替换 Frame 不改变该来源。
+
+- App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
+- 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；
+- GUI 候选引用独立于当前预览引用，必须用于候选来源预览；Latest Frame 更新只替换普通预览，不替换或清除候选；
+- 用户取消、确认应用成功或失败、版本/会话/选择不再匹配、阶段删除或改算子、返回 Home、关机或 GUI 退出时，GUI 必须清除候选并释放 Frame 引用；
+- 候选不进入 Draft Config、AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation、最近检查结果或配置文件；它不因物理存活而成为领域状态；
+- 确认只通过一次既有 `ReplaceStageParameters` 提交 target，提交后草稿资源继续遵守既有 `draft_version` 和快照协议，候选自身不转移进草稿。
+
+进入 `ShuttingDown` 时 GUI 候选立即失去逻辑有效性并应释放；核心关机不等待遗留 GUI 引用的物理销毁，但该引用不得再触发业务操作。
+
 ## 7. Inspection Plan
 
 Inspection Plan 由 Scheme Manager 从有效配置完整构建，是不可变的跨组件资源。部分构建结果不得作为 Inspection Plan 发布。
@@ -337,3 +350,5 @@ Camera 停止、Inspection Worker 关闭和各 Actor 关闭分别使用应用级
 11. 过期 Worker 输出、计时器消息和领域事件不得恢复已释放资源或改变当前资源所有权。
 12. ApplicationLifecycle 只有在核心运行组件停止且核心应用所有者已按关机顺序释放其运行期资源后才能进入 `Terminated`；GUI 本地不可变共享引用的物理存活不阻止该转换。
 13. Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须在对应应用级固定截止前由关机协调方处理到确认，否则直接 `panic`。
+
+14. 颜色目标候选只由可靠响应转移给 GUI，固定来源 Frame 不受 Latest Frame 更新影响；候选不得成为草稿、快照或 Presentation，所有取消、应用、模式变化和关机路径必须释放持有者的引用。
