@@ -26,6 +26,21 @@ const OPERATOR_ID: &str = "color_mean_match";
 const OUTPUT_TYPE: &str = "color_mean_match.output.v1";
 const ERROR_PREFIX: &str = "operator.color_mean_match.parameter.";
 
+/// Targets at or below this value threshold have undefined practical hue.
+pub const BLACK_V_THRESHOLD: f64 = 0.08;
+/// Targets at or below this saturation threshold have undefined practical hue.
+pub const ACHROMATIC_S_THRESHOLD: f64 = 0.10;
+/// Recommended initial hue tolerance for newly authored stages.
+pub const RECOMMENDED_TOLERANCE_H_DEG: f64 = 15.0;
+/// Recommended initial saturation tolerance for newly authored stages.
+pub const RECOMMENDED_TOLERANCE_S: f64 = 0.10;
+/// Recommended initial value tolerance for newly authored stages.
+pub const RECOMMENDED_TOLERANCE_V: f64 = 0.10;
+
+fn target_ignores_hue(target: HsvTarget) -> bool {
+    target.v <= BLACK_V_THRESHOLD || target.s <= ACHROMATIC_S_THRESHOLD
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct NormalizedRoi {
     pub x: f64,
@@ -133,7 +148,8 @@ impl ColorMeanMatchExecutable {
         let delta_h_deg = raw_h_delta.min(360.0 - raw_h_delta);
         let delta_s = (mean_s - self.parameters.target.s).abs();
         let delta_v = (mean_v - self.parameters.target.v).abs();
-        let matched = delta_h_deg <= self.parameters.tolerance.h_deg
+        let matched = (target_ignores_hue(self.parameters.target)
+            || delta_h_deg <= self.parameters.tolerance.h_deg)
             && delta_s <= self.parameters.tolerance.s
             && delta_v <= self.parameters.tolerance.v;
         for value in [
@@ -356,3 +372,7 @@ pub(crate) mod parameters;
 #[cfg(test)]
 #[path = "color_mean_match_tests/execution.rs"]
 pub(crate) mod execution;
+
+#[cfg(test)]
+#[path = "color_mean_match_tests/achromatic.rs"]
+pub(crate) mod achromatic;

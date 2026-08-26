@@ -8,7 +8,7 @@ use crate::{
 
 pub const COLOR_MEAN_MATCH_OPERATOR_ID: &str = "color_mean_match";
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColorMeanMatchForm {
     pub roi_x: String,
     pub roi_y: String,
@@ -20,6 +20,26 @@ pub struct ColorMeanMatchForm {
     pub tolerance_h_deg: String,
     pub tolerance_s: String,
     pub tolerance_v: String,
+}
+
+impl Default for ColorMeanMatchForm {
+    fn default() -> Self {
+        Self {
+            roi_x: String::new(),
+            roi_y: String::new(),
+            roi_width: String::new(),
+            roi_height: String::new(),
+            target_h_deg: String::new(),
+            target_s: String::new(),
+            target_v: String::new(),
+            tolerance_h_deg:
+                crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_H_DEG.to_string(),
+            tolerance_s: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_S
+                .to_string(),
+            tolerance_v: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_V
+                .to_string(),
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -232,6 +252,31 @@ mod tests {
             tolerance_s: "0.1".into(),
             tolerance_v: "0.2".into(),
         }
+    }
+
+    #[test]
+    fn default_prefills_only_recommended_tolerances() {
+        let form = ColorMeanMatchForm::default();
+        assert_eq!(form.roi_x, "");
+        assert_eq!(form.roi_y, "");
+        assert_eq!(form.roi_width, "");
+        assert_eq!(form.roi_height, "");
+        assert_eq!(form.target_h_deg, "");
+        assert_eq!(form.target_s, "");
+        assert_eq!(form.target_v, "");
+        assert_eq!(form.tolerance_h_deg, "15");
+        assert_eq!(form.tolerance_s, "0.1");
+        assert_eq!(form.tolerance_v, "0.1");
+    }
+
+    #[test]
+    fn existing_parameters_round_trip_without_replacing_tolerances() {
+        let original = complete_form().parameters().unwrap();
+        let rebuilt = ColorMeanMatchForm::from_parameters(&original).unwrap();
+        assert_eq!(rebuilt.parameters().unwrap(), original);
+        assert_eq!(rebuilt.tolerance_h_deg, "10");
+        assert_eq!(rebuilt.tolerance_s, "0.1");
+        assert_eq!(rebuilt.tolerance_v, "0.2");
     }
 
     #[test]

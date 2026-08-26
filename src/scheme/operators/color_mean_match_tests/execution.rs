@@ -225,7 +225,7 @@ fn roi_rounding_output_order_units_and_inclusive_circular_tolerance_are_stable()
 }
 
 #[test]
-fn low_saturation_still_compares_hue_and_cancellation_publishes_nothing() {
+fn low_saturation_ignores_hue_and_cancellation_publishes_nothing() {
     let image = frame(1, 1, vec![128, 128, 128]);
     let executable = parameters(
         HsvTarget {
@@ -249,7 +249,7 @@ fn low_saturation_still_compares_hue_and_cancellation_publishes_nothing() {
     let OperatorOutcome::Completed { output, .. } = outcome else {
         unreachable!()
     };
-    assert_eq!(output.fields[0].value, StageOutputValue::Bool(false));
+    assert_eq!(output.fields[0].value, StageOutputValue::Bool(true));
     assert_eq!(
         execute(&executable, &image, true),
         OperatorOutcome::Cancelled
