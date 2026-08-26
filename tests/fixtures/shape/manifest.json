@@ -1,0 +1,285 @@
+{
+  "schema_version": 1,
+  "samples": [
+    {
+      "id": "synthetic-standard",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "standard.pgm",
+      "sha256": "05cb35cdad3595ab82d2a775a8f1b185cb920a31acf755475f7f4fbfbe5e913f",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "match",
+      "reason": "standard pattern",
+      "capture": null
+    },
+    {
+      "id": "synthetic-translate-positive",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translate-positive.pgm",
+      "sha256": "9ccb88de687e14de0f4deea3326c0d2834388ef3433a9ba0c9844b546ffa5942",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "match",
+      "reason": "positive translation",
+      "capture": null
+    },
+    {
+      "id": "synthetic-translate-negative",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translate-negative.pgm",
+      "sha256": "c2901a02158fb8f37ff78c30dad6fbd3f2297a9500907686ab0c7e1af7cf86a5",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "match",
+      "reason": "negative translation",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotate-positive",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotate-positive.pgm",
+      "sha256": "2f2dade93eb53a67d73faeac24f90169ab78c207dc5dd417caa59b3110c21876",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "match",
+      "reason": "positive rotation",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotate-negative",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotate-negative.pgm",
+      "sha256": "4dd2ae63eea09a04b4b41449e9b4d171ba6d8c95942df6e323d92f0e662ccf6d",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "match",
+      "reason": "negative rotation",
+      "capture": null
+    },
+    {
+      "id": "synthetic-translation-over-limit",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translation-over-limit.pgm",
+      "sha256": "c34bcf82d0ff3f804e4c4f2b06e70bccc7648bd98a0fcd47112c1829c5a07238",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "no_match",
+      "reason": "translation beyond approved limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotation-over-limit",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotation-over-limit.pgm",
+      "sha256": "fdb048a3b8ac190fe8b556eaac139c93da3b165d64497765812627557ecf70a7",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "no_match",
+      "reason": "15 degree rotation beyond the approved 5 degree fixture limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-partial-missing",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "partial-missing.pgm",
+      "sha256": "76c9402cfd8aaac870f16974d6890294fe56e17566b880cfa8ef4a05867be4ea",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "no_match",
+      "reason": "partially missing contour",
+      "capture": null
+    },
+    {
+      "id": "synthetic-extra-edges",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "extra-edges.pgm",
+      "sha256": "e0da35571169e80df3bb7031602d09933bf10dc865ff1f616f0970a57c228b49",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "no_match",
+      "reason": "unexpected extra edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-similar-wrong",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "similar-wrong.pgm",
+      "sha256": "cc7f135edb221f36dc0fc6e2cf5212ef77cb0c51dd2ba957b13de68588d51060",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "no_match",
+      "reason": "similar but incorrect pattern",
+      "capture": null
+    },
+    {
+      "id": "synthetic-empty-edges",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "empty-edges.pgm",
+      "sha256": "0451e7eaf641d2f83d2387fe0b08ecc8789248ba69cd8381f834684ab29161b8",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "extraction_no_edges",
+      "reason": "empty edge field",
+      "capture": null
+    },
+    {
+      "id": "synthetic-sparse",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "sparse.pgm",
+      "sha256": "2f6bff9d802d8bdd890c75f1a1d3bcffca4539c3ee1729934d4056dba7dbd5ed",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "extraction_too_few_edges",
+      "reason": "too few edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-dense",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "dense.pgm",
+      "sha256": "198ad12d8353eb64f0f38e9d35b199b3c10a45cfe666fd0e554f7d3ad99f161c",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "extraction_too_many_edges",
+      "reason": "too many edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-touching-border",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "touching-border.pgm",
+      "sha256": "0f2ef753e1192d8f4cbd9eb577d44a9791569777906e8bac3e1eb7bdcf0a5aa8",
+      "dimensions": {
+        "width": 16,
+        "height": 16
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 16,
+        "height": 16
+      },
+      "expected_classification": "extraction_touches_roi_border",
+      "reason": "contour touching ROI border",
+      "capture": null
+    }
+  ]
+}

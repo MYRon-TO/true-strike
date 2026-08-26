@@ -11,3 +11,4 @@ pub mod lifecycle;
 pub mod logging;
 pub mod runtime;
 pub mod scheme;
+pub mod shape;
