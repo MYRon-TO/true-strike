@@ -125,7 +125,7 @@ fn production_view<'a>(
     let preview = column![
         text("实时预览").size(20),
         roi::preview(
-            shell.preview.as_ref(),
+            shell.preview.clone(),
             roi::authoritative_production_roi(screen, shell.stage_selection.selected()),
             None,
             false,

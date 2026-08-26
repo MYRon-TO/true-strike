@@ -1,8 +1,8 @@
 use super::*;
 
 use super::texts::{
-    enter_edit_response_text, enter_response_text, form_error_text, inspection_response_text,
-    save_response_text, test_response_text, validate_response_text,
+    enter_edit_response_text, enter_response_text, extract_color_response_text, form_error_text,
+    inspection_response_text, save_response_text, test_response_text, validate_response_text,
 };
 
 pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -175,9 +175,9 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                         shell.color_extraction.extraction_failed();
                     }
                 }
-                _ => {
+                error => {
+                    shell.notice = Some(extract_color_response_text(&error));
                     shell.color_extraction.extraction_failed();
-                    shell.notice = Some("目标颜色提取失败，请重新提取".into());
                 }
             }
             Task::none()

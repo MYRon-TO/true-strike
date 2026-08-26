@@ -90,7 +90,7 @@ impl From<NormalizedRoi> for NormalizedRect {
 }
 
 pub fn preview<'a>(
-    frame: Option<&'a PreviewImage>,
+    frame: Option<PreviewImage>,
     roi: Option<(StageId, NormalizedRect, bool)>,
     temporary: Option<NormalizedRect>,
     editable: bool,
@@ -110,8 +110,8 @@ pub fn preview<'a>(
     })
 }
 
-struct RoiPreview<'a> {
-    frame: &'a PreviewImage,
+struct RoiPreview {
+    frame: PreviewImage,
     roi: Option<(StageId, NormalizedRect, bool)>,
     temporary: Option<NormalizedRect>,
     editable: bool,
@@ -119,7 +119,7 @@ struct RoiPreview<'a> {
     result: Option<result_views::ResultTone>,
 }
 
-impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview<'_> {
+impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
     }

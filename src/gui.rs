@@ -1,6 +1,7 @@
 //! iced GUI that is restricted to application commands and latest-value read boundaries.
 
 mod color_extraction;
+mod color_extraction_view;
 pub mod edit;
 mod edit_views;
 pub mod expression;
@@ -190,23 +191,16 @@ enum Message {
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
     AddExpressionOperand(Vec<usize>),
-    RemoveExpressionOperand {
-        parent: Vec<usize>,
-        index: usize,
-    },
+    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
     SelectExpressionStage(StageId),
     SelectExpressionField(DecisionFieldId),
     SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,
-    // Step 6 defines these messages before step 7 wires view constructors.
-    #[allow(dead_code)]
     ExtractColorTarget,
     ColorTargetExtracted(ExtractColorTargetResponse),
-    #[allow(dead_code)]
     CancelColorTarget,
-    #[allow(dead_code)]
     ConfirmColorTarget,
     SubmitMutation(DraftMutation),
     Modified(ModifyDraftResponse),

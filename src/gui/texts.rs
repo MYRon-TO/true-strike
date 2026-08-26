@@ -190,6 +190,27 @@ pub(super) fn modify_error_text(response: &ModifyDraftResponse) -> String {
     }
 }
 
+pub(super) fn extract_color_response_text(response: &ExtractColorTargetResponse) -> String {
+    match response {
+        ExtractColorTargetResponse::Candidate(_) => "目标颜色候选已生成，尚未应用".into(),
+        ExtractColorTargetResponse::ShuttingDown => shutting_down_text(),
+        ExtractColorTargetResponse::InvalidMode(_) => "当前模式无法提取目标颜色".into(),
+        ExtractColorTargetResponse::DraftVersionConflict { .. } => {
+            "草稿版本已过期，请基于最新草稿重新提取".into()
+        }
+        ExtractColorTargetResponse::StageNotFound(_) => {
+            "目标阶段已不存在，请重新选择颜色阶段".into()
+        }
+        ExtractColorTargetResponse::OperatorMismatch { .. } => {
+            "目标阶段算子类型已变化，请重新选择颜色阶段".into()
+        }
+        ExtractColorTargetResponse::NoFrame => "无可用帧：请等待实时预览画面后重新提取".into(),
+        ExtractColorTargetResponse::ExtractionFailed(error) => {
+            format!("目标颜色提取计算失败（{error:?}），请调整 ROI 后重试")
+        }
+    }
+}
+
 pub(super) fn form_error_text(error: &form::FormError) -> String {
     format!("{}：{}", color_field_text(error.field), error.message)
 }
@@ -286,4 +307,31 @@ fn log_diagnostic(class: &str, code: Option<&str>, diagnostic: &str) {
         diagnostic,
         "GUI received business error"
     );
+}
+
+#[cfg(test)]
+mod color_extraction_tests {
+    use super::*;
+    use crate::domain::id::StageId;
+
+    #[test]
+    fn extraction_error_classes_have_distinct_chinese_messages() {
+        let responses = [
+            ExtractColorTargetResponse::ShuttingDown,
+            ExtractColorTargetResponse::DraftVersionConflict { expected: 1, actual: 2 },
+            ExtractColorTargetResponse::StageNotFound(StageId::new("missing").unwrap()),
+            ExtractColorTargetResponse::NoFrame,
+            ExtractColorTargetResponse::ExtractionFailed(
+                crate::scheme::operators::color_measurement::ColorMeasurementError::EmptyRasterizedRoi,
+            ),
+        ];
+        let texts: Vec<_> = responses.iter().map(extract_color_response_text).collect();
+        for (index, text) in texts.iter().enumerate() {
+            assert!(
+                text.chars()
+                    .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+            );
+            assert!(!texts[..index].contains(text));
+        }
+    }
 }

@@ -127,6 +127,7 @@ pub(super) fn edit_view<'a>(
                         ]
                         .spacing(6),
                     );
+                panel = panel.push(color_extraction_view::view(shell, screen, index));
             } else {
                 panel = panel.push(text("当前阶段类型不支持参数编辑"));
             }
@@ -191,7 +192,7 @@ pub(super) fn edit_view<'a>(
                 column![
                     text("实时预览").size(20),
                     roi::preview(
-                        shell.preview.as_ref(),
+                        shell.preview.clone(),
                         roi::authoritative_edit_roi(screen, shell.stage_selection.selected()),
                         shell.roi_selection.temporary_rect(),
                         !locked && shell.leave_state.is_none(),
