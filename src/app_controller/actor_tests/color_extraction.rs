@@ -206,16 +206,30 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         }
         tokio::task::yield_now().await;
     }
-    let client = app.client.clone();
-    let modify = tokio::spawn(async move {
-        client
-            .modify_draft(0, DraftMutation::SetName("queued".into()))
-            .await
-    });
-    let client = app.client.clone();
-    let home = tokio::spawn(async move { client.return_home().await });
-    tokio::task::yield_now().await;
-    assert!(!modify.is_finished() && !home.is_finished());
+    let (modify_respond, mut modify) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::ModifyDraft {
+            expected_draft_version: 0,
+            mutation: DraftMutation::SetName("queued".into()),
+            respond: modify_respond,
+        })
+        .await
+        .unwrap();
+    let (home_respond, mut home) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::ReturnHome(home_respond))
+        .await
+        .unwrap();
+    assert!(matches!(
+        modify.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        home.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
 
     let replacement = frame(200);
     writer.publish(replacement);

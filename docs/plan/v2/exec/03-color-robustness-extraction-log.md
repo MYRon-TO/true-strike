@@ -47,8 +47,8 @@
 - 修复验证：监督者执行 `cargo test gui::update`（4 项通过）、`cargo test gui::color_extraction_view`（4 项通过）、`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings` 和 `git diff --check`，均通过。
 - 第二轮最终 Reviewer 结论：`9cf9e99` 修复完整，无新增 P0/P1，允许带用户选择 C 已接受并延期的两项时序风险收尾。
 
-## 遗留问题
+## 遗留问题修复
 
-- 既有 shutdown 测试 `shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command` 存在无 formal shutdown ownership 的时序波动；单独重跑通过。
-- 本阶段新增测试 `waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo` 存在独立发送任务邮箱顺序的非确定性假设；用户选择接受并推迟到下阶段处理。
-- 因上述两项已接受时序风险，最终全量测试门禁不能记作稳定通过；第二轮最终 Reviewer 已允许带风险收尾。
+- `shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command` 已修复：测试按确定顺序直接向同一 App Controller mailbox 提交 `EnterProductionMode` 和 `Shutdown`，并用各自的 oneshot 响应确认 Shutdown 在加载完成前保持排队，不再依赖两个独立发送任务的调度顺序。
+- `waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo` 已修复：测试按确定顺序直接提交 `ModifyDraft` 和 `ReturnHome`，分别确认响应仍为空后再释放提取 gate，消除跨任务发送顺序假设。
+- 两项测试各连续运行 30 次均通过；`cargo test --all-targets --all-features`、`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings` 和 `git diff --check` 全部通过。上述两项时序风险已关闭。

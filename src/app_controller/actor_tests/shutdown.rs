@@ -362,17 +362,26 @@ async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
         SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
-    let client = app.client.clone();
-    let entering = tokio::spawn(async move {
-        client
-            .enter_production_mode(PathBuf::from("missing.json"))
-            .await
-    });
+    let (enter_respond, entering) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::EnterProductionMode(
+            PathBuf::from("missing.json"),
+            enter_respond,
+        ))
+        .await
+        .unwrap();
     app.snapshots.changed().await.unwrap();
-    let client = app.client.clone();
-    let shutdown = tokio::spawn(async move { client.shutdown().await });
-    tokio::task::yield_now().await;
-    assert!(!shutdown.is_finished());
+    let (shutdown_respond, mut shutdown) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::Shutdown(shutdown_respond))
+        .await
+        .unwrap();
+    assert!(matches!(
+        shutdown.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
     assert_eq!(
         app.snapshots.borrow().lifecycle,
         ApplicationLifecycle::Running
@@ -383,7 +392,7 @@ async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
         EnterProductionModeResponse::ConfigLoadFailed { .. }
     ));
     assert!(app.completion.await.unwrap_err().is_panic());
-    assert!(shutdown.await.unwrap_err().is_panic());
+    assert!(shutdown.await.is_err());
     barrier.release();
     camera.completion.abort();
 }
