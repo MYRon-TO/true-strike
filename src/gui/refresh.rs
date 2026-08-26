@@ -8,9 +8,14 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        shell.color_extraction.reconcile(
+            color_extraction::edit_screen(&runtime.snapshot.screen),
+            shell.stage_selection.selected(),
+        );
         match &runtime.snapshot.screen {
             Screen::Edit(screen) => {
                 if shell.edit_session_id != Some(screen.mode_session_id) {
+                    shell.color_extraction = ColorExtractionState::Idle;
                     shell.edit_session_id = Some(screen.mode_session_id);
                     shell.unsaved_changes = false;
                     shell.leave_state = None;
@@ -74,6 +79,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 if observation.is_complete() {
                     shell.command_in_flight = false;
                     shell.modify_observation = None;
+                    shell.color_extraction.finish_apply();
                     shell.roi_selection.cancel();
                     shell.unsaved_changes = true;
                     shell.notice = Some("草稿修改成功".into());

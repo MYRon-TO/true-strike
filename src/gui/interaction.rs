@@ -26,6 +26,7 @@ pub fn handle(shell: &mut Shell, message: Message) -> Result<Task<Message>, Mess
 fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
     if shell.command_in_flight
         || shell.modify_observation.is_some()
+        || shell.color_extraction.is_busy()
         || shell.leave_state.is_some()
         || shell.preview.is_none()
         || !matches!(shell.roi_selection, roi::RoiSelection::Idle)
@@ -86,6 +87,7 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         || shell.stage_selection.selected() != Some(&stage_id)
         || shell.command_in_flight
         || shell.modify_observation.is_some()
+        || shell.color_extraction.is_busy()
     {
         return Task::none();
     }

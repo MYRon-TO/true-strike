@@ -1,5 +1,6 @@
 //! iced GUI that is restricted to application commands and latest-value read boundaries.
 
+mod color_extraction;
 pub mod edit;
 mod edit_views;
 pub mod expression;
@@ -18,6 +19,8 @@ mod shutdown;
 mod stage_selection;
 mod texts;
 mod update;
+#[cfg(test)]
+mod update_tests;
 mod views;
 
 #[cfg(test)]
@@ -34,6 +37,7 @@ use std::{
     time::Duration,
 };
 
+use color_extraction::ColorExtractionState;
 use edit::{
     EditError, EditFormState, ErrorTarget, ModifyObservation, ModifyOutcome, StageErrorArea,
 };
@@ -55,8 +59,8 @@ use crate::{
     app_controller::{
         actor::AppControllerClient,
         message::{
-            EnterEditModeResponse, EnterProductionModeResponse, ModifyDraftResponse,
-            ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+            EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
+            ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
             StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::{
@@ -104,6 +108,7 @@ struct Shell {
     edit_session_id: Option<crate::domain::id::ModeSessionId>,
     leave_state: Option<LeaveState>,
     shutdown: GuiShutdownState,
+    color_extraction: ColorExtractionState,
     shutdown_waiter_started: bool,
 }
 
@@ -147,6 +152,7 @@ impl Default for Shell {
             edit_session_id: None,
             leave_state: None,
             shutdown: GuiShutdownState::Running,
+            color_extraction: ColorExtractionState::default(),
             shutdown_waiter_started: false,
         }
     }
@@ -184,13 +190,24 @@ enum Message {
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
     AddExpressionOperand(Vec<usize>),
-    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
+    RemoveExpressionOperand {
+        parent: Vec<usize>,
+        index: usize,
+    },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
     SelectExpressionStage(StageId),
     SelectExpressionField(DecisionFieldId),
     SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,
+    // Step 6 defines these messages before step 7 wires view constructors.
+    #[allow(dead_code)]
+    ExtractColorTarget,
+    ColorTargetExtracted(ExtractColorTargetResponse),
+    #[allow(dead_code)]
+    CancelColorTarget,
+    #[allow(dead_code)]
+    ConfirmColorTarget,
     SubmitMutation(DraftMutation),
     Modified(ModifyDraftResponse),
     ValidateDraft,
@@ -237,6 +254,10 @@ impl fmt::Debug for Message {
             Self::RemoveStage(_) => "RemoveStage",
             Self::MoveStageUp(_) => "MoveStageUp",
             Self::MoveStageDown(_) => "MoveStageDown",
+            Self::ExtractColorTarget => "ExtractColorTarget",
+            Self::ColorTargetExtracted(_) => "ColorTargetExtracted",
+            Self::CancelColorTarget => "CancelColorTarget",
+            Self::ConfirmColorTarget => "ConfirmColorTarget",
             Self::ToggleStage(_) => "ToggleStage",
             Self::SubmitStageParameters(_) => "SubmitStageParameters",
             Self::SubmitStageDefinition(_) => "SubmitStageDefinition",

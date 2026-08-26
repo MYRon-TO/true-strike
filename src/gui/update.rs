@@ -13,6 +13,32 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Ok(task) => return task,
         Err(message) => message,
     };
+    if shell.color_extraction.is_busy()
+        && matches!(
+            message,
+            Message::EditName(_)
+                | Message::SubmitName
+                | Message::EditStageDisplayName(_)
+                | Message::SubmitStageDisplayName
+                | Message::EditStageField(..)
+                | Message::EditInsertField(..)
+                | Message::InsertStage
+                | Message::RemoveStage(_)
+                | Message::MoveStageUp(_)
+                | Message::MoveStageDown(_)
+                | Message::ToggleStage(_)
+                | Message::SubmitStageParameters(_)
+                | Message::SubmitStageDefinition(_)
+                | Message::SetDecisionRule(_)
+                | Message::ReplaceExpressionNode(_)
+                | Message::AddExpressionOperand(_)
+                | Message::RemoveExpressionOperand { .. }
+                | Message::EditExpressionValue(_)
+                | Message::SubmitDecisionRule
+        )
+    {
+        return Task::none();
+    }
 
     match message {
         Message::Start => Task::perform(
@@ -97,7 +123,87 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.stage_selection.select(stage_id);
             shell.edit_error = None;
             shell.roi_selection.cancel();
+            shell.color_extraction = ColorExtractionState::Idle;
             Task::none()
+        }
+        Message::ExtractColorTarget => {
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            let Some(screen) = color_extraction::edit_screen(&runtime.snapshot.screen) else {
+                return Task::none();
+            };
+            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+                return Task::none();
+            };
+            let eligible = shell.preview.is_some()
+                && !shell.command_in_flight
+                && shell.modify_observation.is_none()
+                && matches!(shell.roi_selection, RoiSelection::Idle)
+                && screen.draft.stages.iter().any(|stage| {
+                    stage.stage_id == stage_id
+                        && stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
+                });
+            if !eligible
+                || !shell
+                    .color_extraction
+                    .begin(stage_id.clone(), screen.draft.draft_version)
+            {
+                return Task::none();
+            }
+            shell.command_in_flight = true;
+            let version = screen.draft.draft_version;
+            let client = runtime.client.clone();
+            Task::perform(
+                async move { client.extract_color_target(version, stage_id).await },
+                Message::ColorTargetExtracted,
+            )
+        }
+        Message::ColorTargetExtracted(response) => {
+            shell.command_in_flight = false;
+            if !matches!(
+                shell.color_extraction,
+                ColorExtractionState::Extracting { .. }
+            ) {
+                shell.color_extraction = ColorExtractionState::Idle;
+                shell.notice = Some("提取响应已过期，请重新提取".into());
+                return Task::none();
+            }
+            match response {
+                ExtractColorTargetResponse::Candidate(candidate) => {
+                    if !shell.color_extraction.receive(candidate) {
+                        shell.color_extraction.extraction_failed();
+                    }
+                }
+                _ => {
+                    shell.color_extraction.extraction_failed();
+                    shell.notice = Some("目标颜色提取失败，请重新提取".into());
+                }
+            }
+            Task::none()
+        }
+        Message::CancelColorTarget => {
+            shell.color_extraction.cancel();
+            Task::none()
+        }
+        Message::ConfirmColorTarget => {
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            let Some(screen) = color_extraction::edit_screen(&runtime.snapshot.screen) else {
+                shell.color_extraction = ColorExtractionState::Idle;
+                return Task::none();
+            };
+            let mutation = shell
+                .color_extraction
+                .confirm(screen, shell.stage_selection.selected());
+            match mutation {
+                Some(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                None => {
+                    shell.notice = Some("候选已过期，请重新提取".into());
+                    Task::none()
+                }
+            }
         }
         Message::EditName(value) => {
             if let Some(form) = shell.edit_form.as_mut() {
@@ -343,7 +449,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             let Some(form) = shell.edit_form.as_ref() else {
                 return Task::none();
             };
-            if shell.modify_observation.is_some() || shell.command_in_flight {
+            if shell.modify_observation.is_some()
+                || shell.command_in_flight
+                || matches!(
+                    shell.color_extraction,
+                    ColorExtractionState::Extracting { .. }
+                )
+            {
                 return Task::none();
             }
             shell.command_in_flight = true;
@@ -455,6 +567,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             shell.edit_form = None;
             shell.selected_expression_path.clear();
             shell.stage_selection.clear();
+            shell.color_extraction = ColorExtractionState::Idle;
             shell.insert_form = ColorMeanMatchForm::default();
             shell.candidate_path = None;
             shell.notice = None;
@@ -494,6 +607,7 @@ where
 fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
+    shell.color_extraction.finish_apply();
     shell.edit_error = None;
     shell.roi_selection.cancel();
     if succeeded {
