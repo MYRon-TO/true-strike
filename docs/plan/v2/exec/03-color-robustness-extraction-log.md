@@ -50,5 +50,5 @@
 ## 遗留问题
 
 - 既有 shutdown 测试 `shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command` 存在无 formal shutdown ownership 的时序波动；单独重跑通过。
-- 本阶段新增测试 `waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo` 存在独立发送任务邮箱顺序的非确定性假设；用户选择 C 接受并推迟到下阶段处理。
+- 本阶段新增测试 `waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo` 存在独立发送任务邮箱顺序的非确定性假设；用户选择接受并推迟到下阶段处理。
 - 因上述两项已接受时序风险，最终全量测试门禁不能记作稳定通过；第二轮最终 Reviewer 已允许带风险收尾。
