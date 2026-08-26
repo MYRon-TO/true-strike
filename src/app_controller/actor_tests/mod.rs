@@ -112,6 +112,7 @@ fn controller_with_manager(
         scheme_manager,
         reader,
         Arc::new(TestInspection),
+        Arc::new(SharedColorExtraction),
         projection_rx,
         events_rx,
         None,
@@ -119,7 +120,7 @@ fn controller_with_manager(
     (controller, camera, barrier, projection_tx, events_tx)
 }
 
-fn recording_controller() -> (
+type RecordingController = (
     AppController,
     crate::camera::actor::CameraActor,
     FakeBarrier,
@@ -127,7 +128,19 @@ fn recording_controller() -> (
     Arc<RecordingInspection>,
     watch::Sender<InspectionActorProjection>,
     mpsc::UnboundedSender<InspectionEvent>,
-) {
+);
+
+fn recording_controller() -> RecordingController {
+    recording_controller_with(
+        SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+        Arc::new(SharedColorExtraction),
+    )
+}
+
+fn recording_controller_with(
+    manager: SchemeManager,
+    extraction: Arc<dyn ColorExtraction>,
+) -> RecordingController {
     let barrier = FakeBarrier::new();
     let (factory, _) =
         FakeCameraFactory::scripted([FakeCaptureStep::Block(barrier.clone())], false);
@@ -144,9 +157,10 @@ fn recording_controller() -> (
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let controller = spawn_app_controller_with_commands(
         camera.client.clone(),
-        SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+        manager,
         store_reader,
         inspection.clone(),
+        extraction,
         projection_rx,
         events_rx,
         None,
@@ -217,6 +231,7 @@ fn failed(
     )
 }
 
+mod color_extraction;
 mod commands;
 mod enter_edit;
 mod enter_production;

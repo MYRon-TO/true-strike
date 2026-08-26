@@ -15,6 +15,7 @@ pub(super) async fn run_driver(
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
+    extraction: Arc<dyn ColorExtraction>,
     mut commands: mpsc::Receiver<Command>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
@@ -124,10 +125,69 @@ pub(super) async fn run_driver(
                     Command::ExtractColorTarget {
                         expected_draft_version,
                         stage_id,
-                        respond: _,
+                        respond,
                     } => {
-                        let _ = (expected_draft_version, stage_id);
-                        panic!("ExtractColorTarget step 5 coordination is not connected yet")
+                        let guarded = if lifecycle != ApplicationLifecycle::Running {
+                            Err(ExtractColorTargetResponse::ShuttingDown)
+                        } else if let AppState::EditMode(edit) = &app_state {
+                            if expected_draft_version != edit.draft_version {
+                                Err(ExtractColorTargetResponse::DraftVersionConflict {
+                                    expected: expected_draft_version,
+                                    actual: edit.draft_version,
+                                })
+                            } else if let Some(stage) = edit
+                                .draft_config
+                                .stages
+                                .iter()
+                                .find(|stage| stage.stage_id == stage_id)
+                            {
+                                if stage.operator_id.as_str() != "color_mean_match" {
+                                    Err(ExtractColorTargetResponse::OperatorMismatch {
+                                        stage_id: stage_id.clone(),
+                                        actual_operator_id: stage.operator_id.clone(),
+                                    })
+                                } else if let Some(frame) = latest_frame.latest() {
+                                    let roi = crate::scheme::operators::color_mean_match::parse_validated(
+                                        &stage.parameters,
+                                    ).roi;
+                                    Ok((edit.mode_session_id, edit.draft_version, roi, frame))
+                                } else {
+                                    Err(ExtractColorTargetResponse::NoFrame)
+                                }
+                            } else {
+                                Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
+                            }
+                        } else {
+                            Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(
+                                AppCommandKind::ExtractColorTarget,
+                                app_state.mode(),
+                                AppMode::EditMode,
+                            )))
+                        };
+                        match guarded {
+                            Err(response) => {
+                                finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                                respond.send(response).expect("ExtractColorTarget requester dropped response");
+                            }
+                            Ok((mode_session_id, draft_version, roi, frame)) => {
+                                pending_command = Some(PendingCommand::ExtractColor {
+                                    command_seq,
+                                    respond,
+                                    mode_session_id,
+                                    draft_version,
+                                    stage_id,
+                                    roi,
+                                    frame: Arc::clone(&frame),
+                                });
+                                let extraction = Arc::clone(&extraction);
+                                scheme_task = Some(tokio::task::spawn_blocking(move || {
+                                    InternalMessage::ColorTargetExtracted {
+                                        command_seq,
+                                        result: extraction.measure(&frame, roi),
+                                    }
+                                }));
+                            }
+                        }
                     }
                     Command::ValidateDraft(respond) => {
                         if let AppState::EditMode(edit) = &app_state {
@@ -203,7 +263,7 @@ pub(super) async fn run_driver(
                 }
             }
             completion = async { scheme_task.as_mut().expect("guarded Scheme Manager task missing").await }, if scheme_task.is_some() => {
-                let message = completion.unwrap_or_else(|error| panic!("Scheme Manager waiting task failed: {error}"));
+                let message = background_completion(completion);
                 scheme_task.take();
                 let pending = pending_command.take().expect("Scheme Manager completion without current command");
                 assert_eq!(pending.command_seq(), internal_command_seq(&message), "Scheme Manager completion generation mismatch");
@@ -252,7 +312,48 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
-                    _ => panic!("Scheme Manager completion type mismatch"),
+                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, stage_id, roi, frame, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
+                        let response = if lifecycle != ApplicationLifecycle::Running {
+                            ExtractColorTargetResponse::ShuttingDown
+                        } else if let AppState::EditMode(edit) = &app_state {
+                            if edit.mode_session_id != mode_session_id {
+                                ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
+                            } else if edit.draft_version != draft_version {
+                                ExtractColorTargetResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version }
+                            } else if let Some(stage) = edit.draft_config.stages.iter().find(|stage| stage.stage_id == stage_id) {
+                                if stage.operator_id.as_str() != "color_mean_match" {
+                                    ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }
+                                } else {
+                                    match result {
+                                        ColorMeasurementOutcome::Completed(measurement) => ExtractColorTargetResponse::Candidate(super::super::message::ColorTargetCandidate {
+                                            mode_session_id,
+                                            source_draft_version: draft_version,
+                                            source_frame_id: frame.frame_id(),
+                                            source_frame: frame,
+                                            stage_id,
+                                            source_roi: roi,
+                                            mean_r: measurement.mean_r,
+                                            mean_g: measurement.mean_g,
+                                            mean_b: measurement.mean_b,
+                                            target_h_deg: measurement.mean_h_deg,
+                                            target_s: measurement.mean_s,
+                                            target_v: measurement.mean_v,
+                                            pixel_count: measurement.pixel_count,
+                                        }),
+                                        ColorMeasurementOutcome::Failed(error) => ExtractColorTargetResponse::ExtractionFailed(error),
+                                        ColorMeasurementOutcome::Cancelled => panic!("uncancellable color extraction was cancelled"),
+                                    }
+                                }
+                            } else {
+                                ExtractColorTargetResponse::StageNotFound(stage_id)
+                            }
+                        } else {
+                            ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ExtractColorTarget requester dropped response");
+                    }
+                    _ => panic!("background completion type mismatch"),
                 }
             }
             changed = camera_projection.changed() => {
@@ -289,6 +390,12 @@ pub(super) async fn run_driver(
 
 fn increment_version(version: u64, exhausted_message: &'static str) -> u64 {
     version.checked_add(1).expect(exhausted_message)
+}
+
+pub(super) fn background_completion(
+    completion: Result<InternalMessage, tokio::task::JoinError>,
+) -> InternalMessage {
+    completion.unwrap_or_else(|error| panic!("background waiting task failed: {error}"))
 }
 
 #[cfg(test)]

@@ -7,6 +7,8 @@ use tokio::{
     task::JoinHandle,
 };
 
+use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
+
 use crate::{
     camera::{
         actor::{CameraActorClient, CameraActorShutdown},
@@ -54,6 +56,26 @@ impl InspectionCommands for InspectionActorClient {
 
     fn cancel_for_session(&self, request: CancelInspectionForSession) {
         InspectionActorClient::cancel_for_session(self, request);
+    }
+}
+
+trait ColorExtraction: Send + Sync {
+    fn measure(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+    ) -> ColorMeasurementOutcome;
+}
+
+struct SharedColorExtraction;
+
+impl ColorExtraction for SharedColorExtraction {
+    fn measure(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+    ) -> ColorMeasurementOutcome {
+        crate::scheme::operators::color_measurement::measure_roi_color(frame, roi, None)
     }
 }
 
@@ -143,6 +165,10 @@ enum InternalMessage {
         command_seq: CommandSeq,
         result: Result<Arc<crate::scheme::InspectionPlan>, AppCommandError>,
     },
+    ColorTargetExtracted {
+        command_seq: CommandSeq,
+        result: ColorMeasurementOutcome,
+    },
 }
 
 enum PendingCommand {
@@ -169,6 +195,15 @@ enum PendingCommand {
         respond: oneshot::Sender<StartTestInspectionResponse>,
         mode_session_id: crate::domain::id::ModeSessionId,
     },
+    ExtractColor {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<ExtractColorTargetResponse>,
+        mode_session_id: crate::domain::id::ModeSessionId,
+        draft_version: u64,
+        stage_id: crate::domain::id::StageId,
+        roi: crate::scheme::NormalizedRoi,
+        frame: Arc<crate::domain::frame::Frame>,
+    },
 }
 
 impl PendingCommand {
@@ -178,7 +213,8 @@ impl PendingCommand {
             | Self::EnterProduction { command_seq, .. }
             | Self::Validate { command_seq, .. }
             | Self::Save { command_seq, .. }
-            | Self::Test { command_seq, .. } => *command_seq,
+            | Self::Test { command_seq, .. }
+            | Self::ExtractColor { command_seq, .. } => *command_seq,
         }
     }
 }
@@ -350,17 +386,20 @@ pub(crate) fn spawn_app_controller(
         scheme_manager,
         latest_frame,
         Arc::new(inspection),
+        Arc::new(SharedColorExtraction),
         inspection_projection,
         inspection_events,
         Some(shutdown),
     )
 }
 
+#[allow(clippy::too_many_arguments)]
 fn spawn_app_controller_with_commands(
     camera: CameraActorClient,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
+    extraction: Arc<dyn ColorExtraction>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: Option<AppControllerShutdownDependencies>,
@@ -380,6 +419,7 @@ fn spawn_app_controller_with_commands(
         scheme_manager,
         latest_frame,
         inspection,
+        extraction,
         commands,
         inspection_projection,
         inspection_events,
@@ -421,7 +461,8 @@ const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
         | InternalMessage::SchemeLoaded { command_seq, .. }
         | InternalMessage::DraftValidated { command_seq, .. }
         | InternalMessage::DraftSaved { command_seq, .. }
-        | InternalMessage::TestPlanBuilt { command_seq, .. } => *command_seq,
+        | InternalMessage::TestPlanBuilt { command_seq, .. }
+        | InternalMessage::ColorTargetExtracted { command_seq, .. } => *command_seq,
     }
 }
 
