@@ -9,6 +9,7 @@ use crate::inspection::{
     operator::{ArtifactProvider, OperatorExecutionContext},
     result::StageOutputValue,
 };
+use crate::scheme::operators::color_measurement::{ColorMeasurementOutcome, measure_roi_color};
 
 struct NoArtifacts;
 impl ArtifactProvider for NoArtifacts {}
@@ -109,6 +110,51 @@ fn primary_colors_and_gray_follow_exact_hsv_branches() {
         };
         assert_eq!(output.fields[0].value, StageOutputValue::Bool(true));
     }
+}
+
+#[test]
+fn operator_fields_are_identical_to_shared_measurement() {
+    let image = frame(2, 2, vec![255, 0, 0, 0, 255, 0, 0, 0, 255, 128, 64, 32]);
+    let roi = NormalizedRoi {
+        x: 0.2,
+        y: 0.2,
+        width: 0.6,
+        height: 0.6,
+    };
+    let ColorMeasurementOutcome::Completed(measurement) = measure_roi_color(&image, roi, None)
+    else {
+        panic!("shared measurement should complete")
+    };
+    let outcome = execute(
+        &parameters(
+            HsvTarget {
+                h_deg: 0.0,
+                s: 0.0,
+                v: 0.0,
+            },
+            HsvTolerance {
+                h_deg: 180.0,
+                s: 1.0,
+                v: 1.0,
+            },
+            roi,
+        ),
+        &image,
+        false,
+    );
+    assert_eq!(float_field(&outcome, "mean_r"), measurement.mean_r);
+    assert_eq!(float_field(&outcome, "mean_g"), measurement.mean_g);
+    assert_eq!(float_field(&outcome, "mean_b"), measurement.mean_b);
+    assert_eq!(float_field(&outcome, "mean_h_deg"), measurement.mean_h_deg);
+    assert_eq!(float_field(&outcome, "mean_s"), measurement.mean_s);
+    assert_eq!(float_field(&outcome, "mean_v"), measurement.mean_v);
+    let OperatorOutcome::Completed { output, .. } = outcome else {
+        unreachable!()
+    };
+    assert_eq!(
+        output.fields[10].value,
+        StageOutputValue::Int64(measurement.pixel_count)
+    );
 }
 
 #[test]

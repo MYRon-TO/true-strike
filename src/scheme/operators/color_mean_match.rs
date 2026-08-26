@@ -3,6 +3,9 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use super::color_measurement::{
+    ColorMeasurementOutcome, MeasurementCheckpoint, measure_roi_color_with_hook,
+};
 use crate::domain::id::{DecisionFieldId, OperatorId, ParameterFieldId, StageOutputFieldId};
 use crate::inspection::operator::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
 use crate::inspection::result::{
@@ -94,89 +97,38 @@ impl ColorMeanMatchExecutable {
         let frame = context
             .frame
             .expect("color_mean_match requires a canonical Frame");
-        let image = frame.image();
-        let width = u64::from(image.width().get());
-        let height = u64::from(image.height().get());
-        let roi = self.parameters.roi;
-        let left = raster_edge(roi.x, width, f64::floor);
-        let top = raster_edge(roi.y, height, f64::floor);
-        let right = raster_edge(roi.x + roi.width, width, f64::ceil);
-        let bottom = raster_edge(roi.y + roi.height, height, f64::ceil);
-        assert!(
-            left < right && right <= width,
-            "invalid rasterized ROI x bounds"
+        let measurement = measure_roi_color_with_hook(
+            frame,
+            self.parameters.roi,
+            Some(context.cancellation),
+            &mut |checkpoint| {
+                hook(match checkpoint {
+                    MeasurementCheckpoint::BeforeFirstPixel => {
+                        QualificationCheckpoint::BeforeFirstPixel
+                    }
+                    MeasurementCheckpoint::FirstRowInProgress => {
+                        QualificationCheckpoint::FirstRowInProgress
+                    }
+                    MeasurementCheckpoint::MaximumRowWindow => {
+                        QualificationCheckpoint::MaximumRowWindow
+                    }
+                    MeasurementCheckpoint::AfterRgbMeans => QualificationCheckpoint::AfterRgbMeans,
+                });
+            },
         );
-        assert!(
-            top < bottom && bottom <= height,
-            "invalid rasterized ROI y bounds"
-        );
-        let roi_width = right.checked_sub(left).expect("ROI width underflow");
-        let roi_height = bottom.checked_sub(top).expect("ROI height underflow");
-        let pixel_count = roi_width
-            .checked_mul(roi_height)
-            .expect("ROI pixel count overflow");
-        assert!(pixel_count > 0, "rasterized ROI must not be empty");
-
-        hook(QualificationCheckpoint::BeforeFirstPixel);
-        if context.cancellation.is_cancelled() {
-            return OperatorOutcome::Cancelled;
-        }
-        let mut sum_r = 0_u64;
-        let mut sum_g = 0_u64;
-        let mut sum_b = 0_u64;
-        for y in top..bottom {
-            for x in left..right {
-                let pixel = image
-                    .pixel(
-                        u32::try_from(x).expect("x coordinate exceeds u32"),
-                        u32::try_from(y).expect("y coordinate exceeds u32"),
-                    )
-                    .expect("rasterized ROI coordinate out of bounds");
-                sum_r = sum_r
-                    .checked_add(u64::from(pixel[0]))
-                    .expect("R sum overflow");
-                sum_g = sum_g
-                    .checked_add(u64::from(pixel[1]))
-                    .expect("G sum overflow");
-                sum_b = sum_b
-                    .checked_add(u64::from(pixel[2]))
-                    .expect("B sum overflow");
-                if y == top && x == left {
-                    hook(QualificationCheckpoint::FirstRowInProgress);
-                }
-                if y == bottom - 1 && x == left {
-                    hook(QualificationCheckpoint::MaximumRowWindow);
-                }
+        let measurement = match measurement {
+            ColorMeasurementOutcome::Completed(measurement) => measurement,
+            ColorMeasurementOutcome::Cancelled => return OperatorOutcome::Cancelled,
+            ColorMeasurementOutcome::Failed(error) => {
+                panic!("validated color_mean_match ROI measurement failed: {error:?}")
             }
-            if context.cancellation.is_cancelled() {
-                return OperatorOutcome::Cancelled;
-            }
-        }
-
-        let denominator = (pixel_count as f64) * 255.0;
-        assert!(denominator.is_finite() && denominator > 0.0);
-        let mean_r = sum_r as f64 / denominator;
-        let mean_g = sum_g as f64 / denominator;
-        let mean_b = sum_b as f64 / denominator;
-        hook(QualificationCheckpoint::AfterRgbMeans);
-        if context.cancellation.is_cancelled() {
-            return OperatorOutcome::Cancelled;
-        }
-
-        let c_max = mean_r.max(mean_g).max(mean_b);
-        let c_min = mean_r.min(mean_g).min(mean_b);
-        let delta = c_max - c_min;
-        let mean_v = c_max;
-        let mean_s = if c_max == 0.0 { 0.0 } else { delta / c_max };
-        let mean_h_deg = if delta == 0.0 {
-            0.0
-        } else if c_max == mean_r {
-            60.0 * ((mean_g - mean_b) / delta).rem_euclid(6.0)
-        } else if c_max == mean_g {
-            60.0 * (((mean_b - mean_r) / delta) + 2.0)
-        } else {
-            60.0 * (((mean_r - mean_g) / delta) + 4.0)
         };
+        let mean_r = measurement.mean_r;
+        let mean_g = measurement.mean_g;
+        let mean_b = measurement.mean_b;
+        let mean_h_deg = measurement.mean_h_deg;
+        let mean_s = measurement.mean_s;
+        let mean_v = measurement.mean_v;
         let raw_h_delta = (mean_h_deg - self.parameters.target.h_deg).abs();
         let delta_h_deg = raw_h_delta.min(360.0 - raw_h_delta);
         let delta_s = (mean_s - self.parameters.target.s).abs();
@@ -213,7 +165,7 @@ impl ColorMeanMatchExecutable {
         if context.cancellation.is_cancelled() {
             return OperatorOutcome::Cancelled;
         }
-        let pixel_count = i64::try_from(pixel_count).expect("pixel count exceeds Int64");
+        let pixel_count = measurement.pixel_count;
         completed_outcome(
             context.stage_id,
             matched,
@@ -237,17 +189,6 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
     fn execute(&self, context: OperatorExecutionContext<'_>) -> OperatorOutcome {
         self.execute_inner(context, &mut |_| {})
     }
-}
-
-fn raster_edge(value: f64, dimension: u64, rounding: fn(f64) -> f64) -> u64 {
-    let scaled = value * dimension as f64;
-    assert!(scaled.is_finite() && scaled >= 0.0, "invalid ROI edge");
-    let rounded = rounding(scaled);
-    assert!(
-        rounded <= dimension as f64,
-        "ROI edge exceeds image dimension"
-    );
-    rounded as u64
 }
 
 fn finite(value: f64) -> crate::scheme::FiniteF64 {
