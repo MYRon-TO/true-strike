@@ -69,6 +69,41 @@ fn assert_late_response_unlocks(response: ExtractColorTargetResponse) {
     assert!(shell.modify_observation.is_none());
 }
 
+fn assert_confirm_is_blocked_without_losing_candidate(mut shell: Shell) {
+    let candidate = candidate();
+    let source_frame = Arc::clone(&candidate.source_frame);
+    shell.color_extraction = ColorExtractionState::Candidate(candidate);
+
+    let task = update(&mut shell, Message::ConfirmColorTarget);
+
+    assert_eq!(task.units(), 0);
+    assert!(matches!(
+        &shell.color_extraction,
+        ColorExtractionState::Candidate(retained)
+            if Arc::ptr_eq(&retained.source_frame, &source_frame)
+    ));
+    assert_eq!(
+        shell.notice.as_deref(),
+        Some("有其他命令正在处理，请稍后再应用候选")
+    );
+}
+
+#[test]
+fn confirm_candidate_is_blocked_while_command_is_in_flight() {
+    assert_confirm_is_blocked_without_losing_candidate(Shell {
+        command_in_flight: true,
+        ..Shell::default()
+    });
+}
+
+#[test]
+fn confirm_candidate_is_blocked_while_modify_observation_is_in_flight() {
+    assert_confirm_is_blocked_without_losing_candidate(Shell {
+        modify_observation: Some(ModifyObservation::start()),
+        ..Shell::default()
+    });
+}
+
 #[test]
 fn late_candidate_after_local_cleanup_is_dropped_and_unlocks_edits() {
     let candidate = candidate();

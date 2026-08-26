@@ -63,7 +63,10 @@ pub(super) fn view<'a>(
                 )
                 .push(
                     row![
-                        button("应用候选").on_press(Message::ConfirmColorTarget),
+                        button("应用候选").on_press_maybe(
+                            candidate_application_enabled(shell)
+                                .then_some(Message::ConfirmColorTarget),
+                        ),
                         button("取消").on_press(Message::CancelColorTarget)
                     ]
                     .spacing(6),
@@ -84,6 +87,10 @@ pub(super) fn view<'a>(
         content = content.push(text(ACHROMATIC_NOTE));
     }
     content.into()
+}
+
+fn candidate_application_enabled(shell: &Shell) -> bool {
+    !shell.command_in_flight && shell.modify_observation.is_none()
 }
 
 pub(super) fn extraction_enabled(
@@ -143,6 +150,19 @@ mod tests {
         assert!(ignores_hue(0.0, 1.0));
         assert!(ignores_hue(0.05, 0.5));
         assert!(!ignores_hue(0.5, 0.5));
+    }
+
+    #[test]
+    fn candidate_application_is_disabled_by_command_and_modify_locks() {
+        let mut shell = Shell::default();
+        assert!(candidate_application_enabled(&shell));
+
+        shell.command_in_flight = true;
+        assert!(!candidate_application_enabled(&shell));
+
+        shell.command_in_flight = false;
+        shell.modify_observation = Some(ModifyObservation::start());
+        assert!(!candidate_application_enabled(&shell));
     }
 
     #[test]

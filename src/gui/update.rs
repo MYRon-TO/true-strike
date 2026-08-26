@@ -187,6 +187,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Task::none()
         }
         Message::ConfirmColorTarget => {
+            if shell.command_in_flight || shell.modify_observation.is_some() {
+                shell.notice = Some("有其他命令正在处理，请稍后再应用候选".into());
+                return Task::none();
+            }
             let Some(runtime) = shell.started.as_ref() else {
                 return Task::none();
             };
