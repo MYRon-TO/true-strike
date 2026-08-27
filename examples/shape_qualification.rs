@@ -1,23 +1,247 @@
-use std::env;
-use std::path::Path;
-use true_strike::shape::qualification::check_manifest;
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
+
+use true_strike::{
+    domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp},
+    scheme::operators::color_mean_match::NormalizedRoi,
+    shape::{
+        matching::{MatchParameters, MatchingOutcome, match_shape_template},
+        netpbm::{parse_netpbm, read_netpbm},
+        preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
+        qualification::{
+            ExpectedClassification, Sample, SampleGroup, check_manifest, load_manifest_for_group,
+            tuning_roi_candidate_is_valid,
+        },
+    },
+};
 
 fn main() {
-    let args: Vec<_> = env::args_os().skip(1).collect();
-    if args.len() != 2 || args[0] != "--check-manifest" {
-        eprintln!("usage: shape_qualification --check-manifest <manifest.json>");
-        std::process::exit(2);
+    let args: Vec<_> = env::args().skip(1).collect();
+    let result = match args.as_slice() {
+        [flag, path] if flag == "--check-manifest" => check_manifest(Path::new(path))
+            .map(|lines| {
+                println!("shape qualification report (algorithm not run)");
+                lines.into_iter().for_each(|line| println!("{line}"));
+            })
+            .map_err(|e| e.to_string()),
+        [flag, group] if flag == "--group" && matches!(group.as_str(), "synthetic" | "tuning") => {
+            run_group(group)
+        }
+        [flag, group] if flag == "--group" && group == "qualification" => {
+            Err("qualification group is disabled until step 6".into())
+        }
+        _ => Err(
+            "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning)"
+                .into(),
+        ),
+    };
+    if let Err(error) = result {
+        eprintln!("shape qualification failed: {error}");
+        std::process::exit(1);
     }
-    match check_manifest(Path::new(&args[1])) {
-        Ok(lines) => {
-            println!("shape qualification report (algorithm not run)");
-            for line in lines {
-                println!("{line}");
-            }
+}
+
+fn run_group(group_name: &str) -> Result<(), String> {
+    let (manifest_path, group) = if group_name == "synthetic" {
+        (
+            PathBuf::from("tests/fixtures/shape/manifest.json"),
+            SampleGroup::Synthetic,
+        )
+    } else {
+        (
+            PathBuf::from("data/git-no-track/shape/manifest.json"),
+            SampleGroup::Tuning,
+        )
+    };
+    let manifest = load_manifest_for_group(&manifest_path, group).map_err(|e| e.to_string())?;
+    let root = manifest_path.parent().unwrap();
+    let mut samples: Vec<_> = manifest
+        .samples
+        .iter()
+        .filter(|s| s.group == group)
+        .collect();
+    samples.sort_by_key(|s| &s.id);
+    let reference = samples
+        .iter()
+        .find(|s| s.template_reference)
+        .ok_or("missing reference")?;
+    let reference_frame = read_frame(root, reference)?;
+    let thresholds = EdgeThresholds::default();
+    let roi = if group == SampleGroup::Tuning {
+        select_tuning_roi(root, &samples, &reference_frame, thresholds)?
+    } else {
+        full_roi()
+    };
+    let template = match extract_shape_template(&reference_frame, roi, thresholds, None) {
+        ExtractionOutcome::Completed(template) => template,
+        other => return Err(format!("reference extraction failed: {other:?}")),
+    };
+    println!(
+        "group={group_name} reference={} low={} high={}",
+        reference.id, thresholds.low, thresholds.high
+    );
+    let mut failures = Vec::new();
+    for sample in samples {
+        let frame = read_frame(root, sample)?;
+        let (actual, metrics) = classify_sample(&frame, sample, roi, &template, thresholds)?;
+        let passed = actual == sample.expected_classification;
+        println!(
+            "{} expected={:?} actual={actual:?}{metrics} decision={}",
+            sample.id,
+            sample.expected_classification,
+            if passed { "pass" } else { "fail" }
+        );
+        if !passed {
+            failures.push(sample.id.as_str());
         }
-        Err(error) => {
-            eprintln!("manifest rejected: {error}");
-            std::process::exit(1);
+    }
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(format!("classification failures: {}", failures.join(", ")))
+    }
+}
+
+fn classify_sample(
+    frame: &Frame,
+    sample: &Sample,
+    roi: NormalizedRoi,
+    template: &true_strike::shape::template::ShapeTemplate,
+    thresholds: EdgeThresholds,
+) -> Result<(ExpectedClassification, String), String> {
+    if matches!(
+        sample.expected_classification,
+        ExpectedClassification::Match | ExpectedClassification::NoMatch
+    ) {
+        return match match_shape_template(
+            frame,
+            roi,
+            template,
+            thresholds,
+            MatchParameters::default(),
+            None,
+        ) {
+            MatchingOutcome::Completed(result) => Ok((
+                if result.matched {
+                    ExpectedClassification::Match
+                } else {
+                    ExpectedClassification::NoMatch
+                },
+                format!(
+                    " score={:.6} tx={:.2} ty={:.2} rotation={:.2} coverage={:.6} missing={:.6} extra={:.6}",
+                    result.score,
+                    result.translation_x,
+                    result.translation_y,
+                    result.rotation_deg,
+                    result.edge_coverage,
+                    result.missing_ratio,
+                    result.extra_edge_ratio
+                ),
+            )),
+            other => Err(format!("{} matching failed: {other:?}", sample.id)),
+        };
+    }
+
+    match extract_shape_template(frame, roi, thresholds, None) {
+        ExtractionOutcome::Failed(error) => Ok((classification_for_error(error)?, String::new())),
+        ExtractionOutcome::Completed(_) => {
+            Err(format!("{} unexpectedly extracted a template", sample.id))
         }
+        ExtractionOutcome::Cancelled => Err(format!("{} unexpectedly cancelled", sample.id)),
+    }
+}
+
+fn classification_for_error(
+    error: true_strike::shape::preprocess::ExtractionError,
+) -> Result<ExpectedClassification, String> {
+    use true_strike::shape::preprocess::ExtractionError;
+    match error {
+        ExtractionError::NoEdges => Ok(ExpectedClassification::ExtractionNoEdges),
+        ExtractionError::TooFewEdges => Ok(ExpectedClassification::ExtractionTooFewEdges),
+        ExtractionError::TooManyEdges => Ok(ExpectedClassification::ExtractionTooManyEdges),
+        ExtractionError::EdgesTouchRoiBoundary => {
+            Ok(ExpectedClassification::ExtractionTouchesRoiBorder)
+        }
+        other => Err(format!("unexpected extraction error: {other:?}")),
+    }
+}
+
+fn select_tuning_roi(
+    root: &Path,
+    samples: &[&Sample],
+    reference: &Frame,
+    thresholds: EdgeThresholds,
+) -> Result<NormalizedRoi, String> {
+    let micro = samples
+        .iter()
+        .find(|s| s.id == "tuning-micro-move")
+        .ok_or("missing tuning micro-move")?;
+    let square = samples
+        .iter()
+        .find(|s| s.id == "tuning-square")
+        .ok_or("missing tuning square")?;
+    let micro_frame = read_frame(root, micro)?;
+    let square_frame = read_frame(root, square)?;
+    for inset in [4_u32, 8, 16, 24, 32, 48, 64] {
+        let roi = inset_roi(inset);
+        let ExtractionOutcome::Completed(template) =
+            extract_shape_template(reference, roi, thresholds, None)
+        else {
+            println!("roi-attempt inset={inset} rejected=reference-extraction");
+            continue;
+        };
+        let micro_matches = matches!(
+            match_shape_template(&micro_frame, roi, &template, thresholds, MatchParameters::default(), None),
+            MatchingOutcome::Completed(result) if result.matched
+        );
+        let square_touches = matches!(
+            extract_shape_template(&square_frame, roi, thresholds, None),
+            ExtractionOutcome::Failed(
+                true_strike::shape::preprocess::ExtractionError::EdgesTouchRoiBoundary
+            )
+        );
+        println!(
+            "roi-attempt inset={inset} micro_match={micro_matches} square_touches={square_touches}"
+        );
+        if tuning_roi_candidate_is_valid(micro_matches, square_touches) {
+            return Ok(roi);
+        }
+    }
+    Err("approved ROI inset candidates exhausted".into())
+}
+
+fn inset_roi(inset: u32) -> NormalizedRoi {
+    let side = 575.0;
+    NormalizedRoi {
+        x: f64::from(inset) / side,
+        y: f64::from(inset) / side,
+        width: (side - 2.0 * f64::from(inset)) / side,
+        height: (side - 2.0 * f64::from(inset)) / side,
+    }
+}
+
+fn read_frame(root: &Path, sample: &Sample) -> Result<Frame, String> {
+    let bytes = read_netpbm(&root.join(&sample.path)).map_err(|e| e.to_string())?;
+    let image = parse_netpbm(&bytes).map_err(|e| format!("{}: {e:?}", sample.id))?;
+    if image.width().get() != sample.dimensions.width
+        || image.height().get() != sample.dimensions.height
+    {
+        return Err(format!("{} dimensions differ from manifest", sample.id));
+    }
+    Ok(Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(0, 0).unwrap(),
+        image,
+    ))
+}
+
+const fn full_roi() -> NormalizedRoi {
+    NormalizedRoi {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
     }
 }

@@ -27,9 +27,15 @@ pub struct Sample {
     pub expected_classification: ExpectedClassification,
     pub reason: String,
     pub capture: Option<CaptureMetadata>,
+    #[serde(default)]
+    pub template_reference: bool,
+    #[serde(default)]
+    pub source_png_sha256: Option<String>,
+    #[serde(default)]
+    pub conversion_command: Option<String>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SampleGroup {
     Synthetic,
@@ -103,12 +109,12 @@ impl fmt::Display for ManifestError {
 impl std::error::Error for ManifestError {}
 
 pub fn check_manifest(path: &Path) -> Result<Vec<String>, ManifestError> {
-    let bytes = fs::read(path).map_err(|source| ManifestError::Io {
-        path: path.to_owned(),
-        source,
-    })?;
-    let manifest: SampleManifest = serde_json::from_slice(&bytes).map_err(ManifestError::Json)?;
-    validate_manifest(&manifest, path.parent().unwrap_or_else(|| Path::new(".")))?;
+    let manifest = load_manifest_metadata(path)?;
+    validate_sample_files(
+        &manifest,
+        path.parent().unwrap_or_else(|| Path::new(".")),
+        |_| true,
+    )?;
     let mut report: Vec<_> = manifest
         .samples
         .iter()
@@ -118,7 +124,30 @@ pub fn check_manifest(path: &Path) -> Result<Vec<String>, ManifestError> {
     Ok(report)
 }
 
-fn validate_manifest(manifest: &SampleManifest, root: &Path) -> Result<(), ManifestError> {
+pub fn load_manifest_for_group(
+    path: &Path,
+    group: SampleGroup,
+) -> Result<SampleManifest, ManifestError> {
+    let manifest = load_manifest_metadata(path)?;
+    validate_sample_files(
+        &manifest,
+        path.parent().unwrap_or_else(|| Path::new(".")),
+        |sample| sample.group == group,
+    )?;
+    Ok(manifest)
+}
+
+fn load_manifest_metadata(path: &Path) -> Result<SampleManifest, ManifestError> {
+    let bytes = fs::read(path).map_err(|source| ManifestError::Io {
+        path: path.to_owned(),
+        source,
+    })?;
+    let manifest: SampleManifest = serde_json::from_slice(&bytes).map_err(ManifestError::Json)?;
+    validate_manifest_metadata(&manifest)?;
+    Ok(manifest)
+}
+
+fn validate_manifest_metadata(manifest: &SampleManifest) -> Result<(), ManifestError> {
     if manifest.schema_version != 1 {
         return Err(ManifestError::Invalid("unsupported schema_version".into()));
     }
@@ -176,6 +205,43 @@ fn validate_manifest(manifest: &SampleManifest, root: &Path) -> Result<(), Manif
                 &format!("{} synthetic group must have synthetic source", sample.id),
             )?;
         }
+        let _ = sample.expected_classification;
+    }
+    for group in [SampleGroup::Synthetic, SampleGroup::Tuning] {
+        let members = manifest
+            .samples
+            .iter()
+            .filter(|sample| sample.group == group)
+            .count();
+        let references = manifest
+            .samples
+            .iter()
+            .filter(|sample| sample.group == group && sample.template_reference)
+            .count();
+        if members > 0 {
+            require(
+                references == 1,
+                "each runnable group must have exactly one template_reference",
+            )?;
+        }
+    }
+    require(
+        manifest
+            .samples
+            .iter()
+            .filter(|sample| sample.group == SampleGroup::Qualification)
+            .all(|sample| !sample.template_reference),
+        "qualification samples cannot be template references",
+    )?;
+    Ok(())
+}
+
+fn validate_sample_files(
+    manifest: &SampleManifest,
+    root: &Path,
+    selected: impl Fn(&Sample) -> bool,
+) -> Result<(), ManifestError> {
+    for sample in manifest.samples.iter().filter(|sample| selected(sample)) {
         let file = root.join(&sample.path);
         let contents =
             fs::read(&file).map_err(|source| ManifestError::Io { path: file, source })?;
@@ -184,9 +250,13 @@ fn validate_manifest(manifest: &SampleManifest, root: &Path) -> Result<(), Manif
             actual == sample.sha256,
             &format!("{} SHA-256 mismatch", sample.id),
         )?;
-        let _ = sample.expected_classification;
     }
     Ok(())
+}
+
+/// True only when every approved tuning ROI condition is satisfied.
+pub const fn tuning_roi_candidate_is_valid(micro_matches: bool, square_touches: bool) -> bool {
+    micro_matches && square_touches
 }
 
 fn require(condition: bool, message: &str) -> Result<(), ManifestError> {
@@ -203,7 +273,8 @@ mod tests {
     fn sample(id: &str, path: &str, classification: &str) -> String {
         let digest = format!("{:x}", Sha256::digest(b"x"));
         format!(
-            r#"{{"id":"{id}","group":"synthetic","source_type":"synthetic","path":"{path}","sha256":"{digest}","dimensions":{{"width":1,"height":1}},"roi":{{"x":0,"y":0,"width":1,"height":1}},"expected_classification":"{classification}","reason":"test","capture":null}}"#
+            r#"{{"id":"{id}","group":"synthetic","source_type":"synthetic","path":"{path}","sha256":"{digest}","dimensions":{{"width":1,"height":1}},"roi":{{"x":0,"y":0,"width":1,"height":1}},"expected_classification":"{classification}","reason":"test","capture":null,"template_reference":{reference}}}"#,
+            reference = id == "a"
         )
     }
 
@@ -273,6 +344,72 @@ mod tests {
             file.write_all(text.as_bytes()).unwrap();
             assert!(check_manifest(&path).is_err(), "{name}");
         }
+    }
+
+    #[test]
+    fn rejects_missing_reference_and_qualification_reference_leakage() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("a.bin"), b"x").unwrap();
+        let path = dir.path().join("manifest.json");
+        for (name, text) in [
+            (
+                "missing reference",
+                manifest("").replace(
+                    "\"template_reference\":true",
+                    "\"template_reference\":false",
+                ),
+            ),
+            (
+                "qualification reference",
+                manifest("").replace("\"group\":\"synthetic\"", "\"group\":\"qualification\""),
+            ),
+        ] {
+            fs::write(&path, text).unwrap();
+            let error = check_manifest(&path).unwrap_err().to_string();
+            assert!(error.contains("reference"), "{name}: {error}");
+        }
+    }
+
+    #[test]
+    fn tuning_group_isolates_files_but_still_validates_qualification_metadata() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("tuning.bin"), b"x").unwrap();
+        let tuning = sample("a", "tuning.bin", "match")
+            .replace("\"group\":\"synthetic\"", "\"group\":\"tuning\"")
+            .replace("\"source_type\":\"synthetic\"", "\"source_type\":\"real\"")
+            .replace("\"capture\":null", "\"capture\":{\"device\":\"d\",\"mode\":\"m\",\"lighting\":\"l\",\"allowed_variation\":\"v\"}");
+        let qualification = sample("q", "must-not-open.bin", "match")
+            .replace("\"group\":\"synthetic\"", "\"group\":\"qualification\"")
+            .replace("\"source_type\":\"synthetic\"", "\"source_type\":\"real\"")
+            .replace("\"capture\":null", "\"capture\":{\"device\":\"d\",\"mode\":\"m\",\"lighting\":\"l\",\"allowed_variation\":\"v\"}");
+        let path = dir.path().join("manifest.json");
+        fs::write(
+            &path,
+            format!(r#"{{"schema_version":1,"samples":[{tuning},{qualification}]}}"#),
+        )
+        .unwrap();
+        assert!(load_manifest_for_group(&path, SampleGroup::Tuning).is_ok());
+        assert!(!dir.path().join("must-not-open.bin").exists());
+
+        let leaked = fs::read_to_string(&path).unwrap().replacen(
+            "\"template_reference\":false",
+            "\"template_reference\":true",
+            1,
+        );
+        fs::write(&path, leaked).unwrap();
+        assert!(
+            load_manifest_for_group(&path, SampleGroup::Tuning)
+                .unwrap_err()
+                .to_string()
+                .contains("qualification samples cannot")
+        );
+    }
+
+    #[test]
+    fn shape_tuning_roi_predicate_requires_both_conditions() {
+        assert!(tuning_roi_candidate_is_valid(true, true));
+        assert!(!tuning_roi_candidate_is_valid(false, true));
+        assert!(!tuning_roi_candidate_is_valid(true, false));
     }
 
     #[test]

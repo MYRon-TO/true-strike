@@ -1,11 +1,7 @@
 use super::*;
 use crate::inspection::cancellation::CancellationTrigger;
 
-use crate::domain::{
-    frame::{Frame, Rgb8Image},
-    id::FrameIdGenerator,
-    time::UtcTimestamp,
-};
+use crate::domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp};
 use crate::shape::preprocess::{ExtractionOutcome, extract_shape_template};
 use std::{fs, path::Path};
 
@@ -13,29 +9,11 @@ fn fixture_frame(name: &str) -> Frame {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/shape")
         .join(name);
-    let bytes = fs::read(path).unwrap();
-    let header_end = bytes
-        .windows(1)
-        .enumerate()
-        .filter(|(_, byte)| byte[0] == b'\n')
-        .nth(2)
-        .unwrap()
-        .0
-        + 1;
-    let header = std::str::from_utf8(&bytes[..header_end]).unwrap();
-    let mut fields = header.split_whitespace();
-    assert_eq!(fields.next(), Some("P5"));
-    let width: u32 = fields.next().unwrap().parse().unwrap();
-    let height: u32 = fields.next().unwrap().parse().unwrap();
-    assert_eq!(fields.next(), Some("255"));
-    let rgb = bytes[header_end..]
-        .iter()
-        .flat_map(|&value| [value, value, value])
-        .collect();
+    let image = crate::shape::netpbm::parse_netpbm(&fs::read(path).unwrap()).unwrap();
     Frame::new(
         FrameIdGenerator::new().next(),
         UtcTimestamp::new(0, 0).unwrap(),
-        Rgb8Image::try_from_packed_bytes(width, height, rgb).unwrap(),
+        image,
     )
 }
 
@@ -86,7 +64,7 @@ fn synthetic_fixtures_have_stable_production_classifications() {
     }
 
     for (name, expected) in [
-        ("empty-edges.pgm", ExtractionError::TooFewEdges),
+        ("empty-edges.pgm", ExtractionError::NoEdges),
         ("sparse.pgm", ExtractionError::TooFewEdges),
         ("dense.pgm", ExtractionError::TooManyEdges),
         (

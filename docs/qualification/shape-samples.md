@@ -12,6 +12,14 @@ Reproduce the check with:
 cargo run --example shape_qualification -- --check-manifest tests/fixtures/shape/manifest.json
 ```
 
+## Step 5 frozen sample sets
+
+The committed synthetic manifest hash is `d5150730d7b3e9bed90e4998b8549c1e960968517388bf060d8f2bf8f3efe56b`; `synthetic-standard` is its sole `template_reference`. The ignored real manifest hash is `304acdd47705b9ed324724bea8c6483d5895e0a839baa74a657336459b4fccba`; `tuning-base` is its sole reference and qualification entries are forbidden from being references.
+
+The real sample mapping is tuning `base.png`, `micro-move.png`, `violent-rotate.png`, and `square.png`, with held-out qualification counterparts named `base-2.png`, `micro-move-2.png`, `violent-rotate-2.png`, and `square-2.png`. All were converted without scaling to same-name binary P6 PPM. Their manifest records both source and derived SHA-256 values and the reproducible command `ffmpeg -i NAME.png -frames:v 1 -pix_fmt rgb24 -f image2 NAME.ppm`. All real images are local-only under `data/git-no-track/shape/`.
+
+A tuning-only ROI selection froze the same ROI for every real sample: `x=4, y=4, width=567,height=567`. The first ordered tuning attempt (4-pixel inset) preserved the micro-move match and made square touch the ROI boundary; no held-out image was inspected. Frozen algorithm values and all Step 5 results are in [shape-tuning-report.md](shape-tuning-report.md). Qualification execution remains disabled until Step 6.
+
 ## Dependency review
 
 Reviewed against the resolved `Cargo.lock` and `cargo tree`:

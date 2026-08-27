@@ -20,6 +20,7 @@
       "expected_classification": "match",
       "reason": "asymmetric multi-contour reference with clear ROI margin",
       "capture": null
+      ,"template_reference": true
     },
     {
       "id": "synthetic-translate-positive",

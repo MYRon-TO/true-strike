@@ -76,9 +76,9 @@ fn four_gradient_directions_and_corner_boundaries_are_quantized() {
 fn hysteresis_keeps_all_disconnected_contours_in_row_major_order() {
     let mut nms = vec![0; 8 * 6];
     for index in [0, 1, 8, 9, 38, 39, 46, 47] {
-        nms[index] = 200;
+        nms[index] = 250;
     }
-    nms[2] = 100;
+    nms[2] = 120;
     let edges = hysteresis(&nms, 8, 6, EdgeThresholds::default(), None, &mut |_| {})
         .unwrap()
         .unwrap();
@@ -108,7 +108,7 @@ fn roi_floor_ceil_thresholds_and_empty_or_sparse_inputs_have_stable_errors() {
     let blank = frame(8, 8, |_, _| 0);
     assert_eq!(
         extract_shape_template(&blank, full_roi(), EdgeThresholds::default(), None),
-        ExtractionOutcome::Failed(ExtractionError::TooFewEdges)
+        ExtractionOutcome::Failed(ExtractionError::NoEdges)
     );
     let empty = NormalizedRoi {
         x: 0.5,

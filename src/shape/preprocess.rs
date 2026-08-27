@@ -11,8 +11,8 @@ use super::template::{
     MIN_EDGE_POINTS, ShapeTemplate, TemplateError,
 };
 
-pub const RECOMMENDED_LOW_THRESHOLD: u16 = 96;
-pub const RECOMMENDED_HIGH_THRESHOLD: u16 = 192;
+pub const RECOMMENDED_LOW_THRESHOLD: u16 = 112;
+pub const RECOMMENDED_HIGH_THRESHOLD: u16 = 224;
 pub const MAX_GRADIENT_THRESHOLD: u16 = 2040;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -39,6 +39,7 @@ pub enum ExtractionError {
     DimensionsExceeded,
     ArithmeticOverflow,
     CoordinateOutOfBounds,
+    NoEdges,
     TooFewEdges,
     TooManyEdges,
     EdgesTouchRoiBoundary,
@@ -186,6 +187,9 @@ fn edge_points(
     height: usize,
 ) -> Result<Vec<EdgePoint>, ExtractionError> {
     let edge_count = edges.iter().filter(|&&edge| edge).count();
+    if edge_count == 0 {
+        return Err(ExtractionError::NoEdges);
+    }
     if edge_count > MAX_EDGE_POINTS {
         return Err(ExtractionError::TooManyEdges);
     }
