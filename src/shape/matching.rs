@@ -17,6 +17,7 @@ use super::{
 
 const TOP_CANDIDATES: usize = 8;
 const COVERAGE_DISTANCE: u8 = 2 * CHAMFER_AXIS_COST;
+pub const EXTRA_EDGE_SCORE_COEFFICIENT: f64 = 2.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MatchParameters {
@@ -210,7 +211,7 @@ fn match_edges(
             return MatchingOutcome::Cancelled;
         }
         item.extra = reverse_extra(item.candidate, template.edge_points(), centroid, raster);
-        item.score = (item.forward + 2.0 * item.extra).min(8.0);
+        item.score = (item.forward + EXTRA_EDGE_SCORE_COEFFICIENT * item.extra).min(8.0);
     }
     finalists.sort_by(compare_final);
     finish(finalists[0], p, cancellation, hook)

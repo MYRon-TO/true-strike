@@ -14,12 +14,15 @@ use true_strike::{
         netpbm::{parse_netpbm, read_netpbm},
         preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
         qualification::{
-            ExpectedClassification, Sample, SampleGroup, check_manifest, load_manifest_for_group,
+            ExpectedClassification, QUALIFICATION_EXECUTIONS_CONSUMED_ERROR, Sample, SampleGroup,
+            check_manifest, group_execution_allowed, load_manifest_for_group,
             tuning_roi_candidate_is_valid,
         },
         qualification_runtime::{measure_cancellation, resource_bytes, run_max_workload},
     },
 };
+
+mod shape_report_check;
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -30,11 +33,17 @@ fn main() {
                 lines.into_iter().for_each(|line| println!("{line}"));
             })
             .map_err(|e| e.to_string()),
-        [flag, group] if flag == "--group" && matches!(group.as_str(), "synthetic" | "tuning" | "qualification") => run_group(group),
+        [flag, group] if flag == "--group" && matches!(group.as_str(), "synthetic" | "tuning") => {
+            run_group(group)
+        }
+        [flag, group] if flag == "--group" && group == "qualification" => {
+            Err(QUALIFICATION_EXECUTIONS_CONSUMED_ERROR.into())
+        }
         [flag] if flag == "--max-workload" => run_max_workload_cli(),
         [flag] if flag == "--cancellation" => run_cancellation_cli(),
+        [flag] if flag == "--check-reports" => shape_report_check::check_reports(),
         _ => Err(
-            "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning|qualification | --max-workload | --cancellation)"
+            "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning | --max-workload | --cancellation | --check-reports)"
                 .into(),
         ),
     };
@@ -45,6 +54,15 @@ fn main() {
 }
 
 fn run_group(group_name: &str) -> Result<(), String> {
+    let requested_group = match group_name {
+        "synthetic" => SampleGroup::Synthetic,
+        "tuning" => SampleGroup::Tuning,
+        "qualification" => SampleGroup::Qualification,
+        _ => unreachable!("group name validated above"),
+    };
+    if !group_execution_allowed(requested_group) {
+        return Err(QUALIFICATION_EXECUTIONS_CONSUMED_ERROR.into());
+    }
     let (manifest_path, group) = match group_name {
         "synthetic" => (
             PathBuf::from("tests/fixtures/shape/manifest.json"),

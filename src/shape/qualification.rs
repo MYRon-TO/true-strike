@@ -43,6 +43,14 @@ pub enum SampleGroup {
     Qualification,
 }
 
+pub const QUALIFICATION_EXECUTIONS_CONSUMED_ERROR: &str =
+    "qualification executions consumed; do not rerun";
+
+#[must_use]
+pub const fn group_execution_allowed(group: SampleGroup) -> bool {
+    !matches!(group, SampleGroup::Qualification)
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum SourceType {
@@ -410,6 +418,17 @@ mod tests {
         assert!(tuning_roi_candidate_is_valid(true, true));
         assert!(!tuning_roi_candidate_is_valid(false, true));
         assert!(!tuning_roi_candidate_is_valid(true, false));
+    }
+
+    #[test]
+    fn qualification_execution_is_permanently_closed_after_consumed_retry() {
+        assert!(group_execution_allowed(SampleGroup::Synthetic));
+        assert!(group_execution_allowed(SampleGroup::Tuning));
+        assert!(!group_execution_allowed(SampleGroup::Qualification));
+        assert_eq!(
+            QUALIFICATION_EXECUTIONS_CONSUMED_ERROR,
+            "qualification executions consumed; do not rerun"
+        );
     }
 
     #[test]

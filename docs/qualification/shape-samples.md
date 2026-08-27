@@ -22,7 +22,7 @@ A tuning-only ROI selection froze the same ROI for every real sample: `x=4, y=4,
 
 ## Step 6 qualification evidence
 
-The preserved first held-out run (2/4), the user-authorized retry after confirmed capture translation error (4/4), refreshed current-development-machine performance/cancellation/resource evidence, and pending reference industrial PC qualification are recorded in [shape-qualification-report.md](shape-qualification-report.md). Both permitted qualification executions are consumed; the frozen qualification command must not be run again.
+The preserved first held-out run (2/4), the user-authorized retry after confirmed capture translation error (4/4), refreshed current-development-machine performance/cancellation/resource evidence, and the explicitly waived reference-industrial-PC gate are recorded in [shape-qualification-report.md](shape-qualification-report.md). Both permitted qualification executions are consumed; the frozen qualification command must not be run again.
 
 ## Dependency review
 

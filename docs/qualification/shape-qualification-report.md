@@ -6,7 +6,7 @@
 
 - Code baseline: `8b388306f71d6894bae8d28e9903b23af912b6cd` (working tree dirty with this Step 6 implementation)
 - Step 5 freeze: `bf90e5b`; tuning reference `tuning-base`
-- Local manifest SHA-256: `304acdd47705b9bed324724bea8c6483d5895e0a839baa74a657336459b4fccba`
+- Local manifest SHA-256: `304acdd47705b9ed324724bea8c6483d5895e0a839baa74a657336459b4fccba`
 - Frozen ROI: `(4,4,567,567)`; low/high `112/224`; maximum match distance `3.0`; minimum coverage `0.77`; maximum missing `0.23`; extra coefficient `2.0`
 - The command validates the actual `tuning-base` file and every selected qualification file against this one manifest. Qualification entries are prohibited as references.
 
@@ -74,7 +74,7 @@ No reference industrial PC environment or output was supplied. After the local c
 ## Reproduction
 
 ```bash
-cargo run --release --example shape_qualification -- --group qualification # first run and one user-authorized retry consumed; do not rerun
+# qualification executions consumed; do not rerun (the CLI entry is permanently closed)
 cargo run --release --example shape_qualification -- --max-workload
 cargo run --release --example shape_qualification -- --cancellation
 cargo test shape
@@ -82,3 +82,5 @@ cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 git diff --check
 ```
+
+The historical classification implementation and evidence remain retained, but `--group qualification` now fails before manifest or image access with `qualification executions consumed; do not rerun`.
