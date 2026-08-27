@@ -485,20 +485,62 @@ fn ties_choose_zero_and_runs_are_field_identical() {
 }
 
 #[test]
-fn empty_test_edges_complete_as_fixed_non_match() {
+fn fewer_than_minimum_test_edges_are_fixed_non_matches_at_permissive_limits() {
     let t = template();
-    let raster = RasterizedEdges {
+    let parameters = MatchParameters {
+        maximum_match_distance: 8.0,
+        minimum_edge_coverage: 0.0,
+        maximum_missing_ratio: 1.0,
+        ..Default::default()
+    };
+
+    for edge_count in [0, 1, 31] {
+        let mut raster = RasterizedEdges {
+            width: 32,
+            height: 32,
+            edges: vec![false; 1024],
+        };
+        for &point in t.edge_points().iter().take(edge_count) {
+            raster.edges[usize::from(point.y) * 32 + usize::from(point.x)] = true;
+        }
+
+        let r = result(&raster, &t, parameters);
+        assert_eq!(
+            r,
+            MatchResult {
+                matched: false,
+                score: 8.0,
+                translation_x: 0.0,
+                translation_y: 0.0,
+                rotation_deg: 0.0,
+                edge_coverage: 0.0,
+                missing_ratio: 1.0,
+                extra_edge_ratio: 0.0,
+            },
+            "edge count {edge_count}"
+        );
+    }
+}
+
+#[test]
+fn minimum_test_edges_enter_normal_matching_formula() {
+    let t = template();
+    let mut raster = RasterizedEdges {
         width: 32,
         height: 32,
         edges: vec![false; 1024],
     };
-    let r = result(&raster, &t, Default::default());
-    assert!(!r.matched);
-    assert_eq!((r.score, r.edge_coverage, r.missing_ratio), (8.0, 0.0, 1.0));
-    assert_eq!(
-        (r.translation_x, r.translation_y, r.rotation_deg),
-        (0.0, 0.0, 0.0)
-    );
+    for &point in t.edge_points().iter().take(MIN_EDGE_POINTS) {
+        raster.edges[usize::from(point.y) * 32 + usize::from(point.x)] = true;
+    }
+    let parameters = MatchParameters {
+        maximum_match_distance: 8.0,
+        minimum_edge_coverage: 0.0,
+        maximum_missing_ratio: 1.0,
+        ..Default::default()
+    };
+
+    assert!(result(&raster, &t, parameters).matched);
 }
 
 #[test]

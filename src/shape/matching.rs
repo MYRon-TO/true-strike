@@ -155,23 +155,19 @@ fn match_edges(
         .count()
         < MIN_EDGE_POINTS
     {
-        return finish(
-            Measurement {
-                candidate: Candidate {
-                    tx: 0,
-                    ty: 0,
-                    rotation_quarters: 0,
-                },
-                forward: 8.0,
-                coverage: 0.0,
-                missing: 1.0,
-                extra: 0.0,
-                score: 8.0,
+        let measurement = Measurement {
+            candidate: Candidate {
+                tx: 0,
+                ty: 0,
+                rotation_quarters: 0,
             },
-            p,
-            cancellation,
-            hook,
-        );
+            forward: 8.0,
+            coverage: 0.0,
+            missing: 1.0,
+            extra: 0.0,
+            score: 8.0,
+        };
+        return finish_result(measurement, false, cancellation, hook);
     }
     let DistanceOutcome::Completed(distance) =
         distance_transform(&raster.edges, raster.width, raster.height, cancellation)
@@ -225,22 +221,16 @@ fn match_edges(
         item.score = (item.forward + EXTRA_EDGE_SCORE_COEFFICIENT * item.extra).min(8.0);
     }
     finalists.sort_by(compare_final);
-    finish(finalists[0], p, cancellation, hook)
+    let measurement = finalists[0];
+    let matched = measurement.score <= p.maximum_match_distance
+        && measurement.coverage >= p.minimum_edge_coverage
+        && measurement.missing <= p.maximum_missing_ratio;
+    finish_result(measurement, matched, cancellation, hook)
 }
 
-fn finish(
-    m: Measurement,
-    p: MatchParameters,
-    cancellation: Option<&CancellationObserver>,
-    hook: &mut dyn FnMut(MatchingCheckpoint),
-) -> MatchingOutcome {
-    if observe(MatchingCheckpoint::BeforeOutput, cancellation, hook) {
-        return MatchingOutcome::Cancelled;
-    }
-    MatchingOutcome::Completed(MatchResult {
-        matched: m.score <= p.maximum_match_distance
-            && m.coverage >= p.minimum_edge_coverage
-            && m.missing <= p.maximum_missing_ratio,
+fn match_result(m: Measurement, matched: bool) -> MatchResult {
+    MatchResult {
+        matched,
         score: m.score,
         translation_x: f64::from(m.candidate.tx),
         translation_y: f64::from(m.candidate.ty),
@@ -248,7 +238,19 @@ fn finish(
         edge_coverage: m.coverage,
         missing_ratio: m.missing,
         extra_edge_ratio: m.extra,
-    })
+    }
+}
+
+fn finish_result(
+    measurement: Measurement,
+    matched: bool,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(MatchingCheckpoint),
+) -> MatchingOutcome {
+    if observe(MatchingCheckpoint::BeforeOutput, cancellation, hook) {
+        return MatchingOutcome::Cancelled;
+    }
+    MatchingOutcome::Completed(match_result(measurement, matched))
 }
 
 fn valid_parameters(p: MatchParameters) -> bool {
