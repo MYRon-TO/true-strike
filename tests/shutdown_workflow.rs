@@ -4,7 +4,11 @@ use std::{
 };
 
 use true_strike::{
-    app_controller::{message::ShutdownCompleted, snapshot::Screen, state::ApplicationLifecycle},
+    app_controller::{
+        message::ShutdownCompleted,
+        snapshot::{CameraStatus, Screen},
+        state::ApplicationLifecycle,
+    },
     camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
     domain::time::UtcClock,
     lifecycle::start_application_with_camera_factory,
@@ -146,9 +150,14 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
     let shutdown = tokio::spawn(async move { client.shutdown().await });
     application
         .snapshots
-        .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::ShuttingDown)
+        .wait_for(|snapshot| {
+            snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
+                && snapshot.camera_status == CameraStatus::Stopping
+        })
         .await
-        .expect("shutdown snapshot sender closed");
+        .expect("shutdown snapshot sender closed before Camera entered Stopping");
+    // Stopping proves StopCamera was processed and its stop signal was set. Only then may the
+    // finite fake capture return without racing into a second, unscripted capture.
     gate.release();
 
     assert_eq!(shutdown.await.unwrap(), ShutdownCompleted);
@@ -180,9 +189,14 @@ async fn camera_close_failure_panics_and_never_completes_shutdown() {
     let shutdown = tokio::spawn(async move { client.shutdown().await });
     application
         .snapshots
-        .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::ShuttingDown)
+        .wait_for(|snapshot| {
+            snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
+                && snapshot.camera_status == CameraStatus::Stopping
+        })
         .await
-        .expect("shutdown snapshot sender closed");
+        .expect("shutdown snapshot sender closed before Camera entered Stopping");
+    // Stopping proves StopCamera was processed and its stop signal was set. Only then may the
+    // finite fake capture return without racing into a second, unscripted capture.
     gate.release();
 
     assert_eq!(receipts.recv().unwrap(), Receipt::ImagePublished);
