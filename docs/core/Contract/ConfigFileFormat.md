@@ -359,3 +359,8 @@ ConfigSavePhase
 5. 外围结构解码失败与完整配置校验失败分别归入 `ConfigLoadFailed` 和 `ConfigInvalid`。
 6. 保存器不得补默认值、重排阶段或表达式操作数，读取器不得接受未声明的外围扩展。
 7. v2 不保留未知格式版本或未知字段。
+
+
+## 11. 轮廓模板参数编码
+
+`shape_template_match` 的模板是 `parameters.template` 内的七字段 Object；字段顺序、版本 1、u16/u32 little-endian、标准填充 Base64、CRC 覆盖和 32768/43692/43884 字节上限以[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md#2-模板逻辑值与单文件编码)为准。外围 JSON 解码不得按 OperatorId 解释其内容：只有无法形成 ParameterValue 的 JSON/外围错误属于 `ConfigLoadFailed(Decode)`；模板类型、版本、长度、Base64、CRC、点顺序、坐标或退化错误均由参数校验返回 `ConfigInvalid`。解码必须先做文本与计数界限检查、后分配，且 CRC 检查先于点语义检查。

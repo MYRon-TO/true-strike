@@ -67,3 +67,4 @@
   - [系统级不变量整理与维护指南](./core/Contract/SystemInvariantsGuide.md)：双轴检查框架、覆盖矩阵和维护方法。
 - 现有算子：文档统一位于 `./core/operators/` 目录；
   - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；
+  - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（代码注册留待后续阶段）；

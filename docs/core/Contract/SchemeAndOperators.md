@@ -528,3 +528,10 @@ Inspection Plan 的详细资源规则以 [资源生命周期规约](./Resources.
 14. 具体算子必须满足其声明的输入、输出、错误和取消契约。
 15. 完整校验成功的配置必须构建为完整 Inspection Plan，否则直接 `panic`。
 16. DecisionRule 只能读取启用阶段显式声明的判定字段；运行期判定字段缺失或类型不符属于内部不变量破坏。
+
+
+## 12. v2 标准算子集合
+
+v2 标准算子契约集合为 `color_mean_match` 与 `shape_template_match`。后者的正式语义见[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)；本次文档冻结不表示代码已注册，`OperatorRegistry::formal()` 仍保持不变，配置在正式注册前引用它仍按 `operator.unknown` 返回 `ConfigInvalid`。
+
+`shape_template_match` 的完整参数校验在 Plan 构建前完成，模板解码后不可变并由 Plan 持有；搜索 ROI 与模板尺寸关系错误不得延迟为执行错误。未来轮廓提取候选必须复用同一预处理和模板构造语义。

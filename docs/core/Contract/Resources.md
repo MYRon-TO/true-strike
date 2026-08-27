@@ -352,3 +352,5 @@ Camera 停止、Inspection Worker 关闭和各 Actor 关闭分别使用应用级
 13. Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须在对应应用级固定截止前由关机协调方处理到确认，否则直接 `panic`。
 
 14. 颜色目标候选只由可靠响应转移给 GUI，固定来源 Frame 不受 Latest Frame 更新影响；候选不得成为草稿、快照或 Presentation，所有取消、应用、模式变化和关机路径必须释放持有者的引用。
+
+15. `shape_template_match` 的解码模板构建后不可变，不持有原文本、Frame、GUI 对象或外部路径；Inspection Plan 持有该模板，任务经固定 Plan 共享读取并在任务终止时释放自身引用。图像、距离图、候选和反向标记仅属于当前调用；最大输入的保守临时内存为 18,624,512 bytes，公式见[具体算子规约](../Operators/ShapeTemplateMatch.md#6-取消资源与所有权)。最后一个 Plan 引用释放后模板销毁。

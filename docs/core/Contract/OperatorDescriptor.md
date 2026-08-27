@@ -307,3 +307,8 @@ v1 按阶段线性执行，不要求并发初始化。未来允许并发请求�
 5. 构建、执行和取消契约完整；
 6. `max_cancel_latency` 满足应用固定取消宽限期；
 7. 描述符没有依赖注册表发布后的可变状态。
+
+
+## 10. v2 轮廓算子描述符冻结项
+
+未来注册 `shape_template_match` 时，其描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、七项测量顺序、空缺陷/可视化、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。普通不匹配、无待测边缘、触边待测边缘、破损及超限均是 `Completed`。本项只冻结描述符要求；当前 `OperatorRegistry::formal()` 不得加入该算子。
