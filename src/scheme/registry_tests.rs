@@ -4,26 +4,26 @@ mod formal_registry_tests {
     use super::super::*;
 
     #[test]
-    fn formal_registry_contains_only_qualified_color_mean_match() {
+    fn formal_registry_contains_qualified_operators_in_stable_order() {
         let registry = OperatorRegistry::formal();
         let descriptors: Vec<_> = registry.descriptors().collect();
-        assert_eq!(descriptors.len(), 1);
         assert_eq!(
-            descriptors[0].config.operator_id.as_str(),
-            "color_mean_match"
+            descriptors
+                .iter()
+                .map(|descriptor| descriptor.config.operator_id.as_str())
+                .collect::<Vec<_>>(),
+            ["color_mean_match", "shape_template_match"]
         );
-        assert_eq!(
-            descriptors[0].cancellation_contract.max_cancel_latency,
-            crate::scheme::operators::color_mean_match::MAX_CANCEL_LATENCY
-        );
-        assert!(
-            descriptors[0]
-                .cancellation_contract
-                .max_cancel_latency
-                .checked_add(OperatorRegistry::CORE_CANCELLATION_MARGIN)
-                .unwrap()
-                < crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD
-        );
+        for descriptor in descriptors {
+            assert!(
+                descriptor
+                    .cancellation_contract
+                    .max_cancel_latency
+                    .checked_add(OperatorRegistry::CORE_CANCELLATION_MARGIN)
+                    .unwrap()
+                    < crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD
+            );
+        }
     }
 }
 

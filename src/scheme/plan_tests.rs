@@ -194,6 +194,112 @@ fn color_stage(id: &str, enabled: bool) -> StageConfig {
     }
 }
 
+fn shape_stage(id: &str, enabled: bool) -> StageConfig {
+    use crate::shape::template::{EdgePoint, ShapeTemplate};
+
+    let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
+    let template = crate::shape::codec::encode(
+        &ShapeTemplate::new(1280, 720, (0..32).map(|x| EdgePoint { x, y: 0 }).collect()).unwrap(),
+    )
+    .unwrap();
+    StageConfig {
+        stage_id: StageId::new(id).unwrap(),
+        display_name: format!("Shape {id}"),
+        operator_id: OperatorId::new("shape_template_match").unwrap(),
+        enabled,
+        parameters: ParameterValue::Object(vec![
+            (
+                "search_roi".into(),
+                ParameterValue::Object(vec![
+                    ("x".into(), f(0.0)),
+                    ("y".into(), f(0.0)),
+                    ("width".into(), f(1.0)),
+                    ("height".into(), f(1.0)),
+                ]),
+            ),
+            ("template".into(), template),
+            ("low_threshold".into(), ParameterValue::Int64(112)),
+            ("high_threshold".into(), ParameterValue::Int64(224)),
+            ("maximum_translation_x_px".into(), ParameterValue::Int64(0)),
+            ("maximum_translation_y_px".into(), ParameterValue::Int64(0)),
+            ("maximum_rotation_deg".into(), f(0.0)),
+            ("maximum_match_distance".into(), f(0.0)),
+            ("minimum_edge_coverage".into(), f(1.0)),
+            ("maximum_missing_ratio".into(), f(0.0)),
+        ]),
+    }
+}
+
+#[test]
+fn enabled_shape_builds_and_disabled_shape_is_validated_but_omitted() {
+    let registry = OperatorRegistry::formal();
+    let enabled = build_inspection_plan(
+        &config(vec![shape_stage("shape", true)], DecisionRule::AlwaysPass),
+        &registry,
+    )
+    .unwrap();
+    assert_eq!(enabled.executable_stages().len(), 1);
+
+    let disabled = build_inspection_plan(
+        &config(vec![shape_stage("shape", false)], DecisionRule::AlwaysPass),
+        &registry,
+    )
+    .unwrap();
+    assert!(disabled.executable_stages().is_empty());
+
+    let mut invalid = shape_stage("shape", false);
+    invalid.parameters = ParameterValue::Object(vec![]);
+    assert!(
+        build_inspection_plan(&config(vec![invalid], DecisionRule::AlwaysPass), &registry).is_err()
+    );
+}
+
+#[test]
+fn shape_bool_and_float_decision_fields_bind_but_pose_fields_do_not() {
+    let registry = OperatorRegistry::formal();
+    let reference = |field: &str| Expression::StageOutputRef {
+        stage_id: StageId::new("shape").unwrap(),
+        field_id: DecisionFieldId::new(field).unwrap(),
+    };
+    build_inspection_plan(
+        &config(
+            vec![shape_stage("shape", true)],
+            DecisionRule::Expression(reference("matched")),
+        ),
+        &registry,
+    )
+    .unwrap();
+    for field in ["score", "edge_coverage", "missing_ratio"] {
+        let expression = Expression::Compare {
+            operator: crate::scheme::ComparisonOperator::Ge,
+            left: Box::new(reference(field)),
+            right: Box::new(Expression::Literal(ExpressionValue::Float64(
+                FiniteF64::new(0.0).unwrap(),
+            ))),
+        };
+        build_inspection_plan(
+            &config(
+                vec![shape_stage("shape", true)],
+                DecisionRule::Expression(expression),
+            ),
+            &registry,
+        )
+        .unwrap();
+    }
+    for field in ["translation_x", "translation_y", "rotation_deg", "missing"] {
+        assert!(
+            build_inspection_plan(
+                &config(
+                    vec![shape_stage("shape", true)],
+                    DecisionRule::Expression(reference(field)),
+                ),
+                &registry,
+            )
+            .is_err()
+        );
+    }
+}
+
 #[test]
 fn empty_and_disabled_schemes_build_without_publishing_stages() {
     for stages in [vec![], vec![color_stage("off", false)]] {

@@ -1,8 +1,9 @@
 use true_strike::domain::id::{OperatorId, ParameterFieldId, SchemeId, StageId};
 use true_strike::scheme::{
     ConfigLoadPhase, DecisionRule, InspectionSchemeConfig, OperatorConfigDescriptor,
-    OperatorConfigRegistry, ParameterContract, ParameterField, ParameterSchema, ParameterValue,
-    StageConfig, StageOutputType, decode, encode, validate_config,
+    OperatorConfigRegistry, OperatorRegistry, ParameterContract, ParameterField, ParameterSchema,
+    ParameterValue, StageConfig, StageOutputType, build_inspection_plan, decode, encode,
+    validate_config,
 };
 
 #[test]
@@ -224,6 +225,113 @@ fn encode_is_canonical_validated_and_round_trips() {
     let mut invalid = config;
     invalid.revision = 0;
     assert!(encode(&invalid, &registry).is_err());
+}
+
+fn shape_config(template: ParameterValue) -> InspectionSchemeConfig {
+    let f = |value| ParameterValue::Float64(true_strike::scheme::FiniteF64::new(value).unwrap());
+    InspectionSchemeConfig {
+        scheme_id: SchemeId::new("shape_codec").unwrap(),
+        revision: 1,
+        name: "Shape codec".into(),
+        stages: vec![StageConfig {
+            stage_id: StageId::new("shape").unwrap(),
+            display_name: "Shape".into(),
+            operator_id: OperatorId::new("shape_template_match").unwrap(),
+            enabled: true,
+            parameters: ParameterValue::Object(vec![
+                (
+                    "search_roi".into(),
+                    ParameterValue::Object(vec![
+                        ("x".into(), f(0.0)),
+                        ("y".into(), f(0.0)),
+                        ("width".into(), f(1.0)),
+                        ("height".into(), f(1.0)),
+                    ]),
+                ),
+                ("template".into(), template),
+                ("low_threshold".into(), ParameterValue::Int64(112)),
+                ("high_threshold".into(), ParameterValue::Int64(224)),
+                ("maximum_translation_x_px".into(), ParameterValue::Int64(0)),
+                ("maximum_translation_y_px".into(), ParameterValue::Int64(0)),
+                ("maximum_rotation_deg".into(), f(0.0)),
+                ("maximum_match_distance".into(), f(0.0)),
+                ("minimum_edge_coverage".into(), f(1.0)),
+                ("maximum_missing_ratio".into(), f(0.0)),
+            ]),
+        }],
+        decision_rule: DecisionRule::AlwaysPass,
+    }
+}
+
+#[test]
+fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
+    use true_strike::shape::template::{EdgePoint, MAX_EDGE_POINTS, ShapeTemplate};
+    let points = (0..MAX_EDGE_POINTS)
+        .map(|index| EdgePoint {
+            x: (index % 1280) as u16,
+            y: (index / 1280) as u16,
+        })
+        .collect();
+    let template =
+        true_strike::shape::codec::encode(&ShapeTemplate::new(1280, 720, points).unwrap()).unwrap();
+    let registry = OperatorRegistry::formal();
+    let config = shape_config(template);
+    let bytes = encode(&config, &registry).unwrap();
+    assert!(bytes.ends_with(b"\n"));
+    assert!(!bytes.ends_with(b"\n\n"));
+    let decoded = decode(&bytes).unwrap();
+    validate_config(&decoded, &registry).unwrap();
+    assert_eq!(encode(&decoded, &registry).unwrap(), bytes);
+    assert_eq!(
+        build_inspection_plan(&decoded, &registry)
+            .unwrap()
+            .executable_stages()
+            .len(),
+        1
+    );
+}
+
+#[test]
+fn malformed_shape_template_decodes_but_is_config_invalid() {
+    let registry = OperatorRegistry::formal();
+    let template = true_strike::shape::codec::encode(
+        &true_strike::shape::template::ShapeTemplate::new(
+            1280,
+            720,
+            (0..32)
+                .map(|x| true_strike::shape::template::EdgePoint { x, y: 0 })
+                .collect(),
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ParameterValue::Object(fields) = &template else {
+        unreachable!()
+    };
+    let ParameterValue::String(valid_crc) = &fields
+        .iter()
+        .find(|(name, _)| name == "integrity_crc32")
+        .unwrap()
+        .1
+    else {
+        unreachable!()
+    };
+    let valid_crc = valid_crc.clone();
+
+    let valid_bytes = encode(&shape_config(template), &registry).unwrap();
+    let valid_json = String::from_utf8(valid_bytes).unwrap();
+    assert_eq!(valid_json.matches(&valid_crc).count(), 1);
+    let invalid_json = valid_json.replacen(&valid_crc, "00000000", 1);
+    let decoded = decode(invalid_json.as_bytes())
+        .expect("the outer codec must accept a structurally valid template object");
+
+    match validate_config(&decoded, &registry) {
+        Err(true_strike::scheme::AppCommandError::ConfigInvalid { code, .. }) => assert_eq!(
+            code,
+            "operator.shape_template_match.parameter.invalid_template"
+        ),
+        other => panic!("expected ConfigInvalid(invalid_template), got {other:?}"),
+    }
 }
 
 #[test]

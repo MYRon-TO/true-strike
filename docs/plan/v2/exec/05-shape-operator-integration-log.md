@@ -21,7 +21,7 @@
 | WU2 | 完成 | `9433bd2` | 参数 schema、稳定错误映射、类型化参数壳和生产硬上限复用测试通过；未解码模板或正式注册。 |
 | WU3 | 完成 | `4d119b1` | 固定顺序关系校验、结构化模板解码、不可变构建及 mutation 同路径测试通过。 |
 | WU4 | 完成 | `0b1fbe3` | Executable、完整 descriptor、实际适配器执行和错误/取消/资源契约测试通过；尚未正式注册。 |
-| WU5 | 未开始 | — | — |
+| WU5 | 完成 | 待提交 | 正式注册、配置往返、Plan 构建、DecisionRule 和编辑目录测试通过。 |
 | WU6 | 未开始 | — | — |
 | WU7 | 未开始 | — | — |
 | WU8 | 未开始 | — | — |
@@ -68,6 +68,20 @@
 - `git diff --check`：通过。
 - 聚焦返工补充了真实 Executable 调用测试，避免仅验证结果辅助函数。
 
+### WU5 验证
+
+- `cargo test scheme::registry`：16 项通过，正式注册顺序为颜色后轮廓。
+- `cargo test scheme::plan`：7 项通过。
+- `cargo test scheme::codec`：6 项通过。
+- `cargo test scheme::editor_catalog`：4 项通过。
+- `cargo test --test config_codec`：10 项通过。
+- `cargo test --test config_domain`：5 项通过。
+- `cargo test shape_template_match::tests`：全部通过，已同步正式注册阶段的 descriptor 断言。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+- 聚焦返工修复了阶段过渡测试，并确保包含非法模板的 JSON 先由外围 codec 成功解码，再以稳定 `ConfigInvalid` 失败。
+
 ## GUI 手工测试
 
 - 未开始。
@@ -78,4 +92,5 @@
 - WU2 批准最小范围偏差：修改 `src/shape/matching.rs`，将既有硬编码上限提取为生产权威常量并原位复用；数值、校验顺序和算法行为不变。
 - WU3 无产品偏差；为适配新增 relation rule，最小更新了 WU2 schema 测试的有效模板基线及过时的“语义无效模板可通过完整校验”断言。
 - WU4 无批准偏差。
+- WU5 无批准偏差；首次返工因外部证书错误中断，fallback Worker 完成验证，无遗留影响。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

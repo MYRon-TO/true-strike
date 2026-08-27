@@ -103,10 +103,16 @@ fn descriptor_is_complete_and_self_validating() {
     );
     assert_eq!(registry.descriptors().len(), 1);
     let formal = OperatorRegistry::formal();
-    assert_eq!(formal.descriptors().len(), 1);
+    assert_eq!(
+        formal
+            .descriptors()
+            .map(|descriptor| descriptor.config.operator_id.as_str())
+            .collect::<Vec<_>>(),
+        ["color_mean_match", "shape_template_match"]
+    );
     assert!(
         formal
             .descriptor(&OperatorId::new(OPERATOR_ID).unwrap())
-            .is_none()
+            .is_some()
     );
 }

@@ -212,6 +212,35 @@ mod tests {
     }
 
     #[test]
+    fn formal_catalog_exposes_shape_descriptor_without_special_cases() {
+        let registry = OperatorRegistry::formal();
+        let catalog = OperatorEditorCatalog::from_registry(&registry);
+        let entries = catalog.entries().collect::<Vec<_>>();
+        assert_eq!(
+            entries
+                .iter()
+                .map(|entry| entry.operator_id.as_str())
+                .collect::<Vec<_>>(),
+            ["color_mean_match", "shape_template_match"]
+        );
+        let shape = entries[1];
+        assert_eq!(shape.display_name, "轮廓模板匹配");
+        assert_eq!(
+            shape
+                .decision_fields
+                .iter()
+                .map(|field| (field.field_id.as_str(), field.value_type))
+                .collect::<Vec<_>>(),
+            [
+                ("matched", ExpressionType::Bool),
+                ("score", ExpressionType::Float64),
+                ("edge_coverage", ExpressionType::Float64),
+                ("missing_ratio", ExpressionType::Float64),
+            ]
+        );
+    }
+
+    #[test]
     fn empty_registry_produces_empty_catalog() {
         let registry = OperatorRegistry::new(vec![], std::time::Duration::from_secs(1));
         let catalog = OperatorEditorCatalog::from_registry(&registry);

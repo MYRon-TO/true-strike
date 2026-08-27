@@ -278,11 +278,14 @@ impl OperatorRegistry {
         }
     }
 
-    /// Builds the immutable formal registry containing the sole qualified operator.
+    /// Builds the immutable formal registry containing all qualified operators.
     #[must_use]
     pub fn formal() -> Self {
         Self::new(
-            vec![crate::scheme::operators::color_mean_match::descriptor()],
+            vec![
+                crate::scheme::operators::color_mean_match::descriptor(),
+                crate::scheme::operators::shape_template_match::descriptor(),
+            ],
             crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
         )
     }
