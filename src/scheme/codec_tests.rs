@@ -72,4 +72,54 @@ mod encode_tests {
         let config = decode(br#"{"format_version":2,"scheme_id":"a","revision":0,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
         assert!(encode(&config, &EmptyRegistry).is_err());
     }
+
+    #[test]
+    fn shape_template_uses_v2_json_schema_field_order() {
+        use super::super::super::registry::{ParameterField, ParameterSchema};
+        use crate::domain::id::ParameterFieldId;
+        use crate::shape::{
+            codec as shape_codec,
+            template::{EdgePoint, ShapeTemplate},
+        };
+
+        let names = [
+            "template_format_version",
+            "canonical_width",
+            "canonical_height",
+            "coordinate_system",
+            "element_count",
+            "point_data_base64",
+            "integrity_crc32",
+        ];
+        let fields = names
+            .iter()
+            .map(|name| ParameterField {
+                field_id: ParameterFieldId::new(*name).unwrap(),
+                required: true,
+                schema: if matches!(
+                    *name,
+                    "coordinate_system" | "point_data_base64" | "integrity_crc32"
+                ) {
+                    ParameterSchema::String {
+                        min_length: 0,
+                        max_length: shape_codec::MAX_TEMPLATE_PARAMETER_ENCODED_LEN,
+                    }
+                } else {
+                    ParameterSchema::Int64 {
+                        minimum: None,
+                        maximum: None,
+                    }
+                },
+            })
+            .collect();
+        let schema = ParameterSchema::Object { fields };
+        let points = (0..32).map(|x| EdgePoint { x, y: 0 }).collect();
+        let value = shape_codec::encode(&ShapeTemplate::new(32, 1, points).unwrap()).unwrap();
+        let mut json = String::new();
+        parameter(&mut json, &value, &schema, 0);
+        let positions = names.map(|name| json.find(&format!("\"{name}\"")).unwrap());
+        assert!(positions.windows(2).all(|pair| pair[0] < pair[1]));
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(parsed["template_format_version"], 1);
+    }
 }
