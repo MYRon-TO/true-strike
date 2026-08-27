@@ -52,6 +52,13 @@ pub enum ExtractionOutcome {
     Cancelled,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct RasterizedEdges {
+    pub(crate) width: usize,
+    pub(crate) height: usize,
+    pub(crate) edges: Vec<bool>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum PreprocessCheckpoint {
     RoiRows,
@@ -92,6 +99,26 @@ fn extract(
     cancellation: Option<&CancellationObserver>,
     hook: &mut dyn FnMut(PreprocessCheckpoint),
 ) -> Result<Option<ShapeTemplate>, ExtractionError> {
+    let Some(raster) = preprocess_edges(frame, roi, thresholds, cancellation, hook)? else {
+        return Ok(None);
+    };
+    let points = edge_points(&raster.edges, raster.width, raster.height)?;
+    hook(PreprocessCheckpoint::BeforeTemplate);
+    if cancelled(cancellation) {
+        return Ok(None);
+    }
+    ShapeTemplate::new(raster.width as u16, raster.height as u16, points)
+        .map(Some)
+        .map_err(ExtractionError::Template)
+}
+
+pub(crate) fn preprocess_edges(
+    frame: &Frame,
+    roi: NormalizedRoi,
+    thresholds: EdgeThresholds,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> Result<Option<RasterizedEdges>, ExtractionError> {
     if thresholds.low == 0
         || thresholds.low > thresholds.high
         || thresholds.high > MAX_GRADIENT_THRESHOLD
@@ -137,22 +164,20 @@ fn extract(
             gray[y * width + x] = bt601_gray(pixel);
         }
     }
-    let smooth = smooth(&gray, width, height, cancellation, hook)?;
-    let Some(smooth) = smooth else {
+    let Some(smooth) = smooth(&gray, width, height, cancellation, hook)? else {
         return Ok(None);
     };
-    let nms = sobel_nms(&smooth, width, height, cancellation, hook)?;
-    let Some(nms) = nms else { return Ok(None) };
-    let edges = hysteresis(&nms, width, height, thresholds, cancellation, hook)?;
-    let Some(edges) = edges else { return Ok(None) };
-    let points = edge_points(&edges, width, height)?;
-    hook(PreprocessCheckpoint::BeforeTemplate);
-    if cancelled(cancellation) {
+    let Some(nms) = sobel_nms(&smooth, width, height, cancellation, hook)? else {
         return Ok(None);
-    }
-    ShapeTemplate::new(width as u16, height as u16, points)
-        .map(Some)
-        .map_err(ExtractionError::Template)
+    };
+    let Some(edges) = hysteresis(&nms, width, height, thresholds, cancellation, hook)? else {
+        return Ok(None);
+    };
+    Ok(Some(RasterizedEdges {
+        width,
+        height,
+        edges,
+    }))
 }
 
 fn edge_points(
