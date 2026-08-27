@@ -166,6 +166,54 @@ fn result(raster: &RasterizedEdges, template: &ShapeTemplate, p: MatchParameters
 }
 
 #[test]
+fn fewer_than_minimum_test_edges_return_the_fixed_completed_mismatch() {
+    let template = template();
+    let parameters = MatchParameters {
+        maximum_translation_x_px: 0,
+        maximum_translation_y_px: 0,
+        maximum_rotation_deg: 0.0,
+        ..Default::default()
+    };
+    let expected = MatchResult {
+        matched: false,
+        score: 8.0,
+        translation_x: 0.0,
+        translation_y: 0.0,
+        rotation_deg: 0.0,
+        edge_coverage: 0.0,
+        missing_ratio: 1.0,
+        extra_edge_ratio: 0.0,
+    };
+
+    for edge_count in [0, 1, MIN_EDGE_POINTS - 1] {
+        let mut raster = RasterizedEdges {
+            width: 32,
+            height: 32,
+            edges: vec![false; 32 * 32],
+        };
+        for point in template.edge_points().iter().take(edge_count) {
+            raster.edges[usize::from(point.y) * raster.width + usize::from(point.x)] = true;
+        }
+        assert_eq!(result(&raster, &template, parameters), expected);
+    }
+
+    let mut raster = RasterizedEdges {
+        width: 32,
+        height: 32,
+        edges: vec![false; 32 * 32],
+    };
+    for point in template.edge_points().iter().take(MIN_EDGE_POINTS) {
+        raster.edges[usize::from(point.y) * raster.width + usize::from(point.x)] = true;
+    }
+    let mut searched = false;
+    let outcome = match_edges(&raster, &template, parameters, None, &mut |checkpoint| {
+        searched |= checkpoint == MatchingCheckpoint::SearchCandidates;
+    });
+    assert!(matches!(outcome, MatchingOutcome::Completed(_)));
+    assert!(searched, "the minimum edge count must enter the search");
+}
+
+#[test]
 fn candidate_order_is_exact_and_fine_candidates_are_unique_and_clipped() {
     let p = MatchParameters {
         maximum_translation_x_px: 1,

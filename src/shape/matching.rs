@@ -12,7 +12,7 @@ use super::{
         CHAMFER_AXIS_COST, DistanceMap, DistanceOutcome, MAX_DISTANCE_PX, distance_transform,
     },
     preprocess::{EdgeThresholds, ExtractionError, RasterizedEdges, preprocess_edges},
-    template::{EdgePoint, ShapeTemplate},
+    template::{EdgePoint, MIN_EDGE_POINTS, ShapeTemplate},
 };
 
 const TOP_CANDIDATES: usize = 8;
@@ -147,7 +147,14 @@ fn match_edges(
     cancellation: Option<&CancellationObserver>,
     hook: &mut dyn FnMut(MatchingCheckpoint),
 ) -> MatchingOutcome {
-    if !raster.edges.iter().any(|&edge| edge) {
+    if raster
+        .edges
+        .iter()
+        .filter(|&&edge| edge)
+        .take(MIN_EDGE_POINTS)
+        .count()
+        < MIN_EDGE_POINTS
+    {
         return finish(
             Measurement {
                 candidate: Candidate {
