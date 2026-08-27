@@ -27,6 +27,7 @@ fn descriptor() -> OperatorConfigDescriptor {
                     },
                 }],
             },
+            schema_error_mapper: None,
             validation_rules: vec![],
         },
         stage_output_type: StageOutputType("result".into()),

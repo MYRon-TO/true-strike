@@ -311,4 +311,4 @@ v1 按阶段线性执行，不要求并发初始化。未来允许并发请求�
 
 ## 10. v2 轮廓算子描述符冻结项
 
-未来注册 `shape_template_match` 时，其描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、七项测量顺序、空缺陷/可视化、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。普通不匹配、无待测边缘、触边待测边缘、破损及超限均是 `Completed`。本项只冻结描述符要求；当前 `OperatorRegistry::formal()` 不得加入该算子。
+未来注册 `shape_template_match` 时，其描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷/可视化、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测边缘、触边待测边缘、破损及超限均是 `Completed`。本项只冻结描述符要求；当前 `OperatorRegistry::formal()` 不得加入该算子。

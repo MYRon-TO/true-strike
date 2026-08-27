@@ -23,6 +23,7 @@ pub(super) fn parameter_contract() -> ParameterContract {
                 object_schema(vec![float("h_deg"), float("s"), float("v")]),
             ),
         ]),
+        schema_error_mapper: None,
         validation_rules: vec![validate_relations],
     }
 }

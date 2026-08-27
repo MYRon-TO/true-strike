@@ -17,7 +17,7 @@
 
 | WU | 状态 | 提交号 | 验证汇总 |
 | --- | --- | --- | --- |
-| WU1 | 未开始 | — | 基线已修复并提交，等待用户审核。 |
+| WU1 | 完成 | `84e8353` | 已澄清七字段 StageOutput/六项数值测量；schema mapper 机制、自检与回归测试通过。 |
 | WU2 | 未开始 | — | — |
 | WU3 | 未开始 | — | — |
 | WU4 | 未开始 | — | — |
@@ -27,11 +27,21 @@
 | WU8 | 未开始 | — | — |
 | WU9 | 未开始 | — | — |
 
+### WU1 验证
+
+- `cargo test scheme::registry`：16 项通过。
+- `cargo test scheme::validation`：6 项通过。
+- `cargo test color_mean_match`：16 项通过。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+- 聚焦返工修正了 mapper 函数身份比较，并将描述符初始化自检扩展到实际 schema 的嵌套路径和错误类别。
+
 ## GUI 手工测试
 
 - 未开始。
 
 ## 批准偏差与遗留问题
 
-- 当前无批准偏差。
+- WU1 无批准偏差。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

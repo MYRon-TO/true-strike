@@ -64,11 +64,30 @@ pub struct ParameterValidationError {
 }
 
 pub type ParameterValidationRule = fn(&ParameterValue) -> Result<(), ParameterValidationError>;
+pub type SchemaErrorMapper = fn(ParameterValidationError) -> ParameterValidationError;
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct ParameterContract {
     pub schema: ParameterSchema,
+    pub schema_error_mapper: Option<SchemaErrorMapper>,
     pub validation_rules: Vec<ParameterValidationRule>,
+}
+
+impl PartialEq for ParameterContract {
+    fn eq(&self, other: &Self) -> bool {
+        self.schema == other.schema
+            && match (self.schema_error_mapper, other.schema_error_mapper) {
+                (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
+                (None, None) => true,
+                _ => false,
+            }
+            && self.validation_rules.len() == other.validation_rules.len()
+            && self
+                .validation_rules
+                .iter()
+                .zip(&other.validation_rules)
+                .all(|(left, right)| std::ptr::fn_addr_eq(*left, *right))
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

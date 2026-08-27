@@ -28,6 +28,7 @@ fn registry() -> Registry {
             operator_id: oid("bool_op"),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Bool,
+                schema_error_mapper: None,
                 validation_rules: vec![],
             },
             stage_output_type: StageOutputType("bool".into()),
@@ -54,6 +55,7 @@ fn registry() -> Registry {
                         },
                     }],
                 },
+                schema_error_mapper: None,
                 validation_rules: vec![],
             },
             stage_output_type: StageOutputType("bool".into()),

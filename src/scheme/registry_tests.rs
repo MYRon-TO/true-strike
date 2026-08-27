@@ -65,6 +65,7 @@ fn object_declaration_order_and_array_index_determine_first_error() {
         &operator(),
         &ParameterContract {
             schema,
+            schema_error_mapper: None,
             validation_rules: vec![],
         },
         &value,
@@ -81,6 +82,7 @@ fn object_declaration_order_and_array_index_determine_first_error() {
 fn null_conversion_unknown_fields_and_bad_references_are_rejected() {
     let contract = ParameterContract {
         schema: ParameterSchema::Bool,
+        schema_error_mapper: None,
         validation_rules: vec![],
     };
     assert!(validate_parameters(&operator(), &contract, &ParameterValue::Null).is_err());
@@ -90,6 +92,7 @@ fn null_conversion_unknown_fields_and_bad_references_are_rejected() {
             expected_stage_output_type: StageOutputType("x".into()),
             expected_field_type: ExpressionType::Bool,
         },
+        schema_error_mapper: None,
         validation_rules: vec![],
     };
     let error = validate_parameters(
@@ -126,6 +129,101 @@ fn null_conversion_unknown_fields_and_bad_references_are_rejected() {
     );
 }
 
+fn stable_schema_error_mapper(mut error: ParameterValidationError) -> ParameterValidationError {
+    error.code = "operator.test.parameter.mapped_schema_error".into();
+    error
+}
+
+fn alternate_schema_error_mapper(mut error: ParameterValidationError) -> ParameterValidationError {
+    error.code = "operator.test.parameter.alternate_schema_error".into();
+    error
+}
+
+fn enum_specific_schema_error_mapper(
+    mut error: ParameterValidationError,
+) -> ParameterValidationError {
+    error.code = if error.code.ends_with(".invalid_enum") {
+        "operator.test.parameter.enum_schema_error"
+    } else {
+        "operator.test.parameter.mapped_schema_error"
+    }
+    .into();
+    error
+}
+
+fn path_corrupting_schema_error_mapper(
+    mut error: ParameterValidationError,
+) -> ParameterValidationError {
+    if !error.path.segments.is_empty() {
+        error.path = ParameterPath::root();
+    }
+    error.code = "operator.test.parameter.mapped_schema_error".into();
+    error
+}
+
+#[test]
+fn parameter_contract_equality_compares_mapper_function_identity() {
+    let contract = |mapper| ParameterContract {
+        schema: ParameterSchema::Bool,
+        schema_error_mapper: mapper,
+        validation_rules: vec![],
+    };
+    assert_eq!(
+        contract(Some(stable_schema_error_mapper as SchemaErrorMapper)),
+        contract(Some(stable_schema_error_mapper as SchemaErrorMapper))
+    );
+    assert_ne!(
+        contract(Some(stable_schema_error_mapper as SchemaErrorMapper)),
+        contract(Some(alternate_schema_error_mapper as SchemaErrorMapper))
+    );
+    assert_ne!(
+        contract(None),
+        contract(Some(stable_schema_error_mapper as SchemaErrorMapper))
+    );
+}
+
+fn relation_error(_: &ParameterValue) -> Result<(), ParameterValidationError> {
+    Err(ParameterValidationError {
+        path: ParameterPath::root(),
+        code: "operator.test.parameter.relation_error".into(),
+        diagnostic: "relation failed".into(),
+    })
+}
+
+#[test]
+fn schema_mapper_changes_only_schema_errors_and_preserves_path() {
+    let contract = ParameterContract {
+        schema: ParameterSchema::Object {
+            fields: vec![ParameterField {
+                field_id: id("required"),
+                required: true,
+                schema: ParameterSchema::Bool,
+            }],
+        },
+        schema_error_mapper: Some(stable_schema_error_mapper),
+        validation_rules: vec![relation_error],
+    };
+
+    let invalid = ParameterValue::Object(vec![]);
+    let first = validate_parameters(&operator(), &contract, &invalid).unwrap_err();
+    let second = validate_parameters(&operator(), &contract, &invalid).unwrap_err();
+    assert_eq!(first, second);
+    assert_eq!(first.code, "operator.test.parameter.mapped_schema_error");
+    assert_eq!(
+        first.path.segments,
+        vec![ParameterPathSegment::Field(id("required"))]
+    );
+
+    let relation = validate_parameters(
+        &operator(),
+        &contract,
+        &ParameterValue::Object(vec![("required".into(), ParameterValue::Bool(true))]),
+    )
+    .unwrap_err();
+    assert_eq!(relation.code, "operator.test.parameter.relation_error");
+    assert!(relation.path.segments.is_empty());
+}
+
 fn never_build(
     _: &ParameterValue,
 ) -> std::sync::Arc<dyn crate::inspection::operator::ExecutableOperator> {
@@ -148,6 +246,7 @@ pub(crate) fn full_descriptor(id_value: &str) -> OperatorDescriptor {
         operator_id,
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Bool,
+            schema_error_mapper: None,
             validation_rules: vec![],
         },
         stage_output_type: output_type.clone(),
@@ -227,6 +326,98 @@ fn duplicate_operator_ids_are_rejected() {
         vec![full_descriptor("same"), full_descriptor("same")],
         std::time::Duration::from_secs(1),
     );
+}
+
+#[test]
+#[should_panic(expected = "schema mapper produced an undeclared parameter error code")]
+fn schema_mapper_output_must_be_declared_by_descriptor() {
+    let mut descriptor = full_descriptor("mapper");
+    descriptor.config.parameter_contract.schema_error_mapper = Some(stable_schema_error_mapper);
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
+}
+
+#[test]
+#[should_panic(expected = "schema mapper must preserve error path")]
+fn descriptor_mapper_probes_nested_paths() {
+    let mut descriptor = full_descriptor("test");
+    descriptor.config.parameter_contract = ParameterContract {
+        schema: ParameterSchema::Object {
+            fields: vec![ParameterField {
+                field_id: id("nested"),
+                required: true,
+                schema: ParameterSchema::Bool,
+            }],
+        },
+        schema_error_mapper: Some(path_corrupting_schema_error_mapper),
+        validation_rules: vec![],
+    };
+    descriptor.parameter_error_codes = vec![ParameterErrorDescriptor {
+        code: "operator.test.parameter.mapped_schema_error".into(),
+        path: ParameterPath::root(),
+    }];
+
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
+}
+
+#[test]
+#[should_panic(expected = "schema mapper produced an undeclared parameter error code")]
+fn descriptor_mapper_probes_recurse_across_schema_categories() {
+    let mut descriptor = full_descriptor("test");
+    descriptor.config.parameter_contract = ParameterContract {
+        schema: ParameterSchema::Object {
+            fields: vec![
+                ParameterField {
+                    field_id: id("nested"),
+                    required: true,
+                    schema: ParameterSchema::Object {
+                        fields: vec![ParameterField {
+                            field_id: id("bounded"),
+                            required: true,
+                            schema: ParameterSchema::Int64 {
+                                minimum: Some(0),
+                                maximum: Some(10),
+                            },
+                        }],
+                    },
+                },
+                ParameterField {
+                    field_id: id("choice"),
+                    required: false,
+                    schema: ParameterSchema::Enum {
+                        variants: vec!["allowed".into()],
+                    },
+                },
+                ParameterField {
+                    field_id: id("items"),
+                    required: false,
+                    schema: ParameterSchema::Array {
+                        item_schema: Box::new(ParameterSchema::String {
+                            min_length: 1,
+                            max_length: 8,
+                        }),
+                        min_items: 1,
+                        max_items: 2,
+                    },
+                },
+                ParameterField {
+                    field_id: id("reference"),
+                    required: false,
+                    schema: ParameterSchema::StageOutputReference {
+                        expected_stage_output_type: StageOutputType("source.output.v1".into()),
+                        expected_field_type: ExpressionType::Bool,
+                    },
+                },
+            ],
+        },
+        schema_error_mapper: Some(enum_specific_schema_error_mapper),
+        validation_rules: vec![],
+    };
+    descriptor.parameter_error_codes = vec![ParameterErrorDescriptor {
+        code: "operator.test.parameter.mapped_schema_error".into(),
+        path: ParameterPath::root(),
+    }];
+
+    OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
 
 #[test]

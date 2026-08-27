@@ -27,6 +27,74 @@ fn valid_editor_display_name(value: &str) -> bool {
     (1..=128).contains(&scalar_count) && !value.chars().any(char::is_control)
 }
 
+fn collect_schema_error_probes(
+    operator_id: &OperatorId,
+    schema: &ParameterSchema,
+    path: ParameterPath,
+    probes: &mut Vec<ParameterValidationError>,
+) {
+    let probe = |path: ParameterPath, suffix: &str| {
+        invalid(
+            operator_id,
+            path,
+            suffix,
+            "schema mapper initialization probe",
+        )
+    };
+    probes.push(probe(path.clone(), "invalid_type"));
+    match schema {
+        ParameterSchema::Bool => {}
+        ParameterSchema::Int64 { minimum, maximum } => {
+            if minimum.is_some() || maximum.is_some() {
+                probes.push(probe(path, "out_of_range"));
+            }
+        }
+        ParameterSchema::Float64 { minimum, maximum } => {
+            if minimum.is_some() || maximum.is_some() {
+                probes.push(probe(path, "out_of_range"));
+            }
+        }
+        ParameterSchema::String { .. } => probes.push(probe(path, "invalid_length")),
+        ParameterSchema::Enum { .. } => probes.push(probe(path, "invalid_enum")),
+        ParameterSchema::Object { fields } => {
+            for field in fields {
+                let field_path = path
+                    .clone()
+                    .with(ParameterPathSegment::Field(field.field_id.clone()));
+                if field.required {
+                    probes.push(probe(field_path.clone(), "missing_field"));
+                }
+                collect_schema_error_probes(operator_id, &field.schema, field_path, probes);
+            }
+            probes.push(probe(path, "unknown_field"));
+        }
+        ParameterSchema::Array { item_schema, .. } => {
+            probes.push(probe(path.clone(), "invalid_length"));
+            let item_path = path.with_index(0).expect("zero index must fit u64");
+            collect_schema_error_probes(operator_id, item_schema, item_path, probes);
+        }
+        ParameterSchema::StageOutputReference { .. } => {
+            probes.push(probe(
+                path.clone().with(ParameterPathSegment::ReferenceStageId),
+                "missing_field",
+            ));
+            probes.push(probe(
+                path.clone().with(ParameterPathSegment::ReferenceStageId),
+                "invalid_reference",
+            ));
+            probes.push(probe(
+                path.clone().with(ParameterPathSegment::ReferenceFieldId),
+                "missing_field",
+            ));
+            probes.push(probe(
+                path.clone().with(ParameterPathSegment::ReferenceFieldId),
+                "invalid_reference",
+            ));
+            probes.push(probe(path, "unknown_field"));
+        }
+    }
+}
+
 pub(super) fn validate_descriptors(
     descriptors: &[OperatorDescriptor],
     artifact_descriptors: &[DerivedArtifactDescriptor],
@@ -116,6 +184,29 @@ pub(super) fn validate_descriptors(
                     && error.code.len() > parameter_prefix.len(),
                 "invalid parameter error namespace"
             );
+        }
+        if let Some(mapper) = descriptor.config.parameter_contract.schema_error_mapper {
+            let mut probes = Vec::new();
+            collect_schema_error_probes(
+                &descriptor.config.operator_id,
+                &descriptor.config.parameter_contract.schema,
+                ParameterPath::root(),
+                &mut probes,
+            );
+            for original in probes {
+                let mapped = mapper(original.clone());
+                assert_eq!(
+                    mapped.path, original.path,
+                    "schema mapper must preserve error path"
+                );
+                assert!(
+                    descriptor
+                        .parameter_error_codes
+                        .iter()
+                        .any(|declared| declared.code == mapped.code),
+                    "schema mapper produced an undeclared parameter error code"
+                );
+            }
         }
         for error in &descriptor.artifact_error_codes {
             assert!(
@@ -281,7 +372,13 @@ pub(crate) fn validate_parameters(
     contract: &ParameterContract,
     value: &ParameterValue,
 ) -> Result<(), ParameterValidationError> {
-    validate_schema(operator_id, &contract.schema, value, ParameterPath::root())?;
+    if let Err(error) = validate_schema(operator_id, &contract.schema, value, ParameterPath::root())
+    {
+        return Err(match contract.schema_error_mapper {
+            Some(mapper) => mapper(error),
+            None => error,
+        });
+    }
     for rule in &contract.validation_rules {
         rule(value)?;
     }

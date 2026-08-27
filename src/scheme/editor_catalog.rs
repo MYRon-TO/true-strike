@@ -104,6 +104,7 @@ mod tests {
                 operator_id,
                 parameter_contract: ParameterContract {
                     schema: ParameterSchema::Bool,
+                    schema_error_mapper: None,
                     validation_rules: vec![],
                 },
                 stage_output_type: output_type.clone(),

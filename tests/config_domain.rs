@@ -46,6 +46,7 @@ fn registry() -> Registry {
         operator_id: OperatorId::new(operator_id).unwrap(),
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object { fields: vec![] },
+            schema_error_mapper: None,
             validation_rules: vec![],
         },
         stage_output_type: StageOutputType("empty".into()),
@@ -63,6 +64,7 @@ fn registry() -> Registry {
                         field("tolerance", float_object(&["h_deg", "s", "v"])),
                     ],
                 },
+                schema_error_mapper: None,
                 validation_rules: vec![],
             },
             stage_output_type: StageOutputType("color_match".into()),
@@ -81,6 +83,7 @@ fn registry() -> Registry {
             operator_id: OperatorId::new("source").unwrap(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object { fields: vec![] },
+                schema_error_mapper: None,
                 validation_rules: vec![],
             },
             stage_output_type: StageOutputType("actual_output".into()),
@@ -102,6 +105,7 @@ fn registry() -> Registry {
                         },
                     )],
                 },
+                schema_error_mapper: None,
                 validation_rules: vec![],
             },
             stage_output_type: StageOutputType("consumer_output".into()),

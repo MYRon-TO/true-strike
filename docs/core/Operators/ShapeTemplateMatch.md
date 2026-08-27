@@ -64,7 +64,7 @@ ROI 原点在左上，X 向右、Y 向下。唯一管线为：规范 RGB8 → �
 
 ## 5. 输出契约
 
-StageOutput 名义类型 `shape_template_match_output_v1`，必填字段和测量稳定顺序为：
+StageOutput 名义类型 `shape_template_match_output_v1`，七个必填字段的稳定顺序为：
 
 ```text
 matched: Bool
@@ -76,7 +76,9 @@ edge_coverage: Float64
 missing_ratio: Float64
 ```
 
-DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_ratio` Float64；平移和旋转仅为测量。平移单位 ROI 像素，正 X 向右、正 Y 向下；旋转单位度，绕模板质心，图像坐标中正值顺时针。score 范围 `[0,8]`，coverage/missing `[0,1]`，平移分别在配置的正负 X/Y 上限内，旋转在配置的正负角度上限内。不匹配始终输出完整最佳候选测量。缺陷、可视化数组为空。
+数值测量数组只包含六项，并按 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio` 的顺序产生。`matched: Bool` 只属于 StageOutput 和 DecisionField，不进入数值测量数组，也不得编码为数值测量。
+
+DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_ratio` Float64；平移和旋转只在上述六项数值测量中公开。平移单位 ROI 像素，正 X 向右、正 Y 向下；旋转单位度，绕模板质心，图像坐标中正值顺时针。score 范围 `[0,8]`，coverage/missing `[0,1]`，平移分别在配置的正负 X/Y 上限内，旋转在配置的正负角度上限内。不匹配始终输出完整最佳候选 StageOutput 和六项数值测量。缺陷、可视化数组为空。
 
 ## 6. 取消、资源与所有权
 

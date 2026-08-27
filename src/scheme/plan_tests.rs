@@ -61,6 +61,7 @@ fn synthetic_descriptor(operator_id: &str, panic_during_build: bool) -> Operator
                 },
             ],
         },
+        schema_error_mapper: None,
         validation_rules: vec![],
     };
     descriptor.input_contract = InputContract {
