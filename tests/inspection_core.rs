@@ -428,3 +428,6 @@ fn formal_shape_failure_and_cancellation_short_circuit_without_completed_output(
         InspectionCoreOutcome::Cancelled
     );
 }
+
+#[path = "inspection_core/shape_combinations.rs"]
+mod shape_combinations;

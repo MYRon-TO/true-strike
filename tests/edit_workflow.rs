@@ -51,9 +51,16 @@ impl CameraDevice for FakeCamera {
         drop(ready);
         Ok(CapturedImage {
             captured_at: clock.now().map_err(CameraAdapterError::ClockFailed)?,
-            width: 1,
-            height: 1,
-            pixels: vec![0, 255, 0],
+            width: 1280,
+            height: 720,
+            pixels: support::rgb_by_coordinate(1280, 720, |x, y| {
+                if (400..800).contains(&x) && (200..500).contains(&y) {
+                    [255, 255, 255]
+                } else {
+                    [0, 0, 0]
+                }
+            })
+            .pixels,
         })
     }
     fn close(&mut self) -> Result<(), CameraAdapterError> {
@@ -466,3 +473,6 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
     );
     drop(application.runtime);
 }
+
+#[path = "edit_workflow/shape_save.rs"]
+mod shape_save;
