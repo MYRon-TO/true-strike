@@ -6,7 +6,7 @@ use crate::scheme::registry::{
 };
 use crate::shape::{matching, preprocess};
 
-use super::OPERATOR_ID;
+use super::{OPERATOR_ID, StrictParameterError, parse_strict};
 
 #[cfg(test)]
 pub(super) const FIELD_IDS: [&str; 10] = [
@@ -61,7 +61,23 @@ pub fn parameter_contract() -> ParameterContract {
             ),
         ]),
         schema_error_mapper: Some(map_schema_error),
-        validation_rules: vec![],
+        validation_rules: vec![validate_relations],
+    }
+}
+
+fn validate_relations(
+    value: &crate::scheme::ParameterValue,
+) -> Result<(), ParameterValidationError> {
+    match parse_strict(value) {
+        Ok(_) => Ok(()),
+        Err(StrictParameterError::Validation(error)) => Err(error),
+        Err(StrictParameterError::Template(reason)) => Err(ParameterValidationError {
+            path: crate::scheme::error::ParameterPath::root().with(ParameterPathSegment::Field(
+                ParameterFieldId::new("template").expect("static parameter field id"),
+            )),
+            code: format!("operator.{OPERATOR_ID}.parameter.invalid_template"),
+            diagnostic: format!("TemplateCodecError::{reason:?}"),
+        }),
     }
 }
 

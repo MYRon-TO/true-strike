@@ -19,7 +19,7 @@
 | --- | --- | --- | --- |
 | WU1 | 完成 | `e2c1bf6` | 已澄清七字段 StageOutput/六项数值测量；schema mapper 机制、自检与回归测试通过。 |
 | WU2 | 完成 | `9433bd2` | 参数 schema、稳定错误映射、类型化参数壳和生产硬上限复用测试通过；未解码模板或正式注册。 |
-| WU3 | 未开始 | — | — |
+| WU3 | 完成 | 待提交 | 固定顺序关系校验、结构化模板解码、不可变构建及 mutation 同路径测试通过。 |
 | WU4 | 未开始 | — | — |
 | WU5 | 未开始 | — | — |
 | WU6 | 未开始 | — | — |
@@ -46,6 +46,17 @@
 - `cargo clippy --all-targets --all-features -- -D warnings`：通过。
 - `git diff --check`：通过。
 
+### WU3 验证
+
+- `cargo test shape_template_match::tests`：14 项通过，覆盖 schema 与 relations。
+- `cargo test shape::codec`：6 项通过。
+- `cargo test scheme::mutation`：6 项通过。
+- `cargo test scheme::validation`：6 项通过。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+- 聚焦返工移除了 Builder 内重复完整校验和模板解码；Builder 仅执行一次严格解析，无效输入按内部契约破坏 panic。
+
 ## GUI 手工测试
 
 - 未开始。
@@ -54,4 +65,5 @@
 
 - WU1 无批准偏差。
 - WU2 批准最小范围偏差：修改 `src/shape/matching.rs`，将既有硬编码上限提取为生产权威常量并原位复用；数值、校验顺序和算法行为不变。
+- WU3 无产品偏差；为适配新增 relation rule，最小更新了 WU2 schema 测试的有效模板基线及过时的“语义无效模板可通过完整校验”断言。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

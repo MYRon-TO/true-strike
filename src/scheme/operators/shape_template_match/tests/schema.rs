@@ -3,7 +3,8 @@ use crate::domain::id::{OperatorId, ParameterFieldId};
 use crate::scheme::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme::registry::{ParameterSchema, ParameterValidationError, validate_parameters};
 use crate::scheme::{FiniteF64, ParameterValue};
-use crate::shape::{matching, preprocess, template};
+use crate::shape::template::{EdgePoint, ShapeTemplate};
+use crate::shape::{matching, preprocess};
 
 fn f(value: f64) -> ParameterValue {
     ParameterValue::Float64(FiniteF64::new(value).unwrap())
@@ -19,18 +20,8 @@ fn object(values: &[(&str, ParameterValue)]) -> ParameterValue {
 }
 
 fn valid_template() -> ParameterValue {
-    object(&[
-        ("template_format_version", ParameterValue::Int64(1)),
-        ("canonical_width", ParameterValue::Int64(1280)),
-        ("canonical_height", ParameterValue::Int64(720)),
-        (
-            "coordinate_system",
-            ParameterValue::String(template::COORDINATE_SYSTEM.into()),
-        ),
-        ("element_count", ParameterValue::Int64(32)),
-        ("point_data_base64", ParameterValue::String(String::new())),
-        ("integrity_crc32", ParameterValue::String("00000000".into())),
-    ])
+    let points = (0..32).map(|x| EdgePoint { x, y: 0 }).collect::<Vec<_>>();
+    crate::shape::codec::encode(&ShapeTemplate::new(1280, 720, points).unwrap()).unwrap()
 }
 
 fn valid() -> ParameterValue {
@@ -232,9 +223,23 @@ fn numeric_types_do_not_convert_and_each_top_level_bound_is_inclusive() {
         ),
     ];
     for (field, minimum, maximum) in integer_fields {
-        for accepted in [minimum, maximum] {
+        let relation_valid_minimum = if matches!(field, "low_threshold" | "high_threshold") {
+            1
+        } else {
+            minimum
+        };
+        for accepted in [relation_valid_minimum, maximum] {
             let mut value = valid();
             replace(&mut value, &[field], ParameterValue::Int64(accepted));
+            if field == "low_threshold" {
+                replace(
+                    &mut value,
+                    &["high_threshold"],
+                    ParameterValue::Int64(maximum),
+                );
+            } else if field == "high_threshold" {
+                replace(&mut value, &["low_threshold"], ParameterValue::Int64(1));
+            }
             validate(&value).unwrap();
         }
         for rejected in [minimum - 1, maximum + 1] {
@@ -273,17 +278,14 @@ fn numeric_types_do_not_convert_and_each_top_level_bound_is_inclusive() {
 }
 
 #[test]
-fn template_schema_checks_primitive_types_but_defers_codec_semantics() {
-    for (field, value) in [
-        ("template_format_version", ParameterValue::Int64(-1)),
-        ("canonical_width", ParameterValue::Int64(-1)),
-        ("canonical_height", ParameterValue::Int64(-1)),
-        ("element_count", ParameterValue::Int64(-1)),
+fn template_schema_does_not_convert_primitive_types() {
+    for field in [
+        "template_format_version",
+        "canonical_width",
+        "canonical_height",
+        "element_count",
     ] {
         let mut parameters = valid();
-        replace(&mut parameters, &["template", field], value);
-        validate(&parameters).unwrap();
-
         replace(&mut parameters, &["template", field], f(1.0));
         assert_error(&parameters, "invalid_template", &["template", field]);
     }
@@ -293,9 +295,9 @@ fn template_schema_checks_primitive_types_but_defers_codec_semantics() {
         replace(
             &mut parameters,
             &["template", field],
-            ParameterValue::String("schema_only".into()),
+            ParameterValue::Int64(1),
         );
-        validate(&parameters).unwrap();
+        assert_error(&parameters, "invalid_template", &["template", field]);
     }
 }
 
