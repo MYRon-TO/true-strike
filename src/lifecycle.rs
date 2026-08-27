@@ -157,17 +157,16 @@ mod tests {
         let started = start_application_with_camera_factory(Arc::new(factory)).await;
 
         let entries: Vec<_> = started.editor_catalog.entries().collect();
-        assert_eq!(entries.len(), 1);
         assert_eq!(
-            entries[0].operator_id,
-            crate::scheme::OperatorRegistry::formal()
-                .descriptors()
-                .next()
-                .unwrap()
-                .config
-                .operator_id
+            entries
+                .iter()
+                .map(|entry| (entry.operator_id.as_str(), entry.display_name.as_str()))
+                .collect::<Vec<_>>(),
+            [
+                ("color_mean_match", "ROI 颜色均值匹配"),
+                ("shape_template_match", "轮廓模板匹配"),
+            ]
         );
-        assert_eq!(entries[0].display_name, "ROI 颜色均值匹配");
         assert!(receipts.try_recv().is_ok());
 
         started.runtime.cleanup_for_test().await;
