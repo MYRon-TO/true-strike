@@ -1,6 +1,136 @@
 use super::*;
 use crate::inspection::cancellation::CancellationTrigger;
 
+use crate::domain::{
+    frame::{Frame, Rgb8Image},
+    id::FrameIdGenerator,
+    time::UtcTimestamp,
+};
+use crate::shape::preprocess::{ExtractionOutcome, extract_shape_template};
+use std::{fs, path::Path};
+
+fn fixture_frame(name: &str) -> Frame {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests/fixtures/shape")
+        .join(name);
+    let bytes = fs::read(path).unwrap();
+    let header_end = bytes
+        .windows(1)
+        .enumerate()
+        .filter(|(_, byte)| byte[0] == b'\n')
+        .nth(2)
+        .unwrap()
+        .0
+        + 1;
+    let header = std::str::from_utf8(&bytes[..header_end]).unwrap();
+    let mut fields = header.split_whitespace();
+    assert_eq!(fields.next(), Some("P5"));
+    let width: u32 = fields.next().unwrap().parse().unwrap();
+    let height: u32 = fields.next().unwrap().parse().unwrap();
+    assert_eq!(fields.next(), Some("255"));
+    let rgb = bytes[header_end..]
+        .iter()
+        .flat_map(|&value| [value, value, value])
+        .collect();
+    Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(0, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(width, height, rgb).unwrap(),
+    )
+}
+
+fn fixture_roi() -> NormalizedRoi {
+    NormalizedRoi {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    }
+}
+
+#[test]
+fn synthetic_fixtures_have_stable_production_classifications() {
+    let standard = fixture_frame("standard.pgm");
+    let ExtractionOutcome::Completed(template) =
+        extract_shape_template(&standard, fixture_roi(), EdgeThresholds::default(), None)
+    else {
+        panic!("standard fixture must extract");
+    };
+    eprintln!("standard effective edges: {}", template.edge_points().len());
+
+    for (name, expected_match) in [
+        ("standard.pgm", true),
+        ("translate-positive.pgm", true),
+        ("translate-negative.pgm", true),
+        ("rotate-positive.pgm", true),
+        ("rotate-negative.pgm", true),
+        ("translation-over-limit.pgm", false),
+        ("rotation-over-limit.pgm", false),
+        ("partial-missing.pgm", false),
+        ("extra-edges.pgm", false),
+        ("similar-wrong.pgm", false),
+    ] {
+        let outcome = match_shape_template(
+            &fixture_frame(name),
+            fixture_roi(),
+            &template,
+            EdgeThresholds::default(),
+            MatchParameters::default(),
+            None,
+        );
+        let MatchingOutcome::Completed(result) = outcome else {
+            panic!("{name}: unexpected {outcome:?}");
+        };
+        eprintln!("{name}: {result:?}");
+        assert_eq!(result.matched, expected_match, "{name}: {result:?}");
+    }
+
+    for (name, expected) in [
+        ("empty-edges.pgm", ExtractionError::TooFewEdges),
+        ("sparse.pgm", ExtractionError::TooFewEdges),
+        ("dense.pgm", ExtractionError::TooManyEdges),
+        (
+            "touching-border.pgm",
+            ExtractionError::EdgesTouchRoiBoundary,
+        ),
+    ] {
+        let outcome = extract_shape_template(
+            &fixture_frame(name),
+            fixture_roi(),
+            EdgeThresholds::default(),
+            None,
+        );
+        eprintln!("{name}: {outcome:?}");
+        assert_eq!(outcome, ExtractionOutcome::Failed(expected), "{name}");
+    }
+
+    for (name, expected_count) in [("empty-edges.pgm", 0), ("sparse.pgm", 8)] {
+        let raster = preprocess_edges(
+            &fixture_frame(name),
+            fixture_roi(),
+            EdgeThresholds::default(),
+            None,
+            &mut |_| {},
+        )
+        .unwrap()
+        .unwrap();
+        let count = raster.edges.iter().filter(|&&edge| edge).count();
+        eprintln!("{name}: {count} effective edges");
+        assert_eq!(count, expected_count);
+    }
+    let dense = preprocess_edges(
+        &fixture_frame("dense.pgm"),
+        fixture_roi(),
+        EdgeThresholds::default(),
+        None,
+        &mut |_| {},
+    )
+    .unwrap()
+    .unwrap();
+    let dense_count = dense.edges.iter().filter(|&&edge| edge).count();
+    eprintln!("dense.pgm: {dense_count} effective edges");
+    assert!(dense_count > 8192);
+}
 fn template() -> ShapeTemplate {
     let mut points = Vec::new();
     for x in 6..=22 {
