@@ -25,7 +25,7 @@
 | WU6 | 完成 | `78e34bf` | 纯轮廓 Core 执行、Bool/Float 判定、六测量聚合、确定性及失败/取消短路测试通过。 |
 | WU7 | 完成 | `b1102b7` | 混合算子顺序/测量/判定、双向短路及实际保存重载测试/生产工作流回归通过。 |
 | WU8 | 完成 | `8e5c45b` | 自动化门禁及用户 GUI 手工测试通过；生产 search ROI 正确显示，编辑参数保持只读。 |
-| WU9 | 进行中 | — | 执行全量门禁、阶段 4 报告检查和最终 Reviewer。 |
+| WU9 | 完成 | `5871b2e`, `c0974d1`, `4ecae18` | 全量门禁、阶段 4 报告检查、清单核对及最终 Reviewer 通过。 |
 
 ### WU1 验证
 
@@ -116,6 +116,18 @@
 - `git diff --check`：通过。
 - 快照只读取轮廓 `search_roi`，测试使用不可解码模板证明 GUI 边界未触碰模板；检查结果仍为 `Visualization::None`。
 
+### WU9 最终验证
+
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `cargo test --all-targets --all-features`：最终通过，含 410 项库测试及全部集成/example 测试。
+- `cargo run --release --example shape_qualification -- --check-reports`：通过；输出明确 `qualification_images_read=false`、`qualification_executed=false`。
+- `git diff --check`：通过。
+- `git status --short`：最终代码门禁时为空。
+- 首轮全量门禁发现启动目录测试仍断言一个算子，`5871b2e` 修复为稳定核对颜色与轮廓两个正式条目。
+- Reviewer 初审无总体阻塞，但指出待测边缘 `1..31` 未按规约固定为不匹配；`c0974d1` 增加最小边缘早退，`4ecae18` 补齐极端合法容差下强制 `matched=false`，且保持输出构造前取消观察。
+- 修复后最终只读 Reviewer 结论：无阻塞问题，合入通过。
+
 ## GUI 手工测试
 
 - 用户使用有效模板配置完成 6 项确认并回传通过：生产模式轮廓 `search_roi` 矩形正确；测试/生产检查响应、文字测量、无结果图元及颜色阶段回归均通过。
@@ -131,4 +143,5 @@
 - WU6 无批准偏差。
 - WU7 无产品偏差；首次执行因外部证书错误中断，恢复同一 Worker 后完成。
 - WU8 无批准偏差；用户 GUI 手工测试通过。编辑模式不显示轮廓预览矩形符合计划边界，不列为遗留问题。
+- WU9 无批准产品偏差；最终审查发现并修复两项局部缺陷：启动正式目录测试过时，以及边缘不足在极端合法容差下可能被通用公式判为匹配。最终无遗留阻塞问题。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。
