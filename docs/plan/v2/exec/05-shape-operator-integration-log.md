@@ -22,7 +22,7 @@
 | WU3 | 完成 | `4d119b1` | 固定顺序关系校验、结构化模板解码、不可变构建及 mutation 同路径测试通过。 |
 | WU4 | 完成 | `0b1fbe3` | Executable、完整 descriptor、实际适配器执行和错误/取消/资源契约测试通过；尚未正式注册。 |
 | WU5 | 完成 | `0824d51` | 正式注册、配置往返、Plan 构建、DecisionRule 和编辑目录测试通过。 |
-| WU6 | 未开始 | — | — |
+| WU6 | 完成 | 待提交 | 纯轮廓 Core 执行、Bool/Float 判定、六测量聚合、确定性及失败/取消短路测试通过。 |
 | WU7 | 未开始 | — | — |
 | WU8 | 未开始 | — | — |
 | WU9 | 未开始 | — | — |
@@ -82,6 +82,16 @@
 - `git diff --check`：通过。
 - 聚焦返工修复了阶段过渡测试，并确保包含非法模板的 JSON 先由外围 codec 成功解码，再以稳定 `ConfigInvalid` 失败。
 
+### WU6 验证
+
+- `cargo test inspection::core`：通过。
+- `cargo test --test inspection_core`：8 项通过。
+- `cargo test shape_template_match::tests::execution`：4 项通过。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+- Core 无 OperatorId 特判；成功路径经通用输出契约检查，失败/取消路径使用必须读取轮廓输出的 DecisionRule 证明短路。
+
 ## GUI 手工测试
 
 - 未开始。
@@ -93,4 +103,5 @@
 - WU3 无产品偏差；为适配新增 relation rule，最小更新了 WU2 schema 测试的有效模板基线及过时的“语义无效模板可通过完整校验”断言。
 - WU4 无批准偏差。
 - WU5 无批准偏差；首次返工因外部证书错误中断，fallback Worker 完成验证，无遗留影响。
+- WU6 无批准偏差。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

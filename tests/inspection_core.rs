@@ -2,7 +2,7 @@ use std::{sync::Arc, time::Duration};
 
 use true_strike::domain::{
     frame::{Frame, Rgb8Image},
-    id::{FrameIdGenerator, OperatorId},
+    id::{DecisionFieldId, FrameIdGenerator, OperatorId, SchemeId, StageId},
     time::UtcTimestamp,
 };
 use true_strike::inspection::{
@@ -14,8 +14,9 @@ use true_strike::inspection::{
     result::{InspectionCoreOutcome, InspectionDecision, InspectionError, MeasurementUnit},
 };
 use true_strike::scheme::{
-    DecisionRule, InspectionSchemeConfig, OperatorRegistry, build_inspection_plan, decode,
-    operators::color_mean_match,
+    ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64,
+    InspectionSchemeConfig, OperatorRegistry, ParameterValue, StageConfig, build_inspection_plan,
+    decode, operators::color_mean_match,
 };
 
 fn frame(rgb: [u8; 3]) -> Frame {
@@ -204,21 +205,226 @@ fn failed_and_cancelled_are_distinct_end_to_end_and_release_inputs() {
 }
 
 #[test]
-fn formal_registry_contains_only_the_qualified_operator() {
+fn formal_registry_contains_the_qualified_operators_with_bounded_cancellation() {
     let registry = OperatorRegistry::formal();
     let descriptors = registry.descriptors().collect::<Vec<_>>();
-    assert_eq!(descriptors.len(), 1);
     assert_eq!(
-        descriptors[0].config.operator_id.as_str(),
-        "color_mean_match"
+        descriptors
+            .iter()
+            .map(|descriptor| descriptor.config.operator_id.as_str())
+            .collect::<Vec<_>>(),
+        ["color_mean_match", "shape_template_match"]
     );
     assert_eq!(
         descriptors[0].cancellation_contract.max_cancel_latency,
         Duration::from_millis(50)
     );
-    assert!(
-        descriptors[0].cancellation_contract.max_cancel_latency
+    assert_eq!(
+        descriptors[1].cancellation_contract.max_cancel_latency,
+        Duration::from_millis(250)
+    );
+    assert!(descriptors.iter().all(|descriptor| {
+        descriptor.cancellation_contract.max_cancel_latency
             + OperatorRegistry::CORE_CANCELLATION_MARGIN
             < Duration::from_secs(10)
+    }));
+}
+
+fn shape_frame(width: u32, height: u32, blank: bool) -> Frame {
+    let mut pixels = vec![0; width as usize * height as usize * 3];
+    if !blank {
+        for y in 200..500_u32.min(height) {
+            for x in 400..800_u32.min(width) {
+                let offset = (y as usize * width as usize + x as usize) * 3;
+                pixels[offset..offset + 3].fill(255);
+            }
+        }
+    }
+    Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(0, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(width, height, pixels).unwrap(),
+    )
+}
+
+fn shape_config(rule: DecisionRule) -> InspectionSchemeConfig {
+    use true_strike::scheme::operators::color_mean_match::NormalizedRoi;
+    use true_strike::shape::preprocess::{
+        EdgeThresholds, ExtractionOutcome, extract_shape_template,
+    };
+
+    let standard = shape_frame(1280, 720, false);
+    let ExtractionOutcome::Completed(template) = extract_shape_template(
+        &standard,
+        NormalizedRoi {
+            x: 0.0,
+            y: 0.0,
+            width: 1.0,
+            height: 1.0,
+        },
+        EdgeThresholds::default(),
+        None,
+    ) else {
+        panic!("deterministic shape template must extract")
+    };
+    let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
+    InspectionSchemeConfig {
+        scheme_id: SchemeId::new("shape_core").unwrap(),
+        revision: 1,
+        name: "Shape core".into(),
+        stages: vec![StageConfig {
+            stage_id: StageId::new("shape").unwrap(),
+            display_name: "Shape".into(),
+            operator_id: OperatorId::new("shape_template_match").unwrap(),
+            enabled: true,
+            parameters: ParameterValue::Object(vec![
+                (
+                    "search_roi".into(),
+                    ParameterValue::Object(vec![
+                        ("x".into(), f(0.0)),
+                        ("y".into(), f(0.0)),
+                        ("width".into(), f(1.0)),
+                        ("height".into(), f(1.0)),
+                    ]),
+                ),
+                (
+                    "template".into(),
+                    true_strike::shape::codec::encode(&template).unwrap(),
+                ),
+                ("low_threshold".into(), ParameterValue::Int64(112)),
+                ("high_threshold".into(), ParameterValue::Int64(224)),
+                ("maximum_translation_x_px".into(), ParameterValue::Int64(15)),
+                ("maximum_translation_y_px".into(), ParameterValue::Int64(15)),
+                ("maximum_rotation_deg".into(), f(5.0)),
+                ("maximum_match_distance".into(), f(3.0)),
+                ("minimum_edge_coverage".into(), f(0.77)),
+                ("maximum_missing_ratio".into(), f(0.23)),
+            ]),
+        }],
+        decision_rule: rule,
+    }
+}
+
+fn shape_ref(field: &str) -> Expression {
+    Expression::StageOutputRef {
+        stage_id: StageId::new("shape").unwrap(),
+        field_id: DecisionFieldId::new(field).unwrap(),
+    }
+}
+
+fn float_compare(field: &str, operator: ComparisonOperator, value: f64) -> Expression {
+    Expression::Compare {
+        operator,
+        left: Box::new(shape_ref(field)),
+        right: Box::new(Expression::Literal(ExpressionValue::Float64(
+            FiniteF64::new(value).unwrap(),
+        ))),
+    }
+}
+
+#[test]
+fn formal_shape_plan_accumulates_complete_output_measurements_and_decides_deterministically() {
+    let rule = DecisionRule::Expression(Expression::And(vec![
+        shape_ref("matched"),
+        float_compare("score", ComparisonOperator::Le, 0.0),
+        float_compare("edge_coverage", ComparisonOperator::Ge, 1.0),
+        float_compare("missing_ratio", ComparisonOperator::Le, 0.0),
+    ]));
+    let registry = OperatorRegistry::formal();
+    let plan = build_inspection_plan(&shape_config(rule), &registry).unwrap();
+    let image = shape_frame(1280, 720, false);
+    let (_, cancellation) = CancellationTrigger::new();
+    let first = inspect(&image, &plan, &cancellation);
+    let second = inspect(&image, &plan, &cancellation);
+    assert_eq!(first, second);
+
+    let InspectionCoreOutcome::Completed(output) = first else {
+        panic!("shape inspection must complete")
+    };
+    assert_eq!(output.decision, InspectionDecision::Pass);
+    assert_eq!(
+        output.visualization,
+        true_strike::inspection::result::Visualization::None
+    );
+    assert!(output.defects.is_empty());
+    assert_eq!(
+        output
+            .measurements
+            .iter()
+            .map(|measurement| measurement.field_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "score",
+            "translation_x",
+            "translation_y",
+            "rotation_deg",
+            "edge_coverage",
+            "missing_ratio",
+        ]
+    );
+    assert!(
+        output
+            .measurements
+            .iter()
+            .all(|value| value.stage_id.as_str() == "shape")
+    );
+
+    let descriptor = registry
+        .descriptors()
+        .find(|descriptor| descriptor.config.operator_id.as_str() == "shape_template_match")
+        .unwrap();
+    assert_eq!(
+        descriptor
+            .output_contract
+            .stage_output_fields
+            .iter()
+            .map(|field| field.field_id.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "matched",
+            "score",
+            "translation_x",
+            "translation_y",
+            "rotation_deg",
+            "edge_coverage",
+            "missing_ratio",
+        ]
+    );
+}
+
+#[test]
+fn formal_shape_plan_evaluates_matched_false_as_business_fail() {
+    let config = shape_config(DecisionRule::Expression(shape_ref("matched")));
+    let outcome = inspect_config(
+        &config,
+        &shape_frame(1280, 720, true),
+        &OperatorRegistry::formal(),
+    );
+    assert!(matches!(
+        outcome,
+        InspectionCoreOutcome::Completed(output)
+            if output.decision == InspectionDecision::Fail && output.measurements.len() == 6
+    ));
+}
+
+#[test]
+fn formal_shape_failure_and_cancellation_short_circuit_without_completed_output() {
+    let plan = build_inspection_plan(
+        &shape_config(DecisionRule::Expression(shape_ref("matched"))),
+        &OperatorRegistry::formal(),
+    )
+    .unwrap();
+    let (_, observer) = CancellationTrigger::new();
+    assert!(matches!(
+        inspect(&shape_frame(640, 360, false), &plan, &observer),
+        InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed { ref code, .. })
+            if code == "operator.shape_template_match.execution.preprocessing_failed"
+    ));
+
+    let (trigger, observer) = CancellationTrigger::new();
+    trigger.cancel();
+    assert_eq!(
+        inspect(&shape_frame(1280, 720, false), &plan, &observer),
+        InspectionCoreOutcome::Cancelled
     );
 }
