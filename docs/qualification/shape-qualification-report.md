@@ -2,7 +2,7 @@
 
 ## Status and immutable inputs
 
-**Step 6 is not globally complete: the reference industrial PC is unavailable and remains to be run.** The first held-out classification failure is preserved below. After the user confirmed capture translation error, the user explicitly authorized one retry with only the recommended X/Y translation changed from 8 px to 15 px.
+**Step 6 is complete under an explicit user waiver of the reference-industrial-PC gate.** The reference industrial PC was unavailable; the user approved the current development machine’s release results as the Stage 4 qualification basis. This waiver is not reference-device evidence. The first held-out classification failure remains preserved below, followed by the single user-authorized retry after confirmed capture translation error.
 
 - Code baseline: `8b388306f71d6894bae8d28e9903b23af912b6cd` (working tree dirty with this Step 6 implementation)
 - Step 5 freeze: `bf90e5b`; tuning reference `tuning-base`
@@ -67,9 +67,9 @@ For `P = width × height`, `N = template points`, code function `resource_bytes`
 
 At `P=921,600`, `N=8,192`: 921,600; 1,843,200; 4,608,000; 8,294,400; 921,600; 1,048,576; and 987,136 bytes respectively. The conservative summed cross-check is **18,624,512 bytes**. Unit tests cross-check category values and the sum against code constants.
 
-## Reference industrial PC — pending
+## Reference industrial PC — explicitly waived
 
-No reference industrial PC environment or output was supplied. Run the same three release commands there and record CPU, memory, kernel, Rust/build flags, Git state, full output, execution time, and cancellation latency. Until then this report and Step 6 remain incomplete; the current-machine gates do not confer reference qualification.
+No reference industrial PC environment or output was supplied. After the local classification retry, maximum-workload, cancellation and resource checks passed, the user explicitly waived this device gate and accepted the current development-machine release results for Stage 4. The report must not represent these measurements as reference-industrial-PC results.
 
 ## Reproduction
 
