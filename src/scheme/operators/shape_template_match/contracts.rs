@@ -1,0 +1,165 @@
+use crate::domain::id::ParameterFieldId;
+use crate::scheme::FiniteF64;
+use crate::scheme::error::ParameterPathSegment;
+use crate::scheme::registry::{
+    FloatBound, ParameterContract, ParameterField, ParameterSchema, ParameterValidationError,
+};
+use crate::shape::{matching, preprocess};
+
+use super::OPERATOR_ID;
+
+#[cfg(test)]
+pub(super) const FIELD_IDS: [&str; 10] = [
+    "search_roi",
+    "template",
+    "low_threshold",
+    "high_threshold",
+    "maximum_translation_x_px",
+    "maximum_translation_y_px",
+    "maximum_rotation_deg",
+    "maximum_match_distance",
+    "minimum_edge_coverage",
+    "maximum_missing_ratio",
+];
+
+pub fn parameter_contract() -> ParameterContract {
+    ParameterContract {
+        schema: object(vec![
+            field("search_roi", roi_schema()),
+            field("template", template_schema()),
+            field(
+                "low_threshold",
+                int(0, i64::from(preprocess::MAX_GRADIENT_THRESHOLD)),
+            ),
+            field(
+                "high_threshold",
+                int(0, i64::from(preprocess::MAX_GRADIENT_THRESHOLD)),
+            ),
+            field(
+                "maximum_translation_x_px",
+                int(0, i64::from(matching::MAX_TRANSLATION_PX)),
+            ),
+            field(
+                "maximum_translation_y_px",
+                int(0, i64::from(matching::MAX_TRANSLATION_PX)),
+            ),
+            field(
+                "maximum_rotation_deg",
+                float(0.0, matching::MAX_ROTATION_DEG),
+            ),
+            field(
+                "maximum_match_distance",
+                float(0.0, matching::MAX_MATCH_DISTANCE_PX),
+            ),
+            field(
+                "minimum_edge_coverage",
+                float(0.0, matching::MAX_COVERAGE_RATIO),
+            ),
+            field(
+                "maximum_missing_ratio",
+                float(0.0, matching::MAX_COVERAGE_RATIO),
+            ),
+        ]),
+        schema_error_mapper: Some(map_schema_error),
+        validation_rules: vec![],
+    }
+}
+
+fn roi_schema() -> ParameterSchema {
+    object(vec![
+        field("x", unbounded_float()),
+        field("y", unbounded_float()),
+        field("width", unbounded_float()),
+        field("height", unbounded_float()),
+    ])
+}
+
+fn template_schema() -> ParameterSchema {
+    object(vec![
+        field("template_format_version", unbounded_int()),
+        field("canonical_width", unbounded_int()),
+        field("canonical_height", unbounded_int()),
+        field(
+            "coordinate_system",
+            ParameterSchema::String {
+                min_length: 0,
+                max_length: usize::MAX,
+            },
+        ),
+        field("element_count", unbounded_int()),
+        field(
+            "point_data_base64",
+            ParameterSchema::String {
+                min_length: 0,
+                max_length: usize::MAX,
+            },
+        ),
+        field(
+            "integrity_crc32",
+            ParameterSchema::String {
+                min_length: 0,
+                max_length: usize::MAX,
+            },
+        ),
+    ])
+}
+
+fn object(fields: Vec<ParameterField>) -> ParameterSchema {
+    ParameterSchema::Object { fields }
+}
+
+fn field(name: &str, schema: ParameterSchema) -> ParameterField {
+    ParameterField {
+        field_id: ParameterFieldId::new(name).expect("static parameter field id"),
+        required: true,
+        schema,
+    }
+}
+
+fn int(minimum: i64, maximum: i64) -> ParameterSchema {
+    ParameterSchema::Int64 {
+        minimum: Some(minimum),
+        maximum: Some(maximum),
+    }
+}
+
+fn unbounded_int() -> ParameterSchema {
+    ParameterSchema::Int64 {
+        minimum: None,
+        maximum: None,
+    }
+}
+
+fn float(minimum: f64, maximum: f64) -> ParameterSchema {
+    ParameterSchema::Float64 {
+        minimum: Some(FloatBound {
+            value: FiniteF64::new(minimum).expect("finite static minimum"),
+            inclusive: true,
+        }),
+        maximum: Some(FloatBound {
+            value: FiniteF64::new(maximum).expect("finite static maximum"),
+            inclusive: true,
+        }),
+    }
+}
+
+fn unbounded_float() -> ParameterSchema {
+    ParameterSchema::Float64 {
+        minimum: None,
+        maximum: None,
+    }
+}
+
+fn map_schema_error(mut error: ParameterValidationError) -> ParameterValidationError {
+    let suffix = match error.path.segments.first() {
+        None if error.code.ends_with(".unknown_field") => "unknown_field".into(),
+        None => "invalid_parameters".into(),
+        Some(ParameterPathSegment::Field(field)) if field.as_str() == "template" => {
+            "invalid_template".into()
+        }
+        Some(ParameterPathSegment::Field(field)) => format!("invalid_{}", field.as_str()),
+        Some(_) => "invalid_parameters".into(),
+    };
+    error.code = format!("operator.{OPERATOR_ID}.parameter.{suffix}");
+    error
+}

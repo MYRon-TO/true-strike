@@ -18,7 +18,7 @@
 | WU | 状态 | 提交号 | 验证汇总 |
 | --- | --- | --- | --- |
 | WU1 | 完成 | `e2c1bf6` | 已澄清七字段 StageOutput/六项数值测量；schema mapper 机制、自检与回归测试通过。 |
-| WU2 | 未开始 | — | — |
+| WU2 | 完成 | 待提交 | 参数 schema、稳定错误映射、类型化参数壳和生产硬上限复用测试通过；未解码模板或正式注册。 |
 | WU3 | 未开始 | — | — |
 | WU4 | 未开始 | — | — |
 | WU5 | 未开始 | — | — |
@@ -37,6 +37,15 @@
 - `git diff --check`：通过。
 - 聚焦返工修正了 mapper 函数身份比较，并将描述符初始化自检扩展到实际 schema 的嵌套路径和错误类别。
 
+### WU2 验证
+
+- `cargo test shape_template_match::tests::schema`：6 项通过。
+- `cargo test scheme::registry`：16 项通过；正式注册表仍仅包含颜色算子。
+- `cargo test shape::matching`：13 项通过，确认硬上限常量提取无算法回归。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+
 ## GUI 手工测试
 
 - 未开始。
@@ -44,4 +53,5 @@
 ## 批准偏差与遗留问题
 
 - WU1 无批准偏差。
+- WU2 批准最小范围偏差：修改 `src/shape/matching.rs`，将既有硬编码上限提取为生产权威常量并原位复用；数值、校验顺序和算法行为不变。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

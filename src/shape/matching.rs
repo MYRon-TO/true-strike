@@ -18,6 +18,10 @@ use super::{
 const TOP_CANDIDATES: usize = 8;
 const COVERAGE_DISTANCE: u8 = 2 * CHAMFER_AXIS_COST;
 pub const EXTRA_EDGE_SCORE_COEFFICIENT: f64 = 2.0;
+pub const MAX_TRANSLATION_PX: u8 = 16;
+pub const MAX_ROTATION_DEG: f64 = 8.0;
+pub const MAX_MATCH_DISTANCE_PX: f64 = 8.0;
+pub const MAX_COVERAGE_RATIO: f64 = 1.0;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MatchParameters {
@@ -241,16 +245,16 @@ fn finish(
 }
 
 fn valid_parameters(p: MatchParameters) -> bool {
-    p.maximum_translation_x_px <= 16
-        && p.maximum_translation_y_px <= 16
+    p.maximum_translation_x_px <= MAX_TRANSLATION_PX
+        && p.maximum_translation_y_px <= MAX_TRANSLATION_PX
         && p.maximum_rotation_deg.is_finite()
-        && (0.0..=8.0).contains(&p.maximum_rotation_deg)
+        && (0.0..=MAX_ROTATION_DEG).contains(&p.maximum_rotation_deg)
         && p.maximum_match_distance.is_finite()
-        && (0.0..=8.0).contains(&p.maximum_match_distance)
+        && (0.0..=MAX_MATCH_DISTANCE_PX).contains(&p.maximum_match_distance)
         && p.minimum_edge_coverage.is_finite()
-        && (0.0..=1.0).contains(&p.minimum_edge_coverage)
+        && (0.0..=MAX_COVERAGE_RATIO).contains(&p.minimum_edge_coverage)
         && p.maximum_missing_ratio.is_finite()
-        && (0.0..=1.0).contains(&p.maximum_missing_ratio)
+        && (0.0..=MAX_COVERAGE_RATIO).contains(&p.maximum_missing_ratio)
 }
 
 fn candidates(p: MatchParameters, coarse: bool) -> Vec<Candidate> {
