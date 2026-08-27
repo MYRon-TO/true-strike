@@ -1,7 +1,10 @@
 use std::{
-    env,
+    env, fs,
     path::{Path, PathBuf},
+    time::Instant,
 };
+
+use sha2::{Digest, Sha256};
 
 use true_strike::{
     domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp},
@@ -14,6 +17,7 @@ use true_strike::{
             ExpectedClassification, Sample, SampleGroup, check_manifest, load_manifest_for_group,
             tuning_roi_candidate_is_valid,
         },
+        qualification_runtime::{measure_cancellation, resource_bytes, run_max_workload},
     },
 };
 
@@ -26,14 +30,11 @@ fn main() {
                 lines.into_iter().for_each(|line| println!("{line}"));
             })
             .map_err(|e| e.to_string()),
-        [flag, group] if flag == "--group" && matches!(group.as_str(), "synthetic" | "tuning") => {
-            run_group(group)
-        }
-        [flag, group] if flag == "--group" && group == "qualification" => {
-            Err("qualification group is disabled until step 6".into())
-        }
+        [flag, group] if flag == "--group" && matches!(group.as_str(), "synthetic" | "tuning" | "qualification") => run_group(group),
+        [flag] if flag == "--max-workload" => run_max_workload_cli(),
+        [flag] if flag == "--cancellation" => run_cancellation_cli(),
         _ => Err(
-            "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning)"
+            "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning|qualification | --max-workload | --cancellation)"
                 .into(),
         ),
     };
@@ -44,16 +45,20 @@ fn main() {
 }
 
 fn run_group(group_name: &str) -> Result<(), String> {
-    let (manifest_path, group) = if group_name == "synthetic" {
-        (
+    let (manifest_path, group) = match group_name {
+        "synthetic" => (
             PathBuf::from("tests/fixtures/shape/manifest.json"),
             SampleGroup::Synthetic,
-        )
-    } else {
-        (
+        ),
+        "tuning" => (
             PathBuf::from("data/git-no-track/shape/manifest.json"),
             SampleGroup::Tuning,
-        )
+        ),
+        "qualification" => (
+            PathBuf::from("data/git-no-track/shape/manifest.json"),
+            SampleGroup::Qualification,
+        ),
+        _ => return Err("unknown group".into()),
     };
     let manifest = load_manifest_for_group(&manifest_path, group).map_err(|e| e.to_string())?;
     let root = manifest_path.parent().unwrap();
@@ -63,16 +68,28 @@ fn run_group(group_name: &str) -> Result<(), String> {
         .filter(|s| s.group == group)
         .collect();
     samples.sort_by_key(|s| &s.id);
-    let reference = samples
-        .iter()
-        .find(|s| s.template_reference)
-        .ok_or("missing reference")?;
+    let tuning_manifest;
+    let reference = if group == SampleGroup::Qualification {
+        tuning_manifest = load_manifest_for_group(&manifest_path, SampleGroup::Tuning)
+            .map_err(|e| e.to_string())?;
+        tuning_manifest
+            .samples
+            .iter()
+            .find(|s| s.id == "tuning-base" && s.template_reference)
+            .ok_or("missing frozen tuning-base reference")?
+    } else {
+        samples
+            .iter()
+            .find(|s| s.template_reference)
+            .copied()
+            .ok_or("missing reference")?
+    };
     let reference_frame = read_frame(root, reference)?;
     let thresholds = EdgeThresholds::default();
-    let roi = if group == SampleGroup::Tuning {
-        select_tuning_roi(root, &samples, &reference_frame, thresholds)?
-    } else {
-        full_roi()
+    let roi = match group {
+        SampleGroup::Tuning => select_tuning_roi(root, &samples, &reference_frame, thresholds)?,
+        SampleGroup::Qualification => inset_roi(4),
+        SampleGroup::Synthetic => full_roi(),
     };
     let template = match extract_shape_template(&reference_frame, roi, thresholds, None) {
         ExtractionOutcome::Completed(template) => template,
@@ -82,15 +99,25 @@ fn run_group(group_name: &str) -> Result<(), String> {
         "group={group_name} reference={} low={} high={}",
         reference.id, thresholds.low, thresholds.high
     );
+    println!(
+        "manifest_sha256={:x} frozen_roi=({}, {}, {}, {}) max_match_distance=3.0 minimum_edge_coverage=0.77 maximum_missing_ratio=0.23 extra_coefficient=2.0",
+        Sha256::digest(fs::read(&manifest_path).map_err(|e| e.to_string())?),
+        4,
+        4,
+        567,
+        567
+    );
     let mut failures = Vec::new();
     for sample in samples {
         let frame = read_frame(root, sample)?;
+        let started = Instant::now();
         let (actual, metrics) = classify_sample(&frame, sample, roi, &template, thresholds)?;
         let passed = actual == sample.expected_classification;
         println!(
-            "{} expected={:?} actual={actual:?}{metrics} decision={}",
+            "{} expected={:?} actual={actual:?}{metrics} elapsed_ms={:.3} decision={}",
             sample.id,
             sample.expected_classification,
+            started.elapsed().as_secs_f64() * 1000.0,
             if passed { "pass" } else { "fail" }
         );
         if !passed {
@@ -243,5 +270,54 @@ const fn full_roi() -> NormalizedRoi {
         y: 0.0,
         width: 1.0,
         height: 1.0,
+    }
+}
+
+fn run_max_workload_cli() -> Result<(), String> {
+    let resources = resource_bytes(1280, 720, 8192);
+    let (elapsed, outcome) = run_max_workload()?;
+    println!(
+        "mode=max-workload frame=1280x720 template_points=8192 translation=16x16 rotation_deg=8.0 elapsed_ms={:.3} outcome={outcome:?}",
+        elapsed.as_secs_f64() * 1000.0
+    );
+    println!(
+        "resources gray={} smooth={} gradient_direction_nms={} edges={} distance={} candidates={} reverse_marks={} conservative_peak={}",
+        resources.gray,
+        resources.smooth,
+        resources.gradient_direction_nms,
+        resources.edges,
+        resources.distance,
+        resources.candidates,
+        resources.reverse_marks,
+        resources.peak
+    );
+    if elapsed.as_secs() >= 30 {
+        Err("30s maximum-workload gate failed".into())
+    } else {
+        Ok(())
+    }
+}
+
+fn run_cancellation_cli() -> Result<(), String> {
+    let measurements = measure_cancellation()?;
+    let maximum = measurements
+        .iter()
+        .map(|(_, d)| *d)
+        .max()
+        .unwrap_or_default();
+    for (name, latency) in measurements {
+        println!(
+            "checkpoint={name} latency_ms={:.3} partial_result=false",
+            latency.as_secs_f64() * 1000.0
+        );
+    }
+    println!(
+        "max_latency_ms={:.3} target_ms=250 hard_gate_ms=10000",
+        maximum.as_secs_f64() * 1000.0
+    );
+    if maximum.as_secs() >= 10 {
+        Err("10s cancellation gate failed".into())
+    } else {
+        Ok(())
     }
 }

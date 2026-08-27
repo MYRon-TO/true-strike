@@ -27,6 +27,23 @@ fn fixture_roi() -> NormalizedRoi {
 }
 
 #[test]
+fn recommended_defaults_preserve_approved_hard_limits() {
+    let defaults = MatchParameters::default();
+    let actual = (
+        defaults.maximum_translation_x_px,
+        defaults.maximum_translation_y_px,
+        defaults.maximum_rotation_deg,
+    );
+    assert_eq!(actual, (15, 15, 5.0));
+    assert!(valid_parameters(MatchParameters {
+        maximum_translation_x_px: 16,
+        maximum_translation_y_px: 16,
+        maximum_rotation_deg: 8.0,
+        ..defaults
+    }));
+}
+
+#[test]
 fn synthetic_fixtures_have_stable_production_classifications() {
     let standard = fixture_frame("standard.pgm");
     let ExtractionOutcome::Completed(template) =

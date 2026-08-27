@@ -18,7 +18,11 @@ The committed synthetic manifest hash is `d5150730d7b3e9bed90e4998b8549c1e960968
 
 The real sample mapping is tuning `base.png`, `micro-move.png`, `violent-rotate.png`, and `square.png`, with held-out qualification counterparts named `base-2.png`, `micro-move-2.png`, `violent-rotate-2.png`, and `square-2.png`. All were converted without scaling to same-name binary P6 PPM. Their manifest records both source and derived SHA-256 values and the reproducible command `ffmpeg -i NAME.png -frames:v 1 -pix_fmt rgb24 -f image2 NAME.ppm`. All real images are local-only under `data/git-no-track/shape/`.
 
-A tuning-only ROI selection froze the same ROI for every real sample: `x=4, y=4, width=567,height=567`. The first ordered tuning attempt (4-pixel inset) preserved the micro-move match and made square touch the ROI boundary; no held-out image was inspected. Frozen algorithm values and all Step 5 results are in [shape-tuning-report.md](shape-tuning-report.md). Qualification execution remains disabled until Step 6.
+A tuning-only ROI selection froze the same ROI for every real sample: `x=4, y=4, width=567,height=567`. The first ordered tuning attempt (4-pixel inset) preserved the micro-move match and made square touch the ROI boundary; no held-out image was inspected. Frozen algorithm values and all Step 5 results are in [shape-tuning-report.md](shape-tuning-report.md). Step 6 qualification evidence is recorded below.
+
+## Step 6 qualification evidence
+
+The preserved first held-out run (2/4), the user-authorized retry after confirmed capture translation error (4/4), refreshed current-development-machine performance/cancellation/resource evidence, and pending reference industrial PC qualification are recorded in [shape-qualification-report.md](shape-qualification-report.md). Both permitted qualification executions are consumed; the frozen qualification command must not be run again.
 
 ## Dependency review
 

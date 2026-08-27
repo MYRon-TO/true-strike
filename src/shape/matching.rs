@@ -31,8 +31,8 @@ pub struct MatchParameters {
 impl Default for MatchParameters {
     fn default() -> Self {
         Self {
-            maximum_translation_x_px: 8,
-            maximum_translation_y_px: 8,
+            maximum_translation_x_px: 15,
+            maximum_translation_y_px: 15,
             maximum_rotation_deg: 5.0,
             maximum_match_distance: 3.0,
             minimum_edge_coverage: 0.77,

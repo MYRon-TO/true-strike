@@ -23,8 +23,8 @@ The ignored local manifest records the P6 PPM hashes, source PNG hashes, same-na
 | minimum edge coverage | 0.77 |
 | maximum missing ratio | 0.23 |
 | extra-edge score coefficient | 2.0 (unchanged) |
-| maximum translation X/Y | 8 px / 8 px (unchanged) |
-| maximum rotation | 5.0° (unchanged) |
+| maximum translation X/Y | 15 px / 15 px (user-authorized Step 6 revision; hard cap 16 px unchanged) |
+| maximum rotation | 5.0° (unchanged; hard cap 8.0° unchanged) |
 
 Only approved calibration dimensions changed. The fixed preprocessing pipeline, template format, candidate ordering, search limits, score output, and output semantics were not changed. Thresholds 96/192 made the real micro-move coverage 0.693737 and failed its label; provisional 128/256 did not produce the required synthetic dense overflow. The selected 112/224 pair produces the required dense extraction classification while preserving a tuning micro-move coverage of 0.774866. Coverage/missing limits 0.77/0.23 separate that sample from synthetic partial-missing (0.758140/0.241860) and similar-wrong (0.713953/0.286047).
 
@@ -41,11 +41,11 @@ Command: `cargo run --release --example shape_qualification -- --group tuning`
 | tuning-base | match / match | 0.000000 | 0 | 0 | 0 | 1.000000 | 0.000000 | 0.000000 | pass |
 | tuning-micro-move | match / match | 2.221215 | 6 | -8 | -5 | 0.774866 | 0.225134 | 0.246435 | pass |
 | tuning-square | extraction_touches_roi_border / same | n/a | n/a | n/a | n/a | n/a | n/a | n/a | pass |
-| tuning-violent-rotate | no_match / no_match | 7.572276 | 8 | -5 | -5 | 0.185665 | 0.814335 | 0.839396 | pass |
+| tuning-violent-rotate | no_match / no_match | 6.434915 | 15 | -1 | 2 | 0.308494 | 0.691506 | 0.756295 | pass |
 
 ## Synthetic results
 
-All 14 samples passed through production extraction/matching algorithms. Metrics-bearing results were: standard 0.000000; translations ±(5,4) 0.000000; rotations −3.75°/4.00° scored 0.258140/0.276744; extra-edges 3.062769; partial-missing 1.934884; rotation-over-limit 3.547010; similar-wrong 2.625267; translation-over-limit 6.557961. Dense, empty, sparse, and touching-border produced their exact extraction labels (`too_many`, `no_edges`, `too_few`, and `touches_roi_border`).
+All 14 samples passed through production extraction/matching algorithms with the revised 15 px translation defaults. Metrics-bearing results were: standard 0.000000; translations ±(5,4) 0.000000; rotations −3.75°/4.00° scored 0.258140/0.276744; extra-edges 3.062769; partial-missing 1.934884; rotation-over-limit 3.547010; similar-wrong 2.625267; translation-over-limit 1.777775. Dense, empty, sparse, and touching-border produced their exact extraction labels (`too_many`, `no_edges`, `too_few`, and `touches_roi_border`).
 
 ## Freeze decision and qualification isolation
 

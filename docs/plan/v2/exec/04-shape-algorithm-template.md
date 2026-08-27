@@ -150,8 +150,8 @@ CRC 只用于检测损坏，不作为安全认证。编码往返必须保持逻�
 原型初始参数和上限：
 
 ```text
-maximum_translation_x_px: 0..=16，推荐 8
-maximum_translation_y_px: 0..=16，推荐 8
+maximum_translation_x_px: 0..=16，推荐 15（原推荐 8；用户依据人工拍摄样本偏差于步骤 6 明确调整）
+maximum_translation_y_px: 0..=16，推荐 15（原推荐 8；用户依据人工拍摄样本偏差于步骤 6 明确调整）
 maximum_rotation_deg: 0.0..=8.0，推荐 5.0
 maximum_match_distance: 0.0..=8.0，推荐 2.0
 minimum_edge_coverage: 0.0..=1.0，推荐 0.85
@@ -196,6 +196,15 @@ missing_ratio: Float64
 - `synthetic`：提交到 `tests/fixtures/shape/`，用于几何、方向、边界和手算基准；
 - `tuning`：用于选择推荐阈值，不参与最终资格结论；
 - `qualification`：阈值冻结后只运行一次，用于最终通过/失败分类。
+
+步骤 6 首次 qualification 运行后，用户确认两个正样本的人工拍摄平移略微超出原推荐范围，并明确批准以下一次性偏差处理：
+
+- qualification 样本身份和标签保持不变；
+- X/Y 推荐最大平移由 `8 px` 调整为 `15 px`，硬上限仍为 `16 px`；
+- 推荐旋转和旋转硬上限保持 `5°`、`8°`，不得扩大；
+- 使用修订后的唯一参数集重新执行 synthetic、tuning、最大工作量、取消和资源检查；
+- 允许对原 qualification 集合进行一次且仅一次重试，报告必须同时保留首次失败和重试结果，不得删除或改写首次证据；
+- 重试后不得再次依据 qualification 结果调整参数、标签、ROI 或搜索范围。
 
 真实图像默认放在 `data/git-no-track/shape/`，避免未经确认提交可能含工件信息的资产。提交以下可审查元数据：
 
