@@ -1,14 +1,16 @@
-use crate::domain::id::ParameterFieldId;
+use crate::domain::id::{DecisionFieldId, ParameterFieldId, StageOutputFieldId};
 use crate::scheme::FiniteF64;
-use crate::scheme::error::ParameterPathSegment;
+use crate::scheme::error::{ParameterPath, ParameterPathSegment};
+use crate::scheme::model::ExpressionType;
 use crate::scheme::registry::{
-    FloatBound, ParameterContract, ParameterField, ParameterSchema, ParameterValidationError,
+    DecisionFieldDescriptor, FloatBound, MeasurementDescriptor, OutputContract, ParameterContract,
+    ParameterErrorDescriptor, ParameterField, ParameterSchema, ParameterValidationError,
+    StageOutputFieldDescriptor, StageOutputType,
 };
 use crate::shape::{matching, preprocess};
 
 use super::{OPERATOR_ID, StrictParameterError, parse_strict};
 
-#[cfg(test)]
 pub(super) const FIELD_IDS: [&str; 10] = [
     "search_roi",
     "template",
@@ -63,6 +65,83 @@ pub fn parameter_contract() -> ParameterContract {
         schema_error_mapper: Some(map_schema_error),
         validation_rules: vec![validate_relations],
     }
+}
+
+pub(super) fn output_contract() -> OutputContract {
+    let stage_output_fields = [
+        ("matched", ExpressionType::Bool),
+        ("score", ExpressionType::Float64),
+        ("translation_x", ExpressionType::Float64),
+        ("translation_y", ExpressionType::Float64),
+        ("rotation_deg", ExpressionType::Float64),
+        ("edge_coverage", ExpressionType::Float64),
+        ("missing_ratio", ExpressionType::Float64),
+    ]
+    .into_iter()
+    .map(|(name, value_type)| StageOutputFieldDescriptor {
+        field_id: StageOutputFieldId::new(name).unwrap(),
+        value_type,
+    })
+    .collect();
+    let decision_fields = [
+        ("matched", ExpressionType::Bool),
+        ("score", ExpressionType::Float64),
+        ("edge_coverage", ExpressionType::Float64),
+        ("missing_ratio", ExpressionType::Float64),
+    ]
+    .into_iter()
+    .map(|(name, value_type)| DecisionFieldDescriptor {
+        field_id: DecisionFieldId::new(name).unwrap(),
+        output_field_id: StageOutputFieldId::new(name).unwrap(),
+        value_type,
+    })
+    .collect();
+    let measurements = [
+        ("score", "unitless"),
+        ("translation_x", "pixels"),
+        ("translation_y", "pixels"),
+        ("rotation_deg", "degrees"),
+        ("edge_coverage", "unitless"),
+        ("missing_ratio", "unitless"),
+    ]
+    .into_iter()
+    .map(|(name, unit)| MeasurementDescriptor {
+        field_id: StageOutputFieldId::new(name).unwrap(),
+        value_type: ExpressionType::Float64,
+        unit: unit.into(),
+    })
+    .collect();
+    OutputContract {
+        stage_output_type: StageOutputType(super::STAGE_OUTPUT_TYPE.into()),
+        stage_output_fields,
+        decision_fields,
+        measurements,
+        defects: vec![],
+        visualization: vec![],
+    }
+}
+
+pub(super) fn parameter_error_descriptors() -> Vec<ParameterErrorDescriptor> {
+    let mut suffixes = vec![
+        "invalid_parameters".to_owned(),
+        "unknown_field".to_owned(),
+        "invalid_template".to_owned(),
+        "threshold_order".to_owned(),
+        "invalid_search_roi".to_owned(),
+        "dimension_mismatch".to_owned(),
+    ];
+    suffixes.extend(
+        FIELD_IDS
+            .into_iter()
+            .map(|field| format!("invalid_{field}")),
+    );
+    suffixes
+        .into_iter()
+        .map(|suffix| ParameterErrorDescriptor {
+            code: format!("operator.{OPERATOR_ID}.parameter.{suffix}"),
+            path: ParameterPath::root(),
+        })
+        .collect()
 }
 
 fn validate_relations(

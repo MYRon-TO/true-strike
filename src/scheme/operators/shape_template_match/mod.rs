@@ -2,21 +2,34 @@
 
 mod contracts;
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use crate::config::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
-use crate::domain::id::ParameterFieldId;
+use crate::domain::id::{OperatorId, ParameterFieldId, StageOutputFieldId};
+use crate::inspection::operator::{
+    ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
+};
+use crate::inspection::result::{
+    Measurement, MeasurementUnit, MeasurementValue, StageOutput, StageOutputField,
+    StageOutputValue, Visualization,
+};
 use crate::scheme::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme::model::ParameterValue;
 use crate::scheme::operators::color_mean_match::NormalizedRoi;
-use crate::scheme::registry::ParameterValidationError;
+use crate::scheme::registry::{
+    BuildContract, CancellationContract, CancellationObservationMode, ExecutionContract,
+    ExecutionErrorDescriptor, FrameAccess, InputContract, OperatorConfigDescriptor,
+    OperatorDescriptor, ParameterValidationError,
+};
 pub use crate::shape::codec::MAX_POINT_DATA_BASE64_LEN;
 use crate::shape::codec::TemplateCodecError;
-use crate::shape::matching::MatchParameters;
 pub use crate::shape::matching::{
     MAX_COVERAGE_RATIO, MAX_MATCH_DISTANCE_PX, MAX_ROTATION_DEG, MAX_TRANSLATION_PX,
 };
-use crate::shape::preprocess::EdgeThresholds;
+use crate::shape::matching::{
+    MatchParameters, MatchingError, MatchingOutcome, match_shape_template,
+};
+use crate::shape::preprocess::{EdgeThresholds, ExtractionError};
 pub use crate::shape::preprocess::{
     MAX_GRADIENT_THRESHOLD, RECOMMENDED_HIGH_THRESHOLD, RECOMMENDED_LOW_THRESHOLD,
 };
@@ -59,12 +72,203 @@ pub fn parse_validated_search_roi(value: &ParameterValue) -> NormalizedRoi {
     parse_roi(member(root, "search_roi"))
 }
 
-#[allow(dead_code, reason = "wired into the descriptor builder in WU4")]
+#[allow(dead_code, reason = "also used through the descriptor builder")]
 pub(crate) fn build(value: &ParameterValue) -> Arc<ShapeTemplateMatchExecutable> {
     let parameters = parse_strict(value).unwrap_or_else(|error| {
         panic!("validated shape parameters failed strict parse: {error:?}")
     });
     Arc::new(ShapeTemplateMatchExecutable { parameters })
+}
+
+fn build_operator(value: &ParameterValue) -> Arc<dyn ExecutableOperator> {
+    build(value)
+}
+
+impl ExecutableOperator for ShapeTemplateMatchExecutable {
+    fn execute(&self, context: OperatorExecutionContext<'_>) -> OperatorOutcome {
+        let frame = context
+            .frame
+            .expect("shape_template_match requires a canonical Frame");
+        match match_shape_template(
+            frame,
+            self.parameters.search_roi,
+            &self.parameters.template,
+            self.parameters.thresholds,
+            self.parameters.match_parameters,
+            Some(context.cancellation),
+        ) {
+            MatchingOutcome::Completed(result) => {
+                completed_outcome(context.stage_id, result, self.parameters.match_parameters)
+            }
+            MatchingOutcome::Cancelled => OperatorOutcome::Cancelled,
+            MatchingOutcome::Failed(error) => map_matching_error(error),
+        }
+    }
+}
+
+fn map_matching_error(error: MatchingError) -> OperatorOutcome {
+    match error {
+        MatchingError::InvalidParameters => {
+            panic!("constructed shape_template_match has invalid parameters")
+        }
+        MatchingError::DimensionMismatch => failed(
+            "preprocessing_failed",
+            "frame ROI dimensions differ from template",
+        ),
+        MatchingError::Preprocess(error) => match error {
+            ExtractionError::ArithmeticOverflow
+            | ExtractionError::DimensionsExceeded
+            | ExtractionError::CoordinateOutOfBounds
+            | ExtractionError::TooManyEdges => {
+                failed("internal_capacity_exceeded", &format!("{error:?}"))
+            }
+            _ => failed("preprocessing_failed", &format!("{error:?}")),
+        },
+    }
+}
+
+fn failed(suffix: &str, diagnostic: &str) -> OperatorOutcome {
+    OperatorOutcome::Failed(OperatorExecutionError {
+        code: format!("operator.{OPERATOR_ID}.execution.{suffix}"),
+        diagnostic: diagnostic.into(),
+    })
+}
+
+fn finite(value: f64, range: std::ops::RangeInclusive<f64>) -> crate::scheme::FiniteF64 {
+    assert!(value.is_finite() && range.contains(&value));
+    crate::scheme::FiniteF64::new(value).expect("checked finite shape output")
+}
+
+fn completed_outcome(
+    stage_id: &crate::domain::id::StageId,
+    result: crate::shape::matching::MatchResult,
+    parameters: MatchParameters,
+) -> OperatorOutcome {
+    let p = result;
+    let values = [
+        (
+            "score",
+            finite(p.score, 0.0..=8.0),
+            MeasurementUnit::Unitless,
+        ),
+        (
+            "translation_x",
+            finite(
+                p.translation_x,
+                -f64::from(parameters.maximum_translation_x_px)
+                    ..=f64::from(parameters.maximum_translation_x_px),
+            ),
+            MeasurementUnit::Pixels,
+        ),
+        (
+            "translation_y",
+            finite(
+                p.translation_y,
+                -f64::from(parameters.maximum_translation_y_px)
+                    ..=f64::from(parameters.maximum_translation_y_px),
+            ),
+            MeasurementUnit::Pixels,
+        ),
+        (
+            "rotation_deg",
+            finite(
+                p.rotation_deg,
+                -parameters.maximum_rotation_deg..=parameters.maximum_rotation_deg,
+            ),
+            MeasurementUnit::Degrees,
+        ),
+        (
+            "edge_coverage",
+            finite(p.edge_coverage, 0.0..=1.0),
+            MeasurementUnit::Unitless,
+        ),
+        (
+            "missing_ratio",
+            finite(p.missing_ratio, 0.0..=1.0),
+            MeasurementUnit::Unitless,
+        ),
+    ];
+    let mut fields = Vec::with_capacity(7);
+    fields.push(StageOutputField {
+        field_id: StageOutputFieldId::new("matched").unwrap(),
+        value: StageOutputValue::Bool(p.matched),
+    });
+    fields.extend(values.iter().map(|(name, value, _)| StageOutputField {
+        field_id: StageOutputFieldId::new(*name).unwrap(),
+        value: StageOutputValue::Float64(*value),
+    }));
+    let measurements = values
+        .iter()
+        .map(|(name, value, unit)| Measurement {
+            stage_id: stage_id.clone(),
+            field_id: StageOutputFieldId::new(*name).unwrap(),
+            value: MeasurementValue::Float64(*value),
+            unit: *unit,
+        })
+        .collect();
+    OperatorOutcome::Completed {
+        output: StageOutput {
+            output_type: crate::scheme::registry::StageOutputType(STAGE_OUTPUT_TYPE.into()),
+            fields,
+        },
+        measurements,
+        defects: vec![],
+        visualization: Visualization::None,
+    }
+}
+
+pub const MAX_CANCEL_LATENCY: Duration = Duration::from_millis(250);
+
+pub fn descriptor() -> OperatorDescriptor {
+    let parameter_contract = parameter_contract();
+    let output_contract = contracts::output_contract();
+    OperatorDescriptor {
+        config: OperatorConfigDescriptor {
+            operator_id: OperatorId::new(OPERATOR_ID).unwrap(),
+            parameter_contract,
+            stage_output_type: output_contract.stage_output_type.clone(),
+            stage_output_fields: output_contract.stage_output_fields.clone(),
+            decision_fields: output_contract.decision_fields.clone(),
+        },
+        input_contract: InputContract {
+            frame_access: FrameAccess::Required,
+            prior_outputs: vec![],
+            derived_artifacts: vec![],
+        },
+        output_contract,
+        build_contract: BuildContract {
+            typed_parameter_type: "ShapeTemplateMatchParameters",
+            executable_operator_type: "ShapeTemplateMatchExecutable",
+            builder: build_operator,
+            postconditions: "immutable typed parameters and decoded template; no runtime input retained",
+        },
+        execution_contract: ExecutionContract {
+            error_codes: ["preprocessing_failed", "internal_capacity_exceeded"]
+                .into_iter()
+                .map(|suffix| ExecutionErrorDescriptor {
+                    code: format!("operator.{OPERATOR_ID}.execution.{suffix}"),
+                })
+                .collect(),
+            determinism_contract: "fixed integer preprocessing, ordered bounded candidate search, and stable tie breaking for identical frame and parameters".into(),
+            resource_contract: "temporary invocation storage is bounded by 18,624,512 bytes at deployment maxima and retained state is immutable".into(),
+        },
+        cancellation_contract: CancellationContract {
+            observation_mode: CancellationObservationMode::Cooperative,
+            checkpoints: vec![
+                "ROI preprocessing at each bounded row or queue interval".into(),
+                "distance transform at each bounded row interval".into(),
+                "search after each bounded candidate interval".into(),
+                "each reverse candidate".into(),
+                "before output construction".into(),
+            ],
+            max_work_between_checkpoints: "at most 32 image rows, 1024 hysteresis queue elements, 8 search candidates, or one reverse candidate".into(),
+            max_cancel_latency: MAX_CANCEL_LATENCY,
+            cleanup_contract: "discard all uncommitted image, distance, candidate, and output buffers; publish no partial output".into(),
+        },
+        parameter_error_codes: contracts::parameter_error_descriptors(),
+        artifact_error_codes: vec![],
+        editor_display_name: "轮廓模板匹配".into(),
+    }
 }
 
 pub(crate) fn parse_strict(
@@ -233,6 +437,10 @@ fn parse_roi(value: &ParameterValue) -> NormalizedRoi {
 
 #[cfg(test)]
 mod tests {
+    #[path = "descriptor.rs"]
+    mod descriptor;
+    #[path = "execution.rs"]
+    mod execution;
     #[path = "relations.rs"]
     mod relations;
     #[path = "schema.rs"]
