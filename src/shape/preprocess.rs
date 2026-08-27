@@ -1,0 +1,429 @@
+//! Deterministic ROI-to-edge preprocessing and shape-template extraction.
+
+use std::collections::VecDeque;
+
+use crate::domain::frame::Frame;
+use crate::inspection::cancellation::CancellationObserver;
+use crate::scheme::operators::color_mean_match::NormalizedRoi;
+
+use super::template::{
+    EdgePoint, MAX_CANONICAL_HEIGHT, MAX_CANONICAL_WIDTH, MAX_EDGE_POINTS, MAX_TEMPLATE_PIXELS,
+    MIN_EDGE_POINTS, ShapeTemplate, TemplateError,
+};
+
+pub const RECOMMENDED_LOW_THRESHOLD: u16 = 96;
+pub const RECOMMENDED_HIGH_THRESHOLD: u16 = 192;
+pub const MAX_GRADIENT_THRESHOLD: u16 = 2040;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct EdgeThresholds {
+    pub low: u16,
+    pub high: u16,
+}
+
+impl Default for EdgeThresholds {
+    fn default() -> Self {
+        Self {
+            low: RECOMMENDED_LOW_THRESHOLD,
+            high: RECOMMENDED_HIGH_THRESHOLD,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExtractionError {
+    InvalidThresholds,
+    InvalidRoiEdge,
+    RoiEdgeOutOfBounds,
+    EmptyRasterizedRoi,
+    DimensionsExceeded,
+    ArithmeticOverflow,
+    CoordinateOutOfBounds,
+    TooFewEdges,
+    TooManyEdges,
+    EdgesTouchRoiBoundary,
+    Template(TemplateError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ExtractionOutcome {
+    Completed(ShapeTemplate),
+    Failed(ExtractionError),
+    Cancelled,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum PreprocessCheckpoint {
+    RoiRows,
+    HorizontalSmoothRows,
+    VerticalSmoothRows,
+    SobelNmsRows,
+    HysteresisQueue,
+    BeforeTemplate,
+}
+
+pub fn extract_shape_template(
+    frame: &Frame,
+    roi: NormalizedRoi,
+    thresholds: EdgeThresholds,
+    cancellation: Option<&CancellationObserver>,
+) -> ExtractionOutcome {
+    extract_shape_template_with_hook(frame, roi, thresholds, cancellation, &mut |_| {})
+}
+
+pub(crate) fn extract_shape_template_with_hook(
+    frame: &Frame,
+    roi: NormalizedRoi,
+    thresholds: EdgeThresholds,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> ExtractionOutcome {
+    match extract(frame, roi, thresholds, cancellation, hook) {
+        Ok(Some(template)) => ExtractionOutcome::Completed(template),
+        Ok(None) => ExtractionOutcome::Cancelled,
+        Err(error) => ExtractionOutcome::Failed(error),
+    }
+}
+
+fn extract(
+    frame: &Frame,
+    roi: NormalizedRoi,
+    thresholds: EdgeThresholds,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> Result<Option<ShapeTemplate>, ExtractionError> {
+    if thresholds.low == 0
+        || thresholds.low > thresholds.high
+        || thresholds.high > MAX_GRADIENT_THRESHOLD
+    {
+        return Err(ExtractionError::InvalidThresholds);
+    }
+    let image = frame.image();
+    let image_width = u64::from(image.width().get());
+    let image_height = u64::from(image.height().get());
+    let left = raster_edge(roi.x, image_width, f64::floor)?;
+    let top = raster_edge(roi.y, image_height, f64::floor)?;
+    let right = raster_edge(roi.x + roi.width, image_width, f64::ceil)?;
+    let bottom = raster_edge(roi.y + roi.height, image_height, f64::ceil)?;
+    if left >= right || top >= bottom {
+        return Err(ExtractionError::EmptyRasterizedRoi);
+    }
+    let width_u64 = right
+        .checked_sub(left)
+        .ok_or(ExtractionError::ArithmeticOverflow)?;
+    let height_u64 = bottom
+        .checked_sub(top)
+        .ok_or(ExtractionError::ArithmeticOverflow)?;
+    if width_u64 > u64::from(MAX_CANONICAL_WIDTH) || height_u64 > u64::from(MAX_CANONICAL_HEIGHT) {
+        return Err(ExtractionError::DimensionsExceeded);
+    }
+    let width = usize::try_from(width_u64).map_err(|_| ExtractionError::ArithmeticOverflow)?;
+    let height = usize::try_from(height_u64).map_err(|_| ExtractionError::ArithmeticOverflow)?;
+    let len = checked_len(width, height)?;
+    let mut gray = vec![0_u8; len];
+    for y in 0..height {
+        if !row_checkpoint(y, PreprocessCheckpoint::RoiRows, cancellation, hook) {
+            return Ok(None);
+        }
+        for x in 0..width {
+            let pixel = image
+                .pixel(
+                    u32::try_from(left + x as u64)
+                        .map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+                    u32::try_from(top + y as u64)
+                        .map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+                )
+                .ok_or(ExtractionError::CoordinateOutOfBounds)?;
+            gray[y * width + x] = bt601_gray(pixel);
+        }
+    }
+    let smooth = smooth(&gray, width, height, cancellation, hook)?;
+    let Some(smooth) = smooth else {
+        return Ok(None);
+    };
+    let nms = sobel_nms(&smooth, width, height, cancellation, hook)?;
+    let Some(nms) = nms else { return Ok(None) };
+    let edges = hysteresis(&nms, width, height, thresholds, cancellation, hook)?;
+    let Some(edges) = edges else { return Ok(None) };
+    let points = edge_points(&edges, width, height)?;
+    hook(PreprocessCheckpoint::BeforeTemplate);
+    if cancelled(cancellation) {
+        return Ok(None);
+    }
+    ShapeTemplate::new(width as u16, height as u16, points)
+        .map(Some)
+        .map_err(ExtractionError::Template)
+}
+
+fn edge_points(
+    edges: &[bool],
+    width: usize,
+    height: usize,
+) -> Result<Vec<EdgePoint>, ExtractionError> {
+    let edge_count = edges.iter().filter(|&&edge| edge).count();
+    if edge_count > MAX_EDGE_POINTS {
+        return Err(ExtractionError::TooManyEdges);
+    }
+    let mut points = Vec::with_capacity(edge_count);
+    let mut touches_boundary = false;
+    for (index, &edge) in edges.iter().enumerate() {
+        if edge {
+            let x = index % width;
+            let y = index / width;
+            touches_boundary |= x == 0 || y == 0 || x == width - 1 || y == height - 1;
+            points.push(EdgePoint {
+                x: x as u16,
+                y: y as u16,
+            });
+        }
+    }
+    if touches_boundary {
+        return Err(ExtractionError::EdgesTouchRoiBoundary);
+    }
+    if points.len() < MIN_EDGE_POINTS {
+        return Err(ExtractionError::TooFewEdges);
+    }
+    Ok(points)
+}
+
+fn checked_len(width: usize, height: usize) -> Result<usize, ExtractionError> {
+    width
+        .checked_mul(height)
+        .filter(|&len| len > 0 && len <= MAX_TEMPLATE_PIXELS)
+        .ok_or(ExtractionError::ArithmeticOverflow)
+}
+
+fn bt601_gray(pixel: [u8; 3]) -> u8 {
+    ((77 * u32::from(pixel[0]) + 150 * u32::from(pixel[1]) + 29 * u32::from(pixel[2]) + 128) >> 8)
+        as u8
+}
+
+fn raster_edge(
+    value: f64,
+    dimension: u64,
+    rounding: fn(f64) -> f64,
+) -> Result<u64, ExtractionError> {
+    let scaled = value * dimension as f64;
+    if !scaled.is_finite() || scaled < 0.0 {
+        return Err(ExtractionError::InvalidRoiEdge);
+    }
+    let rounded = rounding(scaled);
+    if rounded > dimension as f64 {
+        return Err(ExtractionError::RoiEdgeOutOfBounds);
+    }
+    Ok(rounded as u64)
+}
+
+fn smooth(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> Result<Option<Vec<u8>>, ExtractionError> {
+    const K: [u16; 5] = [1, 4, 6, 4, 1];
+    let len = checked_len(width, height)?;
+    let mut horizontal = vec![0_u8; len];
+    for y in 0..height {
+        if !row_checkpoint(
+            y,
+            PreprocessCheckpoint::HorizontalSmoothRows,
+            cancellation,
+            hook,
+        ) {
+            return Ok(None);
+        }
+        for x in 0..width {
+            let sum: u16 = K
+                .iter()
+                .enumerate()
+                .map(|(k, &weight)| {
+                    weight * u16::from(input[y * width + clamp_offset(x, k, width)])
+                })
+                .sum();
+            horizontal[y * width + x] = ((sum + 8) >> 4) as u8;
+        }
+    }
+    let mut output = vec![0_u8; len];
+    for y in 0..height {
+        if !row_checkpoint(
+            y,
+            PreprocessCheckpoint::VerticalSmoothRows,
+            cancellation,
+            hook,
+        ) {
+            return Ok(None);
+        }
+        for x in 0..width {
+            let sum: u16 = K
+                .iter()
+                .enumerate()
+                .map(|(k, &weight)| {
+                    weight * u16::from(horizontal[clamp_offset(y, k, height) * width + x])
+                })
+                .sum();
+            output[y * width + x] = ((sum + 8) >> 4) as u8;
+        }
+    }
+    Ok((!cancelled(cancellation)).then_some(output))
+}
+
+fn clamp_offset(center: usize, kernel_index: usize, limit: usize) -> usize {
+    center
+        .saturating_add(kernel_index)
+        .saturating_sub(2)
+        .min(limit - 1)
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Direction {
+    Horizontal,
+    Vertical,
+    DownRight,
+    DownLeft,
+}
+
+fn quantize(gx: i16, gy: i16) -> Direction {
+    let ax = gx.unsigned_abs();
+    let ay = gy.unsigned_abs();
+    if ay.saturating_mul(2) <= ax {
+        Direction::Horizontal
+    } else if ax.saturating_mul(2) <= ay {
+        Direction::Vertical
+    } else if (gx < 0) == (gy < 0) {
+        Direction::DownRight
+    } else {
+        Direction::DownLeft
+    }
+}
+
+fn sobel_nms(
+    input: &[u8],
+    width: usize,
+    height: usize,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> Result<Option<Vec<u16>>, ExtractionError> {
+    let len = checked_len(width, height)?;
+    let mut magnitude = vec![0_u16; len];
+    let mut direction = vec![Direction::Horizontal; len];
+    for y in 0..height {
+        if !row_checkpoint(y, PreprocessCheckpoint::SobelNmsRows, cancellation, hook) {
+            return Ok(None);
+        }
+        for x in 0..width {
+            let p = |dx: isize, dy: isize| {
+                let px = x.saturating_add_signed(dx).min(width - 1);
+                let py = y.saturating_add_signed(dy).min(height - 1);
+                i16::from(input[py * width + px])
+            };
+            let gx = -p(-1, -1) + p(1, -1) - 2 * p(-1, 0) + 2 * p(1, 0) - p(-1, 1) + p(1, 1);
+            let gy = -p(-1, -1) - 2 * p(0, -1) - p(1, -1) + p(-1, 1) + 2 * p(0, 1) + p(1, 1);
+            let index = y * width + x;
+            magnitude[index] = gx.unsigned_abs() + gy.unsigned_abs();
+            direction[index] = quantize(gx, gy);
+        }
+    }
+    let mut output = vec![0_u16; len];
+    for y in 0..height {
+        if !row_checkpoint(y, PreprocessCheckpoint::SobelNmsRows, cancellation, hook) {
+            return Ok(None);
+        }
+        for x in 0..width {
+            let neighbor = |dx: isize, dy: isize| {
+                let nx = x.saturating_add_signed(dx).min(width - 1);
+                let ny = y.saturating_add_signed(dy).min(height - 1);
+                magnitude[ny * width + nx]
+            };
+            let (a, b) = match direction[y * width + x] {
+                Direction::Horizontal => (neighbor(-1, 0), neighbor(1, 0)),
+                Direction::Vertical => (neighbor(0, -1), neighbor(0, 1)),
+                Direction::DownRight => (neighbor(-1, -1), neighbor(1, 1)),
+                Direction::DownLeft => (neighbor(1, -1), neighbor(-1, 1)),
+            };
+            let value = magnitude[y * width + x];
+            if value >= a && value >= b {
+                output[y * width + x] = value;
+            }
+        }
+    }
+    Ok((!cancelled(cancellation)).then_some(output))
+}
+
+fn hysteresis(
+    nms: &[u16],
+    width: usize,
+    height: usize,
+    thresholds: EdgeThresholds,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> Result<Option<Vec<bool>>, ExtractionError> {
+    let len = checked_len(width, height)?;
+    let mut edges = vec![false; len];
+    let mut queue = VecDeque::new();
+    for (index, &value) in nms.iter().enumerate() {
+        if value >= thresholds.high {
+            edges[index] = true;
+            queue.push_back(index);
+        }
+    }
+    const NEIGHBORS: [(isize, isize); 8] = [
+        (-1, -1),
+        (0, -1),
+        (1, -1),
+        (-1, 0),
+        (1, 0),
+        (-1, 1),
+        (0, 1),
+        (1, 1),
+    ];
+    let mut processed = 0_usize;
+    while let Some(index) = queue.pop_front() {
+        if processed.is_multiple_of(1024) {
+            hook(PreprocessCheckpoint::HysteresisQueue);
+            if cancelled(cancellation) {
+                return Ok(None);
+            }
+        }
+        processed += 1;
+        let x = index % width;
+        let y = index / width;
+        for (dx, dy) in NEIGHBORS {
+            let Some(nx) = x.checked_add_signed(dx).filter(|&v| v < width) else {
+                continue;
+            };
+            let Some(ny) = y.checked_add_signed(dy).filter(|&v| v < height) else {
+                continue;
+            };
+            let next = ny * width + nx;
+            if !edges[next] && nms[next] >= thresholds.low {
+                edges[next] = true;
+                queue.push_back(next);
+            }
+        }
+    }
+    Ok(Some(edges))
+}
+
+fn row_checkpoint(
+    row: usize,
+    checkpoint: PreprocessCheckpoint,
+    cancellation: Option<&CancellationObserver>,
+    hook: &mut dyn FnMut(PreprocessCheckpoint),
+) -> bool {
+    if row.is_multiple_of(32) {
+        hook(checkpoint);
+        if cancelled(cancellation) {
+            return false;
+        }
+    }
+    true
+}
+
+fn cancelled(cancellation: Option<&CancellationObserver>) -> bool {
+    cancellation.is_some_and(CancellationObserver::is_cancelled)
+}
+
+#[cfg(test)]
+#[path = "preprocess_tests.rs"]
+mod tests;
