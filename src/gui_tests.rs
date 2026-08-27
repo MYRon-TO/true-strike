@@ -297,6 +297,98 @@ fn production_stage_label_contains_display_name_and_stage_id() {
 }
 
 #[test]
+fn production_roi_accepts_color_and_shape_but_not_none_or_missing_selection() {
+    use crate::{
+        app_controller::snapshot::{
+            ProductionScreenSnapshot, ProductionStagePreview, ProductionStageVisualization,
+        },
+        domain::id::{ModeSessionIdGenerator, SchemeId, StageId},
+        scheme::NormalizedRoi,
+    };
+
+    let preview = |id: &str, visualization| ProductionStagePreview {
+        stage_id: StageId::new(id).unwrap(),
+        display_name: format!("Stage {id}"),
+        enabled: true,
+        visualization,
+    };
+    let color_roi = NormalizedRoi {
+        x: 0.1,
+        y: 0.2,
+        width: 0.3,
+        height: 0.4,
+    };
+    let shape_roi = NormalizedRoi {
+        x: 0.2,
+        y: 0.3,
+        width: 0.4,
+        height: 0.5,
+    };
+    let screen = ProductionScreenSnapshot {
+        mode_session_id: ModeSessionIdGenerator::new().next(),
+        config_path: Default::default(),
+        scheme_id: SchemeId::new("scheme").unwrap(),
+        scheme_revision: 1,
+        scheme_name: "Scheme".into(),
+        stages: vec![
+            preview("color", ProductionStageVisualization::ColorRoi(color_roi)),
+            preview(
+                "shape",
+                ProductionStageVisualization::ShapeSearchRoi(shape_roi),
+            ),
+            preview("none", ProductionStageVisualization::None),
+        ],
+        presentation: None,
+    };
+
+    let selected = |id| StageId::new(id).unwrap();
+    assert_eq!(
+        roi::authoritative_production_roi(&screen, Some(&selected("color")))
+            .unwrap()
+            .1,
+        color_roi.into()
+    );
+    assert_eq!(
+        roi::authoritative_production_roi(&screen, Some(&selected("shape")))
+            .unwrap()
+            .1,
+        shape_roi.into()
+    );
+    assert!(roi::authoritative_production_roi(&screen, Some(&selected("none"))).is_none());
+    assert!(roi::authoritative_production_roi(&screen, None).is_none());
+}
+
+#[test]
+fn shape_edit_stage_is_not_mapped_to_the_color_parameter_form() {
+    use crate::{
+        app_controller::snapshot::DraftConfigSnapshot,
+        domain::id::{OperatorId, SchemeId, StageId},
+        scheme::{DecisionRule, ParameterValue, StageConfig},
+    };
+
+    let snapshot = DraftConfigSnapshot {
+        draft_version: 1,
+        scheme_id: SchemeId::new("scheme").unwrap(),
+        revision: 1,
+        name: "Scheme".into(),
+        stages: vec![StageConfig {
+            stage_id: StageId::new("shape").unwrap(),
+            display_name: "Shape".into(),
+            operator_id: OperatorId::new("shape_template_match").unwrap(),
+            enabled: true,
+            parameters: ParameterValue::Object(vec![(
+                "search_roi".into(),
+                ParameterValue::Bool(false),
+            )]),
+        }],
+        decision_rule: DecisionRule::AlwaysPass,
+    };
+
+    let form = EditFormState::from_snapshot(&snapshot);
+    assert!(form.stages[0].parameters.is_none());
+}
+
+#[test]
 fn explicit_exit_and_window_close_enter_the_same_waiting_state() {
     let mut explicit = Shell::default();
     let _ = update(&mut explicit, Message::Exit);

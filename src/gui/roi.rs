@@ -70,10 +70,12 @@ pub fn authoritative_production_roi(
         .stages
         .iter()
         .find(|stage| &stage.stage_id == selected && stage.enabled)?;
-    let crate::app_controller::snapshot::ProductionStageVisualization::ColorRoi(roi) =
-        stage.visualization
-    else {
-        return None;
+    let roi = match &stage.visualization {
+        crate::app_controller::snapshot::ProductionStageVisualization::ColorRoi(roi)
+        | crate::app_controller::snapshot::ProductionStageVisualization::ShapeSearchRoi(roi) => {
+            *roi
+        }
+        crate::app_controller::snapshot::ProductionStageVisualization::None => return None,
     };
     Some((stage.stage_id.clone(), roi.into(), true))
 }

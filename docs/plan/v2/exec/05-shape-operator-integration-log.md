@@ -24,7 +24,7 @@
 | WU5 | 完成 | `0824d51` | 正式注册、配置往返、Plan 构建、DecisionRule 和编辑目录测试通过。 |
 | WU6 | 完成 | `78e34bf` | 纯轮廓 Core 执行、Bool/Float 判定、六测量聚合、确定性及失败/取消短路测试通过。 |
 | WU7 | 完成 | `b1102b7` | 混合算子顺序/测量/判定、双向短路及实际保存重载测试/生产工作流回归通过。 |
-| WU8 | 未开始 | — | — |
+| WU8 | 自动化通过，等待 GUI 手工测试 | 待提交 | ShapeSearchRoi 快照投影、生产矩形预览、StageId 选择及编辑只读边界测试通过。 |
 | WU9 | 未开始 | — | — |
 
 ### WU1 验证
@@ -105,9 +105,20 @@
 - `git diff --check`：通过。
 - 独立组合模块覆盖颜色→轮廓、轮廓→颜色、测量顺序、跨算子判定、禁用引用和双向失败/取消短路；实际工作流证明保存门禁不替换已提交配置。
 
+### WU8 自动化验证
+
+- `cargo test app_controller::snapshot`：12 项通过。
+- `cargo test gui::roi`：通过。
+- `cargo test gui::stage_selection`：6 项通过。
+- `cargo test gui_tests`：通过。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `git diff --check`：通过。
+- 快照只读取轮廓 `search_roi`，测试使用不可解码模板证明 GUI 边界未触碰模板；检查结果仍为 `Visualization::None`。
+
 ## GUI 手工测试
 
-- 未开始。
+- 自动化通过，等待用户使用有效模板配置完成 6 项 GUI 手工确认。
 
 ## 批准偏差与遗留问题
 
@@ -118,4 +129,5 @@
 - WU5 无批准偏差；首次返工因外部证书错误中断，fallback Worker 完成验证，无遗留影响。
 - WU6 无批准偏差。
 - WU7 无产品偏差；首次执行因外部证书错误中断，恢复同一 Worker 后完成。
+- WU8 自动化实现无批准偏差；GUI 手工测试尚未完成。
 - 基线时序竞争已由提交 `f2e1cd9` 修复，无遗留基线失败。

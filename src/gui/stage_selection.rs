@@ -179,12 +179,21 @@ mod tests {
                     stage_id: id(value),
                     display_name: "Duplicate name".into(),
                     enabled: true,
-                    visualization: ProductionStageVisualization::ColorRoi(NormalizedRoi {
-                        x: 0.0,
-                        y: 0.0,
-                        width: 1.0,
-                        height: 1.0,
-                    }),
+                    visualization: if *value == "shape" {
+                        ProductionStageVisualization::ShapeSearchRoi(NormalizedRoi {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1.0,
+                            height: 1.0,
+                        })
+                    } else {
+                        ProductionStageVisualization::ColorRoi(NormalizedRoi {
+                            x: 0.0,
+                            y: 0.0,
+                            width: 1.0,
+                            height: 1.0,
+                        })
+                    },
                 })
                 .collect(),
             presentation: None,
@@ -226,6 +235,15 @@ mod tests {
         assert_eq!(state.selected(), Some(&id("second")));
         state.reconcile(&production(session, &["second", "first"]));
         assert_eq!(state.selected(), Some(&id("second")));
+    }
+
+    #[test]
+    fn shape_preview_is_selected_by_its_stage_id() {
+        let session = ModeSessionIdGenerator::new().next();
+        let mut state = StageSelection::default();
+        state.reconcile(&production(session, &["color", "shape"]));
+        state.select(id("shape"));
+        assert_eq!(state.selected(), Some(&id("shape")));
     }
 
     #[test]

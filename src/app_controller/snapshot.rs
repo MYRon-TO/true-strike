@@ -2,7 +2,12 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use crate::scheme::{NormalizedRoi, operators::color_mean_match::parse_validated};
+use crate::scheme::{
+    NormalizedRoi,
+    operators::{
+        color_mean_match::parse_validated, shape_template_match::parse_validated_search_roi,
+    },
+};
 use crate::{
     camera::message::CameraActorProjection,
     domain::id::{CommandSeq, ModeSessionId, SchemeId, StageId},
@@ -66,6 +71,7 @@ pub struct ProductionStagePreview {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProductionStageVisualization {
     ColorRoi(NormalizedRoi),
+    ShapeSearchRoi(NormalizedRoi),
     None,
 }
 
@@ -185,17 +191,25 @@ fn compose_screen(app_state: &AppState) -> Screen {
                     stage_id: stage.stage_id.clone(),
                     display_name: stage.display_name.clone(),
                     enabled: stage.enabled,
-                    visualization: if stage.operator_id.as_str() == "color_mean_match" {
-                        ProductionStageVisualization::ColorRoi(
-                            parse_validated(&stage.parameters).roi,
-                        )
-                    } else {
-                        ProductionStageVisualization::None
-                    },
+                    visualization: production_stage_visualization(stage),
                 })
                 .collect(),
             presentation: state.presentation.clone(),
         }),
+    }
+}
+
+fn production_stage_visualization(
+    stage: &crate::scheme::StageConfig,
+) -> ProductionStageVisualization {
+    match stage.operator_id.as_str() {
+        "color_mean_match" => {
+            ProductionStageVisualization::ColorRoi(parse_validated(&stage.parameters).roi)
+        }
+        "shape_template_match" => ProductionStageVisualization::ShapeSearchRoi(
+            parse_validated_search_roi(&stage.parameters),
+        ),
+        _ => ProductionStageVisualization::None,
     }
 }
 
@@ -327,6 +341,33 @@ mod tests {
         }
     }
 
+    fn shape_stage_with_unreadable_template(value: &str, roi_x: f64) -> StageConfig {
+        let f = |value| {
+            crate::scheme::ParameterValue::Float64(crate::scheme::FiniteF64::new(value).unwrap())
+        };
+        StageConfig {
+            stage_id: StageId::new(value).unwrap(),
+            display_name: format!("Shape {value}"),
+            operator_id: OperatorId::new("shape_template_match").unwrap(),
+            enabled: true,
+            parameters: crate::scheme::ParameterValue::Object(vec![
+                (
+                    "search_roi".into(),
+                    crate::scheme::ParameterValue::Object(vec![
+                        ("x".into(), f(roi_x)),
+                        ("y".into(), f(0.2)),
+                        ("width".into(), f(0.3)),
+                        ("height".into(), f(0.4)),
+                    ]),
+                ),
+                (
+                    "template".into(),
+                    crate::scheme::ParameterValue::Bool(false),
+                ),
+            ]),
+        }
+    }
+
     fn edit_state() -> AppState {
         AppState::EditMode(EditMode {
             mode_session_id: ModeSessionIdGenerator::new().next(),
@@ -448,6 +489,37 @@ mod tests {
     }
 
     include!("snapshot_tests.rs");
+
+    #[test]
+    fn visualization_projection_is_closed_and_shape_reads_only_search_roi() {
+        let color = stage("color", true, "0.1");
+        let shape = shape_stage_with_unreadable_template("shape", 0.25);
+        let other = StageConfig {
+            stage_id: StageId::new("other").unwrap(),
+            display_name: "Other".into(),
+            operator_id: OperatorId::new("other_operator").unwrap(),
+            enabled: true,
+            parameters: crate::scheme::ParameterValue::Bool(true),
+        };
+
+        assert!(matches!(
+            production_stage_visualization(&color),
+            ProductionStageVisualization::ColorRoi(NormalizedRoi { x: 0.1, .. })
+        ));
+        assert_eq!(
+            production_stage_visualization(&shape),
+            ProductionStageVisualization::ShapeSearchRoi(NormalizedRoi {
+                x: 0.25,
+                y: 0.2,
+                width: 0.3,
+                height: 0.4,
+            })
+        );
+        assert_eq!(
+            production_stage_visualization(&other),
+            ProductionStageVisualization::None
+        );
+    }
 
     #[test]
     fn snapshot_clone_survives_after_app_state_is_dropped() {
