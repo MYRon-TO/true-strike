@@ -168,6 +168,15 @@ StageConfig
 
 进入 `ShuttingDown` 时 GUI 候选立即失去逻辑有效性并应释放；核心关机不等待遗留 GUI 引用的物理销毁，但该引用不得再触发业务操作。
 
+### 6.2 轮廓模板候选与固定 Frame
+
+`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、显式来源 ROI/阈值和最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、摘要）转移给 GUI且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
+候选的 `ShapeTemplateBounds` 是模板/栅格化 ROI 左上角为原点的闭区间 u16 min/max 摘要，随候选值持有；它不是固定 Frame 坐标或 inspection Visualization PixelRect，不进入检查图元资源。
+
+GUI 本地取消、迟到响应、模式/会话/版本/来源阶段变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。
+
+检查成功 Presentation 持有固定 Frame、完整 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 StageId/display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
+
 ## 7. Inspection Plan
 
 Inspection Plan 由 Scheme Manager 从有效配置完整构建，是不可变的跨组件资源。部分构建结果不得作为 Inspection Plan 发布。

@@ -170,6 +170,16 @@ StageConfig
 
 候选是 GUI 本地编辑辅助状态，不是领域草稿。GUI 预览必须使用候选固定的 `source_frame` 与 `source_roi`，Latest Frame 更新不得替换候选来源。取消候选不发送命令。确认前必须核对当前模式会话、选中 StageId 和权威 `draft_version` 与候选来源一致；不一致即释放候选并提示重新提取，不自动重试。确认时以当前权威阶段参数为基础，只替换 target，原样保留 ROI 与 tolerance，并通过既有 `SubmitMutation` / `ModifyObservation` 乱序协议只发送一次 `ReplaceStageParameters`。成功或失败均释放候选 Frame；版本冲突要求重新提取。返回 Home、会话或选择变化、阶段删除或改算子、关机均清除候选。
 
+## 5.2 提取轮廓模板候选
+
+- **输入**：`expected_draft_version` 和 `ShapeExtractionSource`；`NewStage` 与 `ExistingStage` 均显式携带用户当前选择的 `search_roi`、`low_threshold`、`high_threshold`。
+- **处理顺序**：生命周期 → EditMode → `draft_version` → 来源校验 → 最新 Frame。ExistingStage 先确认阶段存在且算子为 `shape_template_match`，再校验显式 ROI/阈值；NewStage 不生成 StageId 或半成品 StageConfig。固定 Frame 后在独立阻塞环境调用共享生产提取 API。
+- **成功**：返回自包含 `ShapeTemplateCandidate`，包含固定 Frame、模板、模板/栅格化 ROI 左上角坐标系中的闭区间 `ShapeTemplateBounds`、`edge_count` 与按栅格 ROI 像素数计算的 `edge_density`；该 bounds 不是 inspection Visualization PixelRect；不修改草稿或 Presentation。
+- **失败**：无帧、版本冲突、阶段不存在、算子不匹配、ROI/阈值无效、无边缘、少于 32、超过 8192、触边、尺寸/容量超限和内部提取失败均是可靠结构化响应；GUI 必须显示对应明确中文原因，不得只显示“提取失败”。不定义主观密度警告。
+- **并发/取消**：命令投影为 `ForegroundOperation::ExtractingShapeTemplate`；等待时可处理 InspectionEvent 和投影，后续应用命令 FIFO。GUI 取消只放弃本地请求，已开始的有界计算继续完成，迟到候选立即释放。
+
+候选确认前复核 ModeSessionId、来源版本和来源类型。NewStage 在确认时才按当前权威草稿生成 StageId，并发送一个包含完整有效名称、`shape_template_match`、enabled=true 和参数的 `InsertStage`。ExistingStage 以当前权威参数为基础，只替换 search ROI、两个阈值和 template，通过一次 `ReplaceStageParameters` 提交；六项搜索/容差、display_name、StageId、OperatorId 和 enabled 保持不变。版本冲突不得自动重试；取消或失败发送零个额外 mutation。
+
 ## 6. 校验配置草稿
 
 - **触发方**：GUI。

@@ -1,6 +1,6 @@
 # 轮廓模板匹配算子规约
 
-本文固定 v2 `shape_template_match` 的正式业务契约。它是阶段 5 实现依据；当前阶段不得创建 descriptor 实现、不得修改 `OperatorRegistry::formal()`。
+本文固定 v2 `shape_template_match` 的正式业务契约，并作为阶段 5 实现及阶段 6 提取、可视化的共同语义依据。
 
 ## 1. 身份、输入与参数
 
@@ -78,7 +78,7 @@ missing_ratio: Float64
 
 数值测量数组只包含六项，并按 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio` 的顺序产生。`matched: Bool` 只属于 StageOutput 和 DecisionField，不进入数值测量数组，也不得编码为数值测量。
 
-DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_ratio` Float64；平移和旋转只在上述六项数值测量中公开。平移单位 ROI 像素，正 X 向右、正 Y 向下；旋转单位度，绕模板质心，图像坐标中正值顺时针。score 范围 `[0,8]`，coverage/missing `[0,1]`，平移分别在配置的正负 X/Y 上限内，旋转在配置的正负角度上限内。不匹配始终输出完整最佳候选 StageOutput 和六项数值测量。缺陷、可视化数组为空。
+DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_ratio` Float64；平移和旋转只在上述六项数值测量中公开。平移单位 ROI 像素，正 X 向右、正 Y 向下；旋转单位度，绕模板质心，图像坐标中正值顺时针。score 范围 `[0,8]`，coverage/missing `[0,1]`，平移分别在配置的正负 X/Y 上限内，旋转在配置的正负角度上限内。不匹配始终输出完整最佳候选 StageOutput 和六项数值测量。缺陷数组为空。可视化按稳定顺序恰好贡献 `SearchRegion`、`ExpectedTemplate`、`BestMatch`、`MissingTemplate` 四项：SearchRegion 为 Frame 像素坐标 PixelRect；其余为最多 8192 点的 PixelPointSet。ExpectedTemplate 是 search ROI 原点加模板原始点；BestMatch 使用最终最佳平移/旋转及本规约量化；MissingTemplate 是最终候选中未满足覆盖距离阈值的变换模板点，允许稳定空集合但不得省略该图元。图元均携带来源 StageId。
 
 ## 6. 取消、资源与所有权
 
@@ -87,6 +87,8 @@ DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_r
 最大 1280×720、8192 点、±16 px、±8°的保守临时内存为 18,624,512 bytes：`P + 2P + 5P + P*(1+sizeof(usize)) + P + 16384*64 + (P+8N)`（资格机 `usize=8`）。开发机 release 最大工作量为 271.690 ms，最大取消观察 0.180 ms；这只是用户对阶段 4 参考工控机门禁的明确豁免依据，不是参考设备实测，也不改变 30 s、250 ms、10 s 门禁或 v2 最终参考设备验收。
 
 解码后的模板不可变且不保留原文本、Frame、GUI 对象或路径。Scheme Manager 构建的不可变 Plan 持有模板；任务只经固定 Plan 共享引用读取，任务结束释放 Worker/Actor 的 Plan 引用，最后一个 Plan 引用释放时模板销毁。临时图像、距离、候选和反向标记仅属于当前调用，不跨任务缓存。
+
+最终匹配结果必须向 Core 暴露生成上述图元所需的最小、确定、有界生产数据；GUI 不执行旋转、量化、距离判断或缺失判定。图元属于单次调用，不跨任务缓存。取消或执行失败不得返回部分点集。模板提取成功摘要包含 `edge_count` 和 `edge_density = edge_count / rasterized_roi_pixel_count`；不定义主观密度上限或质量警告。NoEdges、TooFewEdges、TooManyEdges、EdgesTouchRoiBoundary、ROI/阈值无效和资源边界均保持结构化提取失败。
 
 ## 7. 范围边界
 

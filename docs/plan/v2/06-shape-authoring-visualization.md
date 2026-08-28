@@ -9,7 +9,7 @@
 - 阶段 3 的提取命令执行边界和候选协调可复用；
 - 阶段 5 的轮廓算子、模板编码、注册表和执行输出稳定；
 - v1.5 ROI 几何和鼠标框选可用；
-- 正式规约必须先补齐轮廓提取命令、候选所有权和可视化图元语义。
+- [x] 正式规约已补齐轮廓提取命令、候选所有权和可视化图元语义；其余实现清单保持未完成。
 
 ## 3. 新增轮廓阶段的有效性策略
 
@@ -40,7 +40,10 @@ ShapeExtractionSource
 ├── NewStage
 │   ├── search_roi
 │   └── preprocessing
-└── ExistingStage(stage_id)
+└── ExistingStage
+    ├── stage_id
+    ├── search_roi
+    └── preprocessing
 ```
 
 请求还应携带 `expected_draft_version`。成功候选至少包含：
@@ -55,22 +58,20 @@ ShapeTemplateCandidate
 ├── search_roi
 ├── preprocessing
 ├── template
-├── template_bounds
+├── template_bounds: ShapeTemplateBounds (canonical template / rasterized ROI-local closed integer min/max)
 ├── edge_count
-├── edge_density
-├── touches_roi_boundary
-└── quality_warnings
+└── edge_density
 ```
 
 ### 4.1 App Controller 边界
 
 - [ ] 先校验生命周期、EditMode 和 draft_version；
-- [ ] ExistingStage 必须存在且为轮廓算子；
+- [ ] ExistingStage 必须存在且为轮廓算子，并显式携带当前选择的 ROI 和预处理值；
 - [ ] NewStage 的类型化 ROI 和预处理值按提取契约校验；
 - [ ] 固定命令处理时的最新完整 Frame；
 - [ ] 图像计算在独立阻塞执行环境完成；
 - [ ] 成功响应不修改草稿、配置、Presentation 或 Inspection Actor；
-- [ ] 无帧、输入无效、边缘过少、过密、触边和资源超限使用结构化结果；
+- [ ] 无帧、版本冲突、阶段不存在、算子不匹配、ROI/阈值无效、无边缘、边缘少于 32、超过 8192、触边、尺寸/容量超限和内部失败使用结构化结果；
 - [ ] 候选拥有自包含模板，不借用 Frame 或计算临时缓冲。
 
 ### 4.2 与正式算子共享
@@ -106,10 +107,10 @@ ApplyingReplacement
 
 - [ ] 在固定来源 Frame 或其明确预览上显示 search ROI；
 - [ ] 叠加候选边缘、模板边界和触边状态；
-- [ ] 显示边缘数量、密度和质量警告；
+- [ ] 显示边缘数量和按栅格 ROI 像素数计算的密度；不设置主观密度警告；
 - [ ] 候选明确标记“尚未应用”；
-- [ ] 边缘过少、过密或超资源上限时禁止确认；
-- [ ] 触及 ROI 边界按正式规约决定禁止或警告，不由 GUI 临时裁决；
+- [ ] 无边缘、边缘少于 32、超过 8192、触边或超资源硬上限时提取失败且不能确认；
+- [ ] GUI 对每种结构化失败显示明确中文原因，不得只显示“提取失败”；
 - [ ] 用户可以调整预处理后重新提取；
 - [ ] 不根据候选图像自动推导最终匹配容差。
 
@@ -123,7 +124,7 @@ ApplyingReplacement
 ### 6.2 已有阶段重提取
 
 - [ ] 默认保留现有 search limits 和 tolerance；
-- [ ] 只替换 search ROI、预处理和 template 中用户明确选择的部分；
+- [ ] 以当前权威参数为基础，只替换用户当前选择的 search ROI、两个预处理阈值和 template；六项搜索/容差值保持不变；
 - [ ] 使用一次 `ReplaceStageParameters` 提交完整参数；
 - [ ] 不改变 display_name、StageId、enabled 或 operator_id；
 - [ ] 成功后标记未保存。
@@ -143,10 +144,10 @@ ApplyingReplacement
 
 至少需要表达：
 
-- 归一化或像素坐标系中的矩形；
-- 折线或点集轮廓；
+- 固定 Frame 左上角像素坐标系中的矩形；
+- 有界像素点集轮廓；
 - 图元来源 StageId；
-- 语义种类：搜索区域、预期模板、最佳匹配、缺失区域；
+- 语义种类：`SearchRegion`、`ExpectedTemplate`、`BestMatch`、`MissingTemplate`；
 - 稳定绘制顺序和缺省表示。
 
 - [ ] 图元不得包含 iced 类型、GPU 资源或 GUI 回调；
@@ -175,7 +176,7 @@ ApplyingReplacement
 
 - [ ] NewStage 和 ExistingStage 成功路径；
 - [ ] InvalidMode、版本冲突、无帧、阶段不存在和算子不匹配；
-- [ ] 边缘过少、过密、触边和资源超限；
+- [ ] 无边缘、边缘过少、边缘过多、触边、ROI/阈值无效和资源超限；
 - [ ] 固定 Frame 后的新帧不改变模板；
 - [ ] 候选不改变草稿；
 - [ ] 候选仅在预览期间持有固定 Frame 共享引用，候选释放后不保留 Frame 或计算临时缓冲。

@@ -101,6 +101,7 @@ App Controller 的职责：
 - 维护并发布当前前台命令的 `command_status` 纯值投影；
 - 从 Latest Frame Store 固定检查使用的帧；
 - 处理 `ExtractColorTarget`：严格守卫后固定权威 ROI 和最新 Frame，在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
+- 处理 `ExtractShapeTemplate`：严格守卫后固定请求显式 ROI/阈值和最新 Frame，在独立阻塞执行环境调用共享 shape 生产提取，并以可靠响应把候选转移给 GUI；不建立 Authoring Actor；
 - 向 Inspection Actor 提交已经完成模式级准备的检查请求；
 - 接收检查事件，将领域状态纯投影为不可变的 GUI 最新值快照；
 - 返回主页时按被关闭的 `ModeSessionId` 请求取消属于该会话的当前任务，关机时在摄像头停止后取消并等待当前任务。
@@ -280,6 +281,10 @@ Inspection Core：
 - 不访问摄像头、帧存储、配置文件或 GUI；
 - 不执行持久化或修改全局业务状态；
 - 通过显式取消信号协作取消。
+
+阶段 6 的完整成功输出额外携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(StageId, display_name)`，并与固定 Frame、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
+
+可视化是封闭 CPU 纯值：`Visualization::None | Primitives`。轮廓算子按 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 顺序贡献 Frame 左上像素坐标图元，Core 验证 descriptor 与 StageId 归属并按阶段顺序合并；颜色算子仍贡献 `None`。Failed/Cancelled 无部分 stage_outputs 或图元，GUI 只在 Presentation 固定 Frame 上绘制。
 
 概念输出：
 

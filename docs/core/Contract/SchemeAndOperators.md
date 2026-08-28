@@ -496,7 +496,40 @@ Expression 求值必须是确定性的且无外部业务副作用。相同表达
 - 可视化数据不得持有 GUI 对象或执行 GUI 操作；
 - 多阶段可视化按可执行阶段顺序稳定合并，阶段内保持算子输出顺序；
 - 算子失败或取消时，本阶段未提交的可视化数据随其他临时输出释放；
-- 最终可视化必须能够映射到关联 Frame；具体图元种类和坐标表示由后续具体算子及展示契约定义。
+- 最终可视化必须映射到关联固定 Frame，并遵守下述封闭图元契约。
+
+```text
+InspectionCoreOutput
+├── decision
+├── stage_outputs: OrderedStageOutput[]
+├── measurements
+├── defects
+└── visualization
+
+OrderedStageOutput { stage_id: StageId, output: StageOutput }
+
+InspectionPresentation
+├── metadata
+├── frame: Shared<Frame>
+├── stage_identities: PresentationStageIdentity[]
+│   └── { stage_id: StageId, display_name: String }
+└── outcome
+
+Visualization
+├── None
+└── Primitives(VisualizationPrimitive[])
+
+VisualizationPrimitive
+├── source_stage_id: StageId
+├── semantic: SearchRegion | ExpectedTemplate | BestMatch | MissingTemplate
+└── geometry: PixelRect | PixelPointSet
+```
+
+`stage_outputs` 仅含正常完成的已启用阶段，顺序与固定 Plan 可执行阶段一致；Core 在全部阶段和判定成功并通过输出前取消检查后一次提交。`PresentationStageIdentity` 只能从当前任务固定 Plan 克隆，顺序与 Plan 一致，display_name 可重复，关联只用唯一 StageId。
+
+图元坐标为 Presentation 固定 Frame 左上角像素坐标，X 向右、Y 向下，全部有限且在 Frame 内。SearchRegion 只能使用 PixelRect，其他三类只能使用最多 8192 点的 PixelPointSet。shape 阶段正常完成时严格按 SearchRegion → ExpectedTemplate → BestMatch → MissingTemplate 贡献四项；缺失点为空时仍贡献稳定空集合。ExpectedTemplate 是 ROI 原点加原始模板点，BestMatch 是正式旋转/平移和量化后的模板点，MissingTemplate 是最终候选中未满足覆盖距离阈值的变换点。GUI 不重算旋转、量化、距离或缺失判定。
+
+Core 按 descriptor 校验 semantic、geometry、StageId 归属和上限，再按阶段顺序稳定合并；全部为空为 `Visualization::None`，否则为 `Primitives`。`color_mean_match` 保持 `Visualization::None`。Failed 或 Cancelled 不提交部分输出或图元；GUI 只在 Presentation 固定 Frame 上绘制，实时预览只绘制当前配置 ROI。
 
 ## 10. 方案所有权摘要
 

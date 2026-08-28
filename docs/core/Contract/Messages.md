@@ -93,6 +93,7 @@ AppCommand
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
 ├── ExtractColorTarget(expected_draft_version, stage_id)
+├── ExtractShapeTemplate(expected_draft_version, source)
 ├── ValidateDraft
 ├── SaveDraft
 ├── StartTestInspection
@@ -113,6 +114,7 @@ AppCommand
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
 | `ExtractColorTarget` | `Candidate(ColorTargetCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict { expected, actual }`、`StageNotFound`、`OperatorMismatch`、`NoFrame`、`ExtractionFailed` |
+| `ExtractShapeTemplate` | `Candidate(ShapeTemplateCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`StageNotFound`、`OperatorMismatch`、`InvalidRoi`、`InvalidThresholds`、`NoFrame`、`NoEdges`、`TooFewEdges`、`TooManyEdges`、`EdgesTouchRoiBoundary`、`ResourceLimitExceeded`、`ExtractionFailed` |
 | `ValidateDraft` | `DraftValid` | `InvalidMode`、`ConfigInvalid` |
 | `SaveDraft` | `DraftSaved(scheme_id, revision, draft_version)` | `InvalidMode`、`ConfigInvalid`、`ConfigSaveFailed` |
 | `StartTestInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`ConfigInvalid`、`NoFrame`、`Busy(active_metadata)` |
@@ -153,6 +155,60 @@ ExtractColorTargetResponse
 ```
 
 该命令使用一次性可靠响应，成功候选不携带 tolerance。其守卫及读取顺序严格为：生命周期 → EditMode → `draft_version` → 阶段存在 → `operator_id == color_mean_match` → 固定 Latest Frame → 阻塞测量；失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
+
+### 3.4 轮廓模板提取响应
+
+```text
+ShapePreprocessing
+├── low_threshold: Int64
+└── high_threshold: Int64
+
+ShapeExtractionSource
+├── NewStage { search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
+└── ExistingStage { stage_id: StageId, search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
+
+ShapeTemplateCandidate
+├── mode_session_id: ModeSessionId
+├── source_draft_version: u64
+├── source_frame_id: FrameId
+├── source_frame: Shared<Frame>
+├── optional_source_stage_id: Optional<StageId>
+├── search_roi: NormalizedRoi
+├── preprocessing: ShapePreprocessing
+├── template: ShapeTemplate
+├── template_bounds: ShapeTemplateBounds
+├── edge_count: Int64
+└── edge_density: Float64
+
+ShapeTemplateBounds
+├── min_x: u16
+├── min_y: u16
+├── max_x: u16
+└── max_y: u16
+
+ExtractShapeTemplateResponse
+├── Candidate(ShapeTemplateCandidate)
+├── ShuttingDown
+├── InvalidMode(InvalidMode)
+├── DraftVersionConflict { expected, actual }
+├── StageNotFound(StageId)
+├── OperatorMismatch { stage_id, actual_operator_id }
+├── InvalidRoi
+├── InvalidThresholds
+├── NoFrame
+├── NoEdges
+├── TooFewEdges
+├── TooManyEdges
+├── EdgesTouchRoiBoundary
+├── ResourceLimitExceeded
+└── ExtractionFailed
+```
+
+该命令使用一次性可靠响应。守卫和读取顺序严格为：生命周期 → EditMode → `draft_version` → 来源校验 → 固定最新完整 Frame。`ExistingStage` 在 ROI/阈值校验前定位 StageId 并确认 `operator_id == shape_template_match`；两个来源都显式携带当前所选 ROI 和阈值。App Controller 独立校验请求并在独立阻塞边界调用生产 shape 提取 API；panic 或 Join 失败直接 `panic`。成功候选仅经响应转移给 GUI，不进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或草稿。成功候选没有 `quality_warnings` 或 `touches_roi_boundary`；`edge_density = edge_count / rasterized_roi_pixel_count`，不设置主观“密度过高”阈值。
+
+GUI 必须将每个结构化失败显示为明确中文原因，至少分别为“当前没有可用画面”“草稿版本已变化”“阶段不存在”“所选阶段不是轮廓匹配算子”“搜索区域无效”“阈值无效”“未检测到边缘”“边缘少于 32 个”“边缘超过 8192 个”“轮廓触及搜索区域边界”“尺寸或容量超限”“轮廓提取内部失败”；不得统一显示“提取失败”。
+
+`ShapeTemplateBounds` 是闭区间整数边界：原点为候选 canonical extracted template / 栅格化 search ROI 的左上角，X 向右、Y 向下；`min_x <= max_x < template.canonical_width` 且 `min_y <= max_y < template.canonical_height`。它只概括模板边缘点的 ROI-local 范围，不是 Frame 坐标，不是 inspection `VisualizationPrimitive` 的 `PixelRect`，也不得直接送入公共检查图元契约。
 
 ## 4. 检查申请
 
@@ -431,6 +487,7 @@ ForegroundOperation
 ├── ReturningHome
 ├── ModifyingDraft
 ├── ExtractingColorTarget
+├── ExtractingShapeTemplate
 ├── ValidatingDraft
 ├── SavingDraft
 ├── StartingTestInspection

@@ -12,9 +12,9 @@
 | WU | 状态 | 提交 | 说明 |
 | --- | --- | --- | --- |
 | 基线 | 通过 | — | WU0 后完整基线全绿 |
-| WU0 | 完成 | 待提交 | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
-| WU1 | 待执行 | — | WU0 和完整基线已通过 |
-| WU2 | 未开始 | — | 依赖 WU1 |
+| WU0 | 完成 | `c562b54` | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
+| WU1 | 完成 | 待提交 | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
+| WU2 | 待执行 | — | WU1 已通过 |
 | WU3 | 未开始 | — | 依赖 WU2 |
 | WU4 | 未开始 | — | 依赖 WU2 |
 | WU5 | 未开始 | — | 依赖 WU3、WU4 |
@@ -57,6 +57,17 @@ cargo run --release --example shape_qualification -- --check-reports
 - `cargo run --release --example shape_qualification -- --check-reports`：通过，未读取图像、未执行 qualification；
 - 监督者额外重跑目标测试及 `git diff --check`：通过；
 - 无测试代码、公共协议、Fake Camera 语义或阶段 6 产品范围变化。
+
+## WU 验收记录
+
+### WU1：正式规约
+
+- 更新 10 个计划内正式文档；
+- 固定 ExtractShapeTemplate、ExistingStage 1A、密度 2A、候选所有权、结构化失败和 GUI 明确中文原因；
+- 固定 ordered stage_outputs、固定 Plan 身份、四类可视化 semantic 和颜色 None 规则；
+- 监督初审发现 SearchRegion 坐标误写为 ROI-local，并发现 template_bounds 坐标含糊；
+- 聚焦返工后，四类 inspection 图元统一为 `frame_pixel_top_left_v1`；候选使用独立 ROI-local 闭区间 `ShapeTemplateBounds`；
+- `git diff --check` 和目标术语/坐标检索通过；未修改代码，未运行运行期测试。
 
 ## 批准偏差
 

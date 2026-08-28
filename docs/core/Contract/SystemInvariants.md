@@ -127,3 +127,8 @@ GUI 只读算子目录不是任务资源，也不携带执行能力。
 1. **SI-SHAPE-01 单一模板语义**：匹配与未来提取候选必须复用同一固定预处理、触边规则和模板构造/编码语义；模板构建后不可变并由 Plan 持有。
 2. **SI-SHAPE-02 有界确定性**：模板点数、尺寸、解码分配、搜索范围、候选顺序、数值量化、临时内存和取消响应均必须满足[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)的固定上限；不得以随机、哈希或并行归并改变结果。
 3. **SI-SHAPE-03 业务结果边界**：普通不匹配、无待测边缘、待测边缘触边、破损、额外边缘及超限必须产生完整 `Completed` 测量，不得降格为执行错误；配置/模板无效必须在构建前成为 `ConfigInvalid`。
+4. **SI-SHAPE-04 提取候选隔离**：`ExtractShapeTemplate` 必须固定显式 ROI/阈值与最新 Frame，并共享生产 shape 语义；候选只经可靠响应转移给 GUI，不进入草稿或任何快照/Presentation。失败或取消发送零个草稿 mutation。
+5. **SI-SHAPE-05 ExistingStage 保留**：重提取确认只用一次 `ReplaceStageParameters` 替换 ROI、两阈值和 template；六项搜索/容差、display_name、StageId、OperatorId、enabled 保持当前权威值，版本冲突不自动重试。
+6. **SI-SHAPE-06 固定结果身份**：有序 `stage_outputs` 与 `PresentationStageIdentity` 均来自任务固定 Plan；名称只用于显示，唯一关联键是 StageId，后续草稿、生产快照或文件变化不得改写。
+7. **SI-SHAPE-07 固定 Frame 图元**：可视化坐标只属于 Presentation 固定 Frame；shape 四类 semantic 按 descriptor 和阶段顺序稳定合并，颜色保持 None，GUI 不重算算法图元。
+8. **SI-SHAPE-08 原子结果**：Core 仅在全部阶段、判定和最终取消检查成功后一次提交完整 stage_outputs、测量、缺陷和图元；Failed 或 Cancelled 不得泄露部分结果。
