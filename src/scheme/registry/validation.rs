@@ -163,6 +163,55 @@ pub(super) fn validate_descriptors(
                 "decision field type mismatch"
             );
         }
+        let mut previous_semantic_order = None;
+        for (visualization_index, visualization) in
+            descriptor.output_contract.visualization.iter().enumerate()
+        {
+            assert!(
+                !descriptor.output_contract.visualization[..visualization_index]
+                    .iter()
+                    .any(|other| other.semantic == visualization.semantic),
+                "duplicate visualization semantic"
+            );
+            let semantic_order = match visualization.semantic {
+                VisualizationSemantic::SearchRegion => 0,
+                VisualizationSemantic::ExpectedTemplate => 1,
+                VisualizationSemantic::BestMatch => 2,
+                VisualizationSemantic::MissingTemplate => 3,
+            };
+            assert!(
+                previous_semantic_order.is_none_or(|previous| semantic_order > previous),
+                "visualization semantics are in an unstable order"
+            );
+            previous_semantic_order = Some(semantic_order);
+            let expected_kind = match visualization.semantic {
+                VisualizationSemantic::SearchRegion => VisualizationGeometryKind::PixelRect,
+                VisualizationSemantic::ExpectedTemplate
+                | VisualizationSemantic::BestMatch
+                | VisualizationSemantic::MissingTemplate => {
+                    VisualizationGeometryKind::PixelPointSet
+                }
+            };
+            assert_eq!(
+                visualization.geometry_kind, expected_kind,
+                "visualization semantic/geometry mismatch"
+            );
+            assert_eq!(
+                visualization.coordinate_system,
+                VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                "unsupported visualization coordinate system"
+            );
+            match visualization.geometry_kind {
+                VisualizationGeometryKind::PixelRect => assert_eq!(
+                    visualization.max_elements, 1,
+                    "rectangle visualization must contribute exactly one element"
+                ),
+                VisualizationGeometryKind::PixelPointSet => assert!(
+                    visualization.max_elements <= VisualizationDescriptor::MAX_POINT_ELEMENTS,
+                    "visualization point maximum exceeds hard ceiling"
+                ),
+            }
+        }
         let operator_prefix = format!(
             "operator.{}.execution.",
             descriptor.config.operator_id.as_str()

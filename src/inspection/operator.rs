@@ -8,7 +8,7 @@ use crate::inspection::artifact::{
 };
 use crate::inspection::cancellation::CancellationObserver;
 use crate::inspection::result::{
-    Defect, Measurement, StageOutput, StageOutputValue, Visualization,
+    Defect, Measurement, StageOutput, StageOutputValue, Visualization, VisualizationGeometry,
 };
 use crate::scheme::registry::OutputContract;
 use std::any::Any;
@@ -110,6 +110,85 @@ pub fn assert_output_contract(output: &StageOutput, contract: &OutputContract) {
     }
 }
 
+/// Panics when an operator's visualization contribution violates its bound descriptor.
+pub fn assert_visualization_contract(
+    visualization: &Visualization,
+    stage_id: &StageId,
+    contract: &OutputContract,
+    frame: &Frame,
+) {
+    match visualization {
+        Visualization::None => assert!(
+            contract.visualization.is_empty(),
+            "operator omitted declared visualization primitives"
+        ),
+        Visualization::Primitives(primitives) => {
+            assert!(
+                !primitives.is_empty(),
+                "empty primitives must be Visualization::None"
+            );
+            assert_eq!(
+                primitives.len(),
+                contract.visualization.len(),
+                "operator returned the wrong visualization primitive count"
+            );
+            for (primitive, descriptor) in primitives.iter().zip(&contract.visualization) {
+                assert_eq!(
+                    &primitive.source_stage_id, stage_id,
+                    "visualization primitive has the wrong source StageId"
+                );
+                assert_eq!(
+                    descriptor.coordinate_system,
+                    crate::inspection::result::VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                    "visualization descriptor uses the wrong coordinate system"
+                );
+                assert_eq!(
+                    primitive.semantic, descriptor.semantic,
+                    "visualization primitives are in the wrong semantic order"
+                );
+                assert_eq!(
+                    primitive.geometry.kind(),
+                    descriptor.geometry_kind,
+                    "visualization primitive has the wrong geometry kind"
+                );
+                match &primitive.geometry {
+                    VisualizationGeometry::PixelRect(rect) => {
+                        assert_eq!(descriptor.max_elements, 1);
+                        assert!(
+                            crate::inspection::result::PixelRect::new(
+                                rect.x(),
+                                rect.y(),
+                                rect.width(),
+                                rect.height(),
+                                frame
+                            )
+                            .is_some(),
+                            "visualization rectangle is outside the bound Frame"
+                        );
+                    }
+                    VisualizationGeometry::PixelPointSet(points) => {
+                        assert!(
+                            points.points().len() <= descriptor.max_elements,
+                            "visualization point set exceeds descriptor maximum"
+                        );
+                        for point in points.points() {
+                            assert!(
+                                crate::inspection::result::PixelPoint::new(
+                                    point.x(),
+                                    point.y(),
+                                    frame
+                                )
+                                .is_some(),
+                                "visualization point is outside the bound Frame"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -154,5 +233,106 @@ mod tests {
             }],
         };
         assert_output_contract(&output, &contract());
+    }
+
+    #[test]
+    fn visualization_contract_checks_none_stage_order_type_max_and_frame() {
+        use crate::domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp};
+        use crate::inspection::result::{
+            PixelPoint, PixelPointSet, VisualizationCoordinateSystem, VisualizationGeometryKind,
+            VisualizationPrimitive, VisualizationSemantic,
+        };
+        use crate::scheme::FiniteF64;
+        use crate::scheme::registry::VisualizationDescriptor;
+        let make_frame = |width, height| {
+            Frame::new(
+                FrameIdGenerator::new().next(),
+                UtcTimestamp::new(0, 0).unwrap(),
+                Rgb8Image::try_from_packed_bytes(
+                    width,
+                    height,
+                    vec![0; width as usize * height as usize * 3],
+                )
+                .unwrap(),
+            )
+        };
+        let large = make_frame(4, 4);
+        let small = make_frame(2, 2);
+        let stage = StageId::new("stage").unwrap();
+        let point = PixelPoint::new(
+            FiniteF64::new(3.0).unwrap(),
+            FiniteF64::new(3.0).unwrap(),
+            &large,
+        )
+        .unwrap();
+        let primitive = |source_stage_id, semantic| VisualizationPrimitive {
+            source_stage_id,
+            semantic,
+            geometry: VisualizationGeometry::PixelPointSet(
+                PixelPointSet::new(vec![point]).unwrap(),
+            ),
+        };
+        let mut bound = contract();
+        bound.visualization = vec![VisualizationDescriptor {
+            semantic: VisualizationSemantic::BestMatch,
+            geometry_kind: VisualizationGeometryKind::PixelPointSet,
+            coordinate_system: VisualizationCoordinateSystem::FramePixelTopLeftV1,
+            max_elements: 1,
+        }];
+        let valid = Visualization::Primitives(vec![primitive(
+            stage.clone(),
+            VisualizationSemantic::BestMatch,
+        )]);
+        assert_visualization_contract(&valid, &stage, &bound, &large);
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(&Visualization::None, &stage, &bound, &large)
+            })
+            .is_err()
+        );
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(
+                    &Visualization::Primitives(vec![]),
+                    &stage,
+                    &bound,
+                    &large,
+                )
+            })
+            .is_err()
+        );
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(&valid, &stage, &bound, &small)
+            })
+            .is_err()
+        );
+        let wrong_stage = Visualization::Primitives(vec![primitive(
+            StageId::new("other").unwrap(),
+            VisualizationSemantic::BestMatch,
+        )]);
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(&wrong_stage, &stage, &bound, &large)
+            })
+            .is_err()
+        );
+        let wrong_order = Visualization::Primitives(vec![primitive(
+            stage.clone(),
+            VisualizationSemantic::ExpectedTemplate,
+        )]);
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(&wrong_order, &stage, &bound, &large)
+            })
+            .is_err()
+        );
+        bound.visualization[0].max_elements = 0;
+        assert!(
+            std::panic::catch_unwind(|| {
+                assert_visualization_contract(&valid, &stage, &bound, &large)
+            })
+            .is_err()
+        );
     }
 }

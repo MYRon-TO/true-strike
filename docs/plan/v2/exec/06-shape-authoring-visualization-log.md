@@ -13,9 +13,9 @@
 | --- | --- | --- | --- |
 | 基线 | 通过 | — | WU0 后完整基线全绿 |
 | WU0 | 完成 | `c562b54` | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
-| WU1 | 完成 | 待提交 | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
-| WU2 | 待执行 | — | WU1 已通过 |
-| WU3 | 未开始 | — | 依赖 WU2 |
+| WU1 | 完成 | `2019765` | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
+| WU2 | 完成 | 待提交 | 公共图元纯值、类型化 descriptor、注册表和运行期验证完成 |
+| WU3 | 待执行 | — | WU2 已通过 |
 | WU4 | 未开始 | — | 依赖 WU2 |
 | WU5 | 未开始 | — | 依赖 WU3、WU4 |
 | WU6 | 未开始 | — | 依赖 WU2、WU3 |
@@ -68,6 +68,15 @@ cargo run --release --example shape_qualification -- --check-reports
 - 监督初审发现 SearchRegion 坐标误写为 ROI-local，并发现 template_bounds 坐标含糊；
 - 聚焦返工后，四类 inspection 图元统一为 `frame_pixel_top_left_v1`；候选使用独立 ROI-local 闭区间 `ShapeTemplateBounds`；
 - `git diff --check` 和目标术语/坐标检索通过；未修改代码，未运行运行期测试。
+
+### WU2：公共结果和可视化模型
+
+- 新增 OrderedStageOutput 类型，但按批准的分阶段边界暂不加入 InspectionCoreOutput，留待 WU6 原子接入；
+- 新增 FiniteF64 Frame 像素点、矩形、点集、四类 semantic、geometry、坐标系和 Visualization::Primitives；
+- 点集全局上限 8192，矩形和点构造校验固定 Frame 边界；
+- VisualizationDescriptor 从自由字符串改为类型化字段，注册表校验 semantic 唯一性、稳定顺序、geometry 配对和上限；
+- 新增通用运行期契约断言，校验 None/Primitives、StageId、数量、顺序、geometry 和 Frame；
+- Worker 全量测试、Clippy、格式及 diff 检查通过；监督者重跑 WU2 目标测试、格式和 diff 检查通过。
 
 ## 批准偏差
 

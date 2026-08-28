@@ -4,6 +4,10 @@ use crate::domain::id::{
     DecisionFieldId, OperatorId, ParameterFieldId, StageId, StageOutputFieldId,
 };
 use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
+use crate::inspection::result::{
+    MAX_PIXEL_POINT_SET_ELEMENTS, VisualizationCoordinateSystem, VisualizationGeometryKind,
+    VisualizationSemantic,
+};
 
 use super::error::{ParameterPath, ParameterPathSegment};
 use super::model::{ExpressionType, FiniteF64, ParameterValue};
@@ -169,7 +173,14 @@ pub struct DefectDescriptor {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct VisualizationDescriptor {
-    pub visualization_type: String,
+    pub semantic: VisualizationSemantic,
+    pub geometry_kind: VisualizationGeometryKind,
+    pub coordinate_system: VisualizationCoordinateSystem,
+    pub max_elements: usize,
+}
+
+impl VisualizationDescriptor {
+    pub const MAX_POINT_ELEMENTS: usize = MAX_PIXEL_POINT_SET_ELEMENTS;
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

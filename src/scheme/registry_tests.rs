@@ -533,3 +533,59 @@ fn control_character_editor_display_names_are_rejected() {
     descriptor.editor_display_name = "bad\nname".into();
     OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
+
+#[test]
+fn visualization_descriptors_reject_duplicates_order_geometry_and_maxima() {
+    use crate::inspection::result::{
+        VisualizationCoordinateSystem as Coordinate, VisualizationGeometryKind as Kind,
+        VisualizationSemantic as Semantic,
+    };
+    let item = |semantic, geometry_kind, max_elements| VisualizationDescriptor {
+        semantic,
+        geometry_kind,
+        coordinate_system: Coordinate::FramePixelTopLeftV1,
+        max_elements,
+    };
+    let rejected = |visualization| {
+        let mut descriptor = full_descriptor("visualization_test");
+        descriptor.output_contract.visualization = visualization;
+        std::panic::catch_unwind(|| {
+            OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1))
+        })
+        .is_err()
+    };
+    assert!(rejected(vec![
+        item(Semantic::BestMatch, Kind::PixelPointSet, 1),
+        item(Semantic::BestMatch, Kind::PixelPointSet, 1),
+    ]));
+    assert!(rejected(vec![
+        item(Semantic::BestMatch, Kind::PixelPointSet, 1),
+        item(Semantic::ExpectedTemplate, Kind::PixelPointSet, 1),
+    ]));
+    assert!(rejected(vec![item(
+        Semantic::SearchRegion,
+        Kind::PixelPointSet,
+        1
+    )]));
+    assert!(rejected(vec![item(
+        Semantic::ExpectedTemplate,
+        Kind::PixelPointSet,
+        VisualizationDescriptor::MAX_POINT_ELEMENTS + 1,
+    )]));
+
+    let mut valid = full_descriptor("visualization_valid");
+    valid.output_contract.visualization = vec![
+        item(Semantic::SearchRegion, Kind::PixelRect, 1),
+        item(Semantic::MissingTemplate, Kind::PixelPointSet, 0),
+    ];
+    OperatorRegistry::new(vec![valid], std::time::Duration::from_secs(1));
+}
+
+#[test]
+fn formal_color_and_shape_descriptors_remain_empty() {
+    assert!(
+        OperatorRegistry::formal()
+            .descriptors()
+            .all(|descriptor| descriptor.output_contract.visualization.is_empty())
+    );
+}
