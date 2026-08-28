@@ -56,24 +56,45 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             }
             Task::none()
         }
+        Message::EditInsertDisplayName(value) => {
+            shell.insert_display_name = value;
+            Task::none()
+        }
         Message::EditInsertField(field, value) => {
             set_color_field(&mut shell.insert_form, field, value);
             Task::none()
         }
         Message::InsertStage => {
+            if shell.new_stage_editor != Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
+                return Task::none();
+            }
             let Some(runtime) = shell.started.as_ref() else {
                 return Task::none();
             };
             let Screen::Edit(screen) = &runtime.snapshot.screen else {
                 return Task::none();
             };
-            match shell
-                .insert_form
-                .insert(generate_stage_id(&screen.draft), None)
-            {
-                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+            let parameters = match shell.insert_form.parameters() {
+                Ok(parameters) => parameters,
                 Err(error) => {
                     shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));
+                    return Task::none();
+                }
+            };
+            let request = operator_editor::StageInsertRequest {
+                kind: operator_editor::OperatorEditorKind::ColorMeanMatch,
+                display_name: shell.insert_display_name.clone(),
+                parameters,
+                before_stage_id: None,
+            };
+            match operator_editor::insert_stage_mutation(&screen.draft, request) {
+                Ok(mutation) => {
+                    shell.new_stage_editor = None;
+                    shell.roi_selection.cancel();
+                    update(shell, Message::SubmitMutation(mutation))
+                }
+                Err(error) => {
+                    shell.notice = Some(error.into());
                     Task::none()
                 }
             }
@@ -134,7 +155,7 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
                 )),
             )
         }
-        Message::SubmitStageParameters(index) | Message::SubmitStageDefinition(index) => {
+        Message::SubmitStageParameters(index) => {
             let Some(stage) = shell
                 .edit_form
                 .as_ref()
@@ -146,12 +167,7 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
                 shell.notice = Some("当前版本仅支持编辑 color_mean_match 阶段".into());
                 return Task::none();
             };
-            let result = if matches!(message, Message::SubmitStageParameters(_)) {
-                parameters.replace_parameters(stage.stage_id.clone())
-            } else {
-                parameters.replace_definition(stage.stage_id.clone())
-            };
-            match result {
+            match parameters.replace_parameters(stage.stage_id.clone()) {
                 Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
                 Err(error) => {
                     shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));

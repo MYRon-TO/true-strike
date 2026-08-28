@@ -86,6 +86,7 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             shell.roi_selection.cancel();
             shell.color_extraction = ColorExtractionState::Idle;
             shell.shape_authoring.clear();
+            shell.new_stage_editor = None;
             if let Some(Screen::Edit(screen)) = shell
                 .started
                 .as_ref()
@@ -98,6 +99,7 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 && let Ok(form) = ShapeTemplateMatchForm::from_parameters(&stage.parameters)
             {
                 shell.shape_form = form;
+                shell.new_stage_editor = None;
                 shell.shape_display_name = stage.display_name.clone();
             }
             Task::none()

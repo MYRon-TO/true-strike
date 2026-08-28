@@ -31,7 +31,8 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         )),
     ]
     .spacing(20)
-    .align_y(iced::Alignment::Center);
+    .align_y(iced::Alignment::Center)
+    .wrap();
 
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => centered_message_body("正在启动…"),
@@ -90,20 +91,31 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
                     .then_some(Message::EnterProduction)
             ),
         ]
-        .spacing(12),
+        .spacing(12)
+        .wrap(),
     ]
     .spacing(14)
     .max_width(680);
-    container(content)
-        .padding(24)
-        .center_x(Length::Fill)
-        .center_y(Length::Fill)
+    scrollable(container(content).padding(24).center_x(Length::Fill))
+        .direction(iced::widget::scrollable::Direction::Both {
+            vertical: iced::widget::scrollable::Scrollbar::new(),
+            horizontal: iced::widget::scrollable::Scrollbar::new(),
+        })
+        .height(Length::Fill)
         .into()
 }
 
 fn production_view<'a>(
     shell: &'a Shell,
     screen: &'a crate::app_controller::snapshot::ProductionScreenSnapshot,
+) -> Element<'a, Message> {
+    iced::widget::Responsive::new(move |size| production_content(shell, screen, size.width)).into()
+}
+
+fn production_content<'a>(
+    shell: &'a Shell,
+    screen: &'a crate::app_controller::snapshot::ProductionScreenSnapshot,
+    available_width: f32,
 ) -> Element<'a, Message> {
     let stages = if screen.stages.is_empty() {
         column![text("没有启用的阶段")].spacing(8)
@@ -165,23 +177,44 @@ fn production_view<'a>(
             ]
             .spacing(8),
         ]
-        .spacing(24),
-        row![
-            container(scrollable(stages))
-                .padding(10)
-                .width(240)
-                .height(Length::Fill),
-            container(preview)
-                .padding(10)
-                .width(Length::Fill)
-                .height(Length::Fill),
-            container(scrollable(result))
-                .padding(10)
-                .width(320)
-                .height(Length::Fill),
-        ]
-        .spacing(12)
-        .height(Length::Fill),
+        .spacing(24)
+        .wrap(),
+        {
+            let wide = available_width >= 1_180.0;
+            let panels = row![
+                container(scrollable(stages).width(Length::Fill).height(Length::Fill))
+                    .padding(10)
+                    .width(280)
+                    .height(Length::Fill),
+                container(preview)
+                    .padding(10)
+                    .width(if wide {
+                        Length::Fill
+                    } else {
+                        Length::Fixed(480.0)
+                    })
+                    .height(Length::Fill),
+                container(scrollable(result).width(Length::Fill).height(Length::Fill))
+                    .padding(10)
+                    .width(360)
+                    .height(Length::Fill),
+            ]
+            .spacing(12)
+            .height(Length::Fill);
+
+            let panels: Element<'a, Message> = if wide {
+                panels.into()
+            } else {
+                scrollable(panels)
+                    .direction(iced::widget::scrollable::Direction::Horizontal(
+                        iced::widget::scrollable::Scrollbar::new(),
+                    ))
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            };
+            panels
+        },
     ]
     .spacing(12)
     .height(Length::Fill)
@@ -211,12 +244,21 @@ fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> El
                 button("放弃修改并继续").on_press(Message::LeaveDiscard),
                 button("取消").on_press(Message::LeaveCancel),
             ]
-            .spacing(8),
+            .spacing(8)
+            .wrap(),
         ]
         .spacing(12),
         LeaveState::Saving(_) => {
             column![text("正在保存").size(24), text("保存成功后将继续原操作。"),].spacing(12)
         }
     };
-    container(content).padding(24).center(Length::Fill).into()
+    container(
+        scrollable(content).direction(iced::widget::scrollable::Direction::Both {
+            vertical: iced::widget::scrollable::Scrollbar::new(),
+            horizontal: iced::widget::scrollable::Scrollbar::new(),
+        }),
+    )
+    .padding(24)
+    .center(Length::Fill)
+    .into()
 }

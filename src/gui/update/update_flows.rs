@@ -143,6 +143,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.stage_selection.clear();
             shell.color_extraction = ColorExtractionState::Idle;
             shell.insert_form = ColorMeanMatchForm::default();
+            shell.new_stage_editor = None;
             shell.candidate_path = None;
             shell.notice = None;
             shell.presentation = None;

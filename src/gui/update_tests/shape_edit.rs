@@ -51,21 +51,10 @@ fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits(
 
 #[test]
 fn existing_shape_roi_interaction_updates_only_local_form_and_creates_no_mutation() {
-    let draft = draft_with_shape();
-    let stage_id = draft.stages[0].stage_id.clone();
-    let screen = EditScreenSnapshot {
-        mode_session_id: ModeSessionIdGenerator::new().next(),
-        config_path: std::path::PathBuf::from("draft.json"),
-        draft,
-        presentation: None,
-    };
     let mut shell = Shell::default();
-    let selected_shape = screen.draft.stages.iter().any(|stage| {
-        stage.stage_id == stage_id && stage.operator_id.as_str() == "shape_template_match"
-    });
-    let changed = interaction::apply_local_shape_roi(
+    let changed = interaction::apply_local_roi(
         &mut shell,
-        selected_shape,
+        roi::LocalRoiSource::ExistingShapeStage,
         preview_geometry::NormalizedRect {
             x: 0.2,
             y: 0.3,

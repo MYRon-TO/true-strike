@@ -11,6 +11,7 @@ pub mod form;
 mod frames;
 mod interaction;
 mod leave;
+mod operator_editor;
 mod preview_geometry;
 pub mod reference_candidates;
 mod refresh;
@@ -45,7 +46,7 @@ use edit::{
     EditError, EditFormState, ErrorTarget, ModifyObservation, ModifyOutcome, StageErrorArea,
 };
 use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
-use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
+use form::{ColorField, ColorMeanMatchForm};
 use form::{ShapeField, ShapeTemplateMatchForm};
 use frames::PreviewImage;
 use iced::{
@@ -102,6 +103,8 @@ struct Shell {
     edit_form: Option<EditFormState>,
     edit_error: Option<EditError>,
     insert_form: ColorMeanMatchForm,
+    insert_display_name: String,
+    new_stage_editor: Option<operator_editor::OperatorEditorKind>,
     shape_form: ShapeTemplateMatchForm,
     shape_display_name: String,
     selected_expression_path: Vec<usize>,
@@ -149,6 +152,10 @@ impl Default for Shell {
             edit_form: None,
             edit_error: None,
             insert_form: ColorMeanMatchForm::default(),
+            insert_display_name: operator_editor::OperatorEditorKind::ColorMeanMatch
+                .default_display_name()
+                .into(),
+            new_stage_editor: None,
             shape_form: ShapeTemplateMatchForm::default(),
             shape_display_name: "轮廓阶段".into(),
             selected_expression_path: vec![],
@@ -190,14 +197,16 @@ enum Message {
     EditStageDisplayName(String),
     SubmitStageDisplayName,
     EditStageField(usize, ColorField, String),
+    EditInsertDisplayName(String),
     EditInsertField(ColorField, String),
+    BeginNewColor,
+    CancelNewStage,
     InsertStage,
     RemoveStage(usize),
     MoveStageUp(usize),
     MoveStageDown(usize),
     ToggleStage(usize),
     SubmitStageParameters(usize),
-    SubmitStageDefinition(usize),
     SetDecisionRule(DecisionRuleForm),
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
@@ -263,7 +272,10 @@ impl fmt::Debug for Message {
             Self::EditStageDisplayName(_) => "EditStageDisplayName",
             Self::SubmitStageDisplayName => "SubmitStageDisplayName",
             Self::EditStageField(..) => "EditStageField",
+            Self::EditInsertDisplayName(_) => "EditInsertDisplayName",
             Self::EditInsertField(..) => "EditInsertField",
+            Self::BeginNewColor => "BeginNewColor",
+            Self::CancelNewStage => "CancelNewStage",
             Self::InsertStage => "InsertStage",
             Self::RemoveStage(_) => "RemoveStage",
             Self::MoveStageUp(_) => "MoveStageUp",
@@ -283,7 +295,6 @@ impl fmt::Debug for Message {
             Self::SubmitShapeParameters => "SubmitShapeParameters",
             Self::ToggleStage(_) => "ToggleStage",
             Self::SubmitStageParameters(_) => "SubmitStageParameters",
-            Self::SubmitStageDefinition(_) => "SubmitStageDefinition",
             Self::SetDecisionRule(_) => "SetDecisionRule",
             Self::SelectExpressionNode(_) => "SelectExpressionNode",
             Self::ReplaceExpressionNode(_) => "ReplaceExpressionNode",

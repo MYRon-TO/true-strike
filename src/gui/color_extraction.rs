@@ -57,7 +57,7 @@ impl ColorExtractionState {
     }
 
     pub(super) fn cancel(&mut self) -> bool {
-        if matches!(self, Self::Candidate(_)) {
+        if matches!(self, Self::Extracting { .. } | Self::Candidate(_)) {
             *self = Self::Idle;
             true
         } else {
@@ -316,10 +316,13 @@ mod tests {
     }
 
     #[test]
-    fn cancel_is_local_and_only_valid_for_candidate() {
+    fn cancel_is_local_for_extracting_and_candidate() {
         let session = ModeSessionIdGenerator::new().next();
         let mut state = ColorExtractionState::Idle;
         assert!(!state.cancel());
+        state.begin(StageId::new("color").unwrap(), 1);
+        assert!(state.cancel());
+        assert!(matches!(state, ColorExtractionState::Idle));
         state.begin(StageId::new("color").unwrap(), 1);
         state.receive(candidate(session, 1));
         assert!(state.cancel());

@@ -47,17 +47,14 @@ fn view<'a>(
 ) -> Element<'a, Message> {
     let selected_shape = selected_shape(shell, screen);
     let existing = placement == AuthoringPlacement::ExistingStage;
-    let locked = shell.command_in_flight
-        || shell.modify_observation.is_some()
-        || shell.shape_authoring.is_busy()
-        || !matches!(shell.color_extraction, ColorExtractionState::Idle);
+    let locked = operator_editor::editor_locked(shell);
     let field = |label: &'a str, value: &'a str, kind| {
-        let input = text_input(label, value);
-        if locked {
-            input
-        } else {
-            input.on_input(move |value| Message::EditShapeField(kind, value))
-        }
+        operator_editor::labeled_input(
+            label,
+            value,
+            move |value| Message::EditShapeField(kind, value),
+            locked,
+        )
     };
     let form = &shell.shape_form;
     let mut panel = column![
@@ -68,20 +65,13 @@ fn view<'a>(
         })
         .size(18)
     ];
-    if !existing && shell.shape_authoring.is_idle() {
-        return panel
-            .push(
-                button("开始新增轮廓").on_press_maybe((!locked).then_some(Message::BeginNewShape)),
-            )
-            .into();
-    }
     if !existing {
-        panel = panel.push(if locked {
-            text_input("阶段显示名称", &shell.shape_display_name)
-        } else {
-            text_input("阶段显示名称", &shell.shape_display_name)
-                .on_input(Message::EditShapeDisplayName)
-        });
+        panel = panel.push(operator_editor::labeled_input(
+            "阶段显示名称",
+            &shell.shape_display_name,
+            Message::EditShapeDisplayName,
+            locked,
+        ));
     }
     panel = panel.push(
         column![
@@ -89,7 +79,8 @@ fn view<'a>(
                 field("search_roi.x", &form.search_roi_x, ShapeField::SearchRoiX),
                 field("search_roi.y", &form.search_roi_y, ShapeField::SearchRoiY)
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 field(
                     "search_roi.width",
@@ -102,7 +93,8 @@ fn view<'a>(
                     ShapeField::SearchRoiHeight
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 field(
                     "低阈值",
@@ -115,7 +107,8 @@ fn view<'a>(
                     ShapeField::HighThreshold
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 field(
                     "最大 X 平移（推荐 15）",
@@ -128,7 +121,8 @@ fn view<'a>(
                     ShapeField::MaximumTranslationY
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 field(
                     "最大旋转（推荐 5°）",
@@ -141,7 +135,8 @@ fn view<'a>(
                     ShapeField::MaximumMatchDistance
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 field(
                     "最小覆盖率（推荐 0.77）",
@@ -154,7 +149,8 @@ fn view<'a>(
                     ShapeField::MaximumMissingRatio
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
             row![
                 button("提取新阶段候选").on_press_maybe(
                     (!existing
@@ -171,7 +167,7 @@ fn view<'a>(
                     (existing && !locked && selected_shape && shell.shape_authoring.is_idle())
                         .then_some(Message::ExtractExistingShape)
                 ),
-                button("普通参数更新").on_press_maybe(
+                button("更新参数").on_press_maybe(
                     (existing && !locked && selected_shape && shell.shape_authoring.is_idle())
                         .then_some(Message::SubmitShapeParameters)
                 ),
@@ -183,8 +179,17 @@ fn view<'a>(
                     }))
                     .then_some(Message::CancelShapeAuthoring)
                 ),
+                button("取消新增").on_press_maybe(
+                    (!existing
+                        && matches!(
+                            shell.shape_authoring,
+                            ShapeAuthoringState::SelectingNewStageRoi { .. }
+                        ))
+                    .then_some(Message::CancelNewStage)
+                ),
             ]
-            .spacing(4),
+            .spacing(4)
+            .wrap(),
         ]
         .spacing(5),
     );
@@ -220,17 +225,11 @@ fn view<'a>(
                     summary.canonical_width, summary.canonical_height, summary.edge_count
                 )),
                 roi::shape_candidate_preview(candidate),
-                row![
-                    button("应用候选").on_press_maybe(
-                        (!shell.command_in_flight && shell.modify_observation.is_none())
-                            .then_some(Message::ConfirmShapeCandidate)
-                    ),
-                    button("取消候选").on_press_maybe(
-                        (!shell.command_in_flight && shell.modify_observation.is_none())
-                            .then_some(Message::CancelShapeAuthoring)
-                    )
-                ]
-                .spacing(6),
+                operator_editor::candidate_actions(
+                    Message::ConfirmShapeCandidate,
+                    Message::CancelShapeAuthoring,
+                    !shell.command_in_flight && shell.modify_observation.is_none(),
+                ),
             ]
             .spacing(4),
         );

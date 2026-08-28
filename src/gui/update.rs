@@ -33,13 +33,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::SubmitStageDisplayName
                 | Message::EditStageField(..)
                 | Message::EditInsertField(..)
+                | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
                 | Message::MoveStageUp(_)
                 | Message::MoveStageDown(_)
                 | Message::ToggleStage(_)
                 | Message::SubmitStageParameters(_)
-                | Message::SubmitStageDefinition(_)
                 | Message::SetDecisionRule(_)
                 | Message::ReplaceExpressionNode(_)
                 | Message::AddExpressionOperand(_)
@@ -64,13 +64,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::SubmitStageDisplayName
                 | Message::EditStageField(..)
                 | Message::EditInsertField(..)
+                | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
                 | Message::MoveStageUp(_)
                 | Message::MoveStageDown(_)
                 | Message::ToggleStage(_)
                 | Message::SubmitStageParameters(_)
-                | Message::SubmitStageDefinition(_)
                 | Message::SetDecisionRule(_)
                 | Message::ReplaceExpressionNode(_)
                 | Message::AddExpressionOperand(_)
@@ -106,6 +106,8 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::ColorTargetExtracted(_)
         | Message::CancelColorTarget
         | Message::ConfirmColorTarget
+        | Message::BeginNewColor
+        | Message::CancelNewStage
         | Message::BeginNewShape
         | Message::EditShapeField(..)
         | Message::EditShapeDisplayName(_)
@@ -121,13 +123,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::SubmitName
         | Message::EditStageField(..)
         | Message::EditInsertField(..)
+        | Message::EditInsertDisplayName(_)
         | Message::InsertStage
         | Message::RemoveStage(_)
         | Message::MoveStageUp(_)
         | Message::MoveStageDown(_)
         | Message::ToggleStage(_)
         | Message::SubmitStageParameters(_)
-        | Message::SubmitStageDefinition(_)
         | Message::SetDecisionRule(_)
         | Message::SelectExpressionNode(_)
         | Message::ReplaceExpressionNode(_)
@@ -243,19 +245,16 @@ pub(super) fn candidate_mutation(
         })
     } else {
         let parameters = new_candidate_parameters(candidate, form)?;
-        Ok(DraftMutation::InsertStage {
-            before_stage_id: None,
-            stage: crate::scheme::StageConfig {
-                stage_id: generate_stage_id(draft),
+        operator_editor::insert_stage_mutation(
+            draft,
+            operator_editor::StageInsertRequest {
+                kind: operator_editor::OperatorEditorKind::ShapeTemplateMatch,
                 display_name: display_name.into(),
-                operator_id: crate::domain::id::OperatorId::new(
-                    shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID,
-                )
-                .expect("static operator id"),
-                enabled: true,
                 parameters,
+                before_stage_id: None,
             },
-        })
+        )
+        .map_err(|_| ())
     }
 }
 

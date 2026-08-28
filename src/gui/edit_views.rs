@@ -5,7 +5,15 @@ pub(super) fn edit_view<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
 ) -> Element<'a, Message> {
-    let locked = shell.command_in_flight || shell.modify_observation.is_some();
+    iced::widget::Responsive::new(move |size| edit_content(shell, screen, size.width)).into()
+}
+
+fn edit_content<'a>(
+    shell: &'a Shell,
+    screen: &'a EditScreenSnapshot,
+    available_width: f32,
+) -> Element<'a, Message> {
+    let locked = operator_editor::editor_locked(shell);
     let Some(form) = shell.edit_form.as_ref() else {
         return container(text("正在等待完整草稿信息…"))
             .center(Length::Fill)
@@ -51,20 +59,56 @@ pub(super) fn edit_view<'a>(
                         .on_press_maybe((!locked).then_some(Message::ToggleStage(index))),
                     button("移除").on_press_maybe((!locked).then_some(Message::RemoveStage(index))),
                 ]
-                .spacing(4),
+                .spacing(4)
+                .wrap(),
             ]
             .spacing(4),
         );
     }
-    stage_list = stage_list
-        .push(text("新增 color_mean_match 阶段").size(18))
-        .push(color_form_view(
-            &shell.insert_form,
-            Message::EditInsertField,
-            locked,
-        ))
-        .push(button("在末尾新增阶段").on_press_maybe((!locked).then_some(Message::InsertStage)));
-    stage_list = stage_list.push(shape_authoring_view::new_stage_view(shell, screen));
+    stage_list = stage_list.push(text("新增检测阶段").size(18));
+    match shell.new_stage_editor {
+        None => {
+            stage_list = stage_list.push(
+                row![
+                    button("开始新增颜色")
+                        .on_press_maybe((!locked).then_some(Message::BeginNewColor)),
+                    button("开始新增轮廓")
+                        .on_press_maybe((!locked).then_some(Message::BeginNewShape)),
+                ]
+                .spacing(6)
+                .wrap(),
+            );
+        }
+        Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
+            stage_list = stage_list
+                .push(text("ROI 颜色均值匹配"))
+                .push(disableable_input(
+                    "阶段显示名称",
+                    &shell.insert_display_name,
+                    Message::EditInsertDisplayName,
+                    locked,
+                ))
+                .push(color_form_view(
+                    &shell.insert_form,
+                    Message::EditInsertField,
+                    locked,
+                ))
+                .push(
+                    row![
+                        button("新增颜色阶段")
+                            .on_press_maybe((!locked).then_some(Message::InsertStage)),
+                        button("取消新增").on_press_maybe(
+                            (!shell.command_in_flight).then_some(Message::CancelNewStage)
+                        ),
+                    ]
+                    .spacing(6)
+                    .wrap(),
+                );
+        }
+        Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) => {
+            stage_list = stage_list.push(shape_authoring_view::new_stage_view(shell, screen));
+        }
+    }
 
     let parameters: Element<'a, Message> = selected_index.map_or_else(
         || container(text("未选择阶段")).center_x(Length::Fill).into(),
@@ -106,7 +150,8 @@ pub(super) fn edit_view<'a>(
                     button("提交阶段名称")
                         .on_press_maybe((!locked).then_some(Message::SubmitStageDisplayName),),
                 ]
-                .spacing(6),
+                .spacing(6)
+                .wrap(),
             );
             if let Some(error) = name_error {
                 panel = panel.push(text(error));
@@ -122,17 +167,9 @@ pub(super) fn edit_view<'a>(
                         move |field, value| Message::EditStageField(index, field, value),
                         locked,
                     ))
-                    .push(
-                        row![
-                            button("更新参数").on_press_maybe(
-                                (!locked).then_some(Message::SubmitStageParameters(index))
-                            ),
-                            button("更新阶段定义").on_press_maybe(
-                                (!locked).then_some(Message::SubmitStageDefinition(index))
-                            ),
-                        ]
-                        .spacing(6),
-                    );
+                    .push(button("更新参数").on_press_maybe(
+                        (!locked).then_some(Message::SubmitStageParameters(index)),
+                    ));
                 panel = panel.push(color_extraction_view::view(shell, screen, index));
             } else if !is_shape {
                 panel = panel.push(text("当前阶段类型不支持参数编辑"));
@@ -151,7 +188,8 @@ pub(super) fn edit_view<'a>(
             disableable_input("方案名称", &form.name, Message::EditName, locked),
             button("修改名称").on_press_maybe((!locked).then_some(Message::SubmitName)),
         ]
-        .spacing(6),
+        .spacing(6)
+        .wrap(),
         decision_rule_view(
             &form.decision_rule,
             &shell.selected_expression_path,
@@ -186,44 +224,75 @@ pub(super) fn edit_view<'a>(
                 button("保存").on_press_maybe((!locked).then_some(Message::SaveDraft)),
                 button("返回主页").on_press_maybe((!locked).then_some(Message::ReturnHome)),
             ]
-            .spacing(8),
+            .spacing(8)
+            .wrap(),
         ]
-        .spacing(20),
-        row![
-            container(scrollable(stage_list))
+        .spacing(20)
+        .wrap(),
+        {
+            let wide = available_width >= 1_300.0;
+            let panels = row![
+                container(
+                    scrollable(stage_list)
+                        .width(Length::Fill)
+                        .height(Length::Fill)
+                )
                 .padding(8)
-                .width(300)
+                .width(340)
                 .height(Length::Fill),
-            container(
-                column![
-                    text("实时预览").size(20),
-                    roi::preview(
-                        shell.preview.clone(),
-                        roi::authoritative_edit_roi(screen, shell.stage_selection.selected()),
-                        shell.roi_selection.temporary_rect(),
-                        !locked && shell.leave_state.is_none(),
-                        shell.roi_selection.is_dragging(),
-                        shell.result_flash.tone(),
-                    ),
-                    text("最近一次测试结果").size(20),
-                    scrollable(result_views::presentation_view(
-                        screen.presentation.as_deref(),
-                        shell.presentation.as_ref()
+                container(
+                    column![
+                        text("实时预览").size(20),
+                        roi::preview(
+                            shell.preview.clone(),
+                            roi::authoritative_edit_roi(screen, shell.stage_selection.selected()),
+                            shell.roi_selection.temporary_rect(),
+                            !locked && shell.leave_state.is_none(),
+                            shell.roi_selection.is_dragging(),
+                            shell.result_flash.tone(),
+                        ),
+                        text("最近一次测试结果").size(20),
+                        scrollable(result_views::presentation_view(
+                            screen.presentation.as_deref(),
+                            shell.presentation.as_ref()
+                        ))
+                        .width(Length::Fill)
+                        .height(160),
+                    ]
+                    .spacing(8),
+                )
+                .padding(8)
+                .width(if wide {
+                    Length::Fill
+                } else {
+                    Length::Fixed(480.0)
+                })
+                .height(Length::Fill),
+                container(
+                    scrollable(column![parameters, scheme_editor].spacing(16))
+                        .width(Length::Fill)
+                        .height(Length::Fill),
+                )
+                .padding(8)
+                .width(480)
+                .height(Length::Fill),
+            ]
+            .spacing(10)
+            .height(Length::Fill);
+
+            let panels: Element<'a, Message> = if wide {
+                panels.into()
+            } else {
+                scrollable(panels)
+                    .direction(iced::widget::scrollable::Direction::Horizontal(
+                        iced::widget::scrollable::Scrollbar::new(),
                     ))
-                    .height(160),
-                ]
-                .spacing(8)
-            )
-            .padding(8)
-            .width(Length::Fill)
-            .height(Length::Fill),
-            container(scrollable(column![parameters, scheme_editor].spacing(16)))
-                .padding(8)
-                .width(430)
-                .height(Length::Fill),
-        ]
-        .spacing(10)
-        .height(Length::Fill),
+                    .width(Length::Fill)
+                    .height(Length::Fill)
+                    .into()
+            };
+            panels
+        },
     ]
     .spacing(10)
     .height(Length::Fill)
@@ -231,20 +300,15 @@ pub(super) fn edit_view<'a>(
 }
 
 fn disableable_input<'a, F>(
-    placeholder: &'a str,
+    label: &'a str,
     value: &'a str,
     on_input: F,
     disabled: bool,
-) -> iced::widget::TextInput<'a, Message>
+) -> Element<'a, Message>
 where
     F: Fn(String) -> Message + 'a,
 {
-    let input = text_input(placeholder, value);
-    if disabled {
-        input
-    } else {
-        input.on_input(on_input)
-    }
+    operator_editor::labeled_input(label, value, on_input, disabled)
 }
 
 fn color_form_view<'a, F>(
@@ -256,19 +320,15 @@ where
     F: Fn(ColorField, String) -> Message + Copy + 'a,
 {
     let field = |label: &'a str, value: &'a str, kind| {
-        let input = text_input(label, value);
-        if disabled {
-            input
-        } else {
-            input.on_input(move |value| message(kind, value))
-        }
+        operator_editor::labeled_input(label, value, move |value| message(kind, value), disabled)
     };
     column![
         row![
             field("ROI 横坐标 roi.x", &form.roi_x, ColorField::RoiX),
             field("ROI 纵坐标 roi.y", &form.roi_y, ColorField::RoiY)
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
         row![
             field("ROI 宽度 roi.width", &form.roi_width, ColorField::RoiWidth),
             field(
@@ -277,7 +337,8 @@ where
                 ColorField::RoiHeight
             )
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
         row![
             field(
                 "目标色相 target.h_deg",
@@ -287,7 +348,8 @@ where
             field("目标饱和度 target.s", &form.target_s, ColorField::TargetS),
             field("目标明度 target.v", &form.target_v, ColorField::TargetV)
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
         row![
             field(
                 "容差色相 tolerance.h_deg",
@@ -305,7 +367,8 @@ where
                 ColorField::ToleranceV
             )
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
     ]
     .spacing(4)
 }
@@ -330,7 +393,8 @@ fn decision_rule_view<'a>(
                 DecisionRuleForm::Expression(ExpressionNodeForm::default())
             ))),
         ]
-        .spacing(4),
+        .spacing(4)
+        .wrap(),
     ]
     .spacing(6);
     match rule {
@@ -401,7 +465,8 @@ fn expression_tree_view<'a>(
                             }
                         }))
                     ]
-                    .spacing(4),
+                    .spacing(4)
+                    .wrap(),
                 );
             }
         }

@@ -15,9 +15,11 @@ mod previews;
 pub(super) use previews::{inspection_preview, preview, shape_candidate_preview};
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum LocalShapeRoiSource {
-    NewStage { source_draft_version: u64 },
-    ExistingStage,
+pub enum LocalRoiSource {
+    NewColorStage { source_draft_version: u64 },
+    NewShapeStage { source_draft_version: u64 },
+    ExistingColorStage,
+    ExistingShapeStage,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -29,20 +31,15 @@ pub enum RoiSelection {
         stage_id: StageId,
         start: Point,
         current: Point,
-        local_shape_source: Option<LocalShapeRoiSource>,
+        local_source: Option<LocalRoiSource>,
     },
-    /// GUI-local search ROI for shape extraction. It is deliberately not a draft mutation.
-    LocalShapePending {
+    /// GUI-local ROI form value. It is deliberately not a draft mutation.
+    LocalPending {
         mode_session_id: crate::domain::id::ModeSessionId,
         stage_id: StageId,
         pending_roi: NormalizedRect,
         preview_size: Option<(u32, u32)>,
-        source: LocalShapeRoiSource,
-    },
-    Submitting {
-        mode_session_id: crate::domain::id::ModeSessionId,
-        stage_id: StageId,
-        pending_roi: NormalizedRect,
+        source: LocalRoiSource,
     },
 }
 
@@ -50,9 +47,7 @@ impl RoiSelection {
     pub fn temporary_rect(&self) -> Option<NormalizedRect> {
         match self {
             Self::Dragging { start, current, .. } => preview_geometry::drag_rect(*start, *current),
-            Self::LocalShapePending { pending_roi, .. } | Self::Submitting { pending_roi, .. } => {
-                Some(*pending_roi)
-            }
+            Self::LocalPending { pending_roi, .. } => Some(*pending_roi),
             Self::Idle => None,
         }
     }

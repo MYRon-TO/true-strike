@@ -1,4 +1,4 @@
-use super::roi::LocalShapeRoiSource as RoiLocalShapeSource;
+use super::roi::LocalRoiSource;
 use super::*;
 
 pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
@@ -34,6 +34,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 if shell.edit_session_id != Some(screen.mode_session_id) {
                     shell.color_extraction = ColorExtractionState::Idle;
                     shell.shape_authoring.clear();
+                    shell.new_stage_editor = None;
                     shell.edit_session_id = Some(screen.mode_session_id);
                     shell.unsaved_changes = false;
                     shell.leave_state = None;
@@ -125,7 +126,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .map(|frame| (frame.image().width().get(), frame.image().height().get()));
             if matches!(
                 shell.roi_selection,
-                RoiSelection::LocalShapePending {
+                RoiSelection::LocalPending {
                     preview_size: Some(source_size),
                     ..
                 } if current_size != Some(source_size)
@@ -135,9 +136,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         PreviewFrameRefresh::Cleared => {
             shell.preview = None;
-            if !matches!(shell.roi_selection, RoiSelection::Submitting { .. }) {
-                shell.roi_selection.cancel();
-            }
+            shell.roi_selection.cancel();
         }
         PreviewFrameRefresh::Reused => {}
     }
@@ -154,23 +153,23 @@ pub(super) fn roi_selection_stale(
         RoiSelection::Dragging {
             mode_session_id,
             stage_id,
-            local_shape_source,
+            local_source,
             ..
         } => {
             *mode_session_id != screen.mode_session_id
-                || match local_shape_source {
-                    Some(RoiLocalShapeSource::NewStage {
-                        source_draft_version,
-                    }) => *source_draft_version != screen.draft.draft_version,
+                || match local_source {
+                    Some(
+                        LocalRoiSource::NewColorStage {
+                            source_draft_version,
+                        }
+                        | LocalRoiSource::NewShapeStage {
+                            source_draft_version,
+                        },
+                    ) => *source_draft_version != screen.draft.draft_version,
                     _ => selected != Some(stage_id),
                 }
         }
-        RoiSelection::Submitting {
-            mode_session_id,
-            stage_id,
-            ..
-        } => *mode_session_id != screen.mode_session_id || selected != Some(stage_id),
-        RoiSelection::LocalShapePending {
+        RoiSelection::LocalPending {
             mode_session_id,
             stage_id,
             preview_size: source_size,
@@ -179,10 +178,15 @@ pub(super) fn roi_selection_stale(
         } => {
             *mode_session_id != screen.mode_session_id
                 || match source {
-                    RoiLocalShapeSource::NewStage {
+                    LocalRoiSource::NewColorStage {
+                        source_draft_version,
+                    }
+                    | LocalRoiSource::NewShapeStage {
                         source_draft_version,
                     } => *source_draft_version != screen.draft.draft_version,
-                    RoiLocalShapeSource::ExistingStage => selected != Some(stage_id),
+                    LocalRoiSource::ExistingColorStage | LocalRoiSource::ExistingShapeStage => {
+                        selected != Some(stage_id)
+                    }
                 }
                 || source_size.is_some_and(|source_size| preview_size != Some(source_size))
         }

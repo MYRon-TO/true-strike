@@ -92,7 +92,7 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
     assert!(shell.modify_observation.is_none());
     assert!(matches!(
         shell.roi_selection,
-        RoiSelection::LocalShapePending { .. }
+        RoiSelection::LocalPending { .. }
     ));
     assert_eq!(
         shell.roi_selection.temporary_rect(),
@@ -107,7 +107,7 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
         shell.roi_selection,
         RoiSelection::Dragging {
             ref stage_id,
-            local_shape_source: Some(roi::LocalShapeRoiSource::NewStage { .. }),
+            local_source: Some(roi::LocalRoiSource::NewShapeStage { .. }),
             ..
         } if stage_id.as_str() == "shape_new_roi"
     ));

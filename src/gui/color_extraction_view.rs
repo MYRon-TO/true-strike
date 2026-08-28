@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::scheme::operators::color_mean_match::{ACHROMATIC_S_THRESHOLD, BLACK_V_THRESHOLD};
-use iced::widget::{column, row};
+use iced::widget::column;
 
 const ACHROMATIC_NOTE: &str = "色相不参与匹配，仍比较饱和度和明度";
 
@@ -27,7 +27,7 @@ pub(super) fn view<'a>(
             );
         }
         ColorExtractionState::Extracting { .. } => {
-            content = content.push(button("正在提取目标颜色…"));
+            content = content.push(button("取消提取").on_press(Message::CancelColorTarget));
         }
         ColorExtractionState::Candidate(candidate) => {
             let source_preview = frames::preview_frame_image(&candidate.source_frame);
@@ -61,16 +61,11 @@ pub(super) fn view<'a>(
                     ))
                     .height(180),
                 )
-                .push(
-                    row![
-                        button("应用候选").on_press_maybe(
-                            candidate_application_enabled(shell)
-                                .then_some(Message::ConfirmColorTarget),
-                        ),
-                        button("取消").on_press(Message::CancelColorTarget)
-                    ]
-                    .spacing(6),
-                );
+                .push(operator_editor::candidate_actions(
+                    Message::ConfirmColorTarget,
+                    Message::CancelColorTarget,
+                    candidate_application_enabled(shell),
+                ));
         }
         ColorExtractionState::Applying(_) => {
             content = content.push(button("正在应用候选…"));

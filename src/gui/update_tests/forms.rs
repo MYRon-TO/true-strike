@@ -71,7 +71,7 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
         ShapeAuthoringState::SelectingNewStageRoi { .. }
     ));
     assert_eq!(shell.shape_form, ShapeTemplateMatchForm::default());
-    assert!(shell.shape_display_name.is_empty());
+    assert_eq!(shell.shape_display_name, "轮廓阶段");
 
     let _ = update(
         &mut shell,
@@ -81,6 +81,32 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
     assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
     assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
     cleanup_shell(shell, barrier).await;
+}
+
+#[test]
+fn new_color_roi_updates_only_the_insert_form() {
+    let mut shell = Shell::default();
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    let roi = preview_geometry::NormalizedRect {
+        x: 0.1,
+        y: 0.2,
+        width: 0.3,
+        height: 0.4,
+    };
+
+    assert!(interaction::apply_local_roi(
+        &mut shell,
+        roi::LocalRoiSource::NewColorStage {
+            source_draft_version: 0,
+        },
+        roi,
+    ));
+    assert_eq!(shell.insert_form.roi_x, "0.1");
+    assert_eq!(shell.insert_form.roi_y, "0.2");
+    assert_eq!(shell.insert_form.roi_width, "0.3");
+    assert_eq!(shell.insert_form.roi_height, "0.4");
+    assert!(shell.modify_observation.is_none());
+    assert!(!shell.command_in_flight);
 }
 
 #[test]
@@ -130,12 +156,12 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
         width: 0.3,
         height: 0.4,
     };
-    let selection = RoiSelection::LocalShapePending {
+    let selection = RoiSelection::LocalPending {
         mode_session_id: session,
         stage_id: StageId::new("shape_new_roi").unwrap(),
         pending_roi: roi,
         preview_size: Some((640, 480)),
-        source: roi::LocalShapeRoiSource::NewStage {
+        source: roi::LocalRoiSource::NewShapeStage {
             source_draft_version: 7,
         },
     };
@@ -168,8 +194,8 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
     assert_eq!(selection.temporary_rect(), Some(roi));
     assert!(matches!(
         selection,
-        RoiSelection::LocalShapePending {
-            source: roi::LocalShapeRoiSource::NewStage {
+        RoiSelection::LocalPending {
+            source: roi::LocalRoiSource::NewShapeStage {
                 source_draft_version: 7
             },
             ..

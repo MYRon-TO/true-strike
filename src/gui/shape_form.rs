@@ -109,6 +109,13 @@ impl ShapeTemplateMatchForm {
         Ok(Self::from_parsed(&parsed))
     }
 
+    pub(crate) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
+        self.search_roi_x = roi.x.to_string();
+        self.search_roi_y = roi.y.to_string();
+        self.search_roi_width = roi.width.to_string();
+        self.search_roi_height = roi.height.to_string();
+    }
+
     pub fn authoring_values(&self) -> Result<AuthoringValues, ShapeFormError> {
         let x = parse_float(&self.search_roi_x, ShapeField::SearchRoiX)?;
         let y = parse_float(&self.search_roi_y, ShapeField::SearchRoiY)?;

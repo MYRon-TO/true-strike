@@ -89,6 +89,13 @@ impl ColorMeanMatchForm {
         })
     }
 
+    pub(super) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
+        self.roi_x = roi.x.to_string();
+        self.roi_y = roi.y.to_string();
+        self.roi_width = roi.width.to_string();
+        self.roi_height = roi.height.to_string();
+    }
+
     pub fn parameters(&self) -> Result<ParameterValue, FormError> {
         let value = |text: &str, field| parse_finite(text, field).map(ParameterValue::Float64);
         Ok(ParameterValue::Object(vec![
@@ -143,19 +150,6 @@ impl ColorMeanMatchForm {
             stage_id,
             parameters: self.parameters()?,
         })
-    }
-
-    pub(super) fn replace_roi(
-        &self,
-        stage_id: StageId,
-        roi: crate::gui::preview_geometry::NormalizedRect,
-    ) -> Result<DraftMutation, FormError> {
-        let mut updated = self.clone();
-        updated.roi_x = roi.x.to_string();
-        updated.roi_y = roi.y.to_string();
-        updated.roi_width = roi.width.to_string();
-        updated.roi_height = roi.height.to_string();
-        updated.replace_parameters(stage_id)
     }
 
     pub fn replace_definition(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
@@ -306,8 +300,8 @@ mod tests {
     }
 
     #[test]
-    fn roi_replacement_changes_only_roi_and_builds_one_parameter_mutation() {
-        let original = complete_form();
+    fn local_roi_update_changes_only_form_until_explicit_parameter_mutation() {
+        let mut original = complete_form();
         let id = StageId::new("stage").unwrap();
         let roi = crate::gui::preview_geometry::NormalizedRect {
             x: 0.25,
@@ -315,7 +309,8 @@ mod tests {
             width: 0.5,
             height: 0.75,
         };
-        let mutation = original.replace_roi(id.clone(), roi).unwrap();
+        original.set_roi(roi);
+        let mutation = original.replace_parameters(id.clone()).unwrap();
         let DraftMutation::ReplaceStageParameters {
             stage_id,
             parameters,
