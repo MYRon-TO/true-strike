@@ -17,6 +17,7 @@ mod refresh;
 mod result_views;
 mod roi;
 mod shape_authoring;
+mod shape_authoring_view;
 mod shutdown;
 mod stage_selection;
 mod texts;
@@ -45,6 +46,7 @@ use edit::{
 };
 use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
 use form::{ColorField, ColorMeanMatchForm, generate_stage_id};
+use form::{ShapeField, ShapeTemplateMatchForm};
 use frames::PreviewImage;
 use iced::{
     Element, Length, Subscription, Task,
@@ -63,7 +65,8 @@ use crate::{
         actor::AppControllerClient,
         message::{
             EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
-            ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+            ExtractShapeTemplateResponse, ModifyDraftResponse, ReturnHomeResponse,
+            SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
             StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::{
@@ -99,6 +102,8 @@ struct Shell {
     edit_form: Option<EditFormState>,
     edit_error: Option<EditError>,
     insert_form: ColorMeanMatchForm,
+    shape_form: ShapeTemplateMatchForm,
+    shape_display_name: String,
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
     preview_slot: PreviewFrameSlot,
@@ -144,6 +149,8 @@ impl Default for Shell {
             edit_form: None,
             edit_error: None,
             insert_form: ColorMeanMatchForm::default(),
+            shape_form: ShapeTemplateMatchForm::default(),
+            shape_display_name: "轮廓阶段".into(),
             selected_expression_path: vec![],
             notice: None,
             preview_slot: PreviewFrameSlot::new(),
@@ -206,6 +213,15 @@ enum Message {
     ColorTargetExtracted(ExtractColorTargetResponse),
     CancelColorTarget,
     ConfirmColorTarget,
+    BeginNewShape,
+    EditShapeField(ShapeField, String),
+    EditShapeDisplayName(String),
+    ExtractNewShape,
+    ExtractExistingShape,
+    ShapeExtracted(u64, ExtractShapeTemplateResponse),
+    CancelShapeAuthoring,
+    ConfirmShapeCandidate,
+    SubmitShapeParameters,
     SubmitMutation(DraftMutation),
     Modified(ModifyDraftResponse),
     ValidateDraft,
@@ -256,6 +272,15 @@ impl fmt::Debug for Message {
             Self::ColorTargetExtracted(_) => "ColorTargetExtracted",
             Self::CancelColorTarget => "CancelColorTarget",
             Self::ConfirmColorTarget => "ConfirmColorTarget",
+            Self::BeginNewShape => "BeginNewShape",
+            Self::EditShapeField(..) => "EditShapeField",
+            Self::EditShapeDisplayName(_) => "EditShapeDisplayName",
+            Self::ExtractNewShape => "ExtractNewShape",
+            Self::ExtractExistingShape => "ExtractExistingShape",
+            Self::ShapeExtracted(..) => "ShapeExtracted",
+            Self::CancelShapeAuthoring => "CancelShapeAuthoring",
+            Self::ConfirmShapeCandidate => "ConfirmShapeCandidate",
+            Self::SubmitShapeParameters => "SubmitShapeParameters",
             Self::ToggleStage(_) => "ToggleStage",
             Self::SubmitStageParameters(_) => "SubmitStageParameters",
             Self::SubmitStageDefinition(_) => "SubmitStageDefinition",

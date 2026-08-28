@@ -172,6 +172,30 @@ pub(super) fn inspection_response_text(response: &StartProductionInspectionRespo
     }
 }
 
+pub(super) fn shape_extraction_response_text(response: &ExtractShapeTemplateResponse) -> String {
+    match response {
+        ExtractShapeTemplateResponse::Candidate(_) => "轮廓候选已提取".into(),
+        ExtractShapeTemplateResponse::ShuttingDown => "应用正在关闭，无法提取轮廓".into(),
+        ExtractShapeTemplateResponse::InvalidMode(_) => "当前不在编辑模式，无法提取轮廓".into(),
+        ExtractShapeTemplateResponse::DraftVersionConflict { .. } => {
+            "草稿版本已变化，请基于最新版本重新提取".into()
+        }
+        ExtractShapeTemplateResponse::StageNotFound(_) => "目标阶段不存在，请重新选择阶段".into(),
+        ExtractShapeTemplateResponse::OperatorMismatch { .. } => "目标阶段不是轮廓匹配算子".into(),
+        ExtractShapeTemplateResponse::InvalidRoi => "搜索区域无效，请重新框选画面内区域".into(),
+        ExtractShapeTemplateResponse::InvalidThresholds => "轮廓阈值无效，请检查高低阈值".into(),
+        ExtractShapeTemplateResponse::NoFrame => "没有可用画面，请等待相机帧后重试".into(),
+        ExtractShapeTemplateResponse::NoEdges => "搜索区域内没有检测到轮廓边缘".into(),
+        ExtractShapeTemplateResponse::TooFewEdges => "轮廓边缘过少，至少需要 32 个边缘点".into(),
+        ExtractShapeTemplateResponse::TooManyEdges => "轮廓边缘过多，超过 8192 个边缘点上限".into(),
+        ExtractShapeTemplateResponse::EdgesTouchRoiBoundary => {
+            "轮廓接触搜索区域边界，请扩大或移动搜索区域".into()
+        }
+        ExtractShapeTemplateResponse::ResourceLimitExceeded => "轮廓尺寸或容量超过资源上限".into(),
+        ExtractShapeTemplateResponse::ExtractionFailed => "轮廓提取发生内部错误，请重试".into(),
+    }
+}
+
 pub(super) fn modify_error_text(response: &ModifyDraftResponse) -> String {
     match response {
         ModifyDraftResponse::ShuttingDown => shutting_down_text(),
@@ -333,6 +357,57 @@ mod color_extraction_tests {
                     .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
             );
             assert!(!texts[..index].contains(text));
+        }
+    }
+}
+
+#[cfg(test)]
+mod shape_extraction_tests {
+    use super::*;
+    use crate::domain::id::{OperatorId, StageId};
+
+    #[test]
+    fn every_structured_shape_failure_has_a_distinct_specific_chinese_reason() {
+        let responses = vec![
+            ExtractShapeTemplateResponse::ShuttingDown,
+            ExtractShapeTemplateResponse::InvalidMode(
+                crate::app_controller::message::InvalidMode {
+                    command: crate::app_controller::message::AppCommandKind::ExtractShapeTemplate,
+                    actual: crate::app_controller::state::AppMode::Home,
+                    expected: crate::app_controller::state::AppMode::EditMode,
+                },
+            ),
+            ExtractShapeTemplateResponse::DraftVersionConflict {
+                expected: 1,
+                actual: 2,
+            },
+            ExtractShapeTemplateResponse::StageNotFound(StageId::new("missing").unwrap()),
+            ExtractShapeTemplateResponse::OperatorMismatch {
+                stage_id: StageId::new("shape").unwrap(),
+                actual_operator_id: OperatorId::new("color_mean_match").unwrap(),
+            },
+            ExtractShapeTemplateResponse::InvalidRoi,
+            ExtractShapeTemplateResponse::InvalidThresholds,
+            ExtractShapeTemplateResponse::NoFrame,
+            ExtractShapeTemplateResponse::NoEdges,
+            ExtractShapeTemplateResponse::TooFewEdges,
+            ExtractShapeTemplateResponse::TooManyEdges,
+            ExtractShapeTemplateResponse::EdgesTouchRoiBoundary,
+            ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ExtractShapeTemplateResponse::ExtractionFailed,
+        ];
+        let messages: Vec<_> = responses
+            .iter()
+            .map(shape_extraction_response_text)
+            .collect();
+        for (index, message) in messages.iter().enumerate() {
+            assert!(
+                message
+                    .chars()
+                    .any(|ch| ('\u{4e00}'..='\u{9fff}').contains(&ch))
+            );
+            assert!(!messages[..index].contains(message));
+            assert_ne!(message, "提取失败");
         }
     }
 }

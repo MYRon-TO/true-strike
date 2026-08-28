@@ -20,7 +20,8 @@
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
 | WU7 | 完成 | `9f1183b` | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
-| WU8 | 完成 | 待本提交 | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
+| WU8 | 完成 | `6078efa` | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
+| WU9 | 自动化通过，等待 GUI 手工测试 | 待本提交 | 新增、重提取、参数编辑、固定候选预览和逐类失败提示已接入 |
 
 ## 基线验证记录
 
@@ -137,13 +138,25 @@ cargo run --release --example shape_qualification -- --check-reports
 - Insert 仅在可靠响应和目标版本快照均观察完成后选择新 StageId；失败不重试；
 - Worker 与监督者目标测试、格式、Clippy 和 diff 检查通过；WU9 视图与消息接线尚未实施。
 
+### WU9：轮廓 authoring GUI
+
+- 新增与 ExistingStage 重提取接入类型化提取命令；ROI 拖拽只更新 GUI 本地表单，不提前修改草稿；
+- 候选预览固定使用 `source_frame`，绘制 search ROI、候选边缘和模板边界，并展示边缘数量、密度及“尚未应用”；
+- 所有结构化提取失败映射为不同的明确中文原因；模板只显示尺寸与点数摘要，不暴露编码；
+- NewStage 确认只构造一个完整 `InsertStage`；ExistingStage 与普通编辑各只构造一个 `ReplaceStageParameters`；
+- ExistingStage 重提取保持名称、StageId、enabled 和六项匹配值；普通编辑保留模板；
+- 两轮审查发现并修复 GUI 接线测试缺失、Existing ROI 重框不可达、候选与 ROI/阈值不一致以及新增表单被错误锁定；第二轮修复由用户明确批准；
+- `cargo test gui::update_tests` 实际执行 13 个测试，另有 shape authoring、form 和 edit workflow 测试通过；格式、Clippy 和 diff 检查通过；
+- 自动化验收完成，等待用户 GUI 手工测试门禁 A。
+
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
+- 用户批准 WU9 第二次聚焦修复，仅修正新增表单可编辑性和真实 GUI 消息派发测试。
 
 ## 用户 GUI 手工测试
 
-- 门禁 A：等待 WU9 自动化完成。
+- 门禁 A：自动化通过，等待用户手工测试。
 - 门禁 B：等待 WU10 自动化完成。
 
 ## 遗留问题

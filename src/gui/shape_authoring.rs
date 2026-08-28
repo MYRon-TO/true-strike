@@ -1,5 +1,4 @@
 //! Pure GUI-local lifecycle for shape-template authoring resources.
-#![allow(dead_code)] // WU8 establishes the state API before WU9 wires interaction messages.
 
 use crate::{
     app_controller::{
@@ -154,6 +153,21 @@ impl ShapeAuthoringState {
             candidate,
         };
         true
+    }
+
+    pub(super) fn extraction_failed(&mut self, generation: u64) {
+        if matches!(self, Self::Extracting { generation: current, .. } if *current == generation) {
+            self.invalidate();
+        }
+    }
+
+    pub(super) fn candidate(&self) -> Option<&ShapeTemplateCandidate> {
+        match self {
+            Self::CandidatePreview { candidate, .. }
+            | Self::ApplyingInsert { candidate, .. }
+            | Self::ApplyingReplacement { candidate, .. } => Some(candidate),
+            _ => None,
+        }
     }
 
     pub(super) fn cancel(&mut self) -> bool {

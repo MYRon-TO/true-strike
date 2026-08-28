@@ -64,6 +64,7 @@ pub(super) fn edit_view<'a>(
             locked,
         ))
         .push(button("在末尾新增阶段").on_press_maybe((!locked).then_some(Message::InsertStage)));
+    stage_list = stage_list.push(shape_authoring_view::view(shell, screen));
 
     let parameters: Element<'a, Message> = selected_index.map_or_else(
         || container(text("未选择阶段")).center_x(Length::Fill).into(),

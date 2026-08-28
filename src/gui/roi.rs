@@ -54,11 +54,18 @@ pub fn authoritative_edit_roi(
         .stages
         .iter()
         .find(|stage| &stage.stage_id == selected)?;
-    if stage.operator_id.as_str() != form::COLOR_MEAN_MATCH_OPERATOR_ID {
-        return None;
-    }
-    let parameters = crate::scheme::operators::color_mean_match::parse_validated(&stage.parameters);
-    Some((stage.stage_id.clone(), parameters.roi.into(), stage.enabled))
+    let roi = match stage.operator_id.as_str() {
+        form::COLOR_MEAN_MATCH_OPERATOR_ID => {
+            crate::scheme::operators::color_mean_match::parse_validated(&stage.parameters).roi
+        }
+        shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID => {
+            crate::scheme::operators::shape_template_match::parse_validated_search_roi(
+                &stage.parameters,
+            )
+        }
+        _ => return None,
+    };
+    Some((stage.stage_id.clone(), roi.into(), stage.enabled))
 }
 
 pub fn authoritative_production_roi(
@@ -91,6 +98,53 @@ impl From<NormalizedRoi> for NormalizedRect {
     }
 }
 
+pub fn shape_candidate_preview(
+    candidate: &crate::app_controller::message::ShapeTemplateCandidate,
+) -> Element<'static, Message> {
+    let width = f64::from(candidate.template.canonical_width());
+    let height = f64::from(candidate.template.canonical_height());
+    let points = candidate
+        .template
+        .edge_points()
+        .iter()
+        .map(|point| NormalizedRect {
+            x: candidate.search_roi.x + candidate.search_roi.width * f64::from(point.x) / width,
+            y: candidate.search_roi.y + candidate.search_roi.height * f64::from(point.y) / height,
+            width: 0.0,
+            height: 0.0,
+        })
+        .collect();
+    let bounds = NormalizedRect {
+        x: candidate.search_roi.x
+            + candidate.search_roi.width * f64::from(candidate.template_bounds.min_x) / width,
+        y: candidate.search_roi.y
+            + candidate.search_roi.height * f64::from(candidate.template_bounds.min_y) / height,
+        width: candidate.search_roi.width
+            * f64::from(candidate.template_bounds.max_x - candidate.template_bounds.min_x + 1)
+            / width,
+        height: candidate.search_roi.height
+            * f64::from(candidate.template_bounds.max_y - candidate.template_bounds.min_y + 1)
+            / height,
+    };
+    Element::new(RoiPreview {
+        frame: frames::preview_frame_image(&candidate.source_frame),
+        roi: Some((
+            candidate
+                .optional_source_stage_id
+                .clone()
+                .unwrap_or_else(|| StageId::new("shape_candidate").expect("static id")),
+            candidate.search_roi.into(),
+            true,
+        )),
+        temporary: None,
+        candidate_points: Some(points),
+        candidate_bounds: Some(bounds),
+        editable: false,
+        dragging: false,
+        result: None,
+    })
+}
+
 pub fn preview<'a>(
     frame: Option<PreviewImage>,
     roi: Option<(StageId, NormalizedRect, bool)>,
@@ -106,6 +160,8 @@ pub fn preview<'a>(
         frame,
         roi,
         temporary,
+        candidate_points: None,
+        candidate_bounds: None,
         editable,
         dragging,
         result,
@@ -116,6 +172,8 @@ struct RoiPreview {
     frame: PreviewImage,
     roi: Option<(StageId, NormalizedRect, bool)>,
     temporary: Option<NormalizedRect>,
+    candidate_points: Option<Vec<NormalizedRect>>,
+    candidate_bounds: Option<NormalizedRect>,
     editable: bool,
     dragging: bool,
     result: Option<result_views::ResultTone>,
@@ -244,6 +302,31 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
                 preview_geometry::normalized_to_display(temporary, image),
                 Color::from_rgb8(255, 190, 0),
             );
+        }
+        if let Some(bounds) = self.candidate_bounds {
+            draw_outline(
+                renderer,
+                preview_geometry::normalized_to_display(bounds, image),
+                Color::from_rgb8(255, 80, 220),
+            );
+        }
+        if let Some(points) = &self.candidate_points {
+            use iced::advanced::Renderer as _;
+            for point in points {
+                let position = preview_geometry::normalized_to_display(*point, image);
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: Rectangle {
+                            x: position.x - 1.5,
+                            y: position.y - 1.5,
+                            width: 3.0,
+                            height: 3.0,
+                        },
+                        ..renderer::Quad::default()
+                    },
+                    Color::from_rgb8(0, 210, 255),
+                );
+            }
         }
         if let Some(tone) = self.result {
             draw_result_banner(renderer, image, tone, *viewport);

@@ -39,14 +39,31 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
-    let Some(stage_id) = shell.stage_selection.selected().cloned() else {
-        return Task::none();
+    let selected_shape = shell.stage_selection.selected().is_some_and(|selected| {
+        screen.draft.stages.iter().any(|stage| {
+            &stage.stage_id == selected
+                && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+        })
+    });
+    let stage_id = if shell.shape_authoring.is_active() && !selected_shape {
+        shell
+            .stage_selection
+            .selected()
+            .cloned()
+            .unwrap_or_else(|| StageId::new("shape_new_roi").expect("static id"))
+    } else {
+        let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+            return Task::none();
+        };
+        stage_id
     };
-    if !screen
-        .draft
-        .stages
-        .iter()
-        .any(|stage| stage.stage_id == stage_id)
+    if !shell.shape_authoring.is_active()
+        && !selected_shape
+        && !screen
+            .draft
+            .stages
+            .iter()
+            .any(|stage| stage.stage_id == stage_id)
     {
         return Task::none();
     }
@@ -82,13 +99,21 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
+    let selected_shape = screen.draft.stages.iter().any(|stage| {
+        stage.stage_id == stage_id
+            && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+    });
     if screen.mode_session_id != mode_session_id
         || shell.preview.is_none()
-        || shell.stage_selection.selected() != Some(&stage_id)
+        || ((selected_shape || !shell.shape_authoring.is_active())
+            && shell.stage_selection.selected() != Some(&stage_id))
         || shell.command_in_flight
         || shell.modify_observation.is_some()
         || shell.color_extraction.is_busy()
     {
+        return Task::none();
+    }
+    if apply_local_shape_roi(shell, selected_shape, pending_roi) {
         return Task::none();
     }
     let Some(stage) = shell
@@ -118,4 +143,20 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         pending_roi,
     };
     update::update(shell, Message::SubmitMutation(mutation))
+}
+
+pub(super) fn apply_local_shape_roi(
+    shell: &mut Shell,
+    selected_shape: bool,
+    pending_roi: preview_geometry::NormalizedRect,
+) -> bool {
+    if !shell.shape_authoring.is_active() && !selected_shape {
+        return false;
+    }
+    shell.shape_form.search_roi_x = pending_roi.x.to_string();
+    shell.shape_form.search_roi_y = pending_roi.y.to_string();
+    shell.shape_form.search_roi_width = pending_roi.width.to_string();
+    shell.shape_form.search_roi_height = pending_roi.height.to_string();
+    shell.notice = Some("已记录本地搜索区域；草稿尚未修改，请点击提取".into());
+    true
 }
