@@ -65,10 +65,11 @@ use crate::{
     app_controller::{
         actor::AppControllerClient,
         message::{
-            EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
-            ExtractShapeTemplateResponse, ModifyDraftResponse, ReturnHomeResponse,
-            SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
-            StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
+            ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
+            ExtractColorTargetResponse, ExtractShapeTemplateResponse, ModifyDraftResponse,
+            ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
+            ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
+            ValidateDraftResponse,
         },
         snapshot::{
             AppViewSnapshot, CameraStatus, CommandStatus, EditScreenSnapshot, InspectionStatus,
@@ -219,6 +220,7 @@ enum Message {
     SetComparisonOperator(crate::scheme::ComparisonOperator),
     SubmitDecisionRule,
     ExtractColorTarget,
+    ExtractNewColorTarget,
     ColorTargetExtracted(ExtractColorTargetResponse),
     CancelColorTarget,
     ConfirmColorTarget,
@@ -281,6 +283,7 @@ impl fmt::Debug for Message {
             Self::MoveStageUp(_) => "MoveStageUp",
             Self::MoveStageDown(_) => "MoveStageDown",
             Self::ExtractColorTarget => "ExtractColorTarget",
+            Self::ExtractNewColorTarget => "ExtractNewColorTarget",
             Self::ColorTargetExtracted(_) => "ColorTargetExtracted",
             Self::CancelColorTarget => "CancelColorTarget",
             Self::ConfirmColorTarget => "ConfirmColorTarget",

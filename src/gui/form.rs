@@ -96,6 +96,21 @@ impl ColorMeanMatchForm {
         self.roi_height = roi.height.to_string();
     }
 
+    pub(super) fn roi(&self) -> Result<crate::scheme::NormalizedRoi, FormError> {
+        Ok(crate::scheme::NormalizedRoi {
+            x: parse_finite(&self.roi_x, ColorField::RoiX)?.get(),
+            y: parse_finite(&self.roi_y, ColorField::RoiY)?.get(),
+            width: parse_finite(&self.roi_width, ColorField::RoiWidth)?.get(),
+            height: parse_finite(&self.roi_height, ColorField::RoiHeight)?.get(),
+        })
+    }
+
+    pub(super) fn set_target(&mut self, h_deg: f64, s: f64, v: f64) {
+        self.target_h_deg = h_deg.to_string();
+        self.target_s = s.to_string();
+        self.target_v = v.to_string();
+    }
+
     pub fn parameters(&self) -> Result<ParameterValue, FormError> {
         let value = |text: &str, field| parse_finite(text, field).map(ParameterValue::Float64);
         Ok(ParameterValue::Object(vec![

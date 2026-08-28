@@ -107,15 +107,19 @@ impl ColorExtractionState {
         &mut self,
         screen: Option<&EditScreenSnapshot>,
         selected: Option<&StageId>,
+        new_color_stage: bool,
     ) {
         let valid = match self {
             Self::Idle => true,
-            Self::Extracting { stage_id, .. } => stage_is_valid(screen, selected, stage_id, None),
+            Self::Extracting { stage_id, .. } => {
+                stage_is_valid(screen, selected, stage_id, None, new_color_stage)
+            }
             Self::Candidate(candidate) | Self::Applying(candidate) => stage_is_valid(
                 screen,
                 selected,
                 &candidate.stage_id,
                 Some(candidate.mode_session_id),
+                new_color_stage,
             ),
         };
         if !valid {
@@ -123,11 +127,41 @@ impl ColorExtractionState {
         }
     }
 
+    pub(super) fn take_new_candidate(
+        &mut self,
+        screen: &EditScreenSnapshot,
+        expected_stage_id: &StageId,
+    ) -> Option<ColorTargetCandidate> {
+        let Self::Candidate(candidate) = self else {
+            return None;
+        };
+        let valid = candidate.mode_session_id == screen.mode_session_id
+            && candidate.source_draft_version == screen.draft.draft_version
+            && candidate.stage_id == *expected_stage_id;
+        if !valid {
+            *self = Self::Idle;
+            return None;
+        }
+        let Self::Candidate(candidate) = std::mem::take(self) else {
+            unreachable!()
+        };
+        Some(candidate)
+    }
+
     #[cfg(test)]
+
     pub(super) fn candidate(&self) -> Option<&ColorTargetCandidate> {
         match self {
             Self::Candidate(candidate) | Self::Applying(candidate) => Some(candidate),
             _ => None,
+        }
+    }
+
+    pub(super) fn target_stage_id(&self) -> Option<&StageId> {
+        match self {
+            Self::Extracting { stage_id, .. } => Some(stage_id),
+            Self::Candidate(candidate) | Self::Applying(candidate) => Some(&candidate.stage_id),
+            Self::Idle => None,
         }
     }
 }
@@ -137,14 +171,23 @@ fn stage_is_valid(
     selected: Option<&StageId>,
     stage_id: &StageId,
     session: Option<ModeSessionId>,
+    new_color_stage: bool,
 ) -> bool {
     let Some(screen) = screen else { return false };
-    session.is_none_or(|session| session == screen.mode_session_id)
-        && selected == Some(stage_id)
+    if session.is_some_and(|session| session != screen.mode_session_id) {
+        return false;
+    }
+    let existing_stage = selected == Some(stage_id)
         && screen.draft.stages.iter().any(|stage| {
             stage.stage_id == *stage_id
                 && stage.operator_id.as_str() == COLOR_MEAN_MATCH_OPERATOR_ID
-        })
+        });
+    let pending_new_stage = new_color_stage
+        && super::operator_editor::generate_stage_id_for(
+            &screen.draft,
+            COLOR_MEAN_MATCH_OPERATOR_ID,
+        ) == *stage_id;
+    existing_stage || pending_new_stage
 }
 
 fn mutation_for_candidate(
@@ -415,13 +458,13 @@ mod tests {
         state.receive(candidate(session, 1));
         let frame_id = state.candidate().unwrap().source_frame_id;
         assert_eq!(state.candidate().unwrap().source_frame_id, frame_id);
-        state.reconcile(Some(&screen(session, 1, "other")), Some(&stage));
+        state.reconcile(Some(&screen(session, 1, "other")), Some(&stage), false);
         assert!(matches!(state, ColorExtractionState::Idle));
         for invalid in [None, Some(screen(session, 1, COLOR_MEAN_MATCH_OPERATOR_ID))] {
             state.begin(stage.clone(), 1);
             state.receive(candidate(session, 1));
             let selected = invalid.as_ref().map(|_| StageId::new("other").unwrap());
-            state.reconcile(invalid.as_ref(), selected.as_ref());
+            state.reconcile(invalid.as_ref(), selected.as_ref(), false);
             assert!(matches!(state, ColorExtractionState::Idle));
         }
     }

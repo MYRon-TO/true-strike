@@ -16,9 +16,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         {
             shell.stage_selection.select(stage_id);
         }
+        let new_color_stage =
+            shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
         shell.color_extraction.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
+            new_color_stage,
         );
         let preview_size = shell
             .preview_slot

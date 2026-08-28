@@ -92,7 +92,7 @@ AppCommand
 ├── EnterProductionMode(config_path)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
-├── ExtractColorTarget(expected_draft_version, stage_id)
+├── ExtractColorTarget(expected_draft_version, source)
 ├── ExtractShapeTemplate(expected_draft_version, source)
 ├── ValidateDraft
 ├── SaveDraft
@@ -129,6 +129,8 @@ AppCommand
 
 `ModifyDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
 
+`ColorExtractionSource` 区分 `ExistingStage { stage_id }` 与 `NewStage { stage_id, roi }`。现有阶段来源由 App Controller 从权威草稿读取 ROI；新增阶段来源携带 GUI 本地表单中的显式 ROI，`stage_id` 用于候选关联，不表示该阶段已进入草稿。
+
 ### 3.3 颜色目标提取响应
 
 ```text
@@ -154,7 +156,7 @@ ExtractColorTargetResponse
 └── ExtractionFailed(ColorMeasurementError)
 ```
 
-该命令使用一次性可靠响应，成功候选不携带 tolerance。其守卫及读取顺序严格为：生命周期 → EditMode → `draft_version` → 阶段存在 → `operator_id == color_mean_match` → 固定 Latest Frame → 阻塞测量；失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
+该命令使用一次性可靠响应，成功候选不携带 tolerance。公共守卫顺序为：生命周期 → EditMode → `draft_version`。现有阶段来源随后校验阶段存在及 `operator_id == color_mean_match`，并从权威草稿读取 ROI；新增阶段来源使用命令携带的显式 ROI。之后固定 Latest Frame 并执行阻塞测量。失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
 
 ### 3.4 轮廓模板提取响应
 

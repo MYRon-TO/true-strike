@@ -100,7 +100,7 @@ App Controller 的职责：
 - 校验并原子提交单个 DraftMutation，维护编辑会话 `draft_version`；
 - 维护并发布当前前台命令的 `command_status` 纯值投影；
 - 从 Latest Frame Store 固定检查使用的帧；
-- 处理 `ExtractColorTarget`：严格守卫后固定权威 ROI 和最新 Frame，在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
+- 处理 `ExtractColorTarget`：严格守卫后固定现有阶段的权威 ROI 或新增阶段请求的显式 ROI，以及最新 Frame；在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
 - 处理 `ExtractShapeTemplate`：严格守卫后固定请求显式 ROI/阈值和最新 Frame，在独立阻塞执行环境调用共享 shape 生产提取，并以可靠响应把候选转移给 GUI；不建立 Authoring Actor；
 - 向 Inspection Actor 提交已经完成模式级准备的检查请求；
 - 接收检查事件，将领域状态纯投影为不可变的 GUI 最新值快照；

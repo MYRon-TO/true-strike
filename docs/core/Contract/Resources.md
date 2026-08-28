@@ -157,7 +157,7 @@ StageConfig
 
 ### 6.1 颜色目标候选与固定 Frame
 
-`ExtractColorTarget` 在通过生命周期、模式、版本、阶段和算子守卫后，从 Latest Frame Store 取得独立 Frame 共享引用，并与会话、版本、StageId 和权威草稿中已提交 ROI 一起固定为本次测量输入。Store 后续替换 Frame 不改变该来源。
+`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从 Latest Frame Store 取得独立 Frame 共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
 
 - App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
 - 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；

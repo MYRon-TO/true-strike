@@ -112,7 +112,7 @@ pub(super) fn labeled_input<'a, F>(
 where
     F: Fn(String) -> Message + 'a,
 {
-    let input = text_input("请输入", value);
+    let input = text_input("", value);
     let input = if disabled {
         input
     } else {

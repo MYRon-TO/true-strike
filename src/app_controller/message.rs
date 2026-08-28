@@ -44,7 +44,7 @@ pub enum AppCommand {
     SaveDraft,
     ExtractColorTarget {
         expected_draft_version: u64,
-        stage_id: StageId,
+        source: ColorExtractionSource,
     },
     ExtractShapeTemplate {
         expected_draft_version: u64,
@@ -163,6 +163,26 @@ pub enum SaveDraftResponse {
         phase: ConfigSavePhase,
         diagnostic: String,
     },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ColorExtractionSource {
+    NewStage {
+        stage_id: StageId,
+        roi: NormalizedRoi,
+    },
+    ExistingStage {
+        stage_id: StageId,
+    },
+}
+
+impl ColorExtractionSource {
+    #[must_use]
+    pub fn stage_id(&self) -> &StageId {
+        match self {
+            Self::NewStage { stage_id, .. } | Self::ExistingStage { stage_id } => stage_id,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -314,7 +334,9 @@ mod tests {
         assert_eq!(
             AppCommand::ExtractColorTarget {
                 expected_draft_version: 3,
-                stage_id: StageId::new("color").unwrap(),
+                source: ColorExtractionSource::ExistingStage {
+                    stage_id: StageId::new("color").unwrap(),
+                },
             }
             .kind(),
             AppCommandKind::ExtractColorTarget

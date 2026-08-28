@@ -12,7 +12,7 @@ pub(super) enum Command {
     },
     ExtractColorTarget {
         expected_draft_version: u64,
-        stage_id: crate::domain::id::StageId,
+        source: ColorExtractionSource,
         respond: oneshot::Sender<ExtractColorTargetResponse>,
     },
     ExtractShapeTemplate {
@@ -89,7 +89,7 @@ pub(super) enum PendingCommand {
         respond: oneshot::Sender<ExtractColorTargetResponse>,
         mode_session_id: crate::domain::id::ModeSessionId,
         draft_version: u64,
-        stage_id: crate::domain::id::StageId,
+        source: ColorExtractionSource,
         roi: crate::scheme::NormalizedRoi,
         frame: Arc<crate::domain::frame::Frame>,
     },
@@ -161,11 +161,23 @@ impl AppControllerClient {
         expected_draft_version: u64,
         stage_id: crate::domain::id::StageId,
     ) -> ExtractColorTargetResponse {
+        self.extract_color_target_from(
+            expected_draft_version,
+            ColorExtractionSource::ExistingStage { stage_id },
+        )
+        .await
+    }
+
+    pub async fn extract_color_target_from(
+        &self,
+        expected_draft_version: u64,
+        source: ColorExtractionSource,
+    ) -> ExtractColorTargetResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox
             .send(Command::ExtractColorTarget {
                 expected_draft_version,
-                stage_id,
+                source,
                 respond,
             })
             .await

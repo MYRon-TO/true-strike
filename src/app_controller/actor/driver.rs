@@ -133,7 +133,7 @@ pub(super) async fn run_driver(
                     }
                     Command::ExtractColorTarget {
                         expected_draft_version,
-                        stage_id,
+                        source,
                         respond,
                     } => {
                         let guarded = if lifecycle != ApplicationLifecycle::Running {
@@ -144,27 +144,40 @@ pub(super) async fn run_driver(
                                     expected: expected_draft_version,
                                     actual: edit.draft_version,
                                 })
-                            } else if let Some(stage) = edit
-                                .draft_config
-                                .stages
-                                .iter()
-                                .find(|stage| stage.stage_id == stage_id)
-                            {
-                                if stage.operator_id.as_str() != "color_mean_match" {
-                                    Err(ExtractColorTargetResponse::OperatorMismatch {
-                                        stage_id: stage_id.clone(),
-                                        actual_operator_id: stage.operator_id.clone(),
-                                    })
-                                } else if let Some(frame) = latest_frame.latest() {
-                                    let roi = crate::scheme::operators::color_mean_match::parse_validated(
-                                        &stage.parameters,
-                                    ).roi;
-                                    Ok((edit.mode_session_id, edit.draft_version, roi, frame))
-                                } else {
-                                    Err(ExtractColorTargetResponse::NoFrame)
-                                }
                             } else {
-                                Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
+                                match &source {
+                                    ColorExtractionSource::ExistingStage { stage_id } => {
+                                        if let Some(stage) = edit
+                                            .draft_config
+                                            .stages
+                                            .iter()
+                                            .find(|stage| stage.stage_id == *stage_id)
+                                        {
+                                            if stage.operator_id.as_str() != "color_mean_match" {
+                                                Err(ExtractColorTargetResponse::OperatorMismatch {
+                                                    stage_id: stage_id.clone(),
+                                                    actual_operator_id: stage.operator_id.clone(),
+                                                })
+                                            } else if let Some(frame) = latest_frame.latest() {
+                                                let roi = crate::scheme::operators::color_mean_match::parse_validated(
+                                                    &stage.parameters,
+                                    ).roi;
+                                                Ok((edit.mode_session_id, edit.draft_version, roi, frame))
+                                            } else {
+                                                Err(ExtractColorTargetResponse::NoFrame)
+                                            }
+                                        } else {
+                                            Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
+                                        }
+                                    }
+                                    ColorExtractionSource::NewStage { roi, .. } => {
+                                        if let Some(frame) = latest_frame.latest() {
+                                            Ok((edit.mode_session_id, edit.draft_version, *roi, frame))
+                                        } else {
+                                            Err(ExtractColorTargetResponse::NoFrame)
+                                        }
+                                    }
+                                }
                             }
                         } else {
                             Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(
@@ -184,7 +197,7 @@ pub(super) async fn run_driver(
                                     respond,
                                     mode_session_id,
                                     draft_version,
-                                    stage_id,
+                                    source,
                                     roi,
                                     frame: Arc::clone(&frame),
                                 });
@@ -361,7 +374,8 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
-                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, stage_id, roi, frame, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
+                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, source, roi, frame, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
+                        let stage_id = source.stage_id().clone();
                         let response = if lifecycle != ApplicationLifecycle::Running {
                             ExtractColorTargetResponse::ShuttingDown
                         } else if let AppState::EditMode(edit) = &app_state {
@@ -369,9 +383,19 @@ pub(super) async fn run_driver(
                                 ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                             } else if edit.draft_version != draft_version {
                                 ExtractColorTargetResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version }
-                            } else if let Some(stage) = edit.draft_config.stages.iter().find(|stage| stage.stage_id == stage_id) {
-                                if stage.operator_id.as_str() != "color_mean_match" {
-                                    ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }
+                            } else {
+                                let source_error = match &source {
+                                    ColorExtractionSource::NewStage { .. } => None,
+                                    ColorExtractionSource::ExistingStage { stage_id } => {
+                                        match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
+                                            Some(stage) if stage.operator_id.as_str() == "color_mean_match" => None,
+                                            Some(stage) => Some(ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }),
+                                            None => Some(ExtractColorTargetResponse::StageNotFound(stage_id.clone())),
+                                        }
+                                    }
+                                };
+                                if let Some(error) = source_error {
+                                    error
                                 } else {
                                     match result {
                                         ColorMeasurementOutcome::Completed(measurement) => ExtractColorTargetResponse::Candidate(super::super::message::ColorTargetCandidate {
@@ -393,8 +417,6 @@ pub(super) async fn run_driver(
                                         ColorMeasurementOutcome::Cancelled => panic!("uncancellable color extraction was cancelled"),
                                     }
                                 }
-                            } else {
-                                ExtractColorTargetResponse::StageNotFound(stage_id)
                             }
                         } else {
                             ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))

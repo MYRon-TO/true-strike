@@ -109,6 +109,38 @@ fn new_color_roi_updates_only_the_insert_form() {
     assert!(!shell.command_in_flight);
 }
 
+#[tokio::test]
+async fn new_color_candidate_is_applied_only_to_the_insert_form() {
+    let (mut shell, _file, barrier) = dispatched_shell().await;
+    let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
+        panic!("expected edit mode")
+    };
+    let stage_id =
+        operator_editor::generate_stage_id_for(&screen.draft, form::COLOR_MEAN_MATCH_OPERATOR_ID);
+    let mut extracted = candidate();
+    extracted.mode_session_id = screen.mode_session_id;
+    extracted.source_draft_version = screen.draft.draft_version;
+    extracted.stage_id = stage_id.clone();
+    extracted.target_h_deg = 123.0;
+    extracted.target_s = 0.45;
+    extracted.target_v = 0.67;
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    assert!(
+        shell
+            .color_extraction
+            .begin(stage_id, screen.draft.draft_version)
+    );
+    assert!(shell.color_extraction.receive(extracted));
+
+    assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 0);
+    assert_eq!(shell.insert_form.target_h_deg, "123");
+    assert_eq!(shell.insert_form.target_s, "0.45");
+    assert_eq!(shell.insert_form.target_v, "0.67");
+    assert!(matches!(shell.color_extraction, ColorExtractionState::Idle));
+    assert!(shell.modify_observation.is_none());
+    cleanup_shell(shell, barrier).await;
+}
+
 #[test]
 fn cancel_extract_message_invalidates_generation_and_late_candidate_is_dropped() {
     let session = ModeSessionIdGenerator::new().next();

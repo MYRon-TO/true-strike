@@ -103,6 +103,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::EnteredEdit(_)
         | Message::SelectStage(_) => update_session(shell, message),
         Message::ExtractColorTarget
+        | Message::ExtractNewColorTarget
         | Message::ColorTargetExtracted(_)
         | Message::CancelColorTarget
         | Message::ConfirmColorTarget

@@ -32,10 +32,11 @@ use crate::{
 
 use super::{
     message::{
-        EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
-        ExtractShapeTemplateResponse, InvalidMode, ModifyDraftResponse, ReturnHomeResponse,
-        SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
-        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
+        ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
+        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode, ModifyDraftResponse,
+        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
+        ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
+        ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
     state::{AppMode, AppState, ApplicationLifecycle},

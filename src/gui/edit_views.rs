@@ -93,6 +93,7 @@ fn edit_content<'a>(
                     Message::EditInsertField,
                     locked,
                 ))
+                .push(color_extraction_view::new_stage_view(shell, screen))
                 .push(
                     row![
                         button("新增颜色阶段")

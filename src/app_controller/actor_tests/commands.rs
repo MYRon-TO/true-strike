@@ -103,7 +103,10 @@ async fn extraction_client_sends_one_typed_command_and_receives_one_response() {
     match command {
         Command::ExtractColorTarget {
             expected_draft_version,
-            stage_id: actual_stage,
+            source:
+                ColorExtractionSource::ExistingStage {
+                    stage_id: actual_stage,
+                },
             respond,
         } => {
             assert_eq!(expected_draft_version, 7);

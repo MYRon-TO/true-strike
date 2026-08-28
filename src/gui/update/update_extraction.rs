@@ -2,40 +2,8 @@ use super::*;
 
 pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
-        Message::ExtractColorTarget => {
-            let Some(runtime) = shell.started.as_ref() else {
-                return Task::none();
-            };
-            let Some(screen) = color_extraction::edit_screen(&runtime.snapshot.screen) else {
-                return Task::none();
-            };
-            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
-                return Task::none();
-            };
-            let eligible = shell.preview.is_some()
-                && !shell.command_in_flight
-                && shell.modify_observation.is_none()
-                && matches!(shell.roi_selection, RoiSelection::Idle)
-                && !shell.shape_authoring.is_active()
-                && screen.draft.stages.iter().any(|stage| {
-                    stage.stage_id == stage_id
-                        && stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
-                });
-            if !eligible
-                || !shell
-                    .color_extraction
-                    .begin(stage_id.clone(), screen.draft.draft_version)
-            {
-                return Task::none();
-            }
-            shell.command_in_flight = true;
-            let version = screen.draft.draft_version;
-            let client = runtime.client.clone();
-            Task::perform(
-                async move { client.extract_color_target(version, stage_id).await },
-                Message::ColorTargetExtracted,
-            )
-        }
+        Message::ExtractColorTarget => extract_color(shell, false),
+        Message::ExtractNewColorTarget => extract_color(shell, true),
         Message::ColorTargetExtracted(response) => {
             shell.command_in_flight = false;
             if !matches!(
@@ -75,14 +43,33 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.color_extraction = ColorExtractionState::Idle;
                 return Task::none();
             };
-            let mutation = shell
-                .color_extraction
-                .confirm(screen, shell.stage_selection.selected());
-            match mutation {
-                Some(mutation) => update(shell, Message::SubmitMutation(mutation)),
-                None => {
+            if shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
+                let stage_id = operator_editor::generate_stage_id_for(
+                    &screen.draft,
+                    form::COLOR_MEAN_MATCH_OPERATOR_ID,
+                );
+                let Some(candidate) = shell.color_extraction.take_new_candidate(screen, &stage_id)
+                else {
                     shell.notice = Some("候选已过期，请重新提取".into());
-                    Task::none()
+                    return Task::none();
+                };
+                shell.insert_form.set_target(
+                    candidate.target_h_deg,
+                    candidate.target_s,
+                    candidate.target_v,
+                );
+                shell.notice = Some("颜色候选已应用到新增阶段表单".into());
+                Task::none()
+            } else {
+                let mutation = shell
+                    .color_extraction
+                    .confirm(screen, shell.stage_selection.selected());
+                match mutation {
+                    Some(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                    None => {
+                        shell.notice = Some("候选已过期，请重新提取".into());
+                        Task::none()
+                    }
                 }
             }
         }
@@ -104,6 +91,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
         }
         Message::CancelNewStage => {
             shell.new_stage_editor = None;
+            shell.color_extraction.cancel();
             shell.shape_authoring.cancel();
             shell.roi_selection.cancel();
             Task::none()
@@ -170,6 +158,70 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
         Message::SubmitShapeParameters => submit_shape_parameters(shell),
         _ => unreachable!("message dispatched to the wrong update category"),
     }
+}
+
+fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
+    let Some(runtime) = shell.started.as_ref() else {
+        return Task::none();
+    };
+    let Some(screen) = color_extraction::edit_screen(&runtime.snapshot.screen) else {
+        return Task::none();
+    };
+    if shell.preview.is_none()
+        || shell.command_in_flight
+        || shell.modify_observation.is_some()
+        || shell.shape_authoring.is_active()
+    {
+        return Task::none();
+    }
+
+    let source = if new_stage {
+        if shell.new_stage_editor != Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
+            || matches!(shell.roi_selection, RoiSelection::Dragging { .. })
+        {
+            return Task::none();
+        }
+        let Ok(roi) = shell.insert_form.roi() else {
+            shell.notice = Some("ROI 格式错误，请先填写或框选有效区域".into());
+            return Task::none();
+        };
+        ColorExtractionSource::NewStage {
+            stage_id: operator_editor::generate_stage_id_for(
+                &screen.draft,
+                form::COLOR_MEAN_MATCH_OPERATOR_ID,
+            ),
+            roi,
+        }
+    } else {
+        if !matches!(shell.roi_selection, RoiSelection::Idle) {
+            return Task::none();
+        }
+        let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+            return Task::none();
+        };
+        if !screen.draft.stages.iter().any(|stage| {
+            stage.stage_id == stage_id
+                && stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
+        }) {
+            return Task::none();
+        }
+        ColorExtractionSource::ExistingStage { stage_id }
+    };
+
+    let stage_id = source.stage_id().clone();
+    if !shell
+        .color_extraction
+        .begin(stage_id, screen.draft.draft_version)
+    {
+        return Task::none();
+    }
+    shell.command_in_flight = true;
+    let version = screen.draft.draft_version;
+    let client = runtime.client.clone();
+    Task::perform(
+        async move { client.extract_color_target_from(version, source).await },
+        Message::ColorTargetExtracted,
+    )
 }
 
 fn set_shape_field(form: &mut ShapeTemplateMatchForm, field: ShapeField, value: String) {

@@ -331,6 +331,40 @@ async fn successful_response_observes_idle_and_preserves_draft_file_and_presenta
     camera.completion.abort();
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_stage_source_extracts_without_an_existing_draft_stage() {
+    let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let (_file, _) = enter_color(&app.client).await;
+    writer.publish(frame(33));
+    let new_stage_id = crate::domain::id::StageId::new("color_mean_match_2").unwrap();
+    let roi = crate::scheme::NormalizedRoi {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let response = app
+        .client
+        .extract_color_target_from(
+            0,
+            ColorExtractionSource::NewStage {
+                stage_id: new_stage_id.clone(),
+                roi,
+            },
+        )
+        .await;
+    let ExtractColorTargetResponse::Candidate(candidate) = response else {
+        panic!("expected a new-stage color candidate")
+    };
+    assert_eq!(candidate.stage_id, new_stage_id);
+    assert_eq!(candidate.source_roi, roi);
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn shutdown_stays_fifo_behind_blocked_extraction() {
     let (extraction, gate, _) = controlled(None, false);

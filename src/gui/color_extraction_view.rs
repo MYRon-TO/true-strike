@@ -15,21 +15,61 @@ pub(super) fn view<'a>(
     if stage.operator_id.as_str() != form::COLOR_MEAN_MATCH_OPERATOR_ID {
         return column![].into();
     }
+    let mut content = target_view(
+        shell,
+        &stage.stage_id,
+        "提取目标颜色",
+        Message::ExtractColorTarget,
+        extraction_enabled(shell, screen, selected_index),
+    );
+    if shell
+        .edit_form
+        .as_ref()
+        .and_then(|form| form.stages.get(selected_index))
+        .and_then(|stage| stage.parameters.as_ref())
+        .is_some_and(valid_target_ignores_hue)
+    {
+        content = content.push(text(ACHROMATIC_NOTE));
+    }
+    content.into()
+}
 
+pub(super) fn new_stage_view<'a>(
+    shell: &'a Shell,
+    screen: &'a EditScreenSnapshot,
+) -> Element<'a, Message> {
+    let stage_id =
+        operator_editor::generate_stage_id_for(&screen.draft, form::COLOR_MEAN_MATCH_OPERATOR_ID);
+    target_view(
+        shell,
+        &stage_id,
+        "提取颜色",
+        Message::ExtractNewColorTarget,
+        new_extraction_enabled(shell),
+    )
+    .into()
+}
+
+fn target_view<'a>(
+    shell: &'a Shell,
+    expected_stage_id: &StageId,
+    extract_label: &'static str,
+    extract_message: Message,
+    extract_enabled: bool,
+) -> iced::widget::Column<'a, Message> {
     let mut content = column![].spacing(6);
     match &shell.color_extraction {
         ColorExtractionState::Idle => {
             content = content.push(
-                button("提取目标颜色").on_press_maybe(
-                    extraction_enabled(shell, screen, selected_index)
-                        .then_some(Message::ExtractColorTarget),
-                ),
+                button(extract_label).on_press_maybe(extract_enabled.then_some(extract_message)),
             );
         }
-        ColorExtractionState::Extracting { .. } => {
+        ColorExtractionState::Extracting { .. }
+            if shell.color_extraction.target_stage_id() == Some(expected_stage_id) =>
+        {
             content = content.push(button("取消提取").on_press(Message::CancelColorTarget));
         }
-        ColorExtractionState::Candidate(candidate) => {
+        ColorExtractionState::Candidate(candidate) if candidate.stage_id == *expected_stage_id => {
             let source_preview = frames::preview_frame_image(&candidate.source_frame);
             content = content
                 .push(text("候选目标颜色（尚未应用）").size(18))
@@ -67,25 +107,27 @@ pub(super) fn view<'a>(
                     candidate_application_enabled(shell),
                 ));
         }
-        ColorExtractionState::Applying(_) => {
+        ColorExtractionState::Applying(candidate) if candidate.stage_id == *expected_stage_id => {
             content = content.push(button("正在应用候选…"));
         }
+        _ => {}
     }
-
-    if shell
-        .edit_form
-        .as_ref()
-        .and_then(|form| form.stages.get(selected_index))
-        .and_then(|stage| stage.parameters.as_ref())
-        .is_some_and(valid_target_ignores_hue)
-    {
-        content = content.push(text(ACHROMATIC_NOTE));
-    }
-    content.into()
+    content
 }
 
 fn candidate_application_enabled(shell: &Shell) -> bool {
     !shell.command_in_flight && shell.modify_observation.is_none()
+}
+
+fn new_extraction_enabled(shell: &Shell) -> bool {
+    extraction_conditions(
+        shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch),
+        shell.preview.is_some() && shell.insert_form.roi().is_ok(),
+        shell.command_in_flight,
+        shell.modify_observation.is_some(),
+        !matches!(shell.roi_selection, RoiSelection::Dragging { .. }),
+        matches!(shell.color_extraction, ColorExtractionState::Idle),
+    )
 }
 
 pub(super) fn extraction_enabled(
@@ -94,11 +136,14 @@ pub(super) fn extraction_enabled(
     selected_index: usize,
 ) -> bool {
     extraction_conditions(
-        screen
-            .draft
-            .stages
-            .get(selected_index)
-            .is_some_and(|stage| stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID),
+        shell.new_stage_editor.is_none()
+            && screen
+                .draft
+                .stages
+                .get(selected_index)
+                .is_some_and(|stage| {
+                    stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
+                }),
         shell.preview.is_some(),
         shell.command_in_flight,
         shell.modify_observation.is_some(),
