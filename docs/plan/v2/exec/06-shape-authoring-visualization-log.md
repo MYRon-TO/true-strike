@@ -1,0 +1,61 @@
+# 阶段 6 执行日志：轮廓提取、编辑与结果展示
+
+## 基线
+
+- 分支：`v2`
+- 阶段起点：`24baa0fca65fb9e29be07b0fe70c914471a91787`
+- 执行计划：`docs/plan/v2/exec/06-shape-authoring-visualization.md`
+- 用户批准决策：ExistingStage 采用 1A；边缘密度采用 2A；GUI 必须显示具体提取失败原因。
+
+## 当前状态
+
+| WU | 状态 | 提交 | 说明 |
+| --- | --- | --- | --- |
+| 基线 | 修复中 | — | 用户已批准 WU0；WU0 通过后重新运行完整基线 |
+| WU0 | 待执行 | — | 修复 Camera Actor 先发布 Stopping、后写 stop signal 的竞态 |
+| WU1 | 未开始 | — | 依赖 WU0 和完整基线通过 |
+| WU2 | 未开始 | — | 依赖 WU1 |
+| WU3 | 未开始 | — | 依赖 WU2 |
+| WU4 | 未开始 | — | 依赖 WU2 |
+| WU5 | 未开始 | — | 依赖 WU3、WU4 |
+| WU6 | 未开始 | — | 依赖 WU2、WU3 |
+| WU7 | 未开始 | — | 依赖 WU6 |
+
+## 基线验证记录
+
+### 2026-03-24
+
+执行：
+
+```bash
+git status --short --branch
+cargo fmt --check
+cargo clippy --all-targets --all-features -- -D warnings
+cargo test --all-targets --all-features
+cargo run --release --example shape_qualification -- --check-reports
+```
+
+结果：
+
+- `cargo fmt --check`：通过；
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过；
+- `cargo test --all-targets --all-features`：失败，409 通过、1 失败；
+- 失败测试：`camera::actor::tests::failures::close_failure_never_publishes_stopped_or_completes_stop`；
+- 初次失败路径为测试脚本先耗尽并触发 `ScriptExhausted`，随后测试在接收 stop 响应时得到 `RecvError`；
+- 目标测试连续重跑三次，前两次通过，第三次以相同 `ScriptExhausted`/`RecvError` 路径失败，确认是可复现的非确定性基线缺陷；
+- `cargo run --release --example shape_qualification -- --check-reports`：通过；`qualification_images_read=false`、`qualification_executed=false`。
+
+按执行计划第 5 节停止进入 WU1。用户随后批准选项 A：先执行前置 WU0，修复并重新通过完整基线。
+
+## 批准偏差
+
+- 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
+
+## 用户 GUI 手工测试
+
+- 门禁 A：未开始。
+- 门禁 B：未开始。
+
+## 遗留问题
+
+无；当前等待 WU0 执行和重新验证基线。
