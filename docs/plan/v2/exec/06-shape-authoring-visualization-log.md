@@ -18,7 +18,7 @@
 | WU3 | 完成 | `c610898` | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
 | WU4 | 完成 | `98a17fe` | 生产参数 authoring seam 与纯 GUI shape form 完成 |
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
-| WU6 | 完成 | 待提交 | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
+| WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
 | WU7 | 待执行 | — | WU6 已通过 |
 
 ## 基线验证记录
