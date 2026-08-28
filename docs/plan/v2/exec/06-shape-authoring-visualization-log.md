@@ -19,7 +19,7 @@
 | WU4 | 完成 | `98a17fe` | 生产参数 authoring seam 与纯 GUI shape form 完成 |
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
-| WU7 | 完成 | 待提交 | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
+| WU7 | 完成 | `9f1183b` | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
 
 ## 基线验证记录
 
