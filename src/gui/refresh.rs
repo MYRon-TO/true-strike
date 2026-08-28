@@ -8,14 +8,31 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        if let Screen::Edit(screen) = &runtime.snapshot.screen
+            && let Some(stage_id) = shell
+                .shape_authoring
+                .observe_snapshot(screen.draft.draft_version)
+        {
+            shell.stage_selection.select(stage_id);
+        }
         shell.color_extraction.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
+        );
+        let preview_size = shell
+            .preview_slot
+            .frame()
+            .map(|frame| (frame.image().width().get(), frame.image().height().get()));
+        shell.shape_authoring.reconcile(
+            color_extraction::edit_screen(&runtime.snapshot.screen),
+            shell.stage_selection.selected(),
+            preview_size,
         );
         match &runtime.snapshot.screen {
             Screen::Edit(screen) => {
                 if shell.edit_session_id != Some(screen.mode_session_id) {
                     shell.color_extraction = ColorExtractionState::Idle;
+                    shell.shape_authoring.clear();
                     shell.edit_session_id = Some(screen.mode_session_id);
                     shell.unsaved_changes = false;
                     shell.leave_state = None;
@@ -45,6 +62,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 shell.unsaved_changes = false;
                 shell.leave_state = None;
                 shell.roi_selection.cancel();
+                shell.shape_authoring.clear();
             }
         }
         if runtime.snapshot.lifecycle != ApplicationLifecycle::Running {

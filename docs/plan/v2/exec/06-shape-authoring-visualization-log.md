@@ -20,6 +20,7 @@
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
 | WU7 | 完成 | `9f1183b` | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
+| WU8 | 完成 | 待本提交 | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
 
 ## 基线验证记录
 
@@ -127,14 +128,23 @@ cargo run --release --example shape_qualification -- --check-reports
 - App Controller 继续按 mode session 过滤过期/外部事件，旧身份和旧 Frame 不会恢复或覆盖当前 Presentation；
 - `cargo test --all-targets --all-features`：433 个库测试及全部集成/示例目标通过；格式、Clippy、diff 和报告检查通过；qualification 未执行。
 
+### WU8：GUI 轮廓 authoring 本地状态
+
+- 新增 `ShapeAuthoringState`，覆盖 ROI 选择、提取、候选预览、插入应用和替换应用六类状态；
+- 状态绑定编辑会话、草稿版本、提取来源和请求世代，迟到或重复响应不会恢复已失效候选；
+- 刷新按会话、版本、阶段、算子和预览尺寸清理失效流程，Latest Frame 更新不替换候选固定 Frame；
+- ReturnHome、关机和退出路径释放候选；shape 与 color authoring 保持互斥；
+- Insert 仅在可靠响应和目标版本快照均观察完成后选择新 StageId；失败不重试；
+- Worker 与监督者目标测试、格式、Clippy 和 diff 检查通过；WU9 视图与消息接线尚未实施。
+
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
 
 ## 用户 GUI 手工测试
 
-- 门禁 A：未开始。
-- 门禁 B：未开始。
+- 门禁 A：等待 WU9 自动化完成。
+- 门禁 B：等待 WU10 自动化完成。
 
 ## 遗留问题
 

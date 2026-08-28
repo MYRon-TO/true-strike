@@ -65,6 +65,7 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.selected_expression_path.clear();
     shell.stage_selection.clear();
     shell.color_extraction = ColorExtractionState::Idle;
+    shell.shape_authoring.clear();
     shell.roi_selection.cancel();
     shell.unsaved_changes = false;
     shell.edit_session_id = None;

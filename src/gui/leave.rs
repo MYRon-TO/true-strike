@@ -89,6 +89,7 @@ pub fn observe_save(shell: &mut Shell, response: &SaveDraftResponse) -> Option<T
 
 pub fn commit(shell: &mut Shell, intent: LeaveIntent) -> Task<Message> {
     shell.roi_selection.cancel();
+    shell.shape_authoring.clear();
     match intent {
         LeaveIntent::Shutdown => shutdown::request(shell),
         LeaveIntent::ReturnHome => {

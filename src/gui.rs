@@ -16,6 +16,7 @@ pub mod reference_candidates;
 mod refresh;
 mod result_views;
 mod roi;
+mod shape_authoring;
 mod shutdown;
 mod stage_selection;
 mod texts;
@@ -53,6 +54,7 @@ use iced::{
 use leave::LeaveState;
 use result_views::ResultFlash;
 use roi::RoiSelection;
+use shape_authoring::ShapeAuthoringState;
 use stage_selection::StageSelection;
 use tokio::sync::watch;
 
@@ -110,6 +112,7 @@ struct Shell {
     leave_state: Option<LeaveState>,
     shutdown: GuiShutdownState,
     color_extraction: ColorExtractionState,
+    shape_authoring: ShapeAuthoringState,
     shutdown_waiter_started: bool,
 }
 
@@ -154,6 +157,7 @@ impl Default for Shell {
             leave_state: None,
             shutdown: GuiShutdownState::Running,
             color_extraction: ColorExtractionState::default(),
+            shape_authoring: ShapeAuthoringState::default(),
             shutdown_waiter_started: false,
         }
     }
