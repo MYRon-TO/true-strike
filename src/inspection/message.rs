@@ -215,6 +215,7 @@ mod tests {
         let id = metadata().inspection_id();
         let output = InspectionCoreOutput {
             decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
             measurements: vec![],
             defects: vec![],
             visualization: Visualization::None,

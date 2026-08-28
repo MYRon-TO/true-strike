@@ -18,8 +18,8 @@
 | WU3 | 完成 | `c610898` | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
 | WU4 | 完成 | `98a17fe` | 生产参数 authoring seam 与纯 GUI shape form 完成 |
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
-| WU6 | 待执行 | — | WU2、WU3 已通过 |
-| WU7 | 未开始 | — | 依赖 WU6 |
+| WU6 | 完成 | 待提交 | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
+| WU7 | 待执行 | — | WU6 已通过 |
 
 ## 基线验证记录
 
@@ -107,6 +107,16 @@ cargo run --release --example shape_qualification -- --check-reports
 - 阻塞期间继续处理 camera/inspection 投影和 InspectionEvent，后续命令保持 FIFO；Idle 在可靠提取响应前发布；
 - 新增 8 个确定性 shape extraction Actor 测试，并扩充 shutdown 拒绝覆盖；固定 Frame、候选所有权、错误顺序、完成复核、FIFO 和资源释放均通过；
 - `cargo test --all-targets --all-features`：429 个库测试及全部集成/示例目标通过；Clippy、格式、diff 和报告检查通过；报告检查确认 `qualification_images_read=false`、`qualification_executed=false`。
+
+### WU6：shape 图元、Core 稳定合并和有序 StageOutput
+
+- shape descriptor 按正式顺序声明 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate；颜色 descriptor 和运行结果继续为空；
+- shape 适配器复用生产 ROI 栅格边界及 WU3 最佳/缺失点，构造固定 Frame 坐标图元；Frame 外变换点只从可绘制集合移除，不裁剪、不重算分类；
+- Core 对每阶段调用输出与图元契约断言，按 Plan 阶段顺序和算子贡献顺序稳定合并；全空贡献保持 `Visualization::None`；
+- `InspectionCoreOutput` 新增完整有序 `stage_outputs`；DecisionRule 继续读取同一累计输出，只有最终取消检查通过后才一次提交结果；
+- 失败和取消仅返回封闭终态，不发布部分 stage_outputs 或图元；
+- 测试覆盖精确图元 geometry/坐标/点顺序、普通不匹配、多 shape、颜色/shape 混合顺序、七类 Core 图元契约 panic、所有取消边界和逐字段逐点确定性；
+- `cargo test --all-targets --all-features`：431 个库测试及全部集成/示例目标通过；格式、Clippy、diff 和报告检查通过；qualification 未执行。
 
 ## 批准偏差
 

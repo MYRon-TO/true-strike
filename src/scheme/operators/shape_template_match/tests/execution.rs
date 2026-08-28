@@ -8,9 +8,13 @@ use crate::domain::{
 use crate::inspection::{
     cancellation::CancellationTrigger,
     operator::{ArtifactProvider, OperatorExecutionContext, OperatorOutcome},
-    result::{MeasurementUnit, StageOutputValue, Visualization},
+    result::{
+        MeasurementUnit, StageOutputValue, Visualization, VisualizationGeometry,
+        VisualizationSemantic,
+    },
 };
 use crate::scheme::FiniteF64;
+use crate::shape::matching::{MatchResult, TransformedPoint};
 use crate::shape::preprocess::{ExtractionOutcome, extract_shape_template};
 
 struct NoArtifacts;
@@ -137,7 +141,46 @@ fn assert_complete(outcome: &OperatorOutcome, expected_match: bool) {
         ]
     );
     assert!(defects.is_empty());
-    assert_eq!(*visualization, Visualization::None);
+    let Visualization::Primitives(primitives) = visualization else {
+        panic!("shape visualization primitives expected")
+    };
+    assert_eq!(primitives.len(), 4);
+    assert_eq!(
+        primitives
+            .iter()
+            .map(|primitive| primitive.semantic)
+            .collect::<Vec<_>>(),
+        [
+            VisualizationSemantic::SearchRegion,
+            VisualizationSemantic::ExpectedTemplate,
+            VisualizationSemantic::BestMatch,
+            VisualizationSemantic::MissingTemplate,
+        ]
+    );
+    assert!(
+        primitives
+            .iter()
+            .all(|primitive| primitive.source_stage_id.as_str() == "shape")
+    );
+
+    let VisualizationGeometry::PixelRect(search) = &primitives[0].geometry else {
+        panic!("search region must be a rectangle")
+    };
+    assert_eq!(
+        (
+            search.x().get(),
+            search.y().get(),
+            search.width().get(),
+            search.height().get()
+        ),
+        (0.0, 0.0, 1280.0, 720.0)
+    );
+    for primitive in &primitives[1..] {
+        assert!(matches!(
+            primitive.geometry,
+            VisualizationGeometry::PixelPointSet(_)
+        ));
+    }
 }
 
 #[test]
@@ -152,6 +195,116 @@ fn adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_de
 
     let blank_outcome = execute(&executable, &frame(1280, 720, 0, true), false);
     assert_complete(&blank_outcome, false);
+    let OperatorOutcome::Completed {
+        output,
+        visualization,
+        ..
+    } = &blank_outcome
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        output.fields.len(),
+        7,
+        "nonmatch retains the complete formal output"
+    );
+    let Visualization::Primitives(primitives) = visualization else {
+        unreachable!()
+    };
+    let template_points = executable.parameters.template.edge_points();
+    let expected = match &primitives[1].geometry {
+        VisualizationGeometry::PixelPointSet(points) => points.points(),
+        _ => unreachable!(),
+    };
+    assert_eq!(expected.len(), template_points.len());
+    assert!(
+        expected
+            .iter()
+            .zip(template_points)
+            .all(
+                |(actual, original)| actual.x().get() == f64::from(original.x)
+                    && actual.y().get() == f64::from(original.y)
+            )
+    );
+    let best = match &primitives[2].geometry {
+        VisualizationGeometry::PixelPointSet(points) => points.points(),
+        _ => unreachable!(),
+    };
+    let missing = match &primitives[3].geometry {
+        VisualizationGeometry::PixelPointSet(points) => points.points(),
+        _ => unreachable!(),
+    };
+    assert!(
+        !missing.is_empty(),
+        "normal nonmatch must expose missing points"
+    );
+    assert_eq!(
+        missing, best,
+        "blank-frame missing points retain transformed order"
+    );
+}
+
+#[test]
+fn completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification() {
+    let (executable, standard) = executable_and_standard();
+    let result = MatchResult {
+        matched: false,
+        score: 1.0,
+        translation_x: 0.0,
+        translation_y: 0.0,
+        rotation_deg: 0.0,
+        edge_coverage: 0.5,
+        missing_ratio: 0.5,
+        extra_edge_ratio: 0.0,
+        transformed_template_points: vec![
+            TransformedPoint { x: -1, y: 4 },
+            TransformedPoint { x: 7, y: 8 },
+            TransformedPoint { x: 9, y: 10 },
+            TransformedPoint { x: 1280, y: 9 },
+        ],
+        missing_template_points: vec![
+            TransformedPoint { x: 1280, y: 9 },
+            TransformedPoint { x: 9, y: 10 },
+            TransformedPoint { x: 7, y: 8 },
+            TransformedPoint { x: -1, y: 4 },
+        ],
+    };
+    let stage = StageId::new("shape").unwrap();
+    let OperatorOutcome::Completed {
+        output,
+        visualization,
+        ..
+    } = completed_outcome(&stage, &standard, result, &executable.parameters)
+    else {
+        unreachable!()
+    };
+    assert_eq!(output.fields.len(), 7);
+    let Visualization::Primitives(primitives) = visualization else {
+        unreachable!()
+    };
+    for (index, semantic) in [
+        VisualizationSemantic::SearchRegion,
+        VisualizationSemantic::ExpectedTemplate,
+        VisualizationSemantic::BestMatch,
+        VisualizationSemantic::MissingTemplate,
+    ]
+    .iter()
+    .enumerate()
+    {
+        assert_eq!(&primitives[index].semantic, semantic);
+    }
+    let coordinates = |index: usize| {
+        let VisualizationGeometry::PixelPointSet(points) = &primitives[index].geometry else {
+            unreachable!()
+        };
+        points
+            .points()
+            .iter()
+            .map(|point| (point.x().get(), point.y().get()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(coordinates(2), [(7.0, 8.0), (9.0, 10.0)]);
+    assert_eq!(coordinates(3), [(9.0, 10.0), (7.0, 8.0)]);
 }
 
 #[test]

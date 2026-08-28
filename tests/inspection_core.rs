@@ -59,6 +59,16 @@ fn documented_example_strictly_decodes_builds_and_passes_deterministically() {
         panic!("documented example did not complete");
     };
     assert_eq!(output.decision, InspectionDecision::Pass);
+    assert_eq!(
+        output.visualization,
+        true_strike::inspection::result::Visualization::None
+    );
+    let InspectionCoreOutcome::Completed(repeated_output) = second else {
+        unreachable!()
+    };
+    assert_eq!(output.stage_outputs, repeated_output.stage_outputs);
+    assert_eq!(output.stage_outputs.len(), 1);
+    assert_eq!(output.stage_outputs[0].stage_id.as_str(), "color_check");
     assert_eq!(output.measurements.len(), 10);
     assert_eq!(
         output
@@ -342,10 +352,15 @@ fn formal_shape_plan_accumulates_complete_output_measurements_and_decides_determ
         panic!("shape inspection must complete")
     };
     assert_eq!(output.decision, InspectionDecision::Pass);
-    assert_eq!(
-        output.visualization,
-        true_strike::inspection::result::Visualization::None
-    );
+    let true_strike::inspection::result::Visualization::Primitives(primitives) =
+        &output.visualization
+    else {
+        panic!("shape visualization primitives expected")
+    };
+    assert_eq!(primitives.len(), 4);
+    assert_eq!(output.stage_outputs.len(), 1);
+    assert_eq!(output.stage_outputs[0].stage_id.as_str(), "shape");
+    // The full `first == second` assertion above includes every primitive coordinate and ordered stage output.
     assert!(output.defects.is_empty());
     assert_eq!(
         output

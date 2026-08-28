@@ -171,6 +171,37 @@ fn mixed_operators_preserve_order_measurements_decision_and_short_circuiting() {
                 .collect::<Vec<_>>(),
             expected_fields
         );
+        assert_eq!(
+            output
+                .stage_outputs
+                .iter()
+                .map(|value| value.stage_id.as_str())
+                .collect::<Vec<_>>(),
+            expected_order,
+        );
+        let true_strike::inspection::result::Visualization::Primitives(primitives) =
+            &output.visualization
+        else {
+            panic!("shape must contribute visualization")
+        };
+        assert_eq!(primitives.len(), 4, "color contributes no primitives");
+        assert!(
+            primitives
+                .iter()
+                .all(|primitive| primitive.source_stage_id.as_str() == "shape")
+        );
+        assert_eq!(
+            primitives
+                .iter()
+                .map(|primitive| primitive.semantic)
+                .collect::<Vec<_>>(),
+            [
+                true_strike::inspection::result::VisualizationSemantic::SearchRegion,
+                true_strike::inspection::result::VisualizationSemantic::ExpectedTemplate,
+                true_strike::inspection::result::VisualizationSemantic::BestMatch,
+                true_strike::inspection::result::VisualizationSemantic::MissingTemplate,
+            ]
+        );
     }
 
     for (shape_first, color, shape, expected) in [
@@ -190,6 +221,62 @@ fn mixed_operators_preserve_order_measurements_decision_and_short_circuiting() {
 }
 
 #[test]
+fn two_shape_stages_contribute_eight_primitives_and_outputs_in_plan_order() {
+    let mut config = shape_config(DecisionRule::AlwaysPass);
+    let mut second = config.stages[0].clone();
+    second.stage_id = StageId::new("shape_second").unwrap();
+    config.stages.push(second);
+    let InspectionCoreOutcome::Completed(output) = execute(&config, &OperatorRegistry::formal())
+    else {
+        panic!("two-shape plan must complete")
+    };
+    assert_eq!(
+        output
+            .stage_outputs
+            .iter()
+            .map(|value| value.stage_id.as_str())
+            .collect::<Vec<_>>(),
+        ["shape", "shape_second"]
+    );
+    let true_strike::inspection::result::Visualization::Primitives(primitives) =
+        output.visualization
+    else {
+        panic!("two-shape visualization expected")
+    };
+    assert_eq!(primitives.len(), 8);
+    assert!(
+        primitives[..4]
+            .iter()
+            .all(|primitive| primitive.source_stage_id.as_str() == "shape")
+    );
+    assert!(
+        primitives[4..]
+            .iter()
+            .all(|primitive| primitive.source_stage_id.as_str() == "shape_second")
+    );
+    let semantics = [
+        true_strike::inspection::result::VisualizationSemantic::SearchRegion,
+        true_strike::inspection::result::VisualizationSemantic::ExpectedTemplate,
+        true_strike::inspection::result::VisualizationSemantic::BestMatch,
+        true_strike::inspection::result::VisualizationSemantic::MissingTemplate,
+    ];
+    assert_eq!(
+        primitives[..4]
+            .iter()
+            .map(|value| value.semantic)
+            .collect::<Vec<_>>(),
+        semantics
+    );
+    assert_eq!(
+        primitives[4..]
+            .iter()
+            .map(|value| value.semantic)
+            .collect::<Vec<_>>(),
+        semantics
+    );
+}
+
+#[test]
 fn disabled_shape_is_neither_executed_nor_referenceable() {
     let _guard = TEST_LOCK.lock().unwrap();
     let registry = probe_registry();
@@ -202,6 +289,12 @@ fn disabled_shape_is_neither_executed_nor_referenceable() {
     };
     assert_eq!(probe_log(), ["color"]);
     assert_eq!(output.measurements.len(), 10);
+    assert_eq!(
+        output.visualization,
+        true_strike::inspection::result::Visualization::None
+    );
+    assert_eq!(output.stage_outputs.len(), 1);
+    assert_eq!(output.stage_outputs[0].stage_id.as_str(), "color");
 
     config.decision_rule = DecisionRule::Expression(shape_ref("matched"));
     assert!(build_inspection_plan(&config, &registry).is_err());

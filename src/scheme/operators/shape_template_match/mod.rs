@@ -11,8 +11,9 @@ use crate::inspection::operator::{
     ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
 };
 use crate::inspection::result::{
-    Measurement, MeasurementUnit, MeasurementValue, StageOutput, StageOutputField,
-    StageOutputValue, Visualization,
+    Measurement, MeasurementUnit, MeasurementValue, PixelPoint, PixelPointSet, PixelRect,
+    StageOutput, StageOutputField, StageOutputValue, Visualization, VisualizationGeometry,
+    VisualizationPrimitive, VisualizationSemantic,
 };
 use crate::scheme::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme::model::ParameterValue;
@@ -30,7 +31,7 @@ pub use crate::shape::matching::{
 use crate::shape::matching::{
     MatchParameters, MatchingError, MatchingOutcome, match_shape_template,
 };
-use crate::shape::preprocess::{EdgeThresholds, ExtractionError};
+use crate::shape::preprocess::{EdgeThresholds, ExtractionError, rasterized_roi_bounds};
 pub use crate::shape::preprocess::{
     MAX_GRADIENT_THRESHOLD, RECOMMENDED_HIGH_THRESHOLD, RECOMMENDED_LOW_THRESHOLD,
 };
@@ -99,7 +100,7 @@ impl ExecutableOperator for ShapeTemplateMatchExecutable {
             Some(context.cancellation),
         ) {
             MatchingOutcome::Completed(result) => {
-                completed_outcome(context.stage_id, result, self.parameters.match_parameters)
+                completed_outcome(context.stage_id, frame, result, &self.parameters)
             }
             MatchingOutcome::Cancelled => OperatorOutcome::Cancelled,
             MatchingOutcome::Failed(error) => map_matching_error(error),
@@ -142,10 +143,80 @@ fn finite(value: f64, range: std::ops::RangeInclusive<f64>) -> crate::scheme::Fi
 
 fn completed_outcome(
     stage_id: &crate::domain::id::StageId,
+    frame: &crate::domain::frame::Frame,
     result: crate::shape::matching::MatchResult,
-    parameters: MatchParameters,
+    parameters: &ShapeTemplateMatchParameters,
 ) -> OperatorOutcome {
+    let (left, top, right, bottom) = rasterized_roi_bounds(frame, parameters.search_roi)
+        .expect("validated search ROI must rasterize at execution");
+    let finite_pixel = |value: u32| {
+        crate::scheme::FiniteF64::new(f64::from(value)).expect("pixel coordinate is finite")
+    };
+    let point = |x: i32, y: i32| {
+        let x = i64::from(left) + i64::from(x);
+        let y = i64::from(top) + i64::from(y);
+        let x = crate::scheme::FiniteF64::new(x as f64).expect("pixel coordinate is finite");
+        let y = crate::scheme::FiniteF64::new(y as f64).expect("pixel coordinate is finite");
+        PixelPoint::new(x, y, frame)
+    };
+    let expected = parameters
+        .template
+        .edge_points()
+        .iter()
+        .map(|value| {
+            point(i32::from(value.x), i32::from(value.y))
+                .expect("expected template point outside Frame")
+        })
+        .collect();
+    let transformed = result
+        .transformed_template_points
+        .iter()
+        .filter_map(|value| point(value.x, value.y))
+        .collect();
+    let missing = result
+        .missing_template_points
+        .iter()
+        .filter_map(|value| point(value.x, value.y))
+        .collect();
+    let primitives = vec![
+        VisualizationPrimitive {
+            source_stage_id: stage_id.clone(),
+            semantic: VisualizationSemantic::SearchRegion,
+            geometry: VisualizationGeometry::PixelRect(
+                PixelRect::new(
+                    finite_pixel(left),
+                    finite_pixel(top),
+                    finite_pixel(right - left),
+                    finite_pixel(bottom - top),
+                    frame,
+                )
+                .expect("search region outside Frame"),
+            ),
+        },
+        VisualizationPrimitive {
+            source_stage_id: stage_id.clone(),
+            semantic: VisualizationSemantic::ExpectedTemplate,
+            geometry: VisualizationGeometry::PixelPointSet(
+                PixelPointSet::new(expected).expect("expected template exceeds point capacity"),
+            ),
+        },
+        VisualizationPrimitive {
+            source_stage_id: stage_id.clone(),
+            semantic: VisualizationSemantic::BestMatch,
+            geometry: VisualizationGeometry::PixelPointSet(
+                PixelPointSet::new(transformed).expect("best match exceeds point capacity"),
+            ),
+        },
+        VisualizationPrimitive {
+            source_stage_id: stage_id.clone(),
+            semantic: VisualizationSemantic::MissingTemplate,
+            geometry: VisualizationGeometry::PixelPointSet(
+                PixelPointSet::new(missing).expect("missing template exceeds point capacity"),
+            ),
+        },
+    ];
     let p = result;
+    let match_parameters = parameters.match_parameters;
     let values = [
         (
             "score",
@@ -156,8 +227,8 @@ fn completed_outcome(
             "translation_x",
             finite(
                 p.translation_x,
-                -f64::from(parameters.maximum_translation_x_px)
-                    ..=f64::from(parameters.maximum_translation_x_px),
+                -f64::from(match_parameters.maximum_translation_x_px)
+                    ..=f64::from(match_parameters.maximum_translation_x_px),
             ),
             MeasurementUnit::Pixels,
         ),
@@ -165,8 +236,8 @@ fn completed_outcome(
             "translation_y",
             finite(
                 p.translation_y,
-                -f64::from(parameters.maximum_translation_y_px)
-                    ..=f64::from(parameters.maximum_translation_y_px),
+                -f64::from(match_parameters.maximum_translation_y_px)
+                    ..=f64::from(match_parameters.maximum_translation_y_px),
             ),
             MeasurementUnit::Pixels,
         ),
@@ -174,7 +245,7 @@ fn completed_outcome(
             "rotation_deg",
             finite(
                 p.rotation_deg,
-                -parameters.maximum_rotation_deg..=parameters.maximum_rotation_deg,
+                -match_parameters.maximum_rotation_deg..=match_parameters.maximum_rotation_deg,
             ),
             MeasurementUnit::Degrees,
         ),
@@ -214,7 +285,7 @@ fn completed_outcome(
         },
         measurements,
         defects: vec![],
-        visualization: Visualization::None,
+        visualization: Visualization::Primitives(primitives),
     }
 }
 

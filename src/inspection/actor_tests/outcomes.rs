@@ -10,6 +10,7 @@ use crate::inspection::{
 pub(super) fn completed() -> InspectionCoreOutcome {
     InspectionCoreOutcome::Completed(InspectionCoreOutput {
         decision: InspectionDecision::Pass,
+        stage_outputs: vec![],
         measurements: vec![],
         defects: vec![],
         visualization: Visualization::None,

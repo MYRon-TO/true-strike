@@ -154,6 +154,7 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
     let completed = |decision| {
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
             decision,
+            stage_outputs: vec![],
             measurements: vec![],
             defects: vec![],
             visualization: Visualization::None,
@@ -215,6 +216,7 @@ fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it
         frame,
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
             decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
             measurements: vec![],
             defects: vec![],
             visualization: Visualization::None,

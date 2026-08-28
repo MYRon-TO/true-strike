@@ -37,6 +37,7 @@ fn empty_plan_executes_its_explicit_rule_deterministically() {
     let fail_plan = empty_plan(DecisionRule::AlwaysFail);
     let expected_pass = InspectionCoreOutcome::Completed(InspectionCoreOutput {
         decision: InspectionDecision::Pass,
+        stage_outputs: vec![],
         measurements: vec![],
         defects: vec![],
         visualization: Visualization::None,
@@ -96,9 +97,14 @@ fn expression_comparison_and_boolean_short_circuit_follow_ast_order() {
 
 use crate::domain::id::{DecisionFieldId, OperatorId, StageId, StageOutputFieldId};
 use crate::inspection::operator::{ExecutableOperator, OperatorExecutionError};
-use crate::inspection::result::{Measurement, MeasurementUnit, MeasurementValue, StageOutputField};
+use crate::inspection::result::{
+    Measurement, MeasurementUnit, MeasurementValue, PixelPoint, PixelPointSet, PixelRect,
+    StageOutputField, VisualizationGeometry, VisualizationPrimitive, VisualizationSemantic,
+};
 use crate::scheme::plan::{BoundPriorOutput as PlanPriorOutput, ExecutableStage};
-use crate::scheme::registry::{OutputContract, StageOutputFieldDescriptor, StageOutputType};
+use crate::scheme::registry::{
+    OutputContract, StageOutputFieldDescriptor, StageOutputType, VisualizationDescriptor,
+};
 use std::sync::Mutex;
 
 #[derive(Clone)]
@@ -380,7 +386,11 @@ fn every_core_cancellation_boundary_short_circuits() {
                 trigger.cancel()
             }
         });
-        assert_eq!(outcome, InspectionCoreOutcome::Cancelled, "{target:?}");
+        assert_eq!(
+            outcome,
+            InspectionCoreOutcome::Cancelled,
+            "{target:?}: cancellation returns no InspectionCoreOutput or partial visualization/stage_outputs"
+        );
     }
 }
 
@@ -437,6 +447,142 @@ fn missing_output_missing_field_and_type_mismatch_are_contract_panics() {
         ),
     ] {
         assert!(std::panic::catch_unwind(|| decision_field(&binding, &outputs)).is_err());
+    }
+}
+
+struct VisualizationViolationOperator {
+    visualization: Visualization,
+}
+
+impl ExecutableOperator for VisualizationViolationOperator {
+    fn execute(&self, _: OperatorExecutionContext<'_>) -> OperatorOutcome {
+        OperatorOutcome::Completed {
+            output: bool_output(true),
+            measurements: vec![],
+            defects: vec![],
+            visualization: self.visualization.clone(),
+        }
+    }
+}
+
+#[test]
+fn visualization_contract_violations_panic_through_core_execution() {
+    use crate::inspection::result::{VisualizationCoordinateSystem, VisualizationGeometryKind};
+    use crate::scheme::FiniteF64;
+
+    let large = Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(0, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(2, 2, vec![0; 12]).unwrap(),
+    );
+    let finite = |value| FiniteF64::new(value).unwrap();
+    let stage_id = StageId::new("visual").unwrap();
+    let point = PixelPoint::new(finite(0.0), finite(0.0), &large).unwrap();
+    let outside = PixelPoint::new(finite(1.0), finite(1.0), &large).unwrap();
+    let primitive = |source: StageId, semantic, geometry| VisualizationPrimitive {
+        source_stage_id: source,
+        semantic,
+        geometry,
+    };
+    let point_geometry =
+        || VisualizationGeometry::PixelPointSet(PixelPointSet::new(vec![point]).unwrap());
+    let descriptor = |semantic, geometry_kind, max_elements| VisualizationDescriptor {
+        semantic,
+        geometry_kind,
+        coordinate_system: VisualizationCoordinateSystem::FramePixelTopLeftV1,
+        max_elements,
+    };
+    let declared = descriptor(
+        VisualizationSemantic::BestMatch,
+        VisualizationGeometryKind::PixelPointSet,
+        1,
+    );
+    let cases = vec![
+        ("omitted", Visualization::None, vec![declared.clone()]),
+        (
+            "undeclared",
+            Visualization::Primitives(vec![primitive(
+                stage_id.clone(),
+                VisualizationSemantic::BestMatch,
+                point_geometry(),
+            )]),
+            vec![],
+        ),
+        (
+            "wrong-stage",
+            Visualization::Primitives(vec![primitive(
+                StageId::new("other").unwrap(),
+                VisualizationSemantic::BestMatch,
+                point_geometry(),
+            )]),
+            vec![declared.clone()],
+        ),
+        (
+            "wrong-semantic",
+            Visualization::Primitives(vec![primitive(
+                stage_id.clone(),
+                VisualizationSemantic::ExpectedTemplate,
+                point_geometry(),
+            )]),
+            vec![declared.clone()],
+        ),
+        (
+            "wrong-geometry",
+            Visualization::Primitives(vec![primitive(
+                stage_id.clone(),
+                VisualizationSemantic::BestMatch,
+                VisualizationGeometry::PixelRect(
+                    PixelRect::new(finite(0.0), finite(0.0), finite(1.0), finite(1.0), &large)
+                        .unwrap(),
+                ),
+            )]),
+            vec![declared.clone()],
+        ),
+        (
+            "over-capacity",
+            Visualization::Primitives(vec![primitive(
+                stage_id.clone(),
+                VisualizationSemantic::BestMatch,
+                point_geometry(),
+            )]),
+            vec![descriptor(
+                VisualizationSemantic::BestMatch,
+                VisualizationGeometryKind::PixelPointSet,
+                0,
+            )],
+        ),
+        (
+            "out-of-frame",
+            Visualization::Primitives(vec![primitive(
+                stage_id.clone(),
+                VisualizationSemantic::BestMatch,
+                VisualizationGeometry::PixelPointSet(PixelPointSet::new(vec![outside]).unwrap()),
+            )]),
+            vec![declared],
+        ),
+    ];
+    for (name, visualization, descriptors) in cases {
+        let mut contract = output_contract();
+        contract.visualization = descriptors;
+        let stage = ExecutableStage::synthetic(
+            stage_id.clone(),
+            name.into(),
+            OperatorId::new("synthetic").unwrap(),
+            contract,
+            Arc::new(VisualizationViolationOperator { visualization }),
+            vec![],
+        );
+        let plan = InspectionPlan::synthetic(vec![stage], ExecutableDecisionRule::AlwaysPass);
+        let (_, cancellation) = CancellationTrigger::new();
+        assert!(
+            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inspect(
+                &frame(),
+                &plan,
+                &cancellation
+            )))
+            .is_err(),
+            "{name} must panic through Core"
+        );
     }
 }
 

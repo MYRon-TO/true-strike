@@ -136,6 +136,7 @@ async fn production_worker_core_outputs_flow_directly_into_actor_mailbox() {
             presentation.outcome(),
             &InspectionPresentationOutcome::Completed(InspectionCoreOutput {
                 decision: expected_decision,
+                stage_outputs: vec![],
                 measurements: vec![],
                 defects: vec![],
                 visualization: Visualization::None,

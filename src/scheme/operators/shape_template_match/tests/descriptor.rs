@@ -1,4 +1,5 @@
 use super::super::*;
+use crate::inspection::result::{VisualizationCoordinateSystem, VisualizationGeometryKind};
 
 use crate::scheme::model::ExpressionType;
 use crate::scheme::registry::{CancellationObservationMode, FrameAccess, OperatorRegistry};
@@ -68,7 +69,45 @@ fn descriptor_is_complete_and_self_validating() {
         ]
     );
     assert!(descriptor.output_contract.defects.is_empty());
-    assert!(descriptor.output_contract.visualization.is_empty());
+    assert_eq!(
+        descriptor
+            .output_contract
+            .visualization
+            .iter()
+            .map(|item| (
+                item.semantic,
+                item.geometry_kind,
+                item.coordinate_system,
+                item.max_elements
+            ))
+            .collect::<Vec<_>>(),
+        vec![
+            (
+                VisualizationSemantic::SearchRegion,
+                VisualizationGeometryKind::PixelRect,
+                VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                1
+            ),
+            (
+                VisualizationSemantic::ExpectedTemplate,
+                VisualizationGeometryKind::PixelPointSet,
+                VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                8192
+            ),
+            (
+                VisualizationSemantic::BestMatch,
+                VisualizationGeometryKind::PixelPointSet,
+                VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                8192
+            ),
+            (
+                VisualizationSemantic::MissingTemplate,
+                VisualizationGeometryKind::PixelPointSet,
+                VisualizationCoordinateSystem::FramePixelTopLeftV1,
+                8192
+            ),
+        ]
+    );
     assert_eq!(
         descriptor.cancellation_contract.observation_mode,
         CancellationObservationMode::Cooperative

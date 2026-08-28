@@ -83,6 +83,7 @@ mod tests {
             Arc::clone(&frame),
             InspectionPresentationOutcome::Completed(InspectionCoreOutput {
                 decision: InspectionDecision::Pass,
+                stage_outputs: vec![],
                 measurements: vec![],
                 defects: vec![],
                 visualization: Visualization::None,

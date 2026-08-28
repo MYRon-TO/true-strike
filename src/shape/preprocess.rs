@@ -49,6 +49,28 @@ pub fn validate_extraction_inputs(
     Ok(())
 }
 
+/// Returns the exact pixel bounds used by production ROI preprocessing.
+pub fn rasterized_roi_bounds(
+    frame: &Frame,
+    roi: NormalizedRoi,
+) -> Result<(u32, u32, u32, u32), ExtractionError> {
+    let image_width = u64::from(frame.image().width().get());
+    let image_height = u64::from(frame.image().height().get());
+    let left = raster_edge(roi.x, image_width, f64::floor)?;
+    let top = raster_edge(roi.y, image_height, f64::floor)?;
+    let right = raster_edge(roi.x + roi.width, image_width, f64::ceil)?;
+    let bottom = raster_edge(roi.y + roi.height, image_height, f64::ceil)?;
+    if left >= right || top >= bottom {
+        return Err(ExtractionError::EmptyRasterizedRoi);
+    }
+    Ok((
+        u32::try_from(left).map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+        u32::try_from(top).map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+        u32::try_from(right).map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+        u32::try_from(bottom).map_err(|_| ExtractionError::CoordinateOutOfBounds)?,
+    ))
+}
+
 impl Default for EdgeThresholds {
     fn default() -> Self {
         Self {
@@ -182,15 +204,11 @@ pub(crate) fn preprocess_edges(
 ) -> Result<Option<RasterizedEdges>, ExtractionError> {
     validate_extraction_inputs(roi, thresholds)?;
     let image = frame.image();
-    let image_width = u64::from(image.width().get());
-    let image_height = u64::from(image.height().get());
-    let left = raster_edge(roi.x, image_width, f64::floor)?;
-    let top = raster_edge(roi.y, image_height, f64::floor)?;
-    let right = raster_edge(roi.x + roi.width, image_width, f64::ceil)?;
-    let bottom = raster_edge(roi.y + roi.height, image_height, f64::ceil)?;
-    if left >= right || top >= bottom {
-        return Err(ExtractionError::EmptyRasterizedRoi);
-    }
+    let (left, top, right, bottom) = rasterized_roi_bounds(frame, roi)?;
+    let left = u64::from(left);
+    let top = u64::from(top);
+    let right = u64::from(right);
+    let bottom = u64::from(bottom);
     let width_u64 = right
         .checked_sub(left)
         .ok_or(ExtractionError::ArithmeticOverflow)?;

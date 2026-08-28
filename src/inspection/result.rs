@@ -15,6 +15,7 @@ pub enum InspectionCoreOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectionCoreOutput {
     pub decision: InspectionDecision,
+    pub stage_outputs: Vec<OrderedStageOutput>,
     pub measurements: Vec<Measurement>,
     pub defects: Vec<Defect>,
     pub visualization: Visualization,
@@ -262,6 +263,7 @@ mod tests {
     fn output(decision: InspectionDecision) -> InspectionCoreOutput {
         InspectionCoreOutput {
             decision,
+            stage_outputs: Vec::new(),
             measurements: Vec::new(),
             defects: Vec::new(),
             visualization: Visualization::None,

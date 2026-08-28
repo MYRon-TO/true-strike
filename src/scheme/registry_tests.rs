@@ -582,10 +582,25 @@ fn visualization_descriptors_reject_duplicates_order_geometry_and_maxima() {
 }
 
 #[test]
-fn formal_color_and_shape_descriptors_remain_empty() {
+fn formal_color_stays_empty_and_shape_declares_four_visualizations() {
+    let registry = OperatorRegistry::formal();
+    let mut descriptors = registry.descriptors();
     assert!(
-        OperatorRegistry::formal()
-            .descriptors()
-            .all(|descriptor| descriptor.output_contract.visualization.is_empty())
+        descriptors
+            .next()
+            .unwrap()
+            .output_contract
+            .visualization
+            .is_empty()
     );
+    assert_eq!(
+        descriptors
+            .next()
+            .unwrap()
+            .output_contract
+            .visualization
+            .len(),
+        4
+    );
+    assert!(descriptors.next().is_none());
 }

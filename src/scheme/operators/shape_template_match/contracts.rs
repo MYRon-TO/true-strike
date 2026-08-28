@@ -1,11 +1,14 @@
 use crate::domain::id::{DecisionFieldId, ParameterFieldId, StageOutputFieldId};
+use crate::inspection::result::{
+    VisualizationCoordinateSystem, VisualizationGeometryKind, VisualizationSemantic,
+};
 use crate::scheme::FiniteF64;
 use crate::scheme::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme::model::ExpressionType;
 use crate::scheme::registry::{
     DecisionFieldDescriptor, FloatBound, MeasurementDescriptor, OutputContract, ParameterContract,
     ParameterErrorDescriptor, ParameterField, ParameterSchema, ParameterValidationError,
-    StageOutputFieldDescriptor, StageOutputType,
+    StageOutputFieldDescriptor, StageOutputType, VisualizationDescriptor,
 };
 use crate::shape::{matching, preprocess};
 
@@ -117,7 +120,41 @@ pub(super) fn output_contract() -> OutputContract {
         decision_fields,
         measurements,
         defects: vec![],
-        visualization: vec![],
+        visualization: vec![
+            visualization(
+                VisualizationSemantic::SearchRegion,
+                VisualizationGeometryKind::PixelRect,
+                1,
+            ),
+            visualization(
+                VisualizationSemantic::ExpectedTemplate,
+                VisualizationGeometryKind::PixelPointSet,
+                8192,
+            ),
+            visualization(
+                VisualizationSemantic::BestMatch,
+                VisualizationGeometryKind::PixelPointSet,
+                8192,
+            ),
+            visualization(
+                VisualizationSemantic::MissingTemplate,
+                VisualizationGeometryKind::PixelPointSet,
+                8192,
+            ),
+        ],
+    }
+}
+
+fn visualization(
+    semantic: VisualizationSemantic,
+    geometry_kind: VisualizationGeometryKind,
+    max_elements: usize,
+) -> VisualizationDescriptor {
+    VisualizationDescriptor {
+        semantic,
+        geometry_kind,
+        coordinate_system: VisualizationCoordinateSystem::FramePixelTopLeftV1,
+        max_elements,
     }
 }
 

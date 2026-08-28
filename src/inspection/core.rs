@@ -7,10 +7,11 @@ use crate::inspection::artifact::TaskArtifactProvider;
 use crate::inspection::cancellation::CancellationObserver;
 use crate::inspection::operator::{
     BoundPriorOutput, OperatorExecutionContext, OperatorOutcome, assert_output_contract,
+    assert_visualization_contract,
 };
 use crate::inspection::result::{
-    InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, InspectionError, StageOutput,
-    StageOutputValue, Visualization,
+    InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, InspectionError,
+    OrderedStageOutput, StageOutput, StageOutputValue, Visualization,
 };
 use crate::scheme::model::{ComparisonOperator, ExpressionType, ExpressionValue};
 use crate::scheme::plan::{
@@ -65,6 +66,8 @@ fn inspect_with_boundary_hook(
     let mut outputs: Vec<Arc<StageOutput>> = Vec::with_capacity(plan.executable_stages().len());
     let mut measurements = Vec::new();
     let mut defects = Vec::new();
+    let mut stage_outputs = Vec::with_capacity(plan.executable_stages().len());
+    let mut visualization_primitives = Vec::new();
 
     for (stage_index, stage) in plan.executable_stages().iter().enumerate() {
         if stage_index > 0 {
@@ -126,9 +129,11 @@ fn inspect_with_boundary_hook(
                     stage.output_type(),
                     "executable stage output type changed"
                 );
-                assert!(
-                    matches!(visualization, Visualization::None),
-                    "v1 operators cannot submit visualization primitives"
+                assert_visualization_contract(
+                    &visualization,
+                    stage.stage_id(),
+                    stage.output_contract(),
+                    frame,
                 );
                 assert!(
                     stage_measurements
@@ -142,6 +147,13 @@ fn inspect_with_boundary_hook(
                         .all(|value| &value.stage_id == stage.stage_id()),
                     "defect attributed to the wrong stage"
                 );
+                stage_outputs.push(OrderedStageOutput {
+                    stage_id: stage.stage_id().clone(),
+                    output: output.clone(),
+                });
+                if let Visualization::Primitives(primitives) = visualization {
+                    visualization_primitives.extend(primitives);
+                }
                 outputs.push(Arc::new(output));
                 measurements.extend(stage_measurements);
                 defects.extend(stage_defects);
@@ -180,9 +192,14 @@ fn inspect_with_boundary_hook(
     }
     InspectionCoreOutcome::Completed(InspectionCoreOutput {
         decision,
+        stage_outputs,
         measurements,
         defects,
-        visualization: Visualization::None,
+        visualization: if visualization_primitives.is_empty() {
+            Visualization::None
+        } else {
+            Visualization::Primitives(visualization_primitives)
+        },
     })
 }
 
