@@ -34,6 +34,29 @@ pub fn normalized_to_display(roi: NormalizedRect, image: Rectangle) -> Rectangle
     }
 }
 
+/// Maps one fixed-frame pixel position into the aspect-fitted image rectangle.
+pub fn frame_pixel_to_display(point: (f64, f64), frame: Size<u32>, image: Rectangle) -> Point {
+    Point::new(
+        image.x + image.width * (point.0 / f64::from(frame.width)) as f32,
+        image.y + image.height * (point.1 / f64::from(frame.height)) as f32,
+    )
+}
+
+pub fn frame_pixel_rect_to_display(
+    rect: (f64, f64, f64, f64),
+    frame: Size<u32>,
+    image: Rectangle,
+) -> Rectangle {
+    let origin = frame_pixel_to_display((rect.0, rect.1), frame, image);
+    Rectangle::new(
+        origin,
+        Size::new(
+            image.width * (rect.2 / f64::from(frame.width)) as f32,
+            image.height * (rect.3 / f64::from(frame.height)) as f32,
+        ),
+    )
+}
+
 pub fn display_to_normalized(point: Point, image: Rectangle) -> Option<Point> {
     if image.width <= 0.0
         || image.height <= 0.0
@@ -96,6 +119,24 @@ mod tests {
                 Point::new(0.0, 75.0),
                 Size::new(800.0, 450.0)
             ))
+        );
+    }
+
+    #[test]
+    fn fixed_frame_pixels_map_into_letterboxed_display() {
+        let control = Rectangle::new(Point::new(10.0, 20.0), Size::new(1000.0, 600.0));
+        let image = image_bounds(control, Size::new(400, 300)).unwrap();
+        assert_eq!(
+            image,
+            Rectangle::new(Point::new(110.0, 20.0), Size::new(800.0, 600.0))
+        );
+        assert_eq!(
+            frame_pixel_to_display((200.0, 150.0), Size::new(400, 300), image),
+            Point::new(510.0, 320.0)
+        );
+        assert_eq!(
+            frame_pixel_rect_to_display((100.0, 75.0, 200.0, 150.0), Size::new(400, 300), image),
+            Rectangle::new(Point::new(310.0, 170.0), Size::new(400.0, 300.0))
         );
     }
 

@@ -2,13 +2,16 @@
 
 use super::*;
 use crate::scheme::NormalizedRoi;
-use iced::advanced::text::Renderer as _;
 use iced::advanced::{
     Clipboard, Layout, Shell as EventShell, Widget, layout, mouse, renderer, text, widget::Tree,
 };
+use iced::advanced::{Renderer as _, text::Renderer as _};
 use iced::{Color, Event, Font, Pixels, Point, Rectangle, Size, alignment, border};
 
 use super::preview_geometry::{self, NormalizedRect};
+use crate::inspection::result::{
+    Visualization, VisualizationGeometry, VisualizationPrimitive, VisualizationSemantic,
+};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum RoiSelection {
@@ -166,6 +169,184 @@ pub fn preview<'a>(
         dragging,
         result,
     })
+}
+
+pub fn inspection_preview<'a>(
+    presentation: &InspectionPresentation,
+    handle: image::Handle,
+) -> Element<'a, Message> {
+    let input = inspection_render_input(presentation);
+    let dimensions = input.frame_dimensions;
+    let primitives = input.primitives;
+    Element::new(InspectionPreview {
+        frame: PreviewImage {
+            handle,
+            width: dimensions.width,
+            height: dimensions.height,
+        },
+        primitives,
+    })
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct InspectionRenderInput {
+    pub frame_dimensions: Size<u32>,
+    pub primitives: Vec<VisualizationPrimitive>,
+}
+
+pub(super) fn inspection_render_input(
+    presentation: &InspectionPresentation,
+) -> InspectionRenderInput {
+    let image = presentation.frame().image();
+    let primitives = match presentation.outcome() {
+        InspectionPresentationOutcome::Completed(output) => match &output.visualization {
+            Visualization::None => Vec::new(),
+            Visualization::Primitives(primitives) => ordered_inspection_primitives(
+                primitives,
+                &output
+                    .stage_outputs
+                    .iter()
+                    .map(|output| output.stage_id.clone())
+                    .collect::<Vec<_>>(),
+            ),
+        },
+        InspectionPresentationOutcome::Failed(_) => Vec::new(),
+    };
+    InspectionRenderInput {
+        frame_dimensions: Size::new(image.width().get(), image.height().get()),
+        primitives,
+    }
+}
+
+pub(super) fn ordered_inspection_primitives(
+    primitives: &[VisualizationPrimitive],
+    stages: &[StageId],
+) -> Vec<VisualizationPrimitive> {
+    let mut ordered = primitives.to_vec();
+    ordered.sort_by_key(|primitive| {
+        let stage = stages
+            .iter()
+            .position(|stage| stage == &primitive.source_stage_id)
+            .expect("visualization primitive is missing its ordered stage output");
+        (stage, semantic_order(primitive.semantic))
+    });
+    ordered
+}
+
+const fn semantic_order(semantic: VisualizationSemantic) -> u8 {
+    match semantic {
+        VisualizationSemantic::SearchRegion => 0,
+        VisualizationSemantic::ExpectedTemplate => 1,
+        VisualizationSemantic::BestMatch => 2,
+        VisualizationSemantic::MissingTemplate => 3,
+    }
+}
+
+struct InspectionPreview {
+    frame: PreviewImage,
+    primitives: Vec<VisualizationPrimitive>,
+}
+
+impl Widget<Message, iced::Theme, iced::Renderer> for InspectionPreview {
+    fn size(&self) -> Size<Length> {
+        Size::new(Length::Fill, Length::Fixed(260.0))
+    }
+
+    fn layout(
+        &mut self,
+        _tree: &mut Tree,
+        _renderer: &iced::Renderer,
+        limits: &layout::Limits,
+    ) -> layout::Node {
+        layout::atomic(limits, Length::Fill, Length::Fixed(260.0))
+    }
+
+    fn draw(
+        &self,
+        _tree: &Tree,
+        renderer: &mut iced::Renderer,
+        _theme: &iced::Theme,
+        _style: &renderer::Style,
+        layout: Layout<'_>,
+        _cursor: mouse::Cursor,
+        _viewport: &Rectangle,
+    ) {
+        iced::widget::image::draw(
+            renderer,
+            layout,
+            &self.frame.handle,
+            None,
+            border::Radius::default(),
+            iced::ContentFit::Contain,
+            iced::widget::image::FilterMethod::Linear,
+            iced::Rotation::default(),
+            1.0,
+            1.0,
+        );
+        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
+        else {
+            return;
+        };
+        iced::advanced::Renderer::start_layer(renderer, layout.bounds());
+        for primitive in &self.primitives {
+            let color = semantic_color(primitive.semantic);
+            match &primitive.geometry {
+                VisualizationGeometry::PixelRect(rect) => draw_outline(
+                    renderer,
+                    preview_geometry::frame_pixel_rect_to_display(
+                        (
+                            rect.x().get(),
+                            rect.y().get(),
+                            rect.width().get(),
+                            rect.height().get(),
+                        ),
+                        self.frame.dimensions(),
+                        image,
+                    ),
+                    color,
+                ),
+                VisualizationGeometry::PixelPointSet(points) => {
+                    for point in points.points() {
+                        let point = preview_geometry::frame_pixel_to_display(
+                            (point.x().get(), point.y().get()),
+                            self.frame.dimensions(),
+                            image,
+                        );
+                        let size = semantic_point_size(primitive.semantic);
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: Rectangle::new(
+                                    Point::new(point.x - size / 2.0, point.y - size / 2.0),
+                                    Size::new(size, size),
+                                ),
+                                ..renderer::Quad::default()
+                            },
+                            color,
+                        );
+                    }
+                }
+            }
+        }
+        iced::advanced::Renderer::end_layer(renderer);
+    }
+}
+
+const fn semantic_color(semantic: VisualizationSemantic) -> Color {
+    match semantic {
+        VisualizationSemantic::SearchRegion => Color::from_rgb(1.0, 0.75, 0.0),
+        VisualizationSemantic::ExpectedTemplate => Color::from_rgb(0.0, 0.75, 1.0),
+        VisualizationSemantic::BestMatch => Color::from_rgb(0.0, 0.9, 0.25),
+        VisualizationSemantic::MissingTemplate => Color::from_rgb(1.0, 0.1, 0.2),
+    }
+}
+
+const fn semantic_point_size(semantic: VisualizationSemantic) -> f32 {
+    match semantic {
+        VisualizationSemantic::SearchRegion => 2.0,
+        VisualizationSemantic::ExpectedTemplate => 3.0,
+        VisualizationSemantic::BestMatch => 4.0,
+        VisualizationSemantic::MissingTemplate => 5.0,
+    }
 }
 
 struct RoiPreview {
@@ -439,4 +620,64 @@ fn draw_result_banner(
         Color::WHITE,
         viewport,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn inspection_semantics_have_stable_layer_style() {
+        let semantics = [
+            VisualizationSemantic::SearchRegion,
+            VisualizationSemantic::ExpectedTemplate,
+            VisualizationSemantic::BestMatch,
+            VisualizationSemantic::MissingTemplate,
+        ];
+        assert_eq!(semantics.map(semantic_order), [0, 1, 2, 3]);
+        assert_eq!(semantics.map(semantic_point_size), [2.0, 3.0, 4.0, 5.0]);
+        let colors = semantics.map(semantic_color);
+        for left in 0..colors.len() {
+            for right in left + 1..colors.len() {
+                assert_ne!(colors[left], colors[right]);
+            }
+        }
+    }
+
+    fn primitive(stage: &str, semantic: VisualizationSemantic) -> VisualizationPrimitive {
+        VisualizationPrimitive {
+            source_stage_id: StageId::new(stage).unwrap(),
+            semantic,
+            geometry: VisualizationGeometry::PixelPointSet(
+                crate::inspection::result::PixelPointSet::new(vec![]).unwrap(),
+            ),
+        }
+    }
+
+    #[test]
+    fn inspection_primitives_sort_by_core_stage_then_semantic() {
+        let stages = vec![
+            StageId::new("second").unwrap(),
+            StageId::new("first").unwrap(),
+        ];
+        let input = vec![
+            primitive("first", VisualizationSemantic::MissingTemplate),
+            primitive("second", VisualizationSemantic::BestMatch),
+            primitive("first", VisualizationSemantic::SearchRegion),
+            primitive("second", VisualizationSemantic::ExpectedTemplate),
+        ];
+        let ordered = ordered_inspection_primitives(&input, &stages);
+        assert_eq!(
+            ordered
+                .iter()
+                .map(|item| (item.source_stage_id.as_str(), item.semantic))
+                .collect::<Vec<_>>(),
+            vec![
+                ("second", VisualizationSemantic::ExpectedTemplate),
+                ("second", VisualizationSemantic::BestMatch),
+                ("first", VisualizationSemantic::SearchRegion),
+                ("first", VisualizationSemantic::MissingTemplate),
+            ]
+        );
+    }
 }

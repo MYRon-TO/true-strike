@@ -173,6 +173,16 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
             diagnostic: "private execution diagnostic".into(),
         }),
     );
+    let empty_primitives = presentation(
+        InspectionKind::Test,
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::Primitives(vec![]),
+        }),
+    );
 
     assert_eq!(
         result_views::result_tone(&pass),
@@ -186,6 +196,35 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
         result_views::result_tone(&failed),
         result_views::ResultTone::Failed
     );
+    assert_eq!(
+        result_views::visualization_state(&pass),
+        result_views::VisualizationState::None
+    );
+    assert_eq!(
+        result_views::visualization_state(&empty_primitives),
+        result_views::VisualizationState::None
+    );
+    assert_eq!(
+        result_views::visualization_state(&failed),
+        result_views::VisualizationState::Failed
+    );
+    assert!(roi::inspection_render_input(&failed).primitives.is_empty());
+    let unrelated_latest = Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(2, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(7, 5, vec![255; 105]).unwrap(),
+    );
+    assert_eq!(
+        (
+            unrelated_latest.image().width().get(),
+            unrelated_latest.image().height().get()
+        ),
+        (7, 5)
+    );
+    assert_eq!(
+        roi::inspection_render_input(&pass).frame_dimensions,
+        iced::Size::new(1, 1)
+    );
     let InspectionPresentationOutcome::Failed(error) = failed.outcome() else {
         panic!("expected failed presentation");
     };
@@ -193,6 +232,71 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
     assert!(summary.contains("判定规则"));
     assert_eq!(code, "decision.failed");
     assert!(!summary.contains("private execution diagnostic"));
+}
+
+#[test]
+fn result_stage_names_are_resolved_by_pinned_stage_id_even_when_names_repeat() {
+    use crate::inspection::presentation::{
+        InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
+    };
+    use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
+
+    let first = StageId::new("first").unwrap();
+    let second = StageId::new("second").unwrap();
+    let frame = Arc::new(Frame::new(
+        crate::domain::id::FrameIdGenerator::new().next(),
+        crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
+        crate::domain::frame::Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
+    ));
+    let presentation = InspectionPresentation::new(
+        metadata(InspectionKind::Test),
+        frame,
+        vec![
+            PresentationStageIdentity::new(first.clone(), "重复名称".into()),
+            PresentationStageIdentity::new(second.clone(), "重复名称".into()),
+        ],
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }),
+    );
+
+    assert_eq!(
+        result_views::stage_label(&presentation, &first),
+        "重复名称 (first)"
+    );
+    assert_eq!(
+        result_views::stage_label(&presentation, &second),
+        "重复名称 (second)"
+    );
+}
+
+#[test]
+#[should_panic(expected = "missing its pinned stage identity")]
+fn missing_presentation_stage_identity_is_an_internal_contract_break() {
+    use crate::inspection::presentation::{InspectionPresentation, InspectionPresentationOutcome};
+    use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
+    let frame = Arc::new(Frame::new(
+        crate::domain::id::FrameIdGenerator::new().next(),
+        crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
+        crate::domain::frame::Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
+    ));
+    let presentation = InspectionPresentation::new(
+        metadata(InspectionKind::Test),
+        frame,
+        vec![],
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }),
+    );
+    let _ = result_views::stage_label(&presentation, &StageId::new("missing").unwrap());
 }
 
 #[test]

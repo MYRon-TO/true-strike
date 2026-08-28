@@ -21,7 +21,8 @@
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
 | WU7 | 完成 | `9f1183b` | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
 | WU8 | 完成 | `6078efa` | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
-| WU9 | 自动化通过，等待 GUI 手工测试 | 待本提交 | 新增、重提取、参数编辑、固定候选预览和逐类失败提示已接入 |
+| WU9 | 自动化通过，等待 GUI 手工测试 | `3e72f2c` | 新增、重提取、参数编辑、固定候选预览和逐类失败提示已接入 |
+| WU10 | 自动化通过，等待 GUI 手工测试 | 待本提交 | 固定 Frame 结果详情、阶段身份和四类图元绘制已接入 |
 
 ## 基线验证记录
 
@@ -149,6 +150,17 @@ cargo run --release --example shape_qualification -- --check-reports
 - `cargo test gui::update_tests` 实际执行 13 个测试，另有 shape authoring、form 和 edit workflow 测试通过；格式、Clippy 和 diff 检查通过；
 - 自动化验收完成，等待用户 GUI 手工测试门禁 A。
 
+### WU10：结果详情和固定 Frame 图元
+
+- 结果详情严格按 Presentation 固定阶段身份显示 `display_name (StageId)`，缺失身份视为内部契约破坏；
+- 有序 StageOutput 展示 matched、score、平移、旋转、覆盖率和缺失率，六项数值使用结果携带的单位；
+- 结果 renderer 只使用 Presentation 固定 Frame，将 Frame 像素坐标映射到 letterbox 展示区域，不重算算法语义；
+- 四类 semantic 使用稳定顺序、颜色、点大小和层级；多阶段按 Core 输出顺序绘制；
+- None、空图元和 Failed 提供明确缺省状态，Failed 不产生图元绘制输入；实时预览不绑定检查图元；
+- 审查发现并修复 GUI 测试覆盖不足和 shape 阶段误显示 HSV“数据不完整”的问题；
+- 有效测试过滤器实际执行 result_views 3 项、preview_geometry 5 项、roi 2 项、gui::tests 18 项；生产和编辑工作流、格式、Clippy、diff 检查通过；
+- 自动化验收完成，等待用户 GUI 手工测试门禁 B。
+
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
@@ -157,7 +169,7 @@ cargo run --release --example shape_qualification -- --check-reports
 ## 用户 GUI 手工测试
 
 - 门禁 A：自动化通过，等待用户手工测试。
-- 门禁 B：等待 WU10 自动化完成。
+- 门禁 B：自动化通过，等待用户手工测试。
 
 ## 遗留问题
 
