@@ -1,58 +1,93 @@
 {
-  description = "Rust development environment for true-strike";
+  description = "true-strike";
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
   };
 
-  outputs = {nixpkgs, ...}: let
-    system = "x86_64-linux";
-    pkgs = nixpkgs.legacyPackages.${system};
-  in {
-    devShells.${system}.default = pkgs.mkShell {
-      packages = with pkgs; [
-        cargo
-        rustc
-        rustfmt
-        clippy
-        rust-analyzer
+  outputs = { nixpkgs, ... }:
+    let
+      system = "x86_64-linux";
+      pkgs = nixpkgs.legacyPackages.${system};
 
-        cmake
-        pkg-config
+      true-strike = pkgs.rustPlatform.buildRustPackage {
+        pname = "true-strike";
+        version = "0.2.0";
 
-        llvmPackages.clang
-        llvmPackages.libclang.lib
+        src = ./.;
 
-        opencv4WithoutCuda
-        sqlite
-        wayland
-        libxkbcommon
-        vulkan-loader
-        mesa
+        cargoLock = {
+          lockFile = ./Cargo.lock;
+        };
 
-        zsh
-      ];
+        nativeBuildInputs = with pkgs; [
+          pkg-config
+          cmake
 
-      LIBCLANG_PATH = "${pkgs.llvmPackages.libclang.lib}/lib";
+          rustPlatform.bindgenHook
+        ];
 
-      LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
-        pkgs.opencv4WithoutCuda
-        pkgs.sqlite
-        pkgs.wayland
-        pkgs.libxkbcommon
-        pkgs.vulkan-loader
-        pkgs.mesa
-        pkgs.stdenv.cc.cc
-        pkgs.llvmPackages.libclang.lib
-      ];
+        buildInputs = with pkgs; [
+          opencv4WithoutCuda
+          sqlite
+          wayland
+          libxkbcommon
+          vulkan-loader
+          mesa
+        ];
+      };
+    in
+    {
+      packages.${system} = {
+        default = true-strike;
+        true-strike = true-strike;
+      };
 
-      shellHook = ''
-        export CLANG_PATH=${pkgs.llvmPackages.clang}/bin/clang
+      devShells.${system}.default = pkgs.mkShell {
+        packages = with pkgs; [
+          cargo
+          rustc
+          rustfmt
+          clippy
+          rust-analyzer
 
-        if [[ $- == *i* ]]; then
-          exec zsh
-        fi
-      '';
+          cmake
+          pkg-config
+
+          llvmPackages.clang
+          llvmPackages.libclang.lib
+
+          opencv4WithoutCuda
+          sqlite
+          wayland
+          libxkbcommon
+          vulkan-loader
+          mesa
+
+          zsh
+        ];
+
+        LIBCLANG_PATH =
+          "${pkgs.llvmPackages.libclang.lib}/lib";
+
+        LD_LIBRARY_PATH = pkgs.lib.makeLibraryPath [
+          pkgs.opencv4WithoutCuda
+          pkgs.sqlite
+          pkgs.wayland
+          pkgs.libxkbcommon
+          pkgs.vulkan-loader
+          pkgs.mesa
+          pkgs.stdenv.cc.cc
+          pkgs.llvmPackages.libclang.lib
+        ];
+
+        shellHook = ''
+          export CLANG_PATH=${pkgs.llvmPackages.clang}/bin/clang
+
+          if [[ $- == *i* ]]; then
+            exec zsh
+          fi
+        '';
+      };
     };
-  };
 }
