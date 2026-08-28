@@ -68,6 +68,34 @@ impl ShapeAuthoringState {
         )
     }
 
+    pub(super) fn is_idle(&self) -> bool {
+        matches!(self, Self::Idle { .. })
+    }
+
+    pub(super) fn extracting_for(&self, stage_id: Option<&StageId>) -> bool {
+        matches!(
+            self,
+            Self::Extracting { source, .. } if source.stage_id() == stage_id
+        )
+    }
+
+    pub(super) fn new_stage_context(&self) -> Option<(ModeSessionId, u64)> {
+        match self {
+            Self::SelectingNewStageRoi {
+                mode_session_id,
+                source_draft_version,
+                ..
+            }
+            | Self::Extracting {
+                mode_session_id,
+                source_draft_version,
+                source: ShapeExtractionSource::NewStage { .. },
+                ..
+            } => Some((*mode_session_id, *source_draft_version)),
+            _ => None,
+        }
+    }
+
     pub(super) fn begin_new_roi(
         &mut self,
         mode_session_id: ModeSessionId,

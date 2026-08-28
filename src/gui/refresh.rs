@@ -1,3 +1,4 @@
+use super::roi::LocalShapeRoiSource as RoiLocalShapeSource;
 use super::*;
 
 pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
@@ -39,20 +40,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     shell.roi_selection.cancel();
                     shell.edit_error = None;
                 }
-                let selected = shell.stage_selection.selected();
-                let stale_roi = match &shell.roi_selection {
-                    RoiSelection::Dragging {
-                        mode_session_id,
-                        stage_id,
-                        ..
-                    }
-                    | RoiSelection::Submitting {
-                        mode_session_id,
-                        stage_id,
-                        ..
-                    } => *mode_session_id != screen.mode_session_id || selected != Some(stage_id),
-                    RoiSelection::Idle => false,
-                };
+                let stale_roi = roi_selection_stale(
+                    &shell.roi_selection,
+                    screen,
+                    shell.stage_selection.selected(),
+                    preview_size,
+                );
                 if stale_roi {
                     shell.roi_selection.cancel();
                 }
@@ -126,14 +119,73 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .preview_slot
                 .frame()
                 .map(|frame| frames::preview_frame_image(frame));
+            let current_size = shell
+                .preview_slot
+                .frame()
+                .map(|frame| (frame.image().width().get(), frame.image().height().get()));
+            if matches!(
+                shell.roi_selection,
+                RoiSelection::LocalShapePending {
+                    preview_size: Some(source_size),
+                    ..
+                } if current_size != Some(source_size)
+            ) {
+                shell.roi_selection.cancel();
+            }
         }
         PreviewFrameRefresh::Cleared => {
             shell.preview = None;
-            if matches!(shell.roi_selection, RoiSelection::Dragging { .. }) {
+            if !matches!(shell.roi_selection, RoiSelection::Submitting { .. }) {
                 shell.roi_selection.cancel();
             }
         }
         PreviewFrameRefresh::Reused => {}
     }
     Task::none()
+}
+
+pub(super) fn roi_selection_stale(
+    selection: &RoiSelection,
+    screen: &EditScreenSnapshot,
+    selected: Option<&StageId>,
+    preview_size: Option<(u32, u32)>,
+) -> bool {
+    match selection {
+        RoiSelection::Dragging {
+            mode_session_id,
+            stage_id,
+            local_shape_source,
+            ..
+        } => {
+            *mode_session_id != screen.mode_session_id
+                || match local_shape_source {
+                    Some(RoiLocalShapeSource::NewStage {
+                        source_draft_version,
+                    }) => *source_draft_version != screen.draft.draft_version,
+                    _ => selected != Some(stage_id),
+                }
+        }
+        RoiSelection::Submitting {
+            mode_session_id,
+            stage_id,
+            ..
+        } => *mode_session_id != screen.mode_session_id || selected != Some(stage_id),
+        RoiSelection::LocalShapePending {
+            mode_session_id,
+            stage_id,
+            preview_size: source_size,
+            source,
+            ..
+        } => {
+            *mode_session_id != screen.mode_session_id
+                || match source {
+                    RoiLocalShapeSource::NewStage {
+                        source_draft_version,
+                    } => *source_draft_version != screen.draft.draft_version,
+                    RoiLocalShapeSource::ExistingStage => selected != Some(stage_id),
+                }
+                || source_size.is_some_and(|source_size| preview_size != Some(source_size))
+        }
+        RoiSelection::Idle => false,
+    }
 }

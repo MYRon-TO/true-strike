@@ -21,8 +21,8 @@
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
 | WU7 | 完成 | `9f1183b` | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
 | WU8 | 完成 | `6078efa` | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
-| WU9 | 手工测试发现缺陷，返工中 | `3e72f2c` | 已有轮廓阶段 authoring 需移至右侧并实时显示本地待提取 ROI |
-| WU10 | 手工测试基本通过，等待联动复测 | `7ff0939` | 固定 Frame 结果详情和图元已通过初测；等待 GUI 调整后复测 |
+| WU9 | 反馈修正自动化通过，等待复测 | `3e72f2c` + 待本提交 | 已有阶段 authoring 已移至右侧，本地 ROI 已接入实时预览 |
+| WU10 | 反馈修正自动化通过，等待联动复测 | `7ff0939` + 待本提交 | 固定 Frame 结果详情和图元保持不变；等待 GUI 联动复测 |
 
 ## 基线验证记录
 
@@ -161,6 +161,17 @@ cargo run --release --example shape_qualification -- --check-reports
 - 有效测试过滤器实际执行 result_views 3 项、preview_geometry 5 项、roi 2 项、gui::tests 18 项；生产和编辑工作流、格式、Clippy、diff 检查通过；
 - 自动化验收完成，等待用户 GUI 手工测试门禁 B。
 
+### WU9/WU10 GUI 手工反馈修正
+
+- 左侧 Idle 只显示 NewStage 入口；开始后初始化推荐默认值并进入新增表单；
+- ExistingStage 参数、重新框选、重新提取、候选确认和取消全部位于右侧当前阶段面板；
+- shape ROI 复用 `RoiSelection`、拖拽几何和实时预览 temporary overlay；拖拽中及松开后持续显示，确认前零 mutation；
+- NewStage 与 ExistingStage 本地 ROI 使用显式来源身份；同版本刷新保留，版本、会话、模式、预览尺寸或选择失效时清理；
+- Extracting 提供本地取消，迟到候选按世代丢弃；Applying 不允许取消；
+- shape 阶段不再显示“不支持参数编辑”，Existing 重提取和普通更新只在 Idle 可用；
+- `cargo test gui::update_tests` 实际执行 16 项；shape authoring、roi、gui::tests、编辑/生产工作流、格式、Clippy 和 diff 检查通过；
+- 自动化和独立只读审查无阻塞发现，等待用户复测门禁 A/B。
+
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
@@ -169,9 +180,9 @@ cargo run --release --example shape_qualification -- --check-reports
 
 ## 用户 GUI 手工测试
 
-- 门禁 A：基本通过；发现已有轮廓阶段 authoring 布局和本地 ROI 实时预览缺陷，修复后复测。
-- 门禁 B：基本通过；等待上述 GUI 调整完成后联动复测。
+- 门禁 A：首轮基本通过；布局与实时 ROI 缺陷已修正，等待用户复测。
+- 门禁 B：首轮基本通过；GUI 联动调整已完成，等待用户复测。
 
 ## 遗留问题
 
-- 已有轮廓阶段的编辑/重提取控件需移至右侧当前阶段面板；重新框选 ROI 需在实时相机预览中按颜色选择框逻辑即时显示。
+无。

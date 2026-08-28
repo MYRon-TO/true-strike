@@ -13,6 +13,12 @@ use crate::inspection::result::{
     Visualization, VisualizationGeometry, VisualizationPrimitive, VisualizationSemantic,
 };
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum LocalShapeRoiSource {
+    NewStage { source_draft_version: u64 },
+    ExistingStage,
+}
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub enum RoiSelection {
     #[default]
@@ -22,6 +28,15 @@ pub enum RoiSelection {
         stage_id: StageId,
         start: Point,
         current: Point,
+        local_shape_source: Option<LocalShapeRoiSource>,
+    },
+    /// GUI-local search ROI for shape extraction. It is deliberately not a draft mutation.
+    LocalShapePending {
+        mode_session_id: crate::domain::id::ModeSessionId,
+        stage_id: StageId,
+        pending_roi: NormalizedRect,
+        preview_size: Option<(u32, u32)>,
+        source: LocalShapeRoiSource,
     },
     Submitting {
         mode_session_id: crate::domain::id::ModeSessionId,
@@ -34,7 +49,9 @@ impl RoiSelection {
     pub fn temporary_rect(&self) -> Option<NormalizedRect> {
         match self {
             Self::Dragging { start, current, .. } => preview_geometry::drag_rect(*start, *current),
-            Self::Submitting { pending_roi, .. } => Some(*pending_roi),
+            Self::LocalShapePending { pending_roi, .. } | Self::Submitting { pending_roi, .. } => {
+                Some(*pending_roi)
+            }
             Self::Idle => None,
         }
     }
@@ -42,6 +59,7 @@ impl RoiSelection {
     pub fn is_dragging(&self) -> bool {
         matches!(self, Self::Dragging { .. })
     }
+
     pub fn cancel(&mut self) {
         *self = Self::Idle;
     }

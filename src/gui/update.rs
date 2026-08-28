@@ -267,6 +267,9 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 screen.draft.draft_version,
                 !matches!(shell.color_extraction, ColorExtractionState::Idle),
             ) {
+                shell.shape_form = ShapeTemplateMatchForm::default();
+                shell.shape_display_name.clear();
+                shell.roi_selection.cancel();
                 shell.notice = Some("请填写轮廓参数和搜索区域，再明确点击提取".into());
             }
             Task::none()
@@ -300,6 +303,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         }
         Message::CancelShapeAuthoring => {
             shell.shape_authoring.cancel();
+            shell.roi_selection.cancel();
             Task::none()
         }
         Message::ConfirmShapeCandidate => confirm_shape(shell),

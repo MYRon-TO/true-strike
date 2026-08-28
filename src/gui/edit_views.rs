@@ -64,12 +64,13 @@ pub(super) fn edit_view<'a>(
             locked,
         ))
         .push(button("在末尾新增阶段").on_press_maybe((!locked).then_some(Message::InsertStage)));
-    stage_list = stage_list.push(shape_authoring_view::view(shell, screen));
+    stage_list = stage_list.push(shape_authoring_view::new_stage_view(shell, screen));
 
     let parameters: Element<'a, Message> = selected_index.map_or_else(
         || container(text("未选择阶段")).center_x(Length::Fill).into(),
         |index| {
             let stage = &form.stages[index];
+            let is_shape = shape_authoring_view::placement_for_selected(shell, screen).is_some();
             let name_error = shell
                 .edit_error
                 .as_ref()
@@ -110,6 +111,10 @@ pub(super) fn edit_view<'a>(
             if let Some(error) = name_error {
                 panel = panel.push(text(error));
             }
+            if let Some(shape_authoring) = shape_authoring_view::existing_stage_view(shell, screen)
+            {
+                panel = panel.push(shape_authoring);
+            }
             if let Some(parameters) = &stage.parameters {
                 panel = panel
                     .push(color_form_view(
@@ -129,7 +134,7 @@ pub(super) fn edit_view<'a>(
                         .spacing(6),
                     );
                 panel = panel.push(color_extraction_view::view(shell, screen, index));
-            } else {
+            } else if !is_shape {
                 panel = panel.push(text("当前阶段类型不支持参数编辑"));
             }
             panel.into()

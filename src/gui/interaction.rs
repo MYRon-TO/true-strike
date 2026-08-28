@@ -24,12 +24,16 @@ pub fn handle(shell: &mut Shell, message: Message) -> Result<Task<Message>, Mess
 }
 
 fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
+    let selection_available = matches!(
+        shell.roi_selection,
+        roi::RoiSelection::Idle | roi::RoiSelection::LocalShapePending { .. }
+    );
     if shell.command_in_flight
         || shell.modify_observation.is_some()
         || shell.color_extraction.is_busy()
         || shell.leave_state.is_some()
         || shell.preview.is_none()
-        || !matches!(shell.roi_selection, roi::RoiSelection::Idle)
+        || !selection_available
     {
         return Task::none();
     }
@@ -45,12 +49,9 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
                 && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
         })
     });
-    let stage_id = if shell.shape_authoring.is_active() && !selected_shape {
-        shell
-            .stage_selection
-            .selected()
-            .cloned()
-            .unwrap_or_else(|| StageId::new("shape_new_roi").expect("static id"))
+    let new_stage_context = shell.shape_authoring.new_stage_context();
+    let stage_id = if new_stage_context.is_some() {
+        StageId::new("shape_new_roi").expect("static id")
     } else {
         let Some(stage_id) = shell.stage_selection.selected().cloned() else {
             return Task::none();
@@ -58,7 +59,7 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
         stage_id
     };
     if !shell.shape_authoring.is_active()
-        && !selected_shape
+        && new_stage_context.is_none()
         && !screen
             .draft
             .stages
@@ -67,11 +68,21 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
     {
         return Task::none();
     }
+    let local_shape_source = if let Some((_, source_draft_version)) = new_stage_context {
+        Some(roi::LocalShapeRoiSource::NewStage {
+            source_draft_version,
+        })
+    } else if selected_shape {
+        Some(roi::LocalShapeRoiSource::ExistingStage)
+    } else {
+        None
+    };
     shell.roi_selection = roi::RoiSelection::Dragging {
         mode_session_id: screen.mode_session_id,
         stage_id,
         start: point,
         current: point,
+        local_shape_source,
     };
     Task::none()
 }
@@ -82,6 +93,7 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         mode_session_id,
         stage_id,
         start,
+        local_shape_source,
         ..
     } = selection
     else {
@@ -114,6 +126,20 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         return Task::none();
     }
     if apply_local_shape_roi(shell, selected_shape, pending_roi) {
+        let preview_size = shell
+            .preview_slot
+            .frame()
+            .map(|frame| (frame.image().width().get(), frame.image().height().get()));
+        let Some(source) = local_shape_source else {
+            return Task::none();
+        };
+        shell.roi_selection = roi::RoiSelection::LocalShapePending {
+            mode_session_id,
+            stage_id,
+            pending_roi,
+            preview_size,
+            source,
+        };
         return Task::none();
     }
     let Some(stage) = shell

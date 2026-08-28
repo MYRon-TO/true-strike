@@ -502,13 +502,32 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
     screen.draft = draft_with_shape();
     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
     let stage_id = screen.draft.stages[0].stage_id.clone();
+    let screen_snapshot = screen.clone();
     shell.stage_selection.reconcile(&runtime.snapshot.screen);
     shell.stage_selection.select(stage_id);
+    assert_eq!(
+        shape_authoring_view::placement_for_selected(&shell, &screen_snapshot),
+        Some(shape_authoring_view::AuthoringPlacement::ExistingStage)
+    );
+    assert_eq!(
+        shape_authoring_view::placement_for_selected(&Shell::default(), &screen_snapshot),
+        None
+    );
     assert_eq!(
         interaction::handle(&mut shell, Message::RoiPressed(iced::Point::new(0.1, 0.2)))
             .unwrap()
             .units(),
         0
+    );
+    assert_eq!(
+        interaction::handle(&mut shell, Message::RoiMoved(iced::Point::new(0.3, 0.6)))
+            .unwrap()
+            .units(),
+        0
+    );
+    assert_eq!(
+        shell.roi_selection.temporary_rect(),
+        preview_geometry::drag_rect(iced::Point::new(0.1, 0.2), iced::Point::new(0.3, 0.6))
     );
     assert_eq!(
         interaction::handle(
@@ -525,6 +544,27 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
     assert!((height - 0.5).abs() < 1e-6);
     assert!(!shell.command_in_flight);
     assert!(shell.modify_observation.is_none());
+    assert!(matches!(
+        shell.roi_selection,
+        RoiSelection::LocalShapePending { .. }
+    ));
+    assert_eq!(
+        shell.roi_selection.temporary_rect(),
+        preview_geometry::drag_rect(iced::Point::new(0.1, 0.2), iced::Point::new(0.5, 0.7))
+    );
+    let _ = update(&mut shell, Message::CancelShapeAuthoring);
+    assert!(matches!(shell.roi_selection, RoiSelection::Idle));
+    let _ = update(&mut shell, Message::BeginNewShape);
+    let _ =
+        interaction::handle(&mut shell, Message::RoiPressed(iced::Point::new(0.2, 0.2))).unwrap();
+    assert!(matches!(
+        shell.roi_selection,
+        RoiSelection::Dragging {
+            ref stage_id,
+            local_shape_source: Some(roi::LocalShapeRoiSource::NewStage { .. }),
+            ..
+        } if stage_id.as_str() == "shape_new_roi"
+    ));
     cleanup_shell(shell, barrier).await;
 }
 
@@ -584,4 +624,123 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
         )
         .is_err()
     );
+}
+
+#[tokio::test]
+async fn begin_new_shape_resets_stale_existing_values_once_to_production_defaults() {
+    let (mut shell, _file, barrier) = dispatched_shell().await;
+    shell.shape_form = shape_form();
+    shell.shape_form.maximum_rotation_deg = "99".into();
+    shell.shape_display_name = "stale existing name".into();
+
+    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    assert!(matches!(
+        shell.shape_authoring,
+        ShapeAuthoringState::SelectingNewStageRoi { .. }
+    ));
+    assert_eq!(shell.shape_form, ShapeTemplateMatchForm::default());
+    assert!(shell.shape_display_name.is_empty());
+
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::MaximumRotation, "7".into()),
+    );
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
+    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
+    cleanup_shell(shell, barrier).await;
+}
+
+#[test]
+fn cancel_extract_message_invalidates_generation_and_late_candidate_is_dropped() {
+    let session = ModeSessionIdGenerator::new().next();
+    let mut candidate = shape_candidate(None);
+    candidate.mode_session_id = session;
+    candidate.source_draft_version = 4;
+    let source = ShapeExtractionSource::NewStage {
+        search_roi: candidate.search_roi,
+        preprocessing: candidate.preprocessing,
+    };
+    let mut shell = Shell::default();
+    assert!(shell.shape_authoring.begin_new_roi(session, 4, false));
+    let generation = shell
+        .shape_authoring
+        .begin_extraction(session, 4, source, false)
+        .unwrap();
+    shell.command_in_flight = true;
+
+    assert_eq!(update(&mut shell, Message::CancelShapeAuthoring).units(), 0);
+    assert!(shell.shape_authoring.is_idle());
+    assert!(shell.modify_observation.is_none());
+
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::ShapeExtracted(
+                generation,
+                ExtractShapeTemplateResponse::Candidate(candidate)
+            )
+        )
+        .units(),
+        0
+    );
+    assert!(shell.shape_authoring.is_idle());
+    assert!(shell.modify_observation.is_none());
+    assert!(!shell.command_in_flight);
+}
+
+#[test]
+fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
+    let session = ModeSessionIdGenerator::new().next();
+    let roi = preview_geometry::NormalizedRect {
+        x: 0.1,
+        y: 0.2,
+        width: 0.3,
+        height: 0.4,
+    };
+    let selection = RoiSelection::LocalShapePending {
+        mode_session_id: session,
+        stage_id: StageId::new("shape_new_roi").unwrap(),
+        pending_roi: roi,
+        preview_size: Some((640, 480)),
+        source: roi::LocalShapeRoiSource::NewStage {
+            source_draft_version: 7,
+        },
+    };
+    let mut screen = EditScreenSnapshot {
+        mode_session_id: session,
+        config_path: std::path::PathBuf::from("draft.json"),
+        draft: draft_with_shape(),
+        presentation: None,
+    };
+    screen.draft.draft_version = 7;
+    assert!(!refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((640, 480))
+    ));
+    assert!(refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((800, 600))
+    ));
+    screen.draft.draft_version = 8;
+    assert!(refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((640, 480))
+    ));
+    assert_eq!(selection.temporary_rect(), Some(roi));
+    assert!(matches!(
+        selection,
+        RoiSelection::LocalShapePending {
+            source: roi::LocalShapeRoiSource::NewStage {
+                source_draft_version: 7
+            },
+            ..
+        }
+    ));
 }
