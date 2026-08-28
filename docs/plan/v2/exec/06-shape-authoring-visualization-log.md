@@ -23,7 +23,8 @@
 | WU8 | 完成 | `6078efa` | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
 | WU9 | 完成 | `3e72f2c`, `39825a1` | 自动化及 GUI 功能逻辑复测通过 |
 | WU10 | 完成 | `7ff0939`, `39825a1` | 自动化及 GUI 功能逻辑复测通过 |
-| WU11 | 完成 | 待本提交 | 真实 shape 提取到保存重载闭环及生产结果回归通过 |
+| WU11 | 完成 | `f357ba9` | 真实 shape 提取到保存重载闭环及生产结果回归通过 |
+| WU12 | 完成 | 待收尾提交 | 全量门禁复跑通过；最终 Reviewer PASS，无阻塞发现 |
 
 ## 基线验证记录
 
@@ -182,6 +183,28 @@ cargo run --release --example shape_qualification -- --check-reports
 - 首轮审查发现真实 shape E2E 缺口，聚焦返工后新增 `real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_loop` 并通过；
 - WU11 指定的编辑、生产、Core、关机、App Controller、Inspection Actor/Worker 和 GUI 回归全部通过；格式、Clippy 和 diff 检查通过。
 
+### WU12：阶段收尾准备、清单核对和全量门禁
+
+- 对照阶段文件逐项核对消息、提取、候选、GUI 状态、参数编辑、Visualization、Presentation、结果 GUI、测试与资源；已有 WU1–WU11 提交、自动化测试和用户回传支持的实现项已勾选。
+- 检索审计确认：GUI 仅持有/展示预处理值并调用正式 authoring/shape 类型，不含预处理算法、模板构造/codec、旋转量化或缺失判定副本；App Controller 的 shape 图像提取调用位于 `tokio::task::spawn_blocking`，Inspection Core 仍由 Inspection Worker 调用。
+- 候选类型只存在于 App Controller 消息/响应和 GUI 本地 authoring 状态；没有进入草稿快照、Inspection Presentation 或配置模型。新增确认仅构造一个 `InsertStage`，重提取确认仅构造一个 `ReplaceStageParameters`。
+- Presentation 阶段身份由 Inspection Actor 的固定 `RunningContext.plan` 构造；Presentation 自包含固定 Frame，GUI 只绘制其配对图元。
+- 非目标检索及 diff 核对未发现自动容差、外部模板文件、通用 Schema 表单、实时算法结果、尺度/透视/GPU 或通用图形编辑器等阶段 7/范围外能力。
+- `cargo fmt --check`：通过。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过。
+- `cargo test --all-targets --all-features`：通过，共 512 个测试通过，0 失败、0 ignored。
+- `cargo run --release --example shape_qualification -- --check-reports`：通过；`qualification_images_read=false`、`qualification_executed=false`，只检查既有报告，未运行 qualification 执行入口。
+- `git diff --check`：通过。
+- 监督者在最终 Reviewer 后复跑完整门禁：格式、Clippy、512 项全量测试、报告检查和 diff 检查均通过；`qualification_images_read=false`、`qualification_executed=false`。
+- WU12 完成，等待本次收尾文档提交。
+
+### 最终 Reviewer
+
+- 独立只读 Reviewer 检查阶段起点 `24baa0f` 至 WU11 提交 `f357ba9` 及 WU12 文档 diff；
+- 结论：`PASS`，无 blocker 或 major，允许 WU12 标记完成并提交收尾文档；
+- Reviewer 确认正式规约、1A/2A、结构化失败、单 mutation、生产算法复用、blocking 边界、固定 Plan/Frame、四类图元、稳定合并、取消/资源/乱序边界、真实 E2E 和非目标约束一致；
+- 两项可选 minor：缺少 shape 专用的“重提取后未保存离开”E2E，以及 production workflow 未直接使用 shape 配置；现有通用离开流程、真实 shape edit E2E 和 Core/Actor 生产链路已提供覆盖，不阻塞本阶段；
+- 用户批准遗留“GUI 展示逻辑不佳”保持后续处理，不影响功能逻辑门禁。
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
