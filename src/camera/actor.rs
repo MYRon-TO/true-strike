@@ -195,15 +195,15 @@ async fn run_actor(
                     .send(StopCameraResponse::CameraWasNotStarted)
                     .expect("StopCamera requester dropped response"),
                 CameraActorProjection::Capturing => {
+                    stop_signal
+                        .as_ref()
+                        .expect("capturing camera has no stop signal")
+                        .store(true, Ordering::Release);
                     state = CameraActorProjection::Stopping;
                     projection
                         .send(state)
                         .expect("camera projection receivers closed unexpectedly");
                     stop_waiters.push(respond);
-                    stop_signal
-                        .as_ref()
-                        .expect("capturing camera has no stop signal")
-                        .store(true, Ordering::Release);
                 }
                 CameraActorProjection::Stopping => stop_waiters.push(respond),
                 CameraActorProjection::Stopped => respond

@@ -11,9 +11,9 @@
 
 | WU | 状态 | 提交 | 说明 |
 | --- | --- | --- | --- |
-| 基线 | 修复中 | — | 用户已批准 WU0；WU0 通过后重新运行完整基线 |
-| WU0 | 待执行 | — | 修复 Camera Actor 先发布 Stopping、后写 stop signal 的竞态 |
-| WU1 | 未开始 | — | 依赖 WU0 和完整基线通过 |
+| 基线 | 通过 | — | WU0 后完整基线全绿 |
+| WU0 | 完成 | 待提交 | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
+| WU1 | 待执行 | — | WU0 和完整基线已通过 |
 | WU2 | 未开始 | — | 依赖 WU1 |
 | WU3 | 未开始 | — | 依赖 WU2 |
 | WU4 | 未开始 | — | 依赖 WU2 |
@@ -23,7 +23,7 @@
 
 ## 基线验证记录
 
-### 2026-03-24
+### 2026-08-28
 
 执行：
 
@@ -47,6 +47,17 @@ cargo run --release --example shape_qualification -- --check-reports
 
 按执行计划第 5 节停止进入 WU1。用户随后批准选项 A：先执行前置 WU0，修复并重新通过完整基线。
 
+### WU0 修复后
+
+- 变更：`src/camera/actor.rs` 在 Capturing → Stopping 路径先以 Release 写入 stop signal，再发布 `Stopping`；
+- 目标测试连续 50 次：通过；
+- `cargo fmt --check`：通过；
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过；
+- `cargo test --all-targets --all-features`：通过，410 个库测试及全部集成/示例目标通过；
+- `cargo run --release --example shape_qualification -- --check-reports`：通过，未读取图像、未执行 qualification；
+- 监督者额外重跑目标测试及 `git diff --check`：通过；
+- 无测试代码、公共协议、Fake Camera 语义或阶段 6 产品范围变化。
+
 ## 批准偏差
 
 - 用户批准新增 WU0，只调整 Camera Actor Capturing → Stopping 路径中 stop signal 与投影的先后顺序，不扩展阶段 6 产品范围。
@@ -58,4 +69,4 @@ cargo run --release --example shape_qualification -- --check-reports
 
 ## 遗留问题
 
-无；当前等待 WU0 执行和重新验证基线。
+无。
