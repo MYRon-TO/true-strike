@@ -15,9 +15,9 @@
 | WU0 | 完成 | `c562b54` | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
 | WU1 | 完成 | `2019765` | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
 | WU2 | 完成 | `b45186b` | 公共图元纯值、类型化 descriptor、注册表和运行期验证完成 |
-| WU3 | 完成 | 待提交 | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
-| WU4 | 待执行 | — | WU2 已通过 |
-| WU5 | 未开始 | — | 依赖 WU3、WU4 |
+| WU3 | 完成 | `c610898` | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
+| WU4 | 完成 | 待提交 | 生产参数 authoring seam 与纯 GUI shape form 完成 |
+| WU5 | 待执行 | — | WU3、WU4 已通过 |
 | WU6 | 未开始 | — | 依赖 WU2、WU3 |
 | WU7 | 未开始 | — | 依赖 WU6 |
 
@@ -87,6 +87,15 @@ cargo run --release --example shape_qualification -- --check-reports
 - 输出构造前沿用既有取消检查，取消不发布部分向量；
 - 两个最大点向量最多新增 131,072 bytes 点存储，未改变正式硬上限；
 - Worker 全量测试、Clippy、格式、报告检查通过且未执行 qualification；监督者重跑 shape 目标测试、格式和 diff 检查通过。
+
+### WU4：轮廓参数 authoring 和纯表单
+
+- 新增 shape_template_match authoring 模块，按正式十字段顺序构造完整参数并调用生产 template codec 和正式 validator；
+- 普通编辑保留解码模板；ExistingStage 重提取只替换 ROI、阈值和模板并保持六项 search/tolerance；
+- 新增 ShapeTemplateMatchForm、ShapePreprocessingForm、字段级错误和只读模板摘要；
+- 默认值直接复用生产 RECOMMENDED 常量，表单拒绝空白、非有限、非整数、越界、阈值顺序和非法 ROI；
+- 表单不包含 Base64、CRC 或 point_data 文本，不构造 StageConfig、mutation 或 GUI 消息；
+- Worker 全量测试、Clippy、格式和 diff 检查通过；监督者重跑 WU4 目标测试、格式和 diff 检查通过。
 
 ## 批准偏差
 

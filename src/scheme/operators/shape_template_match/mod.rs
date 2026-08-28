@@ -1,5 +1,6 @@
 //! Parameter contracts and immutable construction for the future shape_template_match operator.
 
+pub mod authoring;
 mod contracts;
 
 use std::{sync::Arc, time::Duration};

@@ -1,5 +1,12 @@
 //! Pure GUI form state and `color_mean_match` mutation construction.
 
+#[path = "shape_form.rs"]
+mod shape_form;
+pub use shape_form::{
+    ShapeField, ShapeFormError, ShapePreprocessingForm, ShapeTemplateMatchForm,
+    ShapeTemplateSummary,
+};
+
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
     domain::id::{OperatorId, StageId},
