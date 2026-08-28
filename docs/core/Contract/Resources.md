@@ -62,6 +62,8 @@ Latest Frame Store 在 Camera Actor 启动前创建，初始为空。Camera Acto
 
 高频预览 Frame 不进入 AppViewSnapshot。GUI 按自身刷新节奏从 Latest Frame Store 读取，并使用替换式最新值语义：
 
+v2 的只读算子编辑目录也不进入快照，只作为 GUI 查询资源：
+
 - GUI 最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
 - 读取到新的 `frame_id` 时，以新引用替换旧引用并释放旧引用；
 - `frame_id` 未变化时可以继续使用已有引用；
@@ -103,14 +105,44 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 ## 6. Draft Config 与配置临时资源
 
+跨组件所称完整草稿及其只读投影使用同一内容结构：
+
+```text
+Draft Config
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+DraftConfigSnapshot
+├── draft_version: u64
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+StageConfig
+├── stage_id: StageId
+├── display_name: String
+├── operator_id: OperatorId
+├── enabled: bool
+└── parameters: ParameterValue
+```
+
+`display_name` 是完整 StageConfig 的必填展示值；它不替代 `stage_id` 的身份和引用职责。
+
 - Draft Config 和编辑会话 `draft_version` 由 EditMode 唯一持有，是当前草稿内容与提交版本的唯一权威可变状态；`draft_version` 不进入配置文件；
 - 编辑屏幕投影携带当前 Draft Config 和 `draft_version` 的完整不可变值快照，GUI 可以独立持有旧快照，但不得通过快照修改草稿；
-- 草稿快照可以使用不可变共享引用或结构共享实现，不要求每次深拷贝，但不得借用 EditMode 内部状态，也不得与可变 Draft Config 形成可变别名；
-- 修改草稿采用候选值先校验、单个 DraftMutation 后提交；成功时 Draft Config 与递增后的 `draft_version` 全有或全无地提交，失败不得改变二者；
-- 进入 EditMode 时发布 `draft_version = 0` 的草稿快照；成功修改草稿，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，并根据同一提交后的 Draft Config 和版本生成新的编辑屏幕投影；
+- 草稿快照可以使用不可变共享引用或结构共享实现，不要求每次深拷贝，但不得借用 EditMode 内部状态，也不得与可变 Draft Config 形成可变别名；GUI 只能持有不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者；
+- 修改草稿采用候选值先校验、单个 DraftMutation 后提交；`SetStageDisplayName` 必须先定位目标阶段，目标不存在时即使名称无效也先返回 `stage.not_found`，定位成功后才校验名称；成功时只修改目标名称，Draft Config 与只递增一次的 `draft_version` 全有或全无地提交，失败不得改变二者或发布部分草稿快照；
+- 进入 EditMode 时发布 `draft_version = 0` 的草稿快照；成功修改草稿，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，并根据同一提交后的 Draft Config 和版本生成新的编辑屏幕投影；可靠成功响应与对应版本快照不保证 GUI 观察顺序，观察到更高版本也表示目标提交已被观察；
 - 修改、校验和测试检查不写配置文件，也不创建或修改生产方案；
 - 测试检查的方案构建输入来自命令处理边界上的当前草稿快照；后续草稿修改不影响已接受任务；
-- 返回 Home 或关机资源释放时，EditMode 释放 Draft Config 和 `draft_version`；已经发布且仍被 GUI 持有的不可变草稿快照可以独立存活，直至对应 `AppViewSnapshot` 引用被替换或释放；
+- 返回 Home 或关机资源释放时，EditMode 释放 Draft Config 和 `draft_version`；已经发布且仍被 GUI 持有的不可变草稿快照可以独立存活，直至对应 `AppViewSnapshot` 引用被替换或释放；旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期，也不得绕过 `draft_version` 的乱序观察协议；
 - 配置读取结果、解析中间值、部分构建结果和待保存配置均为同步操作的临时资源，失败时不得进入 AppState。
 
 保存草稿时：
@@ -123,9 +155,33 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 保存成功只保证同一运行环境中原子替换后的文件对后续读取可见；v1 不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。
 
+### 6.1 颜色目标候选与固定 Frame
+
+`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从 Latest Frame Store 取得独立 Frame 共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
+
+- App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
+- 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；
+- GUI 候选引用独立于当前预览引用，必须用于候选来源预览；Latest Frame 更新只替换普通预览，不替换或清除候选；
+- 用户取消、确认应用成功或失败、版本/会话/选择不再匹配、阶段删除或改算子、返回 Home、关机或 GUI 退出时，GUI 必须清除候选并释放 Frame 引用；
+- 候选不进入 Draft Config、AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation、最近检查结果或配置文件；它不因物理存活而成为领域状态；
+- 确认只通过一次既有 `ReplaceStageParameters` 提交 target，提交后草稿资源继续遵守既有 `draft_version` 和快照协议，候选自身不转移进草稿。
+
+进入 `ShuttingDown` 时 GUI 候选立即失去逻辑有效性并应释放；核心关机不等待遗留 GUI 引用的物理销毁，但该引用不得再触发业务操作。
+
+### 6.2 轮廓模板候选与固定 Frame
+
+`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、显式来源 ROI/阈值和最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、摘要）转移给 GUI且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
+候选的 `ShapeTemplateBounds` 是模板/栅格化 ROI 左上角为原点的闭区间 u16 min/max 摘要，随候选值持有；它不是固定 Frame 坐标或 inspection Visualization PixelRect，不进入检查图元资源。
+
+GUI 本地取消、迟到响应、模式/会话/版本/来源阶段变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。
+
+检查成功 Presentation 持有固定 Frame、完整 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 StageId/display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
+
 ## 7. Inspection Plan
 
 Inspection Plan 由 Scheme Manager 从有效配置完整构建，是不可变的跨组件资源。部分构建结果不得作为 Inspection Plan 发布。
+
+Plan 的每个可执行阶段克隆并固定构建时的 `stage_id` 与 `display_name`。`display_name` 只作为展示身份；后续草稿名称修改或配置文件变化不得改变已构建 Plan，也不得改变已接受任务所见的展示身份。引用、输出关联和执行裁决继续只使用 `stage_id`。
 
 ### 7.1 生产方案
 
@@ -257,11 +313,17 @@ Actor Projection 和 AppViewSnapshot 是不可变最新值资源：
 
 - Actor Projection 不得持有任务 Frame、Inspection Plan、CancellationSignal、计时器或响应句柄；
 - App Controller 将领域状态、当前命令状态和组件投影纯组合为 AppViewSnapshot；组合过程不产生副作用；
+
+只读算子编辑目录不属于 AppViewSnapshot。
 - AppViewSnapshot 不得借用 AppState，可以持有独立值或不可变共享引用；编辑屏幕中的 DraftConfigSnapshot 必须是包含 `draft_version` 的完整草稿值投影；
+
+v2 的 OperatorEditorCatalog 必须由已验证注册表纯构造，并只能以只读共享引用交给 GUI，不得回流为注册表或执行对象；
 - App Controller 的发布边界只保留最新快照，被替换或被跳过的快照释放其引用；
 - GUI 收到快照后以替换方式更新本地值，不积压快照历史；
 - GUI 只在单次 `view` 构造中借用本地快照；
 - GUI 持有旧快照可以延长 DraftConfigSnapshot、InspectionPresentation 和其关联 Frame 的物理生命周期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期；
+
+只读算子编辑目录也必须保持不可变，且不得含执行能力。
 - 一次性命令响应不进入可跳过的快照，高频预览 Frame 也不进入完整快照；
 - `command_status` 是不持有命令响应句柄、Scheme Manager 临时资源或检查申请资源的纯值投影；`command_seq` 只标识投影世代；
 - 发布方关闭和 GUI 退出时，各自释放持有的最新快照。
@@ -297,3 +359,7 @@ Camera 停止、Inspection Worker 关闭和各 Actor 关闭分别使用应用级
 11. 过期 Worker 输出、计时器消息和领域事件不得恢复已释放资源或改变当前资源所有权。
 12. ApplicationLifecycle 只有在核心运行组件停止且核心应用所有者已按关机顺序释放其运行期资源后才能进入 `Terminated`；GUI 本地不可变共享引用的物理存活不阻止该转换。
 13. Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须在对应应用级固定截止前由关机协调方处理到确认，否则直接 `panic`。
+
+14. 颜色目标候选只由可靠响应转移给 GUI，固定来源 Frame 不受 Latest Frame 更新影响；候选不得成为草稿、快照或 Presentation，所有取消、应用、模式变化和关机路径必须释放持有者的引用。
+
+15. `shape_template_match` 的解码模板构建后不可变，不持有原文本、Frame、GUI 对象或外部路径；Inspection Plan 持有该模板，任务经固定 Plan 共享读取并在任务终止时释放自身引用。图像、距离图、候选和反向标记仅属于当前调用；最大输入的保守临时内存为 18,624,512 bytes，公式见[具体算子规约](../Operators/ShapeTemplateMatch.md#6-取消资源与所有权)。最后一个 Plan 引用释放后模板销毁。

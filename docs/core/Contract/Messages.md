@@ -92,6 +92,8 @@ AppCommand
 ├── EnterProductionMode(config_path)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
+├── ExtractColorTarget(expected_draft_version, source)
+├── ExtractShapeTemplate(expected_draft_version, source)
 ├── ValidateDraft
 ├── SaveDraft
 ├── StartTestInspection
@@ -111,6 +113,8 @@ AppCommand
 | `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
+| `ExtractColorTarget` | `Candidate(ColorTargetCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict { expected, actual }`、`StageNotFound`、`OperatorMismatch`、`NoFrame`、`ExtractionFailed` |
+| `ExtractShapeTemplate` | `Candidate(ShapeTemplateCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`StageNotFound`、`OperatorMismatch`、`InvalidRoi`、`InvalidThresholds`、`NoFrame`、`NoEdges`、`TooFewEdges`、`TooManyEdges`、`EdgesTouchRoiBoundary`、`ResourceLimitExceeded`、`ExtractionFailed` |
 | `ValidateDraft` | `DraftValid` | `InvalidMode`、`ConfigInvalid` |
 | `SaveDraft` | `DraftSaved(scheme_id, revision, draft_version)` | `InvalidMode`、`ConfigInvalid`、`ConfigSaveFailed` |
 | `StartTestInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`ConfigInvalid`、`NoFrame`、`Busy(active_metadata)` |
@@ -122,6 +126,91 @@ AppCommand
 `InspectionAccepted` 中的 metadata 可用于命令结果展示和诊断，但 App Controller 不以其中的 `inspection_id` 缓存 Inspection Actor 的运行状态，也不使用它发起返回 Home 取消。
 
 `DraftVersionConflict` 表示命令依据的草稿版本已经过期，不属于配置内容错误；App Controller 不执行 mutation，也不改变草稿、`draft_version` 或快照。`DraftModified` 和 `DraftSaved` 返回的 `draft_version` 标识各自已经提交的草稿版本。
+
+`ModifyDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
+
+`ColorExtractionSource` 区分 `ExistingStage { stage_id }` 与 `NewStage { stage_id, roi }`。现有阶段来源由 App Controller 从权威草稿读取 ROI；新增阶段来源携带 GUI 本地表单中的显式 ROI，`stage_id` 用于候选关联，不表示该阶段已进入草稿。
+
+### 3.3 颜色目标提取响应
+
+```text
+ColorTargetCandidate
+├── mode_session_id: ModeSessionId
+├── source_draft_version: u64
+├── source_frame_id: FrameId
+├── source_frame: Shared<Frame>
+├── stage_id: StageId
+├── source_roi: NormalizedRoi
+├── mean_r, mean_g, mean_b: Float64
+├── target_h_deg, target_s, target_v: Float64
+└── pixel_count: Int64
+
+ExtractColorTargetResponse
+├── Candidate(ColorTargetCandidate)
+├── ShuttingDown
+├── InvalidMode(InvalidMode)
+├── DraftVersionConflict { expected, actual }
+├── StageNotFound(StageId)
+├── OperatorMismatch { stage_id, actual_operator_id }
+├── NoFrame
+└── ExtractionFailed(ColorMeasurementError)
+```
+
+该命令使用一次性可靠响应，成功候选不携带 tolerance。公共守卫顺序为：生命周期 → EditMode → `draft_version`。现有阶段来源随后校验阶段存在及 `operator_id == color_mean_match`，并从权威草稿读取 ROI；新增阶段来源使用命令携带的显式 ROI。之后固定 Latest Frame 并执行阻塞测量。失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
+
+### 3.4 轮廓模板提取响应
+
+```text
+ShapePreprocessing
+├── low_threshold: Int64
+└── high_threshold: Int64
+
+ShapeExtractionSource
+├── NewStage { search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
+└── ExistingStage { stage_id: StageId, search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
+
+ShapeTemplateCandidate
+├── mode_session_id: ModeSessionId
+├── source_draft_version: u64
+├── source_frame_id: FrameId
+├── source_frame: Shared<Frame>
+├── optional_source_stage_id: Optional<StageId>
+├── search_roi: NormalizedRoi
+├── preprocessing: ShapePreprocessing
+├── template: ShapeTemplate
+├── template_bounds: ShapeTemplateBounds
+├── edge_count: Int64
+└── edge_density: Float64
+
+ShapeTemplateBounds
+├── min_x: u16
+├── min_y: u16
+├── max_x: u16
+└── max_y: u16
+
+ExtractShapeTemplateResponse
+├── Candidate(ShapeTemplateCandidate)
+├── ShuttingDown
+├── InvalidMode(InvalidMode)
+├── DraftVersionConflict { expected, actual }
+├── StageNotFound(StageId)
+├── OperatorMismatch { stage_id, actual_operator_id }
+├── InvalidRoi
+├── InvalidThresholds
+├── NoFrame
+├── NoEdges
+├── TooFewEdges
+├── TooManyEdges
+├── EdgesTouchRoiBoundary
+├── ResourceLimitExceeded
+└── ExtractionFailed
+```
+
+该命令使用一次性可靠响应。守卫和读取顺序严格为：生命周期 → EditMode → `draft_version` → 来源校验 → 固定最新完整 Frame。`ExistingStage` 在 ROI/阈值校验前定位 StageId 并确认 `operator_id == shape_template_match`；两个来源都显式携带当前所选 ROI 和阈值。App Controller 独立校验请求并在独立阻塞边界调用生产 shape 提取 API；panic 或 Join 失败直接 `panic`。成功候选仅经响应转移给 GUI，不进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或草稿。成功候选没有 `quality_warnings` 或 `touches_roi_boundary`；`edge_density = edge_count / rasterized_roi_pixel_count`，不设置主观“密度过高”阈值。
+
+GUI 必须将每个结构化失败显示为明确中文原因，至少分别为“当前没有可用画面”“草稿版本已变化”“阶段不存在”“所选阶段不是轮廓匹配算子”“搜索区域无效”“阈值无效”“未检测到边缘”“边缘少于 32 个”“边缘超过 8192 个”“轮廓触及搜索区域边界”“尺寸或容量超限”“轮廓提取内部失败”；不得统一显示“提取失败”。
+
+`ShapeTemplateBounds` 是闭区间整数边界：原点为候选 canonical extracted template / 栅格化 search ROI 的左上角，X 向右、Y 向下；`min_x <= max_x < template.canonical_width` 且 `min_y <= max_y < template.canonical_height`。它只概括模板边缘点的 ROI-local 范围，不是 Frame 坐标，不是 inspection `VisualizationPrimitive` 的 `PixelRect`，也不得直接送入公共检查图元契约。
 
 ## 4. 检查申请
 
@@ -342,6 +431,7 @@ AppViewSnapshot
 │   │   │   ├── revision: u64
 │   │   │   ├── name
 │   │   │   ├── stages: StageConfig[]
+│   │   │   │   └── stage_id + display_name + operator_id + enabled + parameters
 │   │   │   └── decision_rule: DecisionRule
 │   │   └── optional_presentation
 │   └── Production(ProductionScreenSnapshot)
@@ -398,6 +488,8 @@ ForegroundOperation
 ├── EnteringProductionMode
 ├── ReturningHome
 ├── ModifyingDraft
+├── ExtractingColorTarget
+├── ExtractingShapeTemplate
 ├── ValidatingDraft
 ├── SavingDraft
 ├── StartingTestInspection
@@ -412,13 +504,41 @@ App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前�
 
 v1 不为 Scheme Manager 操作提供进度回报，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
-App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。
+App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。v2 不把只读算子编辑目录放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
 
-`DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影，包含完整 `StageConfig` 及其参数和判定规则。它不得借用 AppState，也不得提供修改 App Controller 所持草稿的能力；实现可以使用不可变共享引用或结构共享。
+`DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 
-进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序。
+```text
+Draft Config
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
 
-一次性命令响应不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
+DraftConfigSnapshot
+├── draft_version: u64
+├── scheme_id: SchemeId
+├── revision: u64
+├── name
+├── stages: StageConfig[]
+│   └── stage_id + display_name + operator_id + enabled + parameters
+└── decision_rule: DecisionRule
+
+StageConfig
+├── stage_id: StageId
+├── display_name: String
+├── operator_id: OperatorId
+├── enabled: bool
+└── parameters: ParameterValue
+```
+
+其中 `display_name` 是完整 StageConfig 的必填展示值；身份、引用和执行仍只使用 `stage_id`。快照不得借用 AppState，也不得提供修改 App Controller 所持草稿的能力；实现可以使用不可变共享引用或结构共享。GUI 只持有这种不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者。
+
+进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序：成功响应可能先于或后于对应版本快照被 GUI 观察到；观察到更高版本也表示该提交已被覆盖并已观察。旧快照中的 `display_name` 值可以因 GUI 引用而继续物理存活，但这不延长旧草稿版本的逻辑有效期，也不得用于提交基于旧版本的修改。
+
+一次性命令响应和颜色目标候选不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
 
 ## 10. Camera Actor 控制消息
 

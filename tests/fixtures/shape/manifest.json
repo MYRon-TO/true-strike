@@ -1,0 +1,286 @@
+{
+  "schema_version": 1,
+  "samples": [
+    {
+      "id": "synthetic-standard",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "standard.pgm",
+      "sha256": "b3f23be77a31f07e73401800e6cabe7cfdb3f8e92651ddd27575684424c123b7",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "match",
+      "reason": "asymmetric multi-contour reference with clear ROI margin",
+      "capture": null
+      ,"template_reference": true
+    },
+    {
+      "id": "synthetic-translate-positive",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translate-positive.pgm",
+      "sha256": "4d13a4e7ea09f9d008d0a9e81d6f8f5588238cc56769e486ca5e6486e3da2829",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "match",
+      "reason": "reference translated +5 px x and +4 px y, within recommended limits",
+      "capture": null
+    },
+    {
+      "id": "synthetic-translate-negative",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translate-negative.pgm",
+      "sha256": "bfce3116be34a1fc29003625902cda1d9e02f66c8876fd4962e636b8979ecfad",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "match",
+      "reason": "reference translated -5 px x and -4 px y, within recommended limits",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotate-positive",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotate-positive.pgm",
+      "sha256": "aa0bca33d3206146ccaaa2444716f76214cbb2c7e34d832c5da3fee1f9647134",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "match",
+      "reason": "reference rotated +4 degrees, within recommended limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotate-negative",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotate-negative.pgm",
+      "sha256": "fd35bd5ee70e4bb63755cd63d2ef0a93ea6ce97251f8d13bb089c612b0374258",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "match",
+      "reason": "reference rotated -4 degrees, within recommended limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-translation-over-limit",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "translation-over-limit.pgm",
+      "sha256": "5cb464bf8f7a310e757af4f8f123614689c272ca977a8239d1d2d4fa268b9ca8",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "no_match",
+      "reason": "reference translated +18 px x and +14 px y, clearly beyond 8 px limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-rotation-over-limit",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "rotation-over-limit.pgm",
+      "sha256": "e85f71f9c4f8803c2abb2dd9f654d96f9224c85b92cb8c4f356691e85d5e9ee3",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "no_match",
+      "reason": "reference rotated +16 degrees, clearly beyond 5 degree limit",
+      "capture": null
+    },
+    {
+      "id": "synthetic-partial-missing",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "partial-missing.pgm",
+      "sha256": "a8a995fdc4502468adc546dfff4ccd978a77a62d197ad7852dfee1b4bbf4b408",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "no_match",
+      "reason": "top-right discrete contour removed, exceeding allowed missing ratio",
+      "capture": null
+    },
+    {
+      "id": "synthetic-extra-edges",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "extra-edges.pgm",
+      "sha256": "b7e2e886373aa8468f46fed7079e811856a89de0547418105ab329ae9c3f82d1",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "no_match",
+      "reason": "one reference contour removed and multiple incompatible contours added",
+      "capture": null
+    },
+    {
+      "id": "synthetic-similar-wrong",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "similar-wrong.pgm",
+      "sha256": "ebce2b32602679f941cccb2fe289134c4167308059d0c1fee66a049cd747d317",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "no_match",
+      "reason": "materially reshaped and repositioned contours, not 2 px-neighborhood equivalent",
+      "capture": null
+    },
+    {
+      "id": "synthetic-empty-edges",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "empty-edges.pgm",
+      "sha256": "80811274ae32f835c400db785f7cd0a272e3c030bac7a4047c43f53e55236416",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "extraction_no_edges",
+      "reason": "uniform image produces no effective edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-sparse",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "sparse.pgm",
+      "sha256": "38d7560373a359d743ae142b9b1be8f1800b63e3eb7fd2463a74f307f75076cf",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "extraction_too_few_edges",
+      "reason": "single 3 by 3 mark produces too few effective edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-dense",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "dense.pgm",
+      "sha256": "e7e70de7a49775fed8a9ff60293f2b752f34e5c73854e042286601f82cba7476",
+      "dimensions": {
+        "width": 128,
+        "height": 128
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 128,
+        "height": 128
+      },
+      "expected_classification": "extraction_too_many_edges",
+      "reason": "deterministic phased 2 px bands produce more than 8192 effective edges",
+      "capture": null
+    },
+    {
+      "id": "synthetic-touching-border",
+      "group": "synthetic",
+      "source_type": "synthetic",
+      "path": "touching-border.pgm",
+      "sha256": "e99a3e190576354845fed4b4c416b06365d06744683990c65a8135d54339bbe1",
+      "dimensions": {
+        "width": 96,
+        "height": 96
+      },
+      "roi": {
+        "x": 0,
+        "y": 0,
+        "width": 96,
+        "height": 96
+      },
+      "expected_classification": "extraction_touches_roi_border",
+      "reason": "filled contour reaches left ROI boundary and produces boundary edges",
+      "capture": null
+    }
+  ]
+}

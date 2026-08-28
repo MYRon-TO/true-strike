@@ -1,0 +1,210 @@
+use std::{
+    collections::VecDeque,
+    sync::{Arc, Condvar, Mutex, mpsc},
+};
+
+use true_strike::{
+    app_controller::{
+        message::ShutdownCompleted,
+        snapshot::{CameraStatus, Screen},
+        state::ApplicationLifecycle,
+    },
+    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    domain::time::UtcClock,
+    lifecycle::start_application_with_camera_factory,
+};
+
+#[derive(Clone)]
+struct CaptureGate(Arc<(Mutex<bool>, Condvar)>);
+
+impl CaptureGate {
+    fn new() -> Self {
+        Self(Arc::new((Mutex::new(false), Condvar::new())))
+    }
+
+    fn release(&self) {
+        let (released, changed) = &*self.0;
+        *released.lock().expect("capture gate poisoned") = true;
+        changed.notify_all();
+    }
+
+    fn wait(&self) {
+        let (released, changed) = &*self.0;
+        let mut released = released.lock().expect("capture gate poisoned");
+        while !*released {
+            released = changed.wait(released).expect("capture gate poisoned");
+        }
+    }
+}
+
+enum CaptureStep {
+    Image,
+    Block(CaptureGate),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Receipt {
+    ImagePublished,
+    Blocking,
+    Closed,
+    CloseFailed,
+}
+
+struct ControlledCameraFactory {
+    steps: Mutex<Option<VecDeque<CaptureStep>>>,
+    close_fails: bool,
+    receipts: mpsc::Sender<Receipt>,
+}
+
+impl ControlledCameraFactory {
+    fn new(
+        steps: impl IntoIterator<Item = CaptureStep>,
+        close_fails: bool,
+    ) -> (Self, mpsc::Receiver<Receipt>) {
+        let (receipts, receiver) = mpsc::channel();
+        (
+            Self {
+                steps: Mutex::new(Some(steps.into_iter().collect())),
+                close_fails,
+                receipts,
+            },
+            receiver,
+        )
+    }
+}
+
+impl CameraDeviceFactory for ControlledCameraFactory {
+    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+        Ok(Box::new(ControlledCamera {
+            steps: self
+                .steps
+                .lock()
+                .expect("camera script poisoned")
+                .take()
+                .expect("camera factory started twice"),
+            close_fails: self.close_fails,
+            receipts: self.receipts.clone(),
+        }))
+    }
+}
+
+struct ControlledCamera {
+    steps: VecDeque<CaptureStep>,
+    close_fails: bool,
+    receipts: mpsc::Sender<Receipt>,
+}
+
+impl CameraDevice for ControlledCamera {
+    fn capture(&mut self, clock: &dyn UtcClock) -> Result<CapturedImage, CameraAdapterError> {
+        loop {
+            match self.steps.pop_front() {
+                Some(CaptureStep::Image) => {
+                    let captured_at = clock.now().map_err(CameraAdapterError::ClockFailed)?;
+                    let image = CapturedImage {
+                        captured_at,
+                        width: 1,
+                        height: 1,
+                        pixels: vec![1, 2, 3],
+                    };
+                    self.receipts.send(Receipt::ImagePublished).unwrap();
+                    return Ok(image);
+                }
+                Some(CaptureStep::Block(gate)) => {
+                    self.receipts.send(Receipt::Blocking).unwrap();
+                    gate.wait();
+                }
+                None => return Err(CameraAdapterError::ScriptExhausted),
+            }
+        }
+    }
+
+    fn close(&mut self) -> Result<(), CameraAdapterError> {
+        if self.close_fails {
+            self.receipts.send(Receipt::CloseFailed).unwrap();
+            Err(CameraAdapterError::CloseFailed)
+        } else {
+            self.receipts.send(Receipt::Closed).unwrap();
+            Ok(())
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values() {
+    let gate = CaptureGate::new();
+    let (factory, receipts) = ControlledCameraFactory::new(
+        [
+            CaptureStep::Image,
+            CaptureStep::Block(gate.clone()),
+            CaptureStep::Image,
+        ],
+        false,
+    );
+    let mut application = start_application_with_camera_factory(Arc::new(factory)).await;
+    assert_eq!(receipts.recv().unwrap(), Receipt::ImagePublished);
+    assert_eq!(receipts.recv().unwrap(), Receipt::Blocking);
+
+    let retained_snapshot = application.snapshots.borrow().clone();
+    let retained_frame = application.latest_frame.latest().expect("frame published");
+    let client = application.client.clone();
+    let shutdown = tokio::spawn(async move { client.shutdown().await });
+    application
+        .snapshots
+        .wait_for(|snapshot| {
+            snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
+                && snapshot.camera_status == CameraStatus::Stopping
+        })
+        .await
+        .expect("shutdown snapshot sender closed before Camera entered Stopping");
+    // Stopping proves StopCamera was processed and its stop signal was set. Only then may the
+    // finite fake capture return without racing into a second, unscripted capture.
+    gate.release();
+
+    assert_eq!(shutdown.await.unwrap(), ShutdownCompleted);
+    assert_eq!(receipts.recv().unwrap(), Receipt::ImagePublished);
+    assert_eq!(receipts.recv().unwrap(), Receipt::Closed);
+    assert_eq!(
+        application.snapshots.borrow().lifecycle,
+        ApplicationLifecycle::Terminated
+    );
+    assert!(matches!(
+        application.snapshots.borrow().screen,
+        Screen::Unavailable
+    ));
+    assert!(application.latest_frame.latest().is_none());
+    assert!(matches!(retained_snapshot.screen, Screen::Home));
+    assert_eq!(retained_frame.image().pixels(), &[1, 2, 3]);
+    drop(application.runtime);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn camera_close_failure_panics_and_never_completes_shutdown() {
+    let gate = CaptureGate::new();
+    let (factory, receipts) =
+        ControlledCameraFactory::new([CaptureStep::Block(gate.clone()), CaptureStep::Image], true);
+    let mut application = start_application_with_camera_factory(Arc::new(factory)).await;
+    assert_eq!(receipts.recv().unwrap(), Receipt::Blocking);
+
+    let client = application.client.clone();
+    let shutdown = tokio::spawn(async move { client.shutdown().await });
+    application
+        .snapshots
+        .wait_for(|snapshot| {
+            snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
+                && snapshot.camera_status == CameraStatus::Stopping
+        })
+        .await
+        .expect("shutdown snapshot sender closed before Camera entered Stopping");
+    // Stopping proves StopCamera was processed and its stop signal was set. Only then may the
+    // finite fake capture return without racing into a second, unscripted capture.
+    gate.release();
+
+    assert_eq!(receipts.recv().unwrap(), Receipt::ImagePublished);
+    assert_eq!(receipts.recv().unwrap(), Receipt::CloseFailed);
+    assert!(shutdown.await.unwrap_err().is_panic());
+    assert_ne!(
+        application.snapshots.borrow().lifecycle,
+        ApplicationLifecycle::Terminated
+    );
+    drop(application.runtime);
+}

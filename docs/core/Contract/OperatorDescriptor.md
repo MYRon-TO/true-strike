@@ -4,7 +4,7 @@
 
 ## 1. 设计边界
 
-每种可注册算子必须具有一个完整且可自校验的描述符：
+每种可注册算子必须具有一个完整且可自校验的描述符；v2 额外为 GUI 编辑器目录保留稳定用户显示名：
 
 ```text
 OperatorDescriptor
@@ -14,10 +14,11 @@ OperatorDescriptor
 ├── output_contract: OutputContract
 ├── build_contract: BuildContract
 ├── execution_contract: ExecutionContract
-└── cancellation_contract: CancellationContract
+├── cancellation_contract: CancellationContract
+└── editor_display_name: String
 ```
 
-描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。注册表发布后不可变。
+描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。v2 还要求 `editor_display_name` 为 1～128 个 Unicode 标量值、不得包含控制字符；不同算子可以复用同一显示名，且该字段不参与 OperatorId、构建、执行、校验或结果关联。注册表发布后不可变。
 
 ## 2. 参数契约
 
@@ -306,3 +307,10 @@ v1 按阶段线性执行，不要求并发初始化。未来允许并发请求�
 5. 构建、执行和取消契约完整；
 6. `max_cancel_latency` 满足应用固定取消宽限期；
 7. 描述符没有依赖注册表发布后的可变状态。
+
+
+## 10. v2 轮廓算子描述符冻结项
+
+`shape_template_match` 描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测边缘、触边待测边缘、破损及超限均是 `Completed`。
+
+其 `VisualizationDescriptor` 按稳定顺序恰好声明四项：`SearchRegion / PixelRect / frame_pixel_top_left_v1 / 1`、`ExpectedTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`BestMatch / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`MissingTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`。注册表初始化必须验证 semantic 唯一性、顺序、geometry、坐标系及有界最大元素数；运行期验证 StageId 归属和实际贡献。颜色算子 descriptor 继续为空且贡献 `Visualization::None`。

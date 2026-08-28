@@ -1,0 +1,381 @@
+//! Pure GUI form state and `color_mean_match` mutation construction.
+
+#[path = "shape_form.rs"]
+mod shape_form;
+pub use shape_form::{
+    ShapeField, ShapeFormError, ShapePreprocessingForm, ShapeTemplateMatchForm,
+    ShapeTemplateSummary,
+};
+
+use crate::{
+    app_controller::snapshot::DraftConfigSnapshot,
+    domain::id::{OperatorId, StageId},
+    scheme::{DraftMutation, FiniteF64, ParameterValue, StageConfig},
+};
+
+pub const COLOR_MEAN_MATCH_OPERATOR_ID: &str = "color_mean_match";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ColorMeanMatchForm {
+    pub roi_x: String,
+    pub roi_y: String,
+    pub roi_width: String,
+    pub roi_height: String,
+    pub target_h_deg: String,
+    pub target_s: String,
+    pub target_v: String,
+    pub tolerance_h_deg: String,
+    pub tolerance_s: String,
+    pub tolerance_v: String,
+}
+
+impl Default for ColorMeanMatchForm {
+    fn default() -> Self {
+        Self {
+            roi_x: String::new(),
+            roi_y: String::new(),
+            roi_width: String::new(),
+            roi_height: String::new(),
+            target_h_deg: String::new(),
+            target_s: String::new(),
+            target_v: String::new(),
+            tolerance_h_deg:
+                crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_H_DEG.to_string(),
+            tolerance_s: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_S
+                .to_string(),
+            tolerance_v: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_V
+                .to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ColorField {
+    RoiX,
+    RoiY,
+    RoiWidth,
+    RoiHeight,
+    TargetHDeg,
+    TargetS,
+    TargetV,
+    ToleranceHDeg,
+    ToleranceS,
+    ToleranceV,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FormError {
+    pub field: ColorField,
+    pub message: &'static str,
+}
+
+impl ColorMeanMatchForm {
+    pub fn from_parameters(parameters: &ParameterValue) -> Option<Self> {
+        let root = object(parameters)?;
+        let roi = object(field(root, "roi")?)?;
+        let target = object(field(root, "target")?)?;
+        let tolerance = object(field(root, "tolerance")?)?;
+        Some(Self {
+            roi_x: float_text(field(roi, "x")?)?,
+            roi_y: float_text(field(roi, "y")?)?,
+            roi_width: float_text(field(roi, "width")?)?,
+            roi_height: float_text(field(roi, "height")?)?,
+            target_h_deg: float_text(field(target, "h_deg")?)?,
+            target_s: float_text(field(target, "s")?)?,
+            target_v: float_text(field(target, "v")?)?,
+            tolerance_h_deg: float_text(field(tolerance, "h_deg")?)?,
+            tolerance_s: float_text(field(tolerance, "s")?)?,
+            tolerance_v: float_text(field(tolerance, "v")?)?,
+        })
+    }
+
+    pub(super) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
+        self.roi_x = roi.x.to_string();
+        self.roi_y = roi.y.to_string();
+        self.roi_width = roi.width.to_string();
+        self.roi_height = roi.height.to_string();
+    }
+
+    pub(super) fn roi(&self) -> Result<crate::scheme::NormalizedRoi, FormError> {
+        Ok(crate::scheme::NormalizedRoi {
+            x: parse_finite(&self.roi_x, ColorField::RoiX)?.get(),
+            y: parse_finite(&self.roi_y, ColorField::RoiY)?.get(),
+            width: parse_finite(&self.roi_width, ColorField::RoiWidth)?.get(),
+            height: parse_finite(&self.roi_height, ColorField::RoiHeight)?.get(),
+        })
+    }
+
+    pub(super) fn set_target(&mut self, h_deg: f64, s: f64, v: f64) {
+        self.target_h_deg = h_deg.to_string();
+        self.target_s = s.to_string();
+        self.target_v = v.to_string();
+    }
+
+    pub fn parameters(&self) -> Result<ParameterValue, FormError> {
+        let value = |text: &str, field| parse_finite(text, field).map(ParameterValue::Float64);
+        Ok(ParameterValue::Object(vec![
+            (
+                "roi".into(),
+                ParameterValue::Object(vec![
+                    ("x".into(), value(&self.roi_x, ColorField::RoiX)?),
+                    ("y".into(), value(&self.roi_y, ColorField::RoiY)?),
+                    (
+                        "width".into(),
+                        value(&self.roi_width, ColorField::RoiWidth)?,
+                    ),
+                    (
+                        "height".into(),
+                        value(&self.roi_height, ColorField::RoiHeight)?,
+                    ),
+                ]),
+            ),
+            (
+                "target".into(),
+                ParameterValue::Object(vec![
+                    (
+                        "h_deg".into(),
+                        value(&self.target_h_deg, ColorField::TargetHDeg)?,
+                    ),
+                    ("s".into(), value(&self.target_s, ColorField::TargetS)?),
+                    ("v".into(), value(&self.target_v, ColorField::TargetV)?),
+                ]),
+            ),
+            (
+                "tolerance".into(),
+                ParameterValue::Object(vec![
+                    (
+                        "h_deg".into(),
+                        value(&self.tolerance_h_deg, ColorField::ToleranceHDeg)?,
+                    ),
+                    (
+                        "s".into(),
+                        value(&self.tolerance_s, ColorField::ToleranceS)?,
+                    ),
+                    (
+                        "v".into(),
+                        value(&self.tolerance_v, ColorField::ToleranceV)?,
+                    ),
+                ]),
+            ),
+        ]))
+    }
+
+    pub fn replace_parameters(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
+        Ok(DraftMutation::ReplaceStageParameters {
+            stage_id,
+            parameters: self.parameters()?,
+        })
+    }
+
+    pub fn replace_definition(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
+        Ok(DraftMutation::ReplaceStageDefinition {
+            stage_id,
+            operator_id: OperatorId::new(COLOR_MEAN_MATCH_OPERATOR_ID)
+                .expect("the v1 operator id is valid"),
+            parameters: self.parameters()?,
+        })
+    }
+
+    pub fn insert(
+        &self,
+        stage_id: StageId,
+        before_stage_id: Option<StageId>,
+    ) -> Result<DraftMutation, FormError> {
+        Ok(DraftMutation::InsertStage {
+            before_stage_id,
+            stage: StageConfig {
+                stage_id,
+                display_name: "Color mean match".into(),
+                operator_id: OperatorId::new(COLOR_MEAN_MATCH_OPERATOR_ID)
+                    .expect("the v1 operator id is valid"),
+                enabled: true,
+                parameters: self.parameters()?,
+            },
+        })
+    }
+}
+
+pub fn generate_stage_id(snapshot: &DraftConfigSnapshot) -> StageId {
+    generate_stage_id_from(snapshot.stages.iter().map(|stage| stage.stage_id.as_str()))
+}
+
+pub fn generate_stage_id_from<'a>(existing: impl IntoIterator<Item = &'a str>) -> StageId {
+    let existing = existing
+        .into_iter()
+        .collect::<std::collections::BTreeSet<_>>();
+    let base = "color_mean_match";
+    if !existing.contains(base) {
+        return StageId::new(base).expect("fixed stage id is valid");
+    }
+    for suffix in 2_u64.. {
+        let candidate = format!("{base}_{suffix}");
+        if !existing.contains(candidate.as_str()) {
+            return StageId::new(candidate).expect("generated stage id is valid");
+        }
+    }
+    unreachable!("u64 iteration is unbounded for practical draft sizes")
+}
+
+fn parse_finite(text: &str, field: ColorField) -> Result<FiniteF64, FormError> {
+    if text.trim() != text || text.is_empty() {
+        return Err(FormError {
+            field,
+            message: "请输入明确的 Float64 数值",
+        });
+    }
+    text.parse::<f64>()
+        .ok()
+        .and_then(FiniteF64::new)
+        .ok_or(FormError {
+            field,
+            message: "数值必须是有限的 Float64",
+        })
+}
+
+fn object(value: &ParameterValue) -> Option<&[(String, ParameterValue)]> {
+    match value {
+        ParameterValue::Object(fields) => Some(fields),
+        _ => None,
+    }
+}
+fn field<'a>(fields: &'a [(String, ParameterValue)], name: &str) -> Option<&'a ParameterValue> {
+    fields
+        .iter()
+        .find_map(|(key, value)| (key == name).then_some(value))
+}
+fn float_text(value: &ParameterValue) -> Option<String> {
+    match value {
+        ParameterValue::Float64(value) => Some(value.get().to_string()),
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{domain::id::SchemeId, scheme::DecisionRule};
+
+    fn complete_form() -> ColorMeanMatchForm {
+        ColorMeanMatchForm {
+            roi_x: "0.1".into(),
+            roi_y: "0.2".into(),
+            roi_width: "0.3".into(),
+            roi_height: "0.4".into(),
+            target_h_deg: "120.0".into(),
+            target_s: "0.5".into(),
+            target_v: "0.6".into(),
+            tolerance_h_deg: "10.0".into(),
+            tolerance_s: "0.1".into(),
+            tolerance_v: "0.2".into(),
+        }
+    }
+
+    #[test]
+    fn default_prefills_only_recommended_tolerances() {
+        let form = ColorMeanMatchForm::default();
+        assert_eq!(form.roi_x, "");
+        assert_eq!(form.roi_y, "");
+        assert_eq!(form.roi_width, "");
+        assert_eq!(form.roi_height, "");
+        assert_eq!(form.target_h_deg, "");
+        assert_eq!(form.target_s, "");
+        assert_eq!(form.target_v, "");
+        assert_eq!(form.tolerance_h_deg, "15");
+        assert_eq!(form.tolerance_s, "0.1");
+        assert_eq!(form.tolerance_v, "0.1");
+    }
+
+    #[test]
+    fn existing_parameters_round_trip_without_replacing_tolerances() {
+        let original = complete_form().parameters().unwrap();
+        let rebuilt = ColorMeanMatchForm::from_parameters(&original).unwrap();
+        assert_eq!(rebuilt.parameters().unwrap(), original);
+        assert_eq!(rebuilt.tolerance_h_deg, "10");
+        assert_eq!(rebuilt.tolerance_s, "0.1");
+        assert_eq!(rebuilt.tolerance_v, "0.2");
+    }
+
+    #[test]
+    fn all_ten_float_fields_are_required_and_finite() {
+        assert!(complete_form().parameters().is_ok());
+        let mut form = complete_form();
+        form.target_v.clear();
+        assert_eq!(form.parameters().unwrap_err().field, ColorField::TargetV);
+        form.target_v = "NaN".into();
+        assert_eq!(form.parameters().unwrap_err().field, ColorField::TargetV);
+    }
+
+    #[test]
+    fn each_submit_constructs_exactly_one_mutation() {
+        let id = StageId::new("stage").unwrap();
+        assert!(matches!(
+            complete_form().replace_parameters(id),
+            Ok(DraftMutation::ReplaceStageParameters { .. })
+        ));
+    }
+
+    #[test]
+    fn local_roi_update_changes_only_form_until_explicit_parameter_mutation() {
+        let mut original = complete_form();
+        let id = StageId::new("stage").unwrap();
+        let roi = crate::gui::preview_geometry::NormalizedRect {
+            x: 0.25,
+            y: 0.125,
+            width: 0.5,
+            height: 0.75,
+        };
+        original.set_roi(roi);
+        let mutation = original.replace_parameters(id.clone()).unwrap();
+        let DraftMutation::ReplaceStageParameters {
+            stage_id,
+            parameters,
+        } = mutation
+        else {
+            panic!("ROI replacement must build exactly one parameter mutation");
+        };
+        assert_eq!(stage_id, id);
+        let parsed = crate::scheme::operators::color_mean_match::parse_validated(&parameters);
+        assert_eq!(parsed.roi.x, roi.x);
+        assert_eq!(parsed.roi.y, roi.y);
+        assert_eq!(parsed.roi.width, roi.width);
+        assert_eq!(parsed.roi.height, roi.height);
+        assert_eq!(parsed.target.h_deg, 120.0);
+        assert_eq!(parsed.target.s, 0.5);
+        assert_eq!(parsed.target.v, 0.6);
+        assert_eq!(parsed.tolerance.h_deg, 10.0);
+        assert_eq!(parsed.tolerance.s, 0.1);
+        assert_eq!(parsed.tolerance.v, 0.2);
+    }
+
+    #[test]
+    fn stage_ids_are_legal_unique_and_grow_suffixes_deterministically() {
+        assert_eq!(generate_stage_id_from([]).as_str(), "color_mean_match");
+        assert_eq!(
+            generate_stage_id_from(["color_mean_match"]).as_str(),
+            "color_mean_match_2"
+        );
+        assert_eq!(
+            generate_stage_id_from([
+                "color_mean_match",
+                "color_mean_match_2",
+                "color_mean_match_4"
+            ])
+            .as_str(),
+            "color_mean_match_3"
+        );
+        assert!(StageId::new(generate_stage_id_from(["color_mean_match"]).as_str()).is_ok());
+    }
+
+    #[test]
+    fn snapshot_generator_uses_all_current_stages() {
+        let snapshot = DraftConfigSnapshot {
+            draft_version: 0,
+            scheme_id: SchemeId::new("scheme").unwrap(),
+            revision: 1,
+            name: "x".into(),
+            stages: vec![],
+            decision_rule: DecisionRule::AlwaysPass,
+        };
+        assert_eq!(generate_stage_id(&snapshot).as_str(), "color_mean_match");
+    }
+}

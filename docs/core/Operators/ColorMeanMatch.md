@@ -1,11 +1,13 @@
 # ROI 颜色均值匹配算子规约
 
-本文定义 v1 具体算子 `color_mean_match`。通用描述符结构见[算子描述符规约](../Contract/OperatorDescriptor.md)，Frame 图像语义见[规范 Frame 规约](../Contract/FrameFormat.md)，配置和阶段执行公共规则见[配置、方案与算子规约](../Contract/SchemeAndOperators.md)。
+本文定义 v2 具体算子 `color_mean_match`。通用描述符结构见[算子描述符规约](../Contract/OperatorDescriptor.md)，Frame 图像语义见[规范 Frame 规约](../Contract/FrameFormat.md)，配置和阶段执行公共规则见[配置、方案与算子规约](../Contract/SchemeAndOperators.md)。
 
 ## 1. 功能与身份
 
 ```text
 operator_id = color_mean_match
+
+editor_display_name = ROI 颜色均值匹配
 stage_output_type = color_mean_match.output.v1
 ```
 
@@ -21,8 +23,12 @@ stage_output_type = color_mean_match.output.v1
 
 ## 2. OperatorDescriptor
 
+该显示名为稳定用户可见名，供只读编辑目录展示；它不参与执行、校验或结果关联。
+
 ```text
 OperatorDescriptor
+
+├── editor_display_name: ROI 颜色均值匹配
 ├── operator_id: color_mean_match
 ├── parameter_contract: ColorMeanMatchParameters
 ├── input_contract
@@ -95,7 +101,22 @@ H 的单位为度，S 和 V 为无单位归一化数值。
 
 比较边界为包含边界。
 
-### 3.4 参数错误码
+### 3.4 固定阈值与推荐容差
+
+```text
+BLACK_V_THRESHOLD = 0.08
+ACHROMATIC_S_THRESHOLD = 0.10
+
+RECOMMENDED_TOLERANCE_H_DEG = 15.0
+RECOMMENDED_TOLERANCE_S = 0.10
+RECOMMENDED_TOLERANCE_V = 0.10
+```
+
+两个阈值是包含边界的算子常量，只按构建后的 `target` 判断，不是参数；参数结构、配置文件和 GUI 输入均不得增加阈值或 `ignore_h`。阈值依据固定为：RGB8 `(0,0,0)`、`(8,8,8)`、`(20,20,20)` 覆盖黑色及近黑（`20/255 < 0.08`）；`(255,255,255)`、`(128,128,128)`、`(128,124,124)` 的 S 不高于 `0.10`，覆盖白、灰及近灰；红、绿、蓝及 `RGB8(128,102,102)`（S 约 `0.203`）是不得被吞入的明确彩色样本。边界资格必须另以直接构造 target 的 `0.08 ± epsilon` 和 `0.10 ± epsilon` 固定，不依赖 RGB8 能否表示边界。
+
+推荐容差只用于新建颜色阶段表单的初始值；提取、候选预览、候选确认和从已有阶段重建表单均不得覆盖已有 tolerance。本阶段不定义自动容差推导。
+
+### 3.5 参数错误码
 
 | 稳定错误码 | 参数位置 | 条件 |
 | --- | --- | --- |
@@ -204,7 +225,25 @@ mean_h_deg =
 0 <= mean_v <= 1
 ```
 
-当 `delta == 0` 时没有可区分色相，v1 固定输出 `mean_h_deg = 0`，不引入空值或未定义值。若多个通道同时等于 `c_max` 且 `delta != 0`，按 R、G、B 的上述分支顺序选择；实现不得依赖图像库分支规则。
+当 `delta == 0` 时没有可区分色相，v2 固定输出 `mean_h_deg = 0`，不引入空值或未定义值。若多个通道同时等于 `c_max` 且 `delta != 0`，按 R、G、B 的上述分支顺序选择；实现不得依赖图像库分支规则。
+
+### 6.1 共享 ROI 颜色测量契约
+
+ROI 栅格化、第 5 节遍历与整数累加、均值归一化及本节 RGB→HSV 分支必须由正式算子和颜色提取共同调用唯一的纯测量实现，不得复制。概念接口为：
+
+```text
+RoiColorMeasurement
+├── mean_r, mean_g, mean_b: Float64
+├── mean_h_deg, mean_s, mean_v: Float64
+└── pixel_count: Int64
+
+measure_roi_color(frame, roi, optional_cancellation)
+    -> Completed(RoiColorMeasurement)
+     | Cancelled
+     | Failed(ColorMeasurementError)
+```
+
+函数与 AppState、Store、GUI、配置文件无关，不构造 StageOutput、Measurement、Presentation 或 GUI 图像句柄。相同 Frame、ROI 和取消观察序列必须逐字段确定；遍历、算术和转换顺序以本文为准。正式算子传入既有取消信号，并在首像素前、每行后和 RGB 均值后观察；提取传入无取消信号。规范 Frame 与已验证 ROI 应当成功；空栅格、边界或算术问题以封闭 `ColorMeasurementError` 返回，提取将其作为业务提取失败，正式算子则视为内部契约破坏并 `panic`。阻塞任务 panic 或 Join 失败同样直接 `panic`。
 
 ## 7. 容差比较
 
@@ -218,13 +257,17 @@ delta_v = abs(mean_v - target.v)
 匹配结果为：
 
 ```text
+ignore_h =
+    target.v <= BLACK_V_THRESHOLD
+    OR target.s <= ACHROMATIC_S_THRESHOLD
+
 matched =
-    delta_h_deg <= tolerance.h_deg
+    (ignore_h OR delta_h_deg <= tolerance.h_deg)
     AND delta_s <= tolerance.s
     AND delta_v <= tolerance.v
 ```
 
-Hue 使用圆周最短距离。低饱和度颜色仍执行相同 Hue 比较；v1 不隐式忽略 Hue。需要忽略 Hue 时，配置可以显式设置 `tolerance.h_deg = 180`。
+Hue 使用圆周最短距离。是否忽略 Hue 只由构建后的目标 HSV 和固定阈值决定；忽略 Hue 只跳过 H 条件，S/V 始终比较。即使忽略 Hue，也必须照常计算并输出 `mean_h_deg` 和 `delta_h_deg`。`ignore_h` 不是参数或输出字段。
 
 ## 8. 输出契约
 
@@ -266,7 +309,7 @@ pixel_count > 0
 | `delta_s` | `delta_s` | Float64 |
 | `delta_v` | `delta_v` | Float64 |
 
-`mean_r`、`mean_g`、`mean_b` 和 `pixel_count` 是 StageOutput 字段，但 v1 不向 DecisionRule 公开。
+`mean_r`、`mean_g`、`mean_b` 和 `pixel_count` 是 StageOutput 字段，但 v2 不向 DecisionRule 公开。
 
 典型 DecisionRule 直接使用：
 
@@ -287,7 +330,7 @@ delta_h_deg, delta_s, delta_v,
 pixel_count
 ```
 
-每项测量关联当前 StageId；H 使用度，S、V 和 RGB 均值无单位，pixel_count 使用像素。v1 本算子不产生 Defect，也不产生可视化图元，分别使用空数组和明确的无可视化表示。`matched = false` 仍正常提交全部测量。
+每项测量关联当前 StageId；H 使用度，S、V 和 RGB 均值无单位，pixel_count 使用像素。v2 本算子不产生 Defect，也不产生可视化图元，分别使用空数组和明确的无可视化表示。`matched = false` 仍正常提交全部测量。
 
 ## 9. 构建契约
 
@@ -302,7 +345,7 @@ Scheme Manager 在完整配置校验后将参数解析为不可变 `ColorMeanMat
 - 一致时返回 `Completed(output)` 且 `matched = true`；
 - 不一致时返回 `Completed(output)` 且 `matched = false`；
 - 观察到取消时返回 `Cancelled`；
-- v1 不声明可恢复的 `operator.color_mean_match.execution.*` 错误码。
+- v2 不声明可恢复的 `operator.color_mean_match.execution.*` 错误码。
 
 以下情况是内部不变量破坏，直接 `panic`：
 

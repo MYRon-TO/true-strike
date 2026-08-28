@@ -1,0 +1,288 @@
+use super::*;
+
+pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Message> {
+    match message {
+        Message::EditName(value) => {
+            if let Some(form) = shell.edit_form.as_mut() {
+                form.name = value;
+            }
+            Task::none()
+        }
+        Message::EditStageDisplayName(value) => {
+            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+                return Task::none();
+            };
+            if let Some(stage) = shell.edit_form.as_mut().and_then(|form| {
+                form.stages
+                    .iter_mut()
+                    .find(|stage| stage.stage_id == stage_id)
+            }) {
+                stage.display_name = value;
+                shell.edit_error = None;
+            }
+            Task::none()
+        }
+        Message::SubmitStageDisplayName => {
+            let Some(stage_id) = shell.stage_selection.selected().cloned() else {
+                return Task::none();
+            };
+            let Some(mutation) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stage_display_name_mutation(stage_id))
+            else {
+                return Task::none();
+            };
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::SubmitName => {
+            let Some(mutation) = shell
+                .edit_form
+                .as_ref()
+                .map(EditFormState::set_name_mutation)
+            else {
+                return Task::none();
+            };
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::EditStageField(index, field, value) => {
+            if let Some(form) = shell
+                .edit_form
+                .as_mut()
+                .and_then(|form| form.stages.get_mut(index))
+                .and_then(|stage| stage.parameters.as_mut())
+            {
+                set_color_field(form, field, value);
+            }
+            Task::none()
+        }
+        Message::EditInsertDisplayName(value) => {
+            shell.insert_display_name = value;
+            Task::none()
+        }
+        Message::EditInsertField(field, value) => {
+            set_color_field(&mut shell.insert_form, field, value);
+            Task::none()
+        }
+        Message::InsertStage => {
+            if shell.new_stage_editor != Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
+                return Task::none();
+            }
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            let Screen::Edit(screen) = &runtime.snapshot.screen else {
+                return Task::none();
+            };
+            let parameters = match shell.insert_form.parameters() {
+                Ok(parameters) => parameters,
+                Err(error) => {
+                    shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));
+                    return Task::none();
+                }
+            };
+            let request = operator_editor::StageInsertRequest {
+                kind: operator_editor::OperatorEditorKind::ColorMeanMatch,
+                display_name: shell.insert_display_name.clone(),
+                parameters,
+                before_stage_id: None,
+            };
+            match operator_editor::insert_stage_mutation(&screen.draft, request) {
+                Ok(mutation) => {
+                    shell.new_stage_editor = None;
+                    shell.roi_selection.cancel();
+                    update(shell, Message::SubmitMutation(mutation))
+                }
+                Err(error) => {
+                    shell.notice = Some(error.into());
+                    Task::none()
+                }
+            }
+        }
+        Message::RemoveStage(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            update(
+                shell,
+                Message::SubmitMutation(EditFormState::remove_stage(stage.stage_id.clone())),
+            )
+        }
+        Message::MoveStageUp(index) => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            if index == 0 {
+                return Task::none();
+            }
+            let mutation = EditFormState::move_stage(
+                form.stages[index].stage_id.clone(),
+                Some(form.stages[index - 1].stage_id.clone()),
+            );
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::MoveStageDown(index) => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            if index + 1 >= form.stages.len() {
+                return Task::none();
+            }
+            let before = form
+                .stages
+                .get(index + 2)
+                .map(|stage| stage.stage_id.clone());
+            let mutation = EditFormState::move_stage(form.stages[index].stage_id.clone(), before);
+            update(shell, Message::SubmitMutation(mutation))
+        }
+        Message::ToggleStage(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            update(
+                shell,
+                Message::SubmitMutation(EditFormState::set_enabled(
+                    stage.stage_id.clone(),
+                    !stage.enabled,
+                )),
+            )
+        }
+        Message::SubmitStageParameters(index) => {
+            let Some(stage) = shell
+                .edit_form
+                .as_ref()
+                .and_then(|form| form.stages.get(index))
+            else {
+                return Task::none();
+            };
+            let Some(parameters) = stage.parameters.as_ref() else {
+                shell.notice = Some("当前版本仅支持编辑 color_mean_match 阶段".into());
+                return Task::none();
+            };
+            match parameters.replace_parameters(stage.stage_id.clone()) {
+                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                Err(error) => {
+                    shell.notice = Some(format!("参数格式错误：{}", form_error_text(&error)));
+                    Task::none()
+                }
+            }
+        }
+        Message::SetDecisionRule(rule) => {
+            if let Some(form) = shell.edit_form.as_mut() {
+                form.decision_rule = rule;
+                shell.selected_expression_path.clear();
+            }
+            Task::none()
+        }
+        Message::SelectExpressionNode(path) => {
+            shell.selected_expression_path = path;
+            Task::none()
+        }
+        Message::ReplaceExpressionNode(kind) => {
+            let path = shell.selected_expression_path.clone();
+            if let Some(root) = expression_tree_mut(shell) {
+                root.replace_at(&path, kind);
+            }
+            Task::none()
+        }
+        Message::AddExpressionOperand(path) => {
+            if let Some(root) = expression_tree_mut(shell) {
+                root.add_operand_at(&path);
+            }
+            Task::none()
+        }
+        Message::RemoveExpressionOperand { parent, index } => {
+            if let Some(root) = expression_tree_mut(shell) {
+                root.remove_operand_at(&parent, index);
+            }
+            shell.selected_expression_path = parent;
+            Task::none()
+        }
+        Message::SetLiteralKind(kind) => {
+            if let Some(ExpressionNodeForm::Literal { kind: current, .. }) =
+                selected_expression_node_mut(shell)
+            {
+                *current = kind;
+            }
+            Task::none()
+        }
+        Message::EditExpressionValue(value) => {
+            if let Some(ExpressionNodeForm::Literal { value: current, .. }) =
+                selected_expression_node_mut(shell)
+            {
+                *current = value;
+            }
+            Task::none()
+        }
+        Message::SelectExpressionStage(stage_id) => {
+            if expression_selection::select_stage(shell, stage_id) {
+                shell.notice = None;
+            }
+            Task::none()
+        }
+        Message::SelectExpressionField(field_id) => {
+            match expression_selection::select_field(shell, field_id) {
+                Ok(()) => shell.notice = None,
+                Err(error) => shell.notice = Some(format!("表达式引用选择错误：{error}")),
+            }
+            Task::none()
+        }
+        Message::SetComparisonOperator(value) => {
+            if let Some(ExpressionNodeForm::Compare { operator, .. }) =
+                selected_expression_node_mut(shell)
+            {
+                *operator = value;
+            }
+            Task::none()
+        }
+        Message::SubmitDecisionRule => {
+            let Some(form) = shell.edit_form.as_ref() else {
+                return Task::none();
+            };
+            match form.decision_rule_mutation() {
+                Ok(mutation) => update(shell, Message::SubmitMutation(mutation)),
+                Err(error) => {
+                    shell.notice = Some(format!("表达式错误：{error}"));
+                    Task::none()
+                }
+            }
+        }
+        _ => unreachable!("message dispatched to the wrong update category"),
+    }
+}
+
+fn expression_tree_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
+    let form = shell.edit_form.as_mut()?;
+    match &mut form.decision_rule {
+        DecisionRuleForm::Expression(node) => Some(node),
+        DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => None,
+    }
+}
+
+fn selected_expression_node_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {
+    let path = shell.selected_expression_path.clone();
+    expression_tree_mut(shell)?.node_mut(&path)
+}
+
+fn set_color_field(form: &mut ColorMeanMatchForm, field: ColorField, value: String) {
+    *match field {
+        ColorField::RoiX => &mut form.roi_x,
+        ColorField::RoiY => &mut form.roi_y,
+        ColorField::RoiWidth => &mut form.roi_width,
+        ColorField::RoiHeight => &mut form.roi_height,
+        ColorField::TargetHDeg => &mut form.target_h_deg,
+        ColorField::TargetS => &mut form.target_s,
+        ColorField::TargetV => &mut form.target_v,
+        ColorField::ToleranceHDeg => &mut form.tolerance_h_deg,
+        ColorField::ToleranceS => &mut form.tolerance_s,
+        ColorField::ToleranceV => &mut form.tolerance_v,
+    } = value;
+}

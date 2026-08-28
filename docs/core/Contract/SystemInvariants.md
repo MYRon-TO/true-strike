@@ -12,6 +12,9 @@
 4. **SI-A1-04 最新帧单一写入者**：Camera Actor 必须是 Latest Frame Store 的唯一写入者；GUI 和 App Controller 只能读取 Store。
 5. **SI-A1-05 展示对象单一领域真值**：App Controller 当前模式的 `optional_presentation` 必须是最近一次 InspectionPresentation 的唯一领域真值；GUI 只能持有不可变最新快照，不得成为第二状态所有者。
 6. **SI-A1-06 取消信号单一控制者**：只有 Inspection Actor 可以设置当前任务的 CancellationSignal；Worker、Inspection Core 和算子只能观察，不得复位或替换该信号。
+7. **SI-A1-07 草稿提交单一权威**：App Controller 必须是 Draft Config 与编辑会话 `draft_version` 的唯一提交者；GUI 只能持有包含完整 StageConfig（包括 `display_name`）的不可变快照，不得直接修改草稿或成为第二提交者。
+
+GUI 只读算子目录只能作为查询视图存在，不得反向取得注册表或执行能力。
 
 ## 2. A2 状态合法性与守卫
 
@@ -45,7 +48,12 @@
 10. **SI-A4-10 Frame 完整发布**：Camera Actor 只有在图像数据和摄像头元数据完整复制、`frame_id` 分配且不可变 Frame 构造完成后，才能将该 Frame 发布到 Latest Frame Store；部分 Frame 不得对消费者可见。
 11. **SI-A4-11 最新值替换一致性**：Latest Frame Store 和 GUI 预览替换最新 Frame 时，必须在同一逻辑提交边界建立新引用并释放自身旧引用；替换不得修改旧 Frame 或使其他持有者失效。
 12. **SI-A4-12 草稿投影提交一致性**：进入 EditMode 时必须发布 `draft_version = 0` 的完整草稿；成功修改 Draft Config，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整草稿和版本生成编辑屏幕投影，并在对应成功响应完成前提交新的 `AppViewSnapshot`；失败不得发布包含未提交草稿值或版本的快照。
+
+只读算子编辑目录不进入快照，也不改变草稿版本协议。
 13. **SI-A4-13 单次草稿修改原子性**：一次 `ModifyDraft` 只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
+14. **SI-A4-14 阶段名称修改原子性**：`SetStageDisplayName` 必须先定位目标阶段，再校验新名称；成功只能替换目标 `display_name` 并使 `draft_version` 递增一次，不得改变 StageId、任何 StageId 引用、阶段顺序、OperatorId、参数、启用状态或 DecisionRule。目标不存在、名称校验失败或其他业务失败时，草稿与版本必须保持不变，且不得发布部分草稿快照。
+
+Stage 的 display_name 只影响展示，不改变引用或执行身份。
 
 ## 5. A5 顺序、串行化与竞争裁决
 
@@ -59,6 +67,7 @@
 8. **SI-A5-08 v1 编辑串行观察**：GUI 同一时间最多允许一个 `ModifyDraft` 在途，命令必须携带当前 `draft_version`。提交后必须禁止下一次草稿编辑；成功时必须同时观察到可靠响应和版本等于响应版本的编辑屏幕快照后才能继续，观察到更高版本时也视为目标提交已被观察，且不得假定响应与快照的到达顺序；失败时在收到失败响应后继续使用未改变的当前快照。
 9. **SI-A5-09 命令状态投影边界**：App Controller 开始处理前台命令时必须先发布 `Executing(command_seq, operation)`；等待期间发布的快照保持同一执行状态；命令成功或业务失败时必须先提交领域变化，再发布 `Idle`，最后完成可靠响应。排队命令不得改变当前投影，最新值通道可以跳过短暂状态。
 10. **SI-A5-10 命令状态非协议依据**：`command_status` 和 `command_seq` 只用于观察当前前台命令及区分投影世代，不得用于证明命令成功、失败或完成，也不提供取消、截止或恢复能力。
+11. **SI-A5-11 名称修改乱序观察**：`SetStageDisplayName` 的可靠成功响应与对应 `draft_version` 的完整不可变草稿快照不规定 GUI 观察顺序；观察到更高版本也表示目标提交已被观察。旧快照仍物理存活不得使旧版本重新取得逻辑有效性。
 
 ## 6. A6 资源生命周期与隔离
 
@@ -70,6 +79,8 @@
 6. **SI-A6-06 任务资源终止**：每个任务终止时，Inspection Actor 必须撤销或失效任务计时器，Actor 和 Worker 必须释放各自持有的 Frame、Inspection Plan、CancellationSignal 和执行临时资源；进程因致命错误终止时除外。
 7. **SI-A6-07 过滤与丢弃释放**：申请被拒绝、WorkerOutcome 过期、消息被丢弃或 InspectionEvent 被过滤时，接收边界必须释放该申请或消息持有的全部载荷，不得恢复已经释放的领域资源。
 8. **SI-A6-08 Presentation 独立存活**：InspectionPresentation 必须持有关联 Frame，并能独立于 Inspection Actor 的任务上下文继续存活；超时、返回 Home 和关机取消不得构造 Presentation。
+9. **SI-A6-09 Plan 展示身份固定**：Inspection Plan 的每个可执行阶段必须保留构建时的 `display_name`；任务接受后，后续草稿名称修改或配置文件变化不得改变该任务的展示身份。`display_name` 不得参与阶段身份、引用、输出关联或执行裁决。
+10. **SI-A6-10 颜色候选来源固定**：提取命令固定的 Frame 和 ROI 必须贯穿测量及候选预览；Latest Frame 后续更新不得改变候选来源。候选 Frame 只从 App Controller 成功响应转移给 GUI，并在取消、应用完成或失败、适用性变化及关机时释放。
 
 ## 7. A7 协议基数与交付语义
 
@@ -90,7 +101,12 @@
 4. **SI-A8-04 方案执行稳定**：Inspection Actor、Inspection Worker 和 Inspection Core 不得构建或修改 Inspection Plan；完整校验成功后实际构建的方案必须完整成功，否则直接 `panic`。
 5. **SI-A8-05 空执行方案显式判定**：生产方案和测试方案均不得以空引用表示缺少方案；可执行阶段列表可以为空，但判定规则必须存在，空执行方案不得采用隐式默认判定。
 6. **SI-A8-06 阶段输出与派生产物隔离**：已提交阶段输出和已发布派生产物不得修改；阶段失败或取消不得提交部分输出；同一 ArtifactKind 只能有一个注册生产语义，算子只能通过 Provider 按构建期绑定的键请求产物，任务级缓存不得跨检查共享。
+
+GUI 只读算子目录不是任务资源，也不携带执行能力。
 7. **SI-A8-07 展示元数据无重复真值**：InspectionCompleted 和 InspectionFailed 的 InspectionMetadata 只能由其 InspectionPresentation 携带；InspectionTimedOut 的 InspectionMetadata 只能由事件自身携带；InspectionResult 和 InspectionError 不得保存重复副本。
+8. **SI-A8-08 草稿快照不可变边界**：包含 `display_name` 的 DraftConfigSnapshot 发布后必须保持不可变；GUI 持有旧快照可以延长名称值的物理存活期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期。
+9. **SI-A8-09 颜色测量单一实现**：正式 `color_mean_match` 检查与颜色目标提取必须共享同一 ROI 栅格化、遍历、RGB 均值和 RGB→HSV 纯测量逻辑；GUI 不得执行像素遍历或颜色转换。
+10. **SI-A8-10 候选与草稿隔离**：颜色候选只是 GUI 本地编辑辅助值，不等于草稿或已提交参数，不得进入 AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation；确认只能通过一次既有 `ReplaceStageParameters` 提交 target，并保留 ROI 和 tolerance。
 
 ## 9. A9 进展、终止与故障边界
 
@@ -104,3 +120,15 @@
 8. **SI-A9-08 致命错误不得降级**：内部契约、协议、不变量或基础设施失效不得转换为业务错误、InspectionError、伪造的 InspectionEvent 或 `Terminated`；`panic` 不保证业务级回滚或优雅资源释放。
 9. **SI-A9-09 Scheme Manager 操作无截止**：v1 不为配置读取、解析、校验、方案构建和保存设置截止时间，也不保证其有界完成；操作及后续排队命令可以无限等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。
 10. **SI-A9-10 组件关闭截止**：Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须分别使用应用级固定截止；对应确认与截止以关机协调方的实际处理顺序裁决，截止先被处理时直接 `panic`，且不得伪造 `Stopped`、`Closed` 或 `Terminated`。
+
+
+## 10. v2 轮廓契约不变量
+
+1. **SI-SHAPE-01 单一模板语义**：匹配与未来提取候选必须复用同一固定预处理、触边规则和模板构造/编码语义；模板构建后不可变并由 Plan 持有。
+2. **SI-SHAPE-02 有界确定性**：模板点数、尺寸、解码分配、搜索范围、候选顺序、数值量化、临时内存和取消响应均必须满足[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)的固定上限；不得以随机、哈希或并行归并改变结果。
+3. **SI-SHAPE-03 业务结果边界**：普通不匹配、无待测边缘、待测边缘触边、破损、额外边缘及超限必须产生完整 `Completed` 测量，不得降格为执行错误；配置/模板无效必须在构建前成为 `ConfigInvalid`。
+4. **SI-SHAPE-04 提取候选隔离**：`ExtractShapeTemplate` 必须固定显式 ROI/阈值与最新 Frame，并共享生产 shape 语义；候选只经可靠响应转移给 GUI，不进入草稿或任何快照/Presentation。失败或取消发送零个草稿 mutation。
+5. **SI-SHAPE-05 ExistingStage 保留**：重提取确认只用一次 `ReplaceStageParameters` 替换 ROI、两阈值和 template；六项搜索/容差、display_name、StageId、OperatorId、enabled 保持当前权威值，版本冲突不自动重试。
+6. **SI-SHAPE-06 固定结果身份**：有序 `stage_outputs` 与 `PresentationStageIdentity` 均来自任务固定 Plan；名称只用于显示，唯一关联键是 StageId，后续草稿、生产快照或文件变化不得改写。
+7. **SI-SHAPE-07 固定 Frame 图元**：可视化坐标只属于 Presentation 固定 Frame；shape 四类 semantic 按 descriptor 和阶段顺序稳定合并，颜色保持 None，GUI 不重算算法图元。
+8. **SI-SHAPE-08 原子结果**：Core 仅在全部阶段、判定和最终取消检查成功后一次提交完整 stage_outputs、测量、缺陷和图元；Failed 或 Cancelled 不得泄露部分结果。

@@ -1,0 +1,357 @@
+//! iced GUI that is restricted to application commands and latest-value read boundaries.
+
+mod color_extraction;
+mod color_extraction_view;
+pub mod edit;
+mod edit_views;
+pub mod expression;
+mod expression_reference_view;
+mod expression_selection;
+pub mod form;
+mod frames;
+mod interaction;
+mod leave;
+mod operator_editor;
+mod preview_geometry;
+pub mod reference_candidates;
+mod refresh;
+mod result_views;
+mod roi;
+mod shape_authoring;
+mod shape_authoring_view;
+mod shutdown;
+mod stage_selection;
+mod texts;
+mod update;
+#[cfg(test)]
+mod update_tests;
+mod views;
+
+#[cfg(test)]
+use frames::{fit_preview_dimensions, frame_image, resize_rgb8_to_rgba};
+#[cfg(test)]
+use texts::{enter_response_text, inspection_response_text};
+use update::update;
+use views::view;
+
+use std::{
+    fmt,
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use color_extraction::ColorExtractionState;
+use edit::{
+    EditError, EditFormState, ErrorTarget, ModifyObservation, ModifyOutcome, StageErrorArea,
+};
+use expression::{DecisionRuleForm, ExpressionNodeForm, ExpressionNodeKind};
+use form::{ColorField, ColorMeanMatchForm};
+use form::{ShapeField, ShapeTemplateMatchForm};
+use frames::PreviewImage;
+use iced::{
+    Element, Length, Subscription, Task,
+    widget::{button, container, image, scrollable, text, text_input},
+    window,
+};
+use leave::LeaveState;
+use result_views::ResultFlash;
+use roi::RoiSelection;
+use shape_authoring::ShapeAuthoringState;
+use stage_selection::StageSelection;
+use tokio::sync::watch;
+
+use crate::{
+    app_controller::{
+        actor::AppControllerClient,
+        message::{
+            ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
+            ExtractColorTargetResponse, ExtractShapeTemplateResponse, ModifyDraftResponse,
+            ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
+            ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
+            ValidateDraftResponse,
+        },
+        snapshot::{
+            AppViewSnapshot, CameraStatus, CommandStatus, EditScreenSnapshot, InspectionStatus,
+            Screen,
+        },
+        state::ApplicationLifecycle,
+    },
+    domain::{
+        frame::Frame,
+        id::{DecisionFieldId, FrameId, StageId},
+    },
+    frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
+    inspection::{
+        message::InspectionKind,
+        presentation::{InspectionPresentation, InspectionPresentationOutcome},
+        result::InspectionDecision,
+    },
+    lifecycle::{ApplicationRuntime, StartedApplication},
+    scheme::{DraftMutation, OperatorEditorCatalog},
+};
+
+const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const PREVIEW_MAX_WIDTH: u32 = 960;
+const PREVIEW_MAX_HEIGHT: u32 = 540;
+
+struct Shell {
+    started: Option<GuiRuntime>,
+    candidate_path: Option<PathBuf>,
+    dialog_open: bool,
+    command_in_flight: bool,
+    modify_observation: Option<ModifyObservation>,
+    edit_form: Option<EditFormState>,
+    edit_error: Option<EditError>,
+    insert_form: ColorMeanMatchForm,
+    insert_display_name: String,
+    new_stage_editor: Option<operator_editor::OperatorEditorKind>,
+    shape_form: ShapeTemplateMatchForm,
+    shape_display_name: String,
+    selected_expression_path: Vec<usize>,
+    notice: Option<String>,
+    preview_slot: PreviewFrameSlot,
+    preview: Option<PreviewImage>,
+    presentation: Option<(FrameId, image::Handle)>,
+    stage_selection: StageSelection,
+    roi_selection: RoiSelection,
+    result_flash: ResultFlash,
+    unsaved_changes: bool,
+    edit_session_id: Option<crate::domain::id::ModeSessionId>,
+    leave_state: Option<LeaveState>,
+    shutdown: GuiShutdownState,
+    color_extraction: ColorExtractionState,
+    shape_authoring: ShapeAuthoringState,
+    shutdown_waiter_started: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum GuiShutdownState {
+    #[default]
+    Running,
+    Waiting,
+    Completed,
+}
+
+struct GuiRuntime {
+    client: AppControllerClient,
+    snapshots: watch::Receiver<AppViewSnapshot>,
+    latest_frame: LatestFrameReader,
+    _editor_catalog: Arc<OperatorEditorCatalog>,
+    snapshot: AppViewSnapshot,
+    _runtime: ApplicationRuntime,
+}
+
+impl Default for Shell {
+    fn default() -> Self {
+        Self {
+            started: None,
+            candidate_path: None,
+            dialog_open: false,
+            command_in_flight: false,
+            modify_observation: None,
+            edit_form: None,
+            edit_error: None,
+            insert_form: ColorMeanMatchForm::default(),
+            insert_display_name: operator_editor::OperatorEditorKind::ColorMeanMatch
+                .default_display_name()
+                .into(),
+            new_stage_editor: None,
+            shape_form: ShapeTemplateMatchForm::default(),
+            shape_display_name: "轮廓阶段".into(),
+            selected_expression_path: vec![],
+            notice: None,
+            preview_slot: PreviewFrameSlot::new(),
+            preview: None,
+            presentation: None,
+            stage_selection: StageSelection::default(),
+            roi_selection: RoiSelection::default(),
+            result_flash: ResultFlash::default(),
+            unsaved_changes: false,
+            edit_session_id: None,
+            leave_state: None,
+            shutdown: GuiShutdownState::Running,
+            color_extraction: ColorExtractionState::default(),
+            shape_authoring: ShapeAuthoringState::default(),
+            shutdown_waiter_started: false,
+        }
+    }
+}
+
+#[derive(Clone)]
+enum Message {
+    Start,
+    Started(Arc<Mutex<Option<StartedApplication>>>),
+    Refresh,
+    Exit,
+    WindowClose,
+    ShutdownFinished(ShutdownCompleted),
+    ChooseFile,
+    FileChosen(Option<PathBuf>),
+    EnterEdit,
+    EnteredEdit(EnterEditModeResponse),
+    EnterProduction,
+    Entered(EnterProductionModeResponse),
+    SelectStage(StageId),
+    EditName(String),
+    SubmitName,
+    EditStageDisplayName(String),
+    SubmitStageDisplayName,
+    EditStageField(usize, ColorField, String),
+    EditInsertDisplayName(String),
+    EditInsertField(ColorField, String),
+    BeginNewColor,
+    CancelNewStage,
+    InsertStage,
+    RemoveStage(usize),
+    MoveStageUp(usize),
+    MoveStageDown(usize),
+    ToggleStage(usize),
+    SubmitStageParameters(usize),
+    SetDecisionRule(DecisionRuleForm),
+    SelectExpressionNode(Vec<usize>),
+    ReplaceExpressionNode(ExpressionNodeKind),
+    AddExpressionOperand(Vec<usize>),
+    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
+    SetLiteralKind(expression::LiteralKind),
+    EditExpressionValue(String),
+    SelectExpressionStage(StageId),
+    SelectExpressionField(DecisionFieldId),
+    SetComparisonOperator(crate::scheme::ComparisonOperator),
+    SubmitDecisionRule,
+    ExtractColorTarget,
+    ExtractNewColorTarget,
+    ColorTargetExtracted(ExtractColorTargetResponse),
+    CancelColorTarget,
+    ConfirmColorTarget,
+    BeginNewShape,
+    EditShapeField(ShapeField, String),
+    EditShapeDisplayName(String),
+    ExtractNewShape,
+    ExtractExistingShape,
+    ShapeExtracted(u64, ExtractShapeTemplateResponse),
+    CancelShapeAuthoring,
+    ConfirmShapeCandidate,
+    SubmitShapeParameters,
+    SubmitMutation(DraftMutation),
+    Modified(ModifyDraftResponse),
+    ValidateDraft,
+    Validated(ValidateDraftResponse),
+    SaveDraft,
+    Saved(SaveDraftResponse),
+    StartTestInspection,
+    TestInspectionStarted(StartTestInspectionResponse),
+    StartInspection,
+    InspectionStarted(StartProductionInspectionResponse),
+    ReturnHome,
+    ReturnedHome(ReturnHomeResponse),
+    RoiPressed(iced::Point),
+    RoiMoved(iced::Point),
+    RoiReleased(Option<iced::Point>),
+    LeaveSave,
+    LeaveDiscard,
+    LeaveCancel,
+}
+
+impl fmt::Debug for Message {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let name = match self {
+            Self::Start => "Start",
+            Self::Started(_) => "Started",
+            Self::Refresh => "Refresh",
+            Self::Exit => "Exit",
+            Self::WindowClose => "WindowClose",
+            Self::ShutdownFinished(_) => "ShutdownFinished",
+            Self::ChooseFile => "ChooseFile",
+            Self::FileChosen(_) => "FileChosen",
+            Self::EnterEdit => "EnterEdit",
+            Self::EnteredEdit(_) => "EnteredEdit",
+            Self::EnterProduction => "EnterProduction",
+            Self::Entered(_) => "Entered",
+            Self::SelectStage(_) => "SelectStage",
+            Self::EditName(_) => "EditName",
+            Self::SubmitName => "SubmitName",
+            Self::EditStageDisplayName(_) => "EditStageDisplayName",
+            Self::SubmitStageDisplayName => "SubmitStageDisplayName",
+            Self::EditStageField(..) => "EditStageField",
+            Self::EditInsertDisplayName(_) => "EditInsertDisplayName",
+            Self::EditInsertField(..) => "EditInsertField",
+            Self::BeginNewColor => "BeginNewColor",
+            Self::CancelNewStage => "CancelNewStage",
+            Self::InsertStage => "InsertStage",
+            Self::RemoveStage(_) => "RemoveStage",
+            Self::MoveStageUp(_) => "MoveStageUp",
+            Self::MoveStageDown(_) => "MoveStageDown",
+            Self::ExtractColorTarget => "ExtractColorTarget",
+            Self::ExtractNewColorTarget => "ExtractNewColorTarget",
+            Self::ColorTargetExtracted(_) => "ColorTargetExtracted",
+            Self::CancelColorTarget => "CancelColorTarget",
+            Self::ConfirmColorTarget => "ConfirmColorTarget",
+            Self::BeginNewShape => "BeginNewShape",
+            Self::EditShapeField(..) => "EditShapeField",
+            Self::EditShapeDisplayName(_) => "EditShapeDisplayName",
+            Self::ExtractNewShape => "ExtractNewShape",
+            Self::ExtractExistingShape => "ExtractExistingShape",
+            Self::ShapeExtracted(..) => "ShapeExtracted",
+            Self::CancelShapeAuthoring => "CancelShapeAuthoring",
+            Self::ConfirmShapeCandidate => "ConfirmShapeCandidate",
+            Self::SubmitShapeParameters => "SubmitShapeParameters",
+            Self::ToggleStage(_) => "ToggleStage",
+            Self::SubmitStageParameters(_) => "SubmitStageParameters",
+            Self::SetDecisionRule(_) => "SetDecisionRule",
+            Self::SelectExpressionNode(_) => "SelectExpressionNode",
+            Self::ReplaceExpressionNode(_) => "ReplaceExpressionNode",
+            Self::AddExpressionOperand(_) => "AddExpressionOperand",
+            Self::RemoveExpressionOperand { .. } => "RemoveExpressionOperand",
+            Self::SetLiteralKind(_) => "SetLiteralKind",
+            Self::EditExpressionValue(_) => "EditExpressionValue",
+            Self::SelectExpressionStage(_) => "SelectExpressionStage",
+            Self::SelectExpressionField(_) => "SelectExpressionField",
+            Self::SetComparisonOperator(_) => "SetComparisonOperator",
+            Self::SubmitDecisionRule => "SubmitDecisionRule",
+            Self::SubmitMutation(_) => "SubmitMutation",
+            Self::Modified(_) => "Modified",
+            Self::ValidateDraft => "ValidateDraft",
+            Self::Validated(_) => "Validated",
+            Self::SaveDraft => "SaveDraft",
+            Self::Saved(_) => "Saved",
+            Self::StartTestInspection => "StartTestInspection",
+            Self::TestInspectionStarted(_) => "TestInspectionStarted",
+            Self::StartInspection => "StartInspection",
+            Self::InspectionStarted(_) => "InspectionStarted",
+            Self::ReturnHome => "ReturnHome",
+            Self::ReturnedHome(_) => "ReturnedHome",
+            Self::RoiPressed(_) => "RoiPressed",
+            Self::RoiMoved(_) => "RoiMoved",
+            Self::RoiReleased(_) => "RoiReleased",
+            Self::LeaveSave => "LeaveSave",
+            Self::LeaveDiscard => "LeaveDiscard",
+            Self::LeaveCancel => "LeaveCancel",
+        };
+        formatter.write_str(name)
+    }
+}
+
+fn subscription(_shell: &Shell) -> Subscription<Message> {
+    Subscription::batch([
+        iced::time::every(REFRESH_INTERVAL).map(|_| Message::Refresh),
+        window::close_requests().map(|_| Message::WindowClose),
+    ])
+}
+
+/// Starts iced; production components are created asynchronously by the first iced task.
+pub fn run() -> iced::Result {
+    iced::application(
+        || (Shell::default(), Task::done(Message::Start)),
+        update,
+        view,
+    )
+    .title("True Strike")
+    .subscription(subscription)
+    .exit_on_close_request(false)
+    .run()
+}
+
+#[cfg(test)]
+#[path = "gui_tests/mod.rs"]
+mod tests;

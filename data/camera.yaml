@@ -1,0 +1,65 @@
+# Development-environment fact record; the application does not read this file.
+device_path: /dev/video0
+device_identifier:
+  index: 0
+  name: "LRCP USB2.0: LRCP USB2.0"
+  description: "Video4Linux Device @ /dev/video0"
+backend: Video4Linux
+source_stride: null
+source_channel_order: null
+enumerated_modes:
+  - { source_format: MJPEG, width: 1280, height: 720, fps: 30 }
+  - { source_format: MJPEG, width: 1280, height: 720, fps: 25 }
+  - { source_format: MJPEG, width: 1280, height: 720, fps: 20 }
+  - { source_format: MJPEG, width: 1280, height: 720, fps: 15 }
+  - { source_format: MJPEG, width: 1280, height: 720, fps: 10 }
+  - { source_format: YUYV, width: 1280, height: 720, fps: 10 }
+  - { source_format: MJPEG, width: 800, height: 600, fps: 30 }
+  - { source_format: MJPEG, width: 800, height: 600, fps: 25 }
+  - { source_format: MJPEG, width: 800, height: 600, fps: 20 }
+  - { source_format: YUYV, width: 800, height: 600, fps: 20 }
+  - { source_format: MJPEG, width: 800, height: 600, fps: 15 }
+  - { source_format: YUYV, width: 800, height: 600, fps: 15 }
+  - { source_format: MJPEG, width: 800, height: 600, fps: 10 }
+  - { source_format: YUYV, width: 800, height: 600, fps: 10 }
+  - { source_format: MJPEG, width: 544, height: 720, fps: 30 }
+  - { source_format: MJPEG, width: 544, height: 720, fps: 25 }
+  - { source_format: MJPEG, width: 544, height: 720, fps: 20 }
+  - { source_format: MJPEG, width: 544, height: 720, fps: 15 }
+  - { source_format: YUYV, width: 544, height: 720, fps: 15 }
+  - { source_format: MJPEG, width: 544, height: 720, fps: 10 }
+  - { source_format: YUYV, width: 544, height: 720, fps: 10 }
+  - { source_format: MJPEG, width: 640, height: 480, fps: 30 }
+  - { source_format: YUYV, width: 640, height: 480, fps: 30 }
+  - { source_format: MJPEG, width: 640, height: 480, fps: 25 }
+  - { source_format: YUYV, width: 640, height: 480, fps: 25 }
+  - { source_format: MJPEG, width: 640, height: 480, fps: 20 }
+  - { source_format: YUYV, width: 640, height: 480, fps: 20 }
+  - { source_format: MJPEG, width: 640, height: 480, fps: 15 }
+  - { source_format: YUYV, width: 640, height: 480, fps: 15 }
+  - { source_format: MJPEG, width: 640, height: 480, fps: 10 }
+  - { source_format: YUYV, width: 640, height: 480, fps: 10 }
+  - { source_format: MJPEG, width: 320, height: 240, fps: 30 }
+  - { source_format: YUYV, width: 320, height: 240, fps: 30 }
+  - { source_format: MJPEG, width: 320, height: 240, fps: 25 }
+  - { source_format: MJPEG, width: 320, height: 240, fps: 20 }
+  - { source_format: MJPEG, width: 320, height: 240, fps: 15 }
+  - { source_format: MJPEG, width: 320, height: 240, fps: 10 }
+selected_mode:
+  source_format: MJPEG
+  width: 1280
+  height: 720
+  fps: 30
+stability:
+  required_consecutive_frames: 30
+  result: passed
+  stable_mode_count: 37
+output_rgb8:
+  conversion: "nokhwa RgbFormat decoder"
+  channel_order: RGB
+  interleaved: true
+  alpha: false
+  row_padding: false
+verification_time_utc: 2026-08-18T06:21:51Z
+verification_status: passed
+verification_blocker: null

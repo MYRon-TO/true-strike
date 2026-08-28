@@ -1,0 +1,114 @@
+use super::*;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn test_request_uses_test_kind_and_actor_decides_busy() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), VALID_EMPTY).unwrap();
+    let (mut app, camera, barrier, writer, inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
+    let current_frame = frame(12);
+    writer.publish(current_frame.clone());
+    let active = crate::inspection::message::InspectionMetadata::new(
+        InspectionIdGenerator::new().next(),
+        session,
+        InspectionKind::Test,
+        current_frame.frame_id(),
+        SchemeId::new("empty_production").unwrap(),
+        1,
+        UtcTimestamp::new(2, 0).unwrap(),
+    );
+    inspection.respond_with(SubmitInspectionResponse::Busy(active.clone()));
+    assert_eq!(
+        app.client.start_test_inspection().await,
+        StartTestInspectionResponse::Busy(active)
+    );
+    {
+        let requests = inspection.requests.lock().unwrap();
+        assert_eq!(requests.len(), 1);
+        assert_eq!(requests[0].inspection_kind, InspectionKind::Test);
+        assert_eq!(requests[0].mode_session_id, session);
+    }
+    assert_eq!(
+        app.client.return_home().await,
+        ReturnHomeResponse::ReturnedHome
+    );
+    assert_eq!(&*inspection.cancellations.lock().unwrap(), &[session]);
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn accepted_test_plan_identity_survives_later_draft_display_name_edit() {
+    const NAMED_STAGE: &[u8] = br#"{
+        "format_version": 2,
+        "scheme_id": "edit_identity",
+        "revision": 1,
+        "name": "Edit identity",
+        "stages": [{"stage_id":"a","display_name":"Accepted name","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"target":{"h_deg":0.0,"s":0.0,"v":0.0},"tolerance":{"h_deg":0.0,"s":0.0,"v":0.0}}}],
+        "decision_rule": {"kind":"always_pass"}
+    }"#;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), NAMED_STAGE).unwrap();
+    let (mut app, camera, barrier, writer, inspection, _projection, events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
+    let accepted_frame = frame(21);
+    writer.publish(accepted_frame.clone());
+    let accepted_metadata = metadata(session, &accepted_frame);
+    inspection.respond_with(SubmitInspectionResponse::Accepted(
+        accepted_metadata.clone(),
+    ));
+    assert!(matches!(
+        app.client.start_test_inspection().await,
+        StartTestInspectionResponse::InspectionAccepted(_)
+    ));
+    let accepted_plan = {
+        let requests = inspection.requests.lock().unwrap();
+        assert_eq!(
+            requests[0].plan.executable_stages()[0].display_name(),
+            "Accepted name"
+        );
+        Arc::clone(&requests[0].plan)
+    };
+    assert_eq!(
+        app.client
+            .modify_draft(
+                0,
+                DraftMutation::SetStageDisplayName {
+                    stage_id: crate::domain::id::StageId::new("a").unwrap(),
+                    display_name: "Current draft name".into(),
+                }
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    let accepted_stage = &accepted_plan.executable_stages()[0];
+    events
+        .send(InspectionEvent::InspectionCompleted {
+            presentation: completed_with_identity(
+                accepted_metadata,
+                accepted_frame,
+                accepted_stage.stage_id().as_str(),
+                accepted_stage.display_name(),
+            ),
+        })
+        .unwrap();
+    loop {
+        app.snapshots.changed().await.unwrap();
+        let ready = matches!(&app.snapshots.borrow_and_update().screen,
+            crate::app_controller::snapshot::Screen::Edit(edit)
+                if edit.draft.stages[0].display_name == "Current draft name"
+                && edit.presentation.as_ref().is_some_and(|presentation|
+                    presentation.stage_identities()[0].display_name() == "Accepted name"));
+        if ready {
+            break;
+        }
+    }
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
+}

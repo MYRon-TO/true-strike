@@ -4,7 +4,7 @@
 
 本文定义视觉检测系统的组件划分、状态所有权、依赖方向和执行边界。
 
-具体的跨组件行为、状态转换、并发裁决和资源生命周期见 [Contract.md](./Contract.md)。版本目标与范围见 [Scope.md](./Scope.md)。
+具体的跨组件行为、状态转换、并发裁决和资源生命周期见 [Contract.md](./Contract.md)。版本目标与范围见 [Scope v1](./Scope/v1.md)。
 
 ## 2. 总体结构
 
@@ -14,7 +14,7 @@ Camera Actor
     ▼
 Latest Frame Store
     ├────────────────────────────→ GUI 预览
-    └────────────────────────────→ App Controller 固定检查帧
+    └────────────────────────────→ App Controller 固定检查帧或颜色提取帧
 
 GUI
     │ 应用命令
@@ -100,6 +100,8 @@ App Controller 的职责：
 - 校验并原子提交单个 DraftMutation，维护编辑会话 `draft_version`；
 - 维护并发布当前前台命令的 `command_status` 纯值投影；
 - 从 Latest Frame Store 固定检查使用的帧；
+- 处理 `ExtractColorTarget`：严格守卫后固定现有阶段的权威 ROI 或新增阶段请求的显式 ROI，以及最新 Frame；在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
+- 处理 `ExtractShapeTemplate`：严格守卫后固定请求显式 ROI/阈值和最新 Frame，在独立阻塞执行环境调用共享 shape 生产提取，并以可靠响应把候选转移给 GUI；不建立 Authoring Actor；
 - 向 Inspection Actor 提交已经完成模式级准备的检查请求；
 - 接收检查事件，将领域状态纯投影为不可变的 GUI 最新值快照；
 - 返回主页时按被关闭的 `ModeSessionId` 请求取消属于该会话的当前任务，关机时在摄像头停止后取消并等待当前任务。
@@ -170,6 +172,7 @@ InspectionSchemeConfig
 
 StageConfig
 ├── stage_id
+├── display_name
 ├── operator_id
 ├── enabled
 └── parameters
@@ -179,9 +182,25 @@ StageConfig
 
 ### 5.2 Inspection Plan
 
-Inspection Plan 是从有效配置构建的不可变执行方案。它按线性顺序描述要执行的算子及最终判定规则。
+Inspection Plan 是从有效配置构建的不可变执行方案。它按线性顺序描述要执行的算子及最终判定规则。每个可执行阶段保留构建时的 `stage_id` 和 `display_name`：前者是引用、输出关联、内部选择和执行裁决的唯一阶段身份，后者只用于展示且允许重复；后续草稿或文件变化不改变既有 Plan 的展示身份。
 
 生产方案由 ProductionMode 持有；测试方案只由对应的单次检查任务持有。两者均不使用空值表示缺少方案，但阶段列表可以为空。
+
+生产模式向 GUI 发布的阶段预览采用封闭结构，不泄漏任意参数值或可执行对象：
+
+```text
+ProductionStagePreview
+├── stage_id
+├── display_name
+├── enabled
+└── visualization: ProductionStageVisualization
+
+ProductionStageVisualization
+├── ColorRoi(NormalizedRoi)
+└── None
+```
+
+当前 `color_mean_match` 映射为 `ColorRoi`，其他已注册算子映射为 `None`。该快照不得暴露任意 `ParameterValue`、可执行算子、`OperatorDescriptor` 或 Inspection Plan。GUI 展示阶段时优先显示 `display_name` 并同时显示 `stage_id` 以区分重复名称；GUI 的内部选择仍只使用 `stage_id`。
 
 ### 5.3 Scheme Manager
 
@@ -263,6 +282,10 @@ Inspection Core：
 - 不执行持久化或修改全局业务状态；
 - 通过显式取消信号协作取消。
 
+阶段 6 的完整成功输出额外携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(StageId, display_name)`，并与固定 Frame、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
+
+可视化是封闭 CPU 纯值：`Visualization::None | Primitives`。轮廓算子按 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 顺序贡献 Frame 左上像素坐标图元，Core 验证 descriptor 与 StageId 归属并按阶段顺序合并；颜色算子仍贡献 `None`。Failed/Cancelled 无部分 stage_outputs 或图元，GUI 只在 Presentation 固定 Frame 上绘制。
+
 概念输出：
 
 ```text
@@ -280,21 +303,28 @@ InspectionCoreOutput
 
 Inspection Actor 将核心输出、元数据和固定 Frame 组装为应用层 InspectionPresentation；InspectionResult 和 InspectionError 不重复携带元数据。
 
+### 6.5 颜色提取执行边界
+
+颜色提取是 App Controller 前台命令，不是检查任务。App Controller 固定 EditMode 会话、草稿版本、StageId、已提交 ROI 和最新 Frame 后，在独立阻塞执行环境调用与 `color_mean_match` 共用的纯 ROI 颜色测量。它不联系或改变 Inspection Actor/Worker 协议，不创建长期 Authoring Actor，也不生成 InspectionMetadata 或 InspectionPresentation。成功候选只通过可靠响应转移给 GUI，不进入应用快照。
+
 ## 7. GUI
 
 GUI 使用 iced 实现，负责：
+
+- 通过只读目录展示算子信息，不修改注册表；
 
 - 展示应用模式对应的界面；
 - 显示摄像头状态；
 - 选择配置文件；
 - 预览最新帧；
-- 编辑配置草稿；
+- 展示和编辑配置草稿（当前阶段名称只读展示，不提供名称编辑控件）；
 - 发起测试或生产检查；
-- 显示检查状态、结果和错误。
+- 显示检查状态、结果和错误；
+- 本地预览颜色候选，并在适用性确认后通过一次既有 `ReplaceStageParameters` 只提交 target。
 
-GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core。
+GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core、ROI 像素遍历或 RGB→HSV 计算；v2 只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
 
-GUI 按自身刷新节奏读取最新帧，允许跳帧且不维护待显示帧队列。
+GUI 按自身刷新节奏读取最新帧，允许跳帧且不维护待显示帧队列；只读算子目录不进入快照，单独作为编辑辅助数据读取。
 
 GUI 不持有或长期借用 AppState。各 Actor 以替换式最新值语义发布不可变的组件状态投影，App Controller 将其与自身领域状态纯组合为不可变 `AppViewSnapshot`；GUI 订阅快照并替换本地持有值，允许跳过中间版本。`screen` 是当前业务模式的完整只读屏幕投影；编辑屏幕携带包含 `draft_version` 的 Draft Config 完整不可变快照，GUI 不直接读取或持有可变草稿。`command_status` 粗粒度展示当前前台命令，但不替代可靠命令响应。一次性命令结果使用可靠响应传递，预览帧不进入完整快照。旧模式任务尚未终止时，当前模式的检查状态投影为 `BusyWithPreviousSession`。草稿快照可以使用不可变共享引用或结构共享实现，但不得借用 AppState，也不得与 App Controller 中的可变草稿形成可变别名。
 

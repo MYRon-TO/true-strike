@@ -1,0 +1,320 @@
+//! Serialized application lifecycle owner and reliable foreground-command boundary.
+
+use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
+
+use tokio::{
+    sync::{mpsc, oneshot, watch},
+    task::JoinHandle,
+};
+
+use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
+
+use crate::{
+    camera::{
+        actor::{CameraActorClient, CameraActorShutdown},
+        message::CameraActorProjection,
+    },
+    domain::id::{CommandSeq, ModeSessionIdGenerator},
+    frame_store::{LatestFrameReader, LatestFrameShutdown},
+    inspection::{
+        actor::InspectionActorClient,
+        message::{
+            CancelInspectionForSession, InspectionActorProjection, InspectionEvent, InspectionKind,
+            SubmitInspection, SubmitInspectionResponse,
+        },
+        worker::InspectionWorker,
+    },
+    scheme::{
+        AppCommandError, DraftMutation, InspectionSchemeConfig, LoadedEditScheme,
+        LoadedProductionScheme, SchemeManager,
+    },
+};
+
+use super::{
+    message::{
+        ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
+        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode, ModifyDraftResponse,
+        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
+        ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
+        ValidateDraftResponse,
+    },
+    snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
+    state::{AppMode, AppState, ApplicationLifecycle},
+};
+
+const COMMAND_MAILBOX_CAPACITY: usize = 16;
+
+type SubmitFuture<'a> = Pin<Box<dyn Future<Output = SubmitInspectionResponse> + Send + 'a>>;
+
+trait InspectionCommands: Send + Sync {
+    fn submit(&self, request: SubmitInspection) -> SubmitFuture<'_>;
+    fn cancel_for_session(&self, request: CancelInspectionForSession);
+}
+
+mod client;
+mod driver;
+mod shutdown;
+
+pub use client::AppControllerClient;
+use client::{Command, InternalMessage, PendingCommand};
+
+use driver::run_driver;
+
+impl InspectionCommands for InspectionActorClient {
+    fn submit(&self, request: SubmitInspection) -> SubmitFuture<'_> {
+        Box::pin(InspectionActorClient::submit(self, request))
+    }
+
+    fn cancel_for_session(&self, request: CancelInspectionForSession) {
+        InspectionActorClient::cancel_for_session(self, request);
+    }
+}
+
+trait ColorExtraction: Send + Sync {
+    fn measure(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+    ) -> ColorMeasurementOutcome;
+}
+
+struct SharedColorExtraction;
+
+impl ColorExtraction for SharedColorExtraction {
+    fn measure(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+    ) -> ColorMeasurementOutcome {
+        crate::scheme::operators::color_measurement::measure_roi_color(frame, roi, None)
+    }
+}
+
+trait ShapeExtraction: Send + Sync {
+    fn extract(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+        thresholds: crate::shape::preprocess::EdgeThresholds,
+    ) -> crate::shape::preprocess::ExtractionOutcome;
+}
+
+struct SharedShapeExtraction;
+
+impl ShapeExtraction for SharedShapeExtraction {
+    fn extract(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+        thresholds: crate::shape::preprocess::EdgeThresholds,
+    ) -> crate::shape::preprocess::ExtractionOutcome {
+        crate::shape::preprocess::extract_shape_template(frame, roi, thresholds, None)
+    }
+}
+
+/// Core shutdown ownership transferred into the unique lifecycle coordinator.
+///
+/// Step 4 only establishes ownership. The ordered protocol consumes these capabilities in step 5.
+#[allow(
+    dead_code,
+    reason = "step 4 transfers these capabilities before step 5 implements their ordered consumption"
+)]
+pub(crate) struct AppControllerShutdownDependencies {
+    camera_shutdown: CameraActorShutdown,
+    camera_driver: JoinHandle<()>,
+    inspection_client: InspectionActorClient,
+    inspection_driver: JoinHandle<()>,
+    inspection_worker: InspectionWorker,
+    store_shutdown: LatestFrameShutdown,
+    camera_stop_deadline: std::time::Duration,
+    worker_close_deadline: std::time::Duration,
+    actor_close_deadline: std::time::Duration,
+}
+
+impl AppControllerShutdownDependencies {
+    pub(crate) fn new(
+        camera_shutdown: CameraActorShutdown,
+        camera_driver: JoinHandle<()>,
+        inspection_client: InspectionActorClient,
+        inspection_driver: JoinHandle<()>,
+        inspection_worker: InspectionWorker,
+        store_shutdown: LatestFrameShutdown,
+        config: crate::config::AppConfig,
+    ) -> Self {
+        Self {
+            camera_shutdown,
+            camera_driver,
+            inspection_client,
+            inspection_driver,
+            inspection_worker,
+            store_shutdown,
+            camera_stop_deadline: config.camera_stop_deadline,
+            worker_close_deadline: config.inspection_worker_shutdown_deadline,
+            actor_close_deadline: config.inspection_actor_shutdown_deadline,
+        }
+    }
+}
+
+pub struct AppController {
+    pub client: AppControllerClient,
+    pub snapshots: watch::Receiver<AppViewSnapshot>,
+    startup: oneshot::Receiver<()>,
+    pub completion: JoinHandle<()>,
+}
+
+impl AppController {
+    /// Waits for the reliable `CameraCapturing` startup boundary.
+    pub async fn wait_until_running(&mut self) {
+        (&mut self.startup)
+            .await
+            .expect("app controller dropped startup confirmation");
+    }
+}
+
+/// Spawns the unique application lifecycle and mode-state owner.
+#[must_use]
+pub(crate) fn spawn_app_controller(
+    camera: CameraActorClient,
+    scheme_manager: SchemeManager,
+    latest_frame: LatestFrameReader,
+    inspection: InspectionActorClient,
+    inspection_projection: watch::Receiver<InspectionActorProjection>,
+    inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
+    shutdown: AppControllerShutdownDependencies,
+) -> AppController {
+    spawn_app_controller_with_commands(
+        camera,
+        scheme_manager,
+        latest_frame,
+        Arc::new(inspection),
+        Arc::new(SharedColorExtraction),
+        Arc::new(SharedShapeExtraction),
+        inspection_projection,
+        inspection_events,
+        Some(shutdown),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn spawn_app_controller_with_commands(
+    camera: CameraActorClient,
+    scheme_manager: SchemeManager,
+    latest_frame: LatestFrameReader,
+    inspection: Arc<dyn InspectionCommands>,
+    extraction: Arc<dyn ColorExtraction>,
+    shape_extraction: Arc<dyn ShapeExtraction>,
+    inspection_projection: watch::Receiver<InspectionActorProjection>,
+    inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
+    shutdown: Option<AppControllerShutdownDependencies>,
+) -> AppController {
+    let (mailbox, commands) = mpsc::channel(COMMAND_MAILBOX_CAPACITY);
+    let initial = compose_snapshot(
+        ApplicationLifecycle::Starting,
+        None,
+        *camera.projection().borrow(),
+        &inspection_projection.borrow(),
+        CommandStatus::Idle,
+    );
+    let (snapshots, snapshot_receiver) = watch::channel(initial);
+    let (startup, startup_receiver) = oneshot::channel();
+    let completion = tokio::spawn(run_driver(
+        camera,
+        scheme_manager,
+        latest_frame,
+        inspection,
+        extraction,
+        shape_extraction,
+        commands,
+        inspection_projection,
+        inspection_events,
+        snapshots,
+        startup,
+        shutdown,
+    ));
+    AppController {
+        client: AppControllerClient { mailbox },
+        snapshots: snapshot_receiver,
+        startup: startup_receiver,
+        completion,
+    }
+}
+
+const fn operation(command: &Command) -> ForegroundOperation {
+    match command {
+        Command::EnterEditMode(_, _) => ForegroundOperation::EnteringEditMode,
+        Command::EnterProductionMode(_, _) => ForegroundOperation::EnteringProductionMode,
+        Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
+        Command::ExtractColorTarget { .. } => ForegroundOperation::ExtractingColorTarget,
+        Command::ExtractShapeTemplate { .. } => ForegroundOperation::ExtractingShapeTemplate,
+        Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
+        Command::SaveDraft(_) => ForegroundOperation::SavingDraft,
+        Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,
+        Command::StartProductionInspection(_) => ForegroundOperation::StartingProductionInspection,
+        Command::ReturnHome(_) => ForegroundOperation::ReturningHome,
+        Command::Shutdown(_) => panic!("Shutdown has no foreground operation"),
+    }
+}
+
+const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
+    match message {
+        InternalMessage::EditLoaded { command_seq, .. }
+        | InternalMessage::SchemeLoaded { command_seq, .. }
+        | InternalMessage::DraftValidated { command_seq, .. }
+        | InternalMessage::DraftSaved { command_seq, .. }
+        | InternalMessage::TestPlanBuilt { command_seq, .. }
+        | InternalMessage::ColorTargetExtracted { command_seq, .. }
+        | InternalMessage::ShapeTemplateExtracted { command_seq, .. } => *command_seq,
+    }
+}
+
+const fn invalid_mode(
+    command: super::message::AppCommandKind,
+    actual: AppMode,
+    expected: AppMode,
+) -> InvalidMode {
+    InvalidMode {
+        command,
+        actual,
+        expected,
+    }
+}
+
+fn finish(
+    snapshots: &watch::Sender<AppViewSnapshot>,
+    lifecycle: ApplicationLifecycle,
+    app_state: &AppState,
+    camera_projection: &watch::Receiver<CameraActorProjection>,
+    inspection_projection: &watch::Receiver<InspectionActorProjection>,
+    command_status: &mut CommandStatus,
+) {
+    *command_status = CommandStatus::Idle;
+    publish(
+        snapshots,
+        lifecycle,
+        app_state,
+        *camera_projection.borrow(),
+        &inspection_projection.borrow(),
+        *command_status,
+    );
+}
+
+fn publish(
+    snapshots: &watch::Sender<AppViewSnapshot>,
+    lifecycle: ApplicationLifecycle,
+    app_state: &AppState,
+    camera_projection: CameraActorProjection,
+    inspection_projection: &InspectionActorProjection,
+    command_status: CommandStatus,
+) {
+    snapshots.send_replace(compose_snapshot(
+        lifecycle,
+        Some(app_state),
+        camera_projection,
+        inspection_projection,
+        command_status,
+    ));
+}
+
+#[cfg(test)]
+#[path = "actor_tests/mod.rs"]
+mod tests;

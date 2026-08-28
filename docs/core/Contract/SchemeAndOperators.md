@@ -1,6 +1,6 @@
 # 配置、方案与算子规约
 
-本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
+本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。v2 阶段编辑仅在此处固定算子目录、候选和过滤边界，不引入新的语法或执行能力。
 
 本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。v1 注册的具体算子由独立算子文档定义。
 
@@ -18,6 +18,7 @@ InspectionSchemeConfig
 
 StageConfig
 ├── stage_id: StageId
+├── display_name: String
 ├── operator_id: OperatorId
 ├── enabled: bool
 └── parameters
@@ -48,6 +49,8 @@ DecisionRule
 - 阶段输出、执行错误和可视化数据使用 StageId 关联其来源；
 - StageId 标识配置中的阶段实例，OperatorId 标识算子类型，二者不得互相替代。
 
+`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。`OperatorDescriptor.editor_display_name` 的展示目录来源于已验证且不可变的算子注册表，不属于配置数据。
+
 配置数组顺序定义启用阶段的执行顺序。v1 不根据阶段引用自动重排阶段。
 
 ### 1.1 草稿字段权限与版本
@@ -75,6 +78,9 @@ DraftMutation
 ├── SetStageEnabled
 │   ├── stage_id
 │   └── enabled
+├── SetStageDisplayName
+│   ├── stage_id
+│   └── display_name
 ├── ReplaceStageDefinition
 │   ├── stage_id
 │   ├── operator_id
@@ -85,7 +91,7 @@ DraftMutation
 └── SetDecisionRule(decision_rule)
 ```
 
-`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、算子替换和参数替换均不得改变目标 StageId。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，v1 不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
+`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、展示名称修改、算子替换和参数替换均不得改变目标 StageId。`SetStageDisplayName { stage_id, display_name }` 必须先定位目标阶段；目标不存在时返回既有 `stage.not_found` 及最近的结构化父位置，即使新名称本身无效也不得先校验名称。找到阶段后才按本章规则校验 `display_name`。成功时只替换目标阶段名称，并与新的 `draft_version` 全有或全无地提交一次；失败不得改变草稿、版本或快照。该修改不得改变 StageId、阶段顺序、OperatorId、启用状态、参数、DecisionRule 或任何 StageId 引用。其他阶段 mutation 必须保留已有 `display_name`。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，v1 不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
 
 一次 `ModifyDraft` 只能携带一个 DraftMutation 变体。App Controller 必须先基于当前草稿形成候选值并完成该变体规定的字段级校验，再全有或全无地提交 Draft Config 和新的 `draft_version`。失败时必须丢弃候选值，不得改变草稿、`draft_version` 或草稿快照。
 
@@ -100,6 +106,7 @@ DraftMutation
 | `RemoveStage` | 目标阶段存在 | 其他阶段或判定规则是否仍引用该阶段 |
 | `MoveStage` | 目标和锚点存在，且锚点不是目标自身 | 移动后的阶段引用顺序 |
 | `SetStageEnabled` | 目标阶段存在 | 启用状态变化造成的跨阶段引用有效性 |
+| `SetStageDisplayName` | 先确认目标阶段存在，再校验新名称；位置使用 `StageLocation::DisplayName`，GUI 映射到独立 `StageErrorArea::DisplayName` | 无跨字段事项 |
 | `ReplaceStageDefinition` | 目标存在；新 OperatorId 已注册；参数符合新算子的参数模式 | 后续阶段和判定规则的输出引用兼容性 |
 | `ReplaceStageParameters` | 目标存在；参数符合当前算子的参数模式 | 参数中跨阶段引用的存在性、顺序和类型 |
 | `SetDecisionRule` | 规则变体、表达式结构、字面量和不依赖阶段类型环境即可判定的类型关系合法 | 被引用阶段的存在性、启用状态、判定字段存在性及完整表达式类型 |
@@ -123,6 +130,7 @@ ConfigLocation
 StageLocation
 ├── Self
 ├── StageId
+├── DisplayName
 ├── OperatorId
 ├── Enabled
 └── Parameters(path: ParameterPath)
@@ -166,6 +174,9 @@ ExpressionPathSegment
 name.empty
 name.too_long
 name.invalid_character
+stage.display_name.empty
+stage.display_name.too_long
+stage.display_name.invalid_character
 stage.not_found
 stage.anchor_not_found
 stage.invalid_id
@@ -190,7 +201,7 @@ decision_rule.invalid_operand_type
 
 Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行校验。校验必须按以下层级进行，遇到首个问题时停止并返回 `ConfigInvalid`：
 
-1. `scheme_id`、`revision`、`name` 和 `stages` 满足字段值约束；
+1. `scheme_id`、`revision` 和 `name` 满足字段值约束，然后按阶段数组顺序校验每个 `display_name`；
 2. StageId 在整份配置中唯一；
 3. 每个 OperatorId 均能在算子注册表中唯一查得；
 4. 每个阶段的参数均能按对应算子声明解析为类型化参数并通过校验；
@@ -223,7 +234,7 @@ Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行
 
 ### 2.3 判定规则有效性
 
-`decision_rule` 是必填字段，不存在空值或隐式默认规则：
+`decision_rule` 是必填字段，不存在空值或隐式默认规则；v2 仅固定 GUI 候选过滤所需的局部类型约束，不扩展表达式语法；目录、候选、过滤、表单和失效状态的完整封闭模型见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
 
 - `Expression(expression)` 是符合[判定表达式语法与类型规约](./DecisionExpression.md)的类型化声明式表达式；
 - `AlwaysPass` 是始终产生 `Pass` 的规则；
@@ -243,7 +254,7 @@ DecisionRule 在所有启用阶段完成后求值，因此可以引用配置中�
 
 ## 3. 算子注册表
 
-程序维护固定的算子注册表。注册表在应用初始化完成后必须不可变，每种算子必须提供符合[算子描述符规约](./OperatorDescriptor.md)的完整描述符：
+程序维护固定的算子注册表。注册表在应用初始化完成后必须不可变，每种算子必须提供符合[算子描述符规约](./OperatorDescriptor.md)的完整描述符；GUI 需要的只读编辑目录必须从该已验证注册表纯构造，且不能反向取得注册表或执行能力。目录结构、候选和表单协议见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
 
 ```text
 OperatorDescriptor
@@ -253,7 +264,8 @@ OperatorDescriptor
 ├── output_contract
 ├── build_contract
 ├── execution_contract
-└── cancellation_contract
+├── cancellation_contract
+└── editor_display_name: String
 ```
 
 输出契约必须声明封闭的 StageOutput 名义类型，并显式列出可供 DecisionRule 读取的顶层判定字段。DecisionFieldId 必须匹配 `[a-z][a-z0-9_]{0,63}`，在同一个 OutputContract 中唯一且稳定；其 ExpressionType 必须与被映射 StageOutput 字段完全一致。没有判定字段时使用空数组。
@@ -292,6 +304,7 @@ InspectionPlan
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── executable_stages: ExecutableStage[]
+│   └── stage_id + display_name + executable definition
 └── decision_rule: ExecutableDecisionRule
 ```
 
@@ -319,7 +332,7 @@ InspectionPlan
 
 ### 4.3 可检查性和实现边界
 
-Inspection Plan 是不可变的跨组件契约，其方案身份、revision、阶段顺序、StageId、OperatorId 和判定规则种类必须可检查。
+Inspection Plan 是不可变的跨组件契约，其方案身份、revision、阶段顺序、StageId、构建时的 `display_name`、OperatorId 和判定规则种类必须可检查。每个可执行阶段克隆并保留对应启用 StageConfig 构建时的 `display_name`；后续草稿或文件变化不改变已构建 Plan 的展示身份。`display_name` 只供展示，重复名称不影响构建；阶段引用、输出关联、内部选择和执行裁决始终只按 `stage_id`。
 
 函数指针、trait object、闭包或其他动态分派机制可以作为 Plan 的内部实现，但不得：
 
@@ -415,7 +428,7 @@ initial_context
 - 本阶段失败或取消时，本阶段尚未提交的输出和临时资源全部释放；
 - 所有阶段成功后才求值 DecisionRule。
 
-每个 Executable Stage 恰好对应一个启用配置阶段，并保留其 StageId。一个阶段成功后必须恰好向累计输出表提交一个符合其输出契约的 StageOutput；重复 StageId 或输出类型不符属于内部不变量破坏。
+每个 Executable Stage 恰好对应一个启用配置阶段，并保留其 StageId 和构建时的 `display_name`。一个阶段成功后必须恰好向累计输出表提交一个符合其输出契约的 StageOutput；重复 StageId 或输出类型不符属于内部不变量破坏。
 
 ## 7. 通用派生产物缓存
 
@@ -483,7 +496,40 @@ Expression 求值必须是确定性的且无外部业务副作用。相同表达
 - 可视化数据不得持有 GUI 对象或执行 GUI 操作；
 - 多阶段可视化按可执行阶段顺序稳定合并，阶段内保持算子输出顺序；
 - 算子失败或取消时，本阶段未提交的可视化数据随其他临时输出释放；
-- 最终可视化必须能够映射到关联 Frame；具体图元种类和坐标表示由后续具体算子及展示契约定义。
+- 最终可视化必须映射到关联固定 Frame，并遵守下述封闭图元契约。
+
+```text
+InspectionCoreOutput
+├── decision
+├── stage_outputs: OrderedStageOutput[]
+├── measurements
+├── defects
+└── visualization
+
+OrderedStageOutput { stage_id: StageId, output: StageOutput }
+
+InspectionPresentation
+├── metadata
+├── frame: Shared<Frame>
+├── stage_identities: PresentationStageIdentity[]
+│   └── { stage_id: StageId, display_name: String }
+└── outcome
+
+Visualization
+├── None
+└── Primitives(VisualizationPrimitive[])
+
+VisualizationPrimitive
+├── source_stage_id: StageId
+├── semantic: SearchRegion | ExpectedTemplate | BestMatch | MissingTemplate
+└── geometry: PixelRect | PixelPointSet
+```
+
+`stage_outputs` 仅含正常完成的已启用阶段，顺序与固定 Plan 可执行阶段一致；Core 在全部阶段和判定成功并通过输出前取消检查后一次提交。`PresentationStageIdentity` 只能从当前任务固定 Plan 克隆，顺序与 Plan 一致，display_name 可重复，关联只用唯一 StageId。
+
+图元坐标为 Presentation 固定 Frame 左上角像素坐标，X 向右、Y 向下，全部有限且在 Frame 内。SearchRegion 只能使用 PixelRect，其他三类只能使用最多 8192 点的 PixelPointSet。shape 阶段正常完成时严格按 SearchRegion → ExpectedTemplate → BestMatch → MissingTemplate 贡献四项；缺失点为空时仍贡献稳定空集合。ExpectedTemplate 是 ROI 原点加原始模板点，BestMatch 是正式旋转/平移和量化后的模板点，MissingTemplate 是最终候选中未满足覆盖距离阈值的变换点。GUI 不重算旋转、量化、距离或缺失判定。
+
+Core 按 descriptor 校验 semantic、geometry、StageId 归属和上限，再按阶段顺序稳定合并；全部为空为 `Visualization::None`，否则为 `Primitives`。`color_mean_match` 保持 `Visualization::None`。Failed 或 Cancelled 不提交部分输出或图元；GUI 只在 Presentation 固定 Frame 上绘制，实时预览只绘制当前配置 ROI。
 
 ## 10. 方案所有权摘要
 
@@ -515,3 +561,10 @@ Inspection Plan 的详细资源规则以 [资源生命周期规约](./Resources.
 14. 具体算子必须满足其声明的输入、输出、错误和取消契约。
 15. 完整校验成功的配置必须构建为完整 Inspection Plan，否则直接 `panic`。
 16. DecisionRule 只能读取启用阶段显式声明的判定字段；运行期判定字段缺失或类型不符属于内部不变量破坏。
+
+
+## 12. v2 标准算子集合
+
+v2 标准算子契约集合为 `color_mean_match` 与 `shape_template_match`。后者的正式语义见[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)；本次文档冻结不表示代码已注册，`OperatorRegistry::formal()` 仍保持不变，配置在正式注册前引用它仍按 `operator.unknown` 返回 `ConfigInvalid`。
+
+`shape_template_match` 的完整参数校验在 Plan 构建前完成，模板解码后不可变并由 Plan 持有；搜索 ROI 与模板尺寸关系错误不得延迟为执行错误。未来轮廓提取候选必须复用同一预处理和模板构造语义。

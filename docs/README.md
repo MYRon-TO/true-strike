@@ -46,20 +46,25 @@
 
 ## 文档索引
 
-- [系统范围](./core/Scope.md)：v1 目标、功能范围和版本边界；
+- [系统范围（v1）](./core/Scope/v1.md)：v1 目标、功能范围和版本边界；
+- [系统范围（v1.5）](./core/Scope/v1_5.md)：v1.5 GUI、阶段选择、ROI 交互和预览稳定性范围；
+- [系统范围（v2）](./core/Scope/v2.md)：v2 颜色与轮廓检测能力、编辑辅助、优先级和验收边界；
+- [v2 开发总计划](./plan/v2/README.md)：v2 实施阶段、依赖、质量门禁和发布边界；
 - [系统架构](./core/Architecture.md)：组件、状态所有权、依赖方向和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
-  - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序；
+  - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
   - [状态机](./core/Contract/StateMachines.md)：应用生命周期、应用模式和 Actor 状态转换；
-  - [消息规约](./core/Contract/Messages.md)：异步消息、请求响应、领域事件、投影和组件控制消息；
-  - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界；
-  - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消和竞争裁决；
+  - [消息规约](./core/Contract/Messages.md)：异步消息、请求响应、领域事件、投影、只读目录注入和组件控制消息；
+  - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界，包括颜色候选固定 Frame；
+  - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消、颜色提取阻塞边界和竞争裁决；
   - [配置、方案与算子](./core/Contract/SchemeAndOperators.md)：方案构建边界、所有权和算子规约；
-  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：v1 配置文件的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
+  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：当前 v2 配置文件的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
   - [判定表达式](./core/Contract/DecisionExpression.md)：判定表达式的封闭 AST、值类型、操作符、静态类型规则和结构限制；
-  - [算子描述符](./core/Contract/OperatorDescriptor.md)：具体算子的参数、输入输出、构建、执行、错误、取消及派生产物契约；
+  - [算子编辑目录与引用候选](./core/Contract/OperatorEditorCatalog.md)：只读目录、引用候选、局部类型过滤、本地表单和失效状态；
+  - [算子描述符](./core/Contract/OperatorDescriptor.md)：具体算子的参数、输入输出、构建、执行、错误、取消、派生产物与编辑目录元数据契约；
   - [规范 Frame](./core/Contract/FrameFormat.md)：v1 图像类型、内存布局、构造和采集边界转换；
   - [系统级不变量](./core/Contract/SystemInvariants.md)：按正确性性质分类的跨组件核心不变量；
   - [系统级不变量整理与维护指南](./core/Contract/SystemInvariantsGuide.md)：双轴检查框架、覆盖矩阵和维护方法。
 - 现有算子：文档统一位于 `./core/operators/` 目录；
-  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的完整具体算子规约；
+  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；
+  - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（代码注册留待后续阶段）；

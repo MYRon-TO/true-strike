@@ -1,0 +1,14 @@
+//! Reusable application boundaries for True Strike.
+
+pub mod app_controller;
+pub mod camera;
+pub mod config;
+pub mod domain;
+pub mod frame_store;
+pub mod gui;
+pub mod inspection;
+pub mod lifecycle;
+pub mod logging;
+pub mod runtime;
+pub mod scheme;
+pub mod shape;
