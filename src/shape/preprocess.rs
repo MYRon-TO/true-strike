@@ -46,9 +46,25 @@ pub enum ExtractionError {
     Template(TemplateError),
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ShapeTemplateBounds {
+    pub min_x: u16,
+    pub min_y: u16,
+    pub max_x: u16,
+    pub max_y: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeExtraction {
+    pub template: ShapeTemplate,
+    pub template_bounds: ShapeTemplateBounds,
+    pub edge_count: usize,
+    pub edge_density: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum ExtractionOutcome {
-    Completed(ShapeTemplate),
+    Completed(ShapeExtraction),
     Failed(ExtractionError),
     Cancelled,
 }
@@ -99,7 +115,7 @@ fn extract(
     thresholds: EdgeThresholds,
     cancellation: Option<&CancellationObserver>,
     hook: &mut dyn FnMut(PreprocessCheckpoint),
-) -> Result<Option<ShapeTemplate>, ExtractionError> {
+) -> Result<Option<ShapeExtraction>, ExtractionError> {
     let Some(raster) = preprocess_edges(frame, roi, thresholds, cancellation, hook)? else {
         return Ok(None);
     };
@@ -108,9 +124,25 @@ fn extract(
     if cancelled(cancellation) {
         return Ok(None);
     }
-    ShapeTemplate::new(raster.width as u16, raster.height as u16, points)
-        .map(Some)
-        .map_err(ExtractionError::Template)
+    let edge_count = points.len();
+    let template_bounds = ShapeTemplateBounds {
+        min_x: points.iter().map(|point| point.x).min().expect("nonempty"),
+        min_y: points.iter().map(|point| point.y).min().expect("nonempty"),
+        max_x: points.iter().map(|point| point.x).max().expect("nonempty"),
+        max_y: points.last().expect("validated nonempty edges").y,
+    };
+    let pixel_count = raster
+        .width
+        .checked_mul(raster.height)
+        .ok_or(ExtractionError::ArithmeticOverflow)?;
+    let template = ShapeTemplate::new(raster.width as u16, raster.height as u16, points)
+        .map_err(ExtractionError::Template)?;
+    Ok(Some(ShapeExtraction {
+        template,
+        template_bounds,
+        edge_count,
+        edge_density: edge_count as f64 / pixel_count as f64,
+    }))
 }
 
 pub(crate) fn preprocess_edges(

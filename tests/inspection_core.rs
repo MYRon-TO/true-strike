@@ -289,7 +289,7 @@ fn shape_config(rule: DecisionRule) -> InspectionSchemeConfig {
                 ),
                 (
                     "template".into(),
-                    true_strike::shape::codec::encode(&template).unwrap(),
+                    true_strike::shape::codec::encode(&template.template).unwrap(),
                 ),
                 ("low_threshold".into(), ParameterValue::Int64(112)),
                 ("high_threshold".into(), ParameterValue::Int64(224)),

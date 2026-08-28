@@ -129,7 +129,8 @@ fn run_group(group_name: &str) -> Result<(), String> {
     for sample in samples {
         let frame = read_frame(root, sample)?;
         let started = Instant::now();
-        let (actual, metrics) = classify_sample(&frame, sample, roi, &template, thresholds)?;
+        let (actual, metrics) =
+            classify_sample(&frame, sample, roi, &template.template, thresholds)?;
         let passed = actual == sample.expected_classification;
         println!(
             "{} expected={:?} actual={actual:?}{metrics} elapsed_ms={:.3} decision={}",
@@ -238,7 +239,7 @@ fn select_tuning_roi(
             continue;
         };
         let micro_matches = matches!(
-            match_shape_template(&micro_frame, roi, &template, thresholds, MatchParameters::default(), None),
+            match_shape_template(&micro_frame, roi, &template.template, thresholds, MatchParameters::default(), None),
             MatchingOutcome::Completed(result) if result.matched
         );
         let square_touches = matches!(

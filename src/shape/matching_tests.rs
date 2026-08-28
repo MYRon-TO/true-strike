@@ -46,11 +46,12 @@ fn recommended_defaults_preserve_approved_hard_limits() {
 #[test]
 fn synthetic_fixtures_have_stable_production_classifications() {
     let standard = fixture_frame("standard.pgm");
-    let ExtractionOutcome::Completed(template) =
+    let ExtractionOutcome::Completed(extraction) =
         extract_shape_template(&standard, fixture_roi(), EdgeThresholds::default(), None)
     else {
         panic!("standard fixture must extract");
     };
+    let template = extraction.template;
     eprintln!("standard effective edges: {}", template.edge_points().len());
 
     for (name, expected_match) in [
@@ -162,6 +163,26 @@ fn result(raster: &RasterizedEdges, template: &ShapeTemplate, p: MatchParameters
     else {
         panic!()
     };
+    let candidate = Candidate {
+        tx: result.translation_x as i16,
+        ty: result.translation_y as i16,
+        rotation_quarters: (result.rotation_deg * 4.0) as i16,
+    };
+    let center = centroid(template.edge_points());
+    let expected: Vec<_> = template
+        .edge_points()
+        .iter()
+        .map(|&point| {
+            let (x, y) = transformed(candidate, point, center);
+            TransformedPoint { x, y }
+        })
+        .collect();
+    assert_eq!(result.transformed_template_points, expected);
+    assert_eq!(
+        result.missing_template_points.len(),
+        ((1.0 - result.edge_coverage) * template.edge_points().len() as f64).round() as usize
+    );
+    assert_eq!(1.0 - result.missing_ratio, result.edge_coverage);
     result
 }
 
@@ -183,6 +204,22 @@ fn fewer_than_minimum_test_edges_return_the_fixed_completed_mismatch() {
         edge_coverage: 0.0,
         missing_ratio: 1.0,
         extra_edge_ratio: 0.0,
+        transformed_template_points: template
+            .edge_points()
+            .iter()
+            .map(|point| TransformedPoint {
+                x: i32::from(point.x),
+                y: i32::from(point.y),
+            })
+            .collect(),
+        missing_template_points: template
+            .edge_points()
+            .iter()
+            .map(|point| TransformedPoint {
+                x: i32::from(point.x),
+                y: i32::from(point.y),
+            })
+            .collect(),
     };
 
     for edge_count in [0, 1, MIN_EDGE_POINTS - 1] {
@@ -516,6 +553,22 @@ fn fewer_than_minimum_test_edges_are_fixed_non_matches_at_permissive_limits() {
                 edge_coverage: 0.0,
                 missing_ratio: 1.0,
                 extra_edge_ratio: 0.0,
+                transformed_template_points: t
+                    .edge_points()
+                    .iter()
+                    .map(|point| TransformedPoint {
+                        x: i32::from(point.x),
+                        y: i32::from(point.y),
+                    })
+                    .collect(),
+                missing_template_points: t
+                    .edge_points()
+                    .iter()
+                    .map(|point| TransformedPoint {
+                        x: i32::from(point.x),
+                        y: i32::from(point.y),
+                    })
+                    .collect(),
             },
             "edge count {edge_count}"
         );

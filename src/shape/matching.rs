@@ -46,7 +46,13 @@ impl Default for MatchParameters {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TransformedPoint {
+    pub x: i32,
+    pub y: i32,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct MatchResult {
     pub matched: bool,
     pub score: f64,
@@ -56,6 +62,8 @@ pub struct MatchResult {
     pub edge_coverage: f64,
     pub missing_ratio: f64,
     pub extra_edge_ratio: f64,
+    pub transformed_template_points: Vec<TransformedPoint>,
+    pub missing_template_points: Vec<TransformedPoint>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -167,7 +175,7 @@ fn match_edges(
             extra: 0.0,
             score: 8.0,
         };
-        return finish_result(measurement, false, cancellation, hook);
+        return finish_result(measurement, false, template, None, cancellation, hook);
     }
     let DistanceOutcome::Completed(distance) =
         distance_transform(&raster.edges, raster.width, raster.height, cancellation)
@@ -225,32 +233,53 @@ fn match_edges(
     let matched = measurement.score <= p.maximum_match_distance
         && measurement.coverage >= p.minimum_edge_coverage
         && measurement.missing <= p.maximum_missing_ratio;
-    finish_result(measurement, matched, cancellation, hook)
-}
-
-fn match_result(m: Measurement, matched: bool) -> MatchResult {
-    MatchResult {
+    finish_result(
+        measurement,
         matched,
-        score: m.score,
-        translation_x: f64::from(m.candidate.tx),
-        translation_y: f64::from(m.candidate.ty),
-        rotation_deg: f64::from(m.candidate.rotation_quarters) * 0.25,
-        edge_coverage: m.coverage,
-        missing_ratio: m.missing,
-        extra_edge_ratio: m.extra,
-    }
+        template,
+        Some(&distance),
+        cancellation,
+        hook,
+    )
 }
 
 fn finish_result(
     measurement: Measurement,
     matched: bool,
+    template: &ShapeTemplate,
+    distance: Option<&DistanceMap>,
     cancellation: Option<&CancellationObserver>,
     hook: &mut dyn FnMut(MatchingCheckpoint),
 ) -> MatchingOutcome {
     if observe(MatchingCheckpoint::BeforeOutput, cancellation, hook) {
         return MatchingOutcome::Cancelled;
     }
-    MatchingOutcome::Completed(match_result(measurement, matched))
+    let center = centroid(template.edge_points());
+    let mut transformed_template_points = Vec::with_capacity(template.edge_points().len());
+    let mut missing_template_points = Vec::with_capacity(template.edge_points().len());
+    for &point in template.edge_points() {
+        let transformed = transformed(measurement.candidate, point, center);
+        let output = TransformedPoint {
+            x: transformed.0,
+            y: transformed.1,
+        };
+        transformed_template_points.push(output);
+        if distance.is_none_or(|map| !is_covered(map, transformed)) {
+            missing_template_points.push(output);
+        }
+    }
+    MatchingOutcome::Completed(MatchResult {
+        matched,
+        score: measurement.score,
+        translation_x: f64::from(measurement.candidate.tx),
+        translation_y: f64::from(measurement.candidate.ty),
+        rotation_deg: f64::from(measurement.candidate.rotation_quarters) * 0.25,
+        edge_coverage: measurement.coverage,
+        missing_ratio: measurement.missing,
+        extra_edge_ratio: measurement.extra,
+        transformed_template_points,
+        missing_template_points,
+    })
 }
 
 fn valid_parameters(p: MatchParameters) -> bool {
@@ -381,6 +410,18 @@ fn round_away(v: f64) -> i32 {
     }
 }
 
+fn distance_at(map: &DistanceMap, (x, y): (i32, i32)) -> u8 {
+    if x >= 0 && y >= 0 && (x as usize) < map.width() && (y as usize) < map.height() {
+        map.get(x as usize, y as usize)
+    } else {
+        MAX_DISTANCE_PX * CHAMFER_AXIS_COST
+    }
+}
+
+fn is_covered(map: &DistanceMap, point: (i32, i32)) -> bool {
+    distance_at(map, point) <= COVERAGE_DISTANCE
+}
+
 fn measure_forward(
     candidate: Candidate,
     points: &[EdgePoint],
@@ -391,13 +432,9 @@ fn measure_forward(
     let mut covered = 0_usize;
     for &point in points {
         let (x, y) = transformed(candidate, point, center);
-        let d = if x >= 0 && y >= 0 && (x as usize) < map.width() && (y as usize) < map.height() {
-            map.get(x as usize, y as usize)
-        } else {
-            MAX_DISTANCE_PX * CHAMFER_AXIS_COST
-        };
+        let d = distance_at(map, (x, y));
         sum += u64::from(d);
-        covered += usize::from(d <= COVERAGE_DISTANCE);
+        covered += usize::from(is_covered(map, (x, y)));
     }
     let coverage = covered as f64 / points.len() as f64;
     let forward = sum as f64 / points.len() as f64 / f64::from(CHAMFER_AXIS_COST);

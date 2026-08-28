@@ -69,7 +69,7 @@ fn parameters(template: &ShapeTemplate) -> ParameterValue {
 
 fn executable_and_standard() -> (Arc<ShapeTemplateMatchExecutable>, Frame) {
     let standard = frame(1280, 720, 0, false);
-    let ExtractionOutcome::Completed(template) = extract_shape_template(
+    let ExtractionOutcome::Completed(extraction) = extract_shape_template(
         &standard,
         NormalizedRoi {
             x: 0.0,
@@ -82,7 +82,7 @@ fn executable_and_standard() -> (Arc<ShapeTemplateMatchExecutable>, Frame) {
     ) else {
         panic!("deterministic standard frame must extract")
     };
-    (build(&parameters(&template)), standard)
+    (build(&parameters(&extraction.template)), standard)
 }
 
 fn execute(

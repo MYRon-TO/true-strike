@@ -155,18 +155,34 @@ fn repeated_interior_extraction_is_identical_and_row_major() {
     let first = extract_shape_template(&image, full_roi(), EdgeThresholds::default(), None);
     let second = extract_shape_template(&image, full_roi(), EdgeThresholds::default(), None);
     assert_eq!(first, second);
-    let ExtractionOutcome::Completed(template) = first else {
+    let ExtractionOutcome::Completed(extraction) = first else {
         panic!("fixture should extract")
     };
     assert!(
-        template
+        extraction
+            .template
             .edge_points()
             .windows(2)
             .all(|pair| (pair[0].y, pair[0].x) < (pair[1].y, pair[1].x))
     );
     assert_eq!(
-        (template.canonical_width(), template.canonical_height()),
+        (
+            extraction.template.canonical_width(),
+            extraction.template.canonical_height()
+        ),
         (64, 64)
+    );
+    let points = extraction.template.edge_points();
+    assert_eq!(extraction.edge_count, points.len());
+    assert_eq!(extraction.edge_density, points.len() as f64 / (64.0 * 64.0));
+    assert_eq!(
+        extraction.template_bounds,
+        ShapeTemplateBounds {
+            min_x: points.iter().map(|point| point.x).min().unwrap(),
+            min_y: points.iter().map(|point| point.y).min().unwrap(),
+            max_x: points.iter().map(|point| point.x).max().unwrap(),
+            max_y: points.iter().map(|point| point.y).max().unwrap(),
+        }
     );
 }
 

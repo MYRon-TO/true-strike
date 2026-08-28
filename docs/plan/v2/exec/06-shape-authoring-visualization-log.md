@@ -14,9 +14,9 @@
 | 基线 | 通过 | — | WU0 后完整基线全绿 |
 | WU0 | 完成 | `c562b54` | stop signal 先于 Stopping 投影发布；目标测试连续 50 次通过 |
 | WU1 | 完成 | `2019765` | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
-| WU2 | 完成 | 待提交 | 公共图元纯值、类型化 descriptor、注册表和运行期验证完成 |
-| WU3 | 待执行 | — | WU2 已通过 |
-| WU4 | 未开始 | — | 依赖 WU2 |
+| WU2 | 完成 | `b45186b` | 公共图元纯值、类型化 descriptor、注册表和运行期验证完成 |
+| WU3 | 完成 | 待提交 | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
+| WU4 | 待执行 | — | WU2 已通过 |
 | WU5 | 未开始 | — | 依赖 WU3、WU4 |
 | WU6 | 未开始 | — | 依赖 WU2、WU3 |
 | WU7 | 未开始 | — | 依赖 WU6 |
@@ -77,6 +77,16 @@ cargo run --release --example shape_qualification -- --check-reports
 - VisualizationDescriptor 从自由字符串改为类型化字段，注册表校验 semantic 唯一性、稳定顺序、geometry 配对和上限；
 - 新增通用运行期契约断言，校验 None/Primitives、StageId、数量、顺序、geometry 和 Frame；
 - Worker 全量测试、Clippy、格式及 diff 检查通过；监督者重跑 WU2 目标测试、格式和 diff 检查通过。
+
+### WU3：shape 生产提取和图元数据
+
+- ExtractionOutcome 成功值改为自包含 ShapeExtraction，持有模板、ROI-local 闭区间 bounds、edge_count 和精确 density；
+- MatchResult 新增有界 signed ROI-local 最佳变换点和缺失点；
+- coverage 与缺失点共享同一距离和 COVERAGE_DISTANCE 分类，ROI 外点保持最大距离并归为缺失；
+- 少于最小待测边缘路径保持零变换、coverage=0、missing=1，全部模板点归为缺失；
+- 输出构造前沿用既有取消检查，取消不发布部分向量；
+- 两个最大点向量最多新增 131,072 bytes 点存储，未改变正式硬上限；
+- Worker 全量测试、Clippy、格式、报告检查通过且未执行 qualification；监督者重跑 shape 目标测试、格式和 diff 检查通过。
 
 ## 批准偏差
 
