@@ -27,6 +27,7 @@ pub enum ForegroundOperation {
     EnteringEditMode,
     ModifyingDraft,
     ExtractingColorTarget,
+    ExtractingShapeTemplate,
     ValidatingDraft,
     SavingDraft,
     StartingTestInspection,

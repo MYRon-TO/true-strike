@@ -240,6 +240,9 @@ pub(super) fn reject_during_shutdown(
         Command::ExtractColorTarget { respond, .. } => respond
             .send(ExtractColorTargetResponse::ShuttingDown)
             .expect("ExtractColorTarget requester dropped response"),
+        Command::ExtractShapeTemplate { respond, .. } => respond
+            .send(ExtractShapeTemplateResponse::ShuttingDown)
+            .expect("ExtractShapeTemplate requester dropped response"),
         Command::ValidateDraft(respond) => respond
             .send(ValidateDraftResponse::ShuttingDown)
             .expect("ValidateDraft requester dropped response"),

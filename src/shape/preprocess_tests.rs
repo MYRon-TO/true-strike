@@ -118,7 +118,7 @@ fn roi_floor_ceil_thresholds_and_empty_or_sparse_inputs_have_stable_errors() {
     };
     assert_eq!(
         extract_shape_template(&blank, empty, EdgeThresholds::default(), None),
-        ExtractionOutcome::Failed(ExtractionError::EmptyRasterizedRoi)
+        ExtractionOutcome::Failed(ExtractionError::InvalidRoiEdge)
     );
 }
 

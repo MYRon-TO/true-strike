@@ -80,6 +80,27 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
         ExtractColorTargetResponse::ShuttingDown
     );
     assert_eq!(
+        application
+            .client
+            .extract_shape_template(
+                0,
+                ShapeExtractionSource::NewStage {
+                    search_roi: crate::scheme::NormalizedRoi {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                    preprocessing: ShapePreprocessing {
+                        low_threshold: 40,
+                        high_threshold: 80,
+                    },
+                },
+            )
+            .await,
+        ExtractShapeTemplateResponse::ShuttingDown
+    );
+    assert_eq!(
         application.client.start_test_inspection().await,
         StartTestInspectionResponse::ShuttingDown
     );

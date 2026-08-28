@@ -21,6 +21,34 @@ pub struct EdgeThresholds {
     pub high: u16,
 }
 
+/// Validates the frame-independent logical extraction inputs in protocol order.
+pub fn validate_extraction_inputs(
+    roi: NormalizedRoi,
+    thresholds: EdgeThresholds,
+) -> Result<(), ExtractionError> {
+    let right = roi.x + roi.width;
+    let bottom = roi.y + roi.height;
+    if ![roi.x, roi.y, roi.width, roi.height, right, bottom]
+        .into_iter()
+        .all(f64::is_finite)
+        || roi.x < 0.0
+        || roi.y < 0.0
+        || roi.width <= 0.0
+        || roi.height <= 0.0
+        || right > 1.0
+        || bottom > 1.0
+    {
+        return Err(ExtractionError::InvalidRoiEdge);
+    }
+    if thresholds.low == 0
+        || thresholds.low > thresholds.high
+        || thresholds.high > MAX_GRADIENT_THRESHOLD
+    {
+        return Err(ExtractionError::InvalidThresholds);
+    }
+    Ok(())
+}
+
 impl Default for EdgeThresholds {
     fn default() -> Self {
         Self {
@@ -152,12 +180,7 @@ pub(crate) fn preprocess_edges(
     cancellation: Option<&CancellationObserver>,
     hook: &mut dyn FnMut(PreprocessCheckpoint),
 ) -> Result<Option<RasterizedEdges>, ExtractionError> {
-    if thresholds.low == 0
-        || thresholds.low > thresholds.high
-        || thresholds.high > MAX_GRADIENT_THRESHOLD
-    {
-        return Err(ExtractionError::InvalidThresholds);
-    }
+    validate_extraction_inputs(roi, thresholds)?;
     let image = frame.image();
     let image_width = u64::from(image.width().get());
     let image_height = u64::from(image.height().get());

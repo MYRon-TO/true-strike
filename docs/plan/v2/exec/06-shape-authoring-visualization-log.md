@@ -16,9 +16,9 @@
 | WU1 | 完成 | `2019765` | 正式规约完成；一次聚焦返工修正 SearchRegion 和候选 bounds 坐标 |
 | WU2 | 完成 | `b45186b` | 公共图元纯值、类型化 descriptor、注册表和运行期验证完成 |
 | WU3 | 完成 | `c610898` | 提取摘要及最佳/缺失点生产数据完成，算法结果不变 |
-| WU4 | 完成 | 待提交 | 生产参数 authoring seam 与纯 GUI shape form 完成 |
-| WU5 | 待执行 | — | WU3、WU4 已通过 |
-| WU6 | 未开始 | — | 依赖 WU2、WU3 |
+| WU4 | 完成 | `98a17fe` | 生产参数 authoring seam 与纯 GUI shape form 完成 |
+| WU5 | 完成 | 待提交 | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
+| WU6 | 待执行 | — | WU2、WU3 已通过 |
 | WU7 | 未开始 | — | 依赖 WU6 |
 
 ## 基线验证记录
@@ -96,6 +96,17 @@ cargo run --release --example shape_qualification -- --check-reports
 - 默认值直接复用生产 RECOMMENDED 常量，表单拒绝空白、非有限、非整数、越界、阈值顺序和非法 ROI；
 - 表单不包含 Base64、CRC 或 point_data 文本，不构造 StageConfig、mutation 或 GUI 消息；
 - Worker 全量测试、Clippy、格式和 diff 检查通过；监督者重跑 WU4 目标测试、格式和 diff 检查通过。
+
+### WU5：轮廓提取消息、客户端和 App Controller 边界
+
+- 新增 NewStage/ExistingStage 类型化提取来源、可靠客户端命令、自包含候选和封闭结构化响应；
+- 初始守卫固定为 lifecycle、EditMode、draft version、来源、逻辑 ROI、阈值、最新 Frame，ExistingStage 先校验 StageId 和 OperatorId；
+- 逻辑 ROI/阈值校验复用生产 shape preprocessing seam，提取在 `spawn_blocking` 中执行并固定一个 `Arc<Frame>`；
+- 完成阶段复核 lifecycle、mode session、draft version 及 ExistingStage 身份/算子，拒绝路径释放结果资源且不修改草稿、版本、文件或 Presentation；
+- 全部 ExtractionError 映射到正式封闭响应；不可取消调用返回 Cancelled 或阻塞任务 panic/Join failure 均为内部致命错误；
+- 阻塞期间继续处理 camera/inspection 投影和 InspectionEvent，后续命令保持 FIFO；Idle 在可靠提取响应前发布；
+- 新增 8 个确定性 shape extraction Actor 测试，并扩充 shutdown 拒绝覆盖；固定 Frame、候选所有权、错误顺序、完成复核、FIFO 和资源释放均通过；
+- `cargo test --all-targets --all-features`：429 个库测试及全部集成/示例目标通过；Clippy、格式、diff 和报告检查通过；报告检查确认 `qualification_images_read=false`、`qualification_executed=false`。
 
 ## 批准偏差
 

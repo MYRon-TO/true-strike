@@ -12,6 +12,7 @@ use crate::{
         ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation, NormalizedRoi,
         operators::color_measurement::ColorMeasurementError,
     },
+    shape::{preprocess::ShapeTemplateBounds, template::ShapeTemplate},
 };
 
 use super::state::AppMode;
@@ -25,6 +26,7 @@ pub enum AppCommandKind {
     SaveDraft,
     StartTestInspection,
     ExtractColorTarget,
+    ExtractShapeTemplate,
     StartProductionInspection,
     ReturnHome,
     Shutdown,
@@ -44,6 +46,10 @@ pub enum AppCommand {
         expected_draft_version: u64,
         stage_id: StageId,
     },
+    ExtractShapeTemplate {
+        expected_draft_version: u64,
+        source: ShapeExtractionSource,
+    },
     StartTestInspection,
     StartProductionInspection,
     ReturnHome,
@@ -60,6 +66,7 @@ impl AppCommand {
             Self::ValidateDraft => AppCommandKind::ValidateDraft,
             Self::SaveDraft => AppCommandKind::SaveDraft,
             Self::ExtractColorTarget { .. } => AppCommandKind::ExtractColorTarget,
+            Self::ExtractShapeTemplate { .. } => AppCommandKind::ExtractShapeTemplate,
             Self::StartTestInspection => AppCommandKind::StartTestInspection,
             Self::StartProductionInspection => AppCommandKind::StartProductionInspection,
             Self::ReturnHome => AppCommandKind::ReturnHome,
@@ -193,6 +200,65 @@ pub enum ExtractColorTargetResponse {
     ExtractionFailed(ColorMeasurementError),
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct ShapePreprocessing {
+    pub low_threshold: u16,
+    pub high_threshold: u16,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ShapeExtractionSource {
+    NewStage {
+        search_roi: NormalizedRoi,
+        preprocessing: ShapePreprocessing,
+    },
+    ExistingStage {
+        stage_id: StageId,
+        search_roi: NormalizedRoi,
+        preprocessing: ShapePreprocessing,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ShapeTemplateCandidate {
+    pub mode_session_id: ModeSessionId,
+    pub source_draft_version: u64,
+    pub source_frame_id: FrameId,
+    pub source_frame: Arc<Frame>,
+    pub optional_source_stage_id: Option<StageId>,
+    pub search_roi: NormalizedRoi,
+    pub preprocessing: ShapePreprocessing,
+    pub template: ShapeTemplate,
+    pub template_bounds: ShapeTemplateBounds,
+    pub edge_count: usize,
+    pub edge_density: f64,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ExtractShapeTemplateResponse {
+    Candidate(ShapeTemplateCandidate),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    DraftVersionConflict {
+        expected: u64,
+        actual: u64,
+    },
+    StageNotFound(StageId),
+    OperatorMismatch {
+        stage_id: StageId,
+        actual_operator_id: OperatorId,
+    },
+    InvalidRoi,
+    InvalidThresholds,
+    NoFrame,
+    NoEdges,
+    TooFewEdges,
+    TooManyEdges,
+    EdgesTouchRoiBoundary,
+    ResourceLimitExceeded,
+    ExtractionFailed,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum StartTestInspectionResponse {
     InspectionAccepted(InspectionMetadata),
@@ -254,6 +320,25 @@ mod tests {
             AppCommandKind::ExtractColorTarget
         );
         assert_eq!(
+            AppCommand::ExtractShapeTemplate {
+                expected_draft_version: 3,
+                source: ShapeExtractionSource::NewStage {
+                    search_roi: NormalizedRoi {
+                        x: 0.1,
+                        y: 0.1,
+                        width: 0.8,
+                        height: 0.8
+                    },
+                    preprocessing: ShapePreprocessing {
+                        low_threshold: 112,
+                        high_threshold: 224
+                    },
+                },
+            }
+            .kind(),
+            AppCommandKind::ExtractShapeTemplate
+        );
+        assert_eq!(
             AppCommand::StartTestInspection.kind(),
             AppCommandKind::StartTestInspection
         );
@@ -286,6 +371,10 @@ mod tests {
         assert_eq!(
             ExtractColorTargetResponse::ShuttingDown,
             ExtractColorTargetResponse::ShuttingDown
+        );
+        assert_eq!(
+            ExtractShapeTemplateResponse::ShuttingDown,
+            ExtractShapeTemplateResponse::ShuttingDown
         );
         assert_eq!(
             StartTestInspectionResponse::ShuttingDown,

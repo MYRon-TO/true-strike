@@ -33,7 +33,8 @@ use crate::{
 use super::{
     message::{
         EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
-        InvalidMode, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse, ShutdownCompleted,
+        ExtractShapeTemplateResponse, InvalidMode, ModifyDraftResponse, ReturnHomeResponse,
+        SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
         StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
@@ -76,6 +77,28 @@ impl ColorExtraction for SharedColorExtraction {
         roi: crate::scheme::NormalizedRoi,
     ) -> ColorMeasurementOutcome {
         crate::scheme::operators::color_measurement::measure_roi_color(frame, roi, None)
+    }
+}
+
+trait ShapeExtraction: Send + Sync {
+    fn extract(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+        thresholds: crate::shape::preprocess::EdgeThresholds,
+    ) -> crate::shape::preprocess::ExtractionOutcome;
+}
+
+struct SharedShapeExtraction;
+
+impl ShapeExtraction for SharedShapeExtraction {
+    fn extract(
+        &self,
+        frame: &crate::domain::frame::Frame,
+        roi: crate::scheme::NormalizedRoi,
+        thresholds: crate::shape::preprocess::EdgeThresholds,
+    ) -> crate::shape::preprocess::ExtractionOutcome {
+        crate::shape::preprocess::extract_shape_template(frame, roi, thresholds, None)
     }
 }
 
@@ -135,6 +158,11 @@ enum Command {
         stage_id: crate::domain::id::StageId,
         respond: oneshot::Sender<ExtractColorTargetResponse>,
     },
+    ExtractShapeTemplate {
+        expected_draft_version: u64,
+        source: ShapeExtractionSource,
+        respond: oneshot::Sender<ExtractShapeTemplateResponse>,
+    },
     ValidateDraft(oneshot::Sender<ValidateDraftResponse>),
     SaveDraft(oneshot::Sender<SaveDraftResponse>),
     StartTestInspection(oneshot::Sender<StartTestInspectionResponse>),
@@ -168,6 +196,10 @@ enum InternalMessage {
     ColorTargetExtracted {
         command_seq: CommandSeq,
         result: ColorMeasurementOutcome,
+    },
+    ShapeTemplateExtracted {
+        command_seq: CommandSeq,
+        result: crate::shape::preprocess::ExtractionOutcome,
     },
 }
 
@@ -204,6 +236,16 @@ enum PendingCommand {
         roi: crate::scheme::NormalizedRoi,
         frame: Arc<crate::domain::frame::Frame>,
     },
+    ExtractShape {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<ExtractShapeTemplateResponse>,
+        mode_session_id: crate::domain::id::ModeSessionId,
+        draft_version: u64,
+        source_stage_id: Option<crate::domain::id::StageId>,
+        roi: crate::scheme::NormalizedRoi,
+        preprocessing: ShapePreprocessing,
+        frame: Arc<crate::domain::frame::Frame>,
+    },
 }
 
 impl PendingCommand {
@@ -214,7 +256,8 @@ impl PendingCommand {
             | Self::Validate { command_seq, .. }
             | Self::Save { command_seq, .. }
             | Self::Test { command_seq, .. }
-            | Self::ExtractColor { command_seq, .. } => *command_seq,
+            | Self::ExtractColor { command_seq, .. }
+            | Self::ExtractShape { command_seq, .. } => *command_seq,
         }
     }
 }
@@ -273,6 +316,25 @@ impl AppControllerClient {
         response
             .await
             .expect("app controller dropped ExtractColorTarget response")
+    }
+
+    pub async fn extract_shape_template(
+        &self,
+        expected_draft_version: u64,
+        source: ShapeExtractionSource,
+    ) -> ExtractShapeTemplateResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::ExtractShapeTemplate {
+                expected_draft_version,
+                source,
+                respond,
+            })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped ExtractShapeTemplate response")
     }
 
     pub async fn validate_draft(&self) -> ValidateDraftResponse {
@@ -387,6 +449,7 @@ pub(crate) fn spawn_app_controller(
         latest_frame,
         Arc::new(inspection),
         Arc::new(SharedColorExtraction),
+        Arc::new(SharedShapeExtraction),
         inspection_projection,
         inspection_events,
         Some(shutdown),
@@ -400,6 +463,7 @@ fn spawn_app_controller_with_commands(
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
     extraction: Arc<dyn ColorExtraction>,
+    shape_extraction: Arc<dyn ShapeExtraction>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: Option<AppControllerShutdownDependencies>,
@@ -420,6 +484,7 @@ fn spawn_app_controller_with_commands(
         latest_frame,
         inspection,
         extraction,
+        shape_extraction,
         commands,
         inspection_projection,
         inspection_events,
@@ -446,6 +511,7 @@ const fn operation(command: &Command) -> ForegroundOperation {
         Command::EnterProductionMode(_, _) => ForegroundOperation::EnteringProductionMode,
         Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
         Command::ExtractColorTarget { .. } => ForegroundOperation::ExtractingColorTarget,
+        Command::ExtractShapeTemplate { .. } => ForegroundOperation::ExtractingShapeTemplate,
         Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
         Command::SaveDraft(_) => ForegroundOperation::SavingDraft,
         Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,
@@ -462,7 +528,8 @@ const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
         | InternalMessage::DraftValidated { command_seq, .. }
         | InternalMessage::DraftSaved { command_seq, .. }
         | InternalMessage::TestPlanBuilt { command_seq, .. }
-        | InternalMessage::ColorTargetExtracted { command_seq, .. } => *command_seq,
+        | InternalMessage::ColorTargetExtracted { command_seq, .. }
+        | InternalMessage::ShapeTemplateExtracted { command_seq, .. } => *command_seq,
     }
 }
 

@@ -113,6 +113,7 @@ fn controller_with_manager(
         reader,
         Arc::new(TestInspection),
         Arc::new(SharedColorExtraction),
+        Arc::new(SharedShapeExtraction),
         projection_rx,
         events_rx,
         None,
@@ -131,15 +132,24 @@ type RecordingController = (
 );
 
 fn recording_controller() -> RecordingController {
-    recording_controller_with(
+    recording_controller_with_shape(
         SchemeManager::new(Arc::new(OperatorRegistry::formal())),
         Arc::new(SharedColorExtraction),
+        Arc::new(SharedShapeExtraction),
     )
 }
 
 fn recording_controller_with(
     manager: SchemeManager,
     extraction: Arc<dyn ColorExtraction>,
+) -> RecordingController {
+    recording_controller_with_shape(manager, extraction, Arc::new(SharedShapeExtraction))
+}
+
+fn recording_controller_with_shape(
+    manager: SchemeManager,
+    extraction: Arc<dyn ColorExtraction>,
+    shape_extraction: Arc<dyn ShapeExtraction>,
 ) -> RecordingController {
     let barrier = FakeBarrier::new();
     let (factory, _) =
@@ -161,6 +171,7 @@ fn recording_controller_with(
         store_reader,
         inspection.clone(),
         extraction,
+        shape_extraction,
         projection_rx,
         events_rx,
         None,
@@ -239,6 +250,7 @@ mod events;
 mod inspection;
 mod return_home;
 mod scheme_wait;
+mod shape_extraction;
 mod shutdown;
 mod startup;
 mod test_inspection;

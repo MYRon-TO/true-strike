@@ -16,6 +16,7 @@ pub(super) async fn run_driver(
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
     extraction: Arc<dyn ColorExtraction>,
+    shape_extraction: Arc<dyn ShapeExtraction>,
     mut commands: mpsc::Receiver<Command>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
@@ -189,6 +190,46 @@ pub(super) async fn run_driver(
                             }
                         }
                     }
+                    Command::ExtractShapeTemplate { expected_draft_version, source, respond } => {
+                        let guarded = if lifecycle != ApplicationLifecycle::Running {
+                            Err(ExtractShapeTemplateResponse::ShuttingDown)
+                        } else if let AppState::EditMode(edit) = &app_state {
+                            if expected_draft_version != edit.draft_version {
+                                Err(ExtractShapeTemplateResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version })
+                            } else {
+                                let (stage_id, roi, preprocessing) = match &source {
+                                    ShapeExtractionSource::NewStage { search_roi, preprocessing } => (None, *search_roi, *preprocessing),
+                                    ShapeExtractionSource::ExistingStage { stage_id, search_roi, preprocessing } => {
+                                        match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
+                                            None => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(ExtractShapeTemplateResponse::StageNotFound(stage_id.clone())).expect("ExtractShapeTemplate requester dropped response"); continue; }
+                                            Some(stage) if stage.operator_id.as_str() != "shape_template_match" => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(ExtractShapeTemplateResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }).expect("ExtractShapeTemplate requester dropped response"); continue; }
+                                            Some(_) => (Some(stage_id.clone()), *search_roi, *preprocessing),
+                                        }
+                                    }
+                                };
+                                let thresholds = crate::shape::preprocess::EdgeThresholds { low: preprocessing.low_threshold, high: preprocessing.high_threshold };
+                                match crate::shape::preprocess::validate_extraction_inputs(roi, thresholds) {
+                                    Err(crate::shape::preprocess::ExtractionError::InvalidRoiEdge) => Err(ExtractShapeTemplateResponse::InvalidRoi),
+                                    Err(crate::shape::preprocess::ExtractionError::InvalidThresholds) => Err(ExtractShapeTemplateResponse::InvalidThresholds),
+                                    Err(error) => panic!("logical shape validation returned unrelated error: {error:?}"),
+                                    Ok(()) => match latest_frame.latest() {
+                                        Some(frame) => Ok((edit.mode_session_id, edit.draft_version, stage_id, roi, preprocessing, thresholds, frame)),
+                                        None => Err(ExtractShapeTemplateResponse::NoFrame),
+                                    },
+                                }
+                            }
+                        } else {
+                            Err(ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)))
+                        };
+                        match guarded {
+                            Err(response) => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractShapeTemplate requester dropped response"); }
+                            Ok((mode_session_id, draft_version, source_stage_id, roi, preprocessing, thresholds, frame)) => {
+                                pending_command = Some(PendingCommand::ExtractShape { command_seq, respond, mode_session_id, draft_version, source_stage_id, roi, preprocessing, frame: Arc::clone(&frame) });
+                                let extraction = Arc::clone(&shape_extraction);
+                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ShapeTemplateExtracted { command_seq, result: extraction.extract(&frame, roi, thresholds) }));
+                            }
+                        }
+                    }
                     Command::ValidateDraft(respond) => {
                         if let AppState::EditMode(edit) = &app_state {
                             pending_command = Some(PendingCommand::Validate { command_seq, respond });
@@ -353,6 +394,21 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractColorTarget requester dropped response");
                     }
+                    (PendingCommand::ExtractShape { respond, mode_session_id, draft_version, source_stage_id, roi, preprocessing, frame, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
+                        let response = shape_completion_response(
+                            lifecycle,
+                            &app_state,
+                            result,
+                            mode_session_id,
+                            draft_version,
+                            source_stage_id,
+                            roi,
+                            preprocessing,
+                            frame,
+                        );
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ExtractShapeTemplate requester dropped response");
+                    }
                     _ => panic!("background completion type mismatch"),
                 }
             }
@@ -385,6 +441,136 @@ pub(super) async fn run_driver(
                 }
             }
         }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn shape_completion_response(
+    lifecycle: ApplicationLifecycle,
+    app_state: &AppState,
+    result: crate::shape::preprocess::ExtractionOutcome,
+    mode_session_id: crate::domain::id::ModeSessionId,
+    draft_version: u64,
+    source_stage_id: Option<crate::domain::id::StageId>,
+    roi: crate::scheme::NormalizedRoi,
+    preprocessing: ShapePreprocessing,
+    frame: Arc<crate::domain::frame::Frame>,
+) -> ExtractShapeTemplateResponse {
+    if lifecycle != ApplicationLifecycle::Running {
+        ExtractShapeTemplateResponse::ShuttingDown
+    } else if let AppState::EditMode(edit) = app_state {
+        if edit.mode_session_id != mode_session_id {
+            ExtractShapeTemplateResponse::InvalidMode(invalid_mode(
+                AppCommandKind::ExtractShapeTemplate,
+                app_state.mode(),
+                AppMode::EditMode,
+            ))
+        } else if edit.draft_version != draft_version {
+            ExtractShapeTemplateResponse::DraftVersionConflict {
+                expected: draft_version,
+                actual: edit.draft_version,
+            }
+        } else if let Some(stage_id) = &source_stage_id {
+            match edit
+                .draft_config
+                .stages
+                .iter()
+                .find(|stage| stage.stage_id == *stage_id)
+            {
+                None => ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()),
+                Some(stage) if stage.operator_id.as_str() != "shape_template_match" => {
+                    ExtractShapeTemplateResponse::OperatorMismatch {
+                        stage_id: stage_id.clone(),
+                        actual_operator_id: stage.operator_id.clone(),
+                    }
+                }
+                Some(_) => shape_response(
+                    result,
+                    mode_session_id,
+                    draft_version,
+                    source_stage_id,
+                    roi,
+                    preprocessing,
+                    frame,
+                ),
+            }
+        } else {
+            shape_response(
+                result,
+                mode_session_id,
+                draft_version,
+                source_stage_id,
+                roi,
+                preprocessing,
+                frame,
+            )
+        }
+    } else {
+        ExtractShapeTemplateResponse::InvalidMode(invalid_mode(
+            AppCommandKind::ExtractShapeTemplate,
+            app_state.mode(),
+            AppMode::EditMode,
+        ))
+    }
+}
+
+pub(super) fn shape_response(
+    result: crate::shape::preprocess::ExtractionOutcome,
+    mode_session_id: crate::domain::id::ModeSessionId,
+    draft_version: u64,
+    source_stage_id: Option<crate::domain::id::StageId>,
+    roi: crate::scheme::NormalizedRoi,
+    preprocessing: ShapePreprocessing,
+    frame: Arc<crate::domain::frame::Frame>,
+) -> ExtractShapeTemplateResponse {
+    use crate::shape::{preprocess::ExtractionError, template::TemplateError};
+    match result {
+        crate::shape::preprocess::ExtractionOutcome::Completed(extraction) => {
+            ExtractShapeTemplateResponse::Candidate(super::super::message::ShapeTemplateCandidate {
+                mode_session_id,
+                source_draft_version: draft_version,
+                source_frame_id: frame.frame_id(),
+                source_frame: frame,
+                optional_source_stage_id: source_stage_id,
+                search_roi: roi,
+                preprocessing,
+                template: extraction.template,
+                template_bounds: extraction.template_bounds,
+                edge_count: extraction.edge_count,
+                edge_density: extraction.edge_density,
+            })
+        }
+        crate::shape::preprocess::ExtractionOutcome::Cancelled => {
+            panic!("uncancellable shape extraction was cancelled")
+        }
+        crate::shape::preprocess::ExtractionOutcome::Failed(error) => match error {
+            ExtractionError::InvalidRoiEdge
+            | ExtractionError::RoiEdgeOutOfBounds
+            | ExtractionError::EmptyRasterizedRoi => ExtractShapeTemplateResponse::InvalidRoi,
+            ExtractionError::InvalidThresholds => ExtractShapeTemplateResponse::InvalidThresholds,
+            ExtractionError::NoEdges => ExtractShapeTemplateResponse::NoEdges,
+            ExtractionError::TooFewEdges => ExtractShapeTemplateResponse::TooFewEdges,
+            ExtractionError::TooManyEdges => ExtractShapeTemplateResponse::TooManyEdges,
+            ExtractionError::EdgesTouchRoiBoundary => {
+                ExtractShapeTemplateResponse::EdgesTouchRoiBoundary
+            }
+            ExtractionError::DimensionsExceeded
+            | ExtractionError::ArithmeticOverflow
+            | ExtractionError::CoordinateOutOfBounds
+            | ExtractionError::Template(
+                TemplateError::InvalidWidth
+                | TemplateError::InvalidHeight
+                | TemplateError::PixelCountExceeded
+                | TemplateError::TooManyEdgePoints
+                | TemplateError::PointOutOfBounds,
+            ) => ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ExtractionError::Template(TemplateError::TooFewEdgePoints) => {
+                ExtractShapeTemplateResponse::TooFewEdges
+            }
+            ExtractionError::Template(
+                TemplateError::PointsNotStrictlyOrdered | TemplateError::IntegrityMismatch,
+            ) => ExtractShapeTemplateResponse::ExtractionFailed,
+        },
     }
 }
 
