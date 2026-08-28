@@ -339,5 +339,5 @@ pub fn run() -> iced::Result {
 }
 
 #[cfg(test)]
-#[path = "gui_tests.rs"]
+#[path = "gui_tests/mod.rs"]
 mod tests;

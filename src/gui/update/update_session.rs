@@ -1,0 +1,107 @@
+use super::*;
+
+pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Message> {
+    match message {
+        Message::Start => Task::perform(
+            async {
+                Arc::new(Mutex::new(Some(
+                    crate::lifecycle::start_application().await,
+                )))
+            },
+            Message::Started,
+        ),
+        Message::Started(started) => {
+            let started = started
+                .lock()
+                .expect("startup result mutex poisoned")
+                .take()
+                .expect("startup result delivered more than once");
+            let snapshot = started.snapshots.borrow().clone();
+            shell.stage_selection.reconcile(&snapshot.screen);
+            shell.started = Some(GuiRuntime {
+                client: started.client,
+                snapshots: started.snapshots,
+                latest_frame: started.latest_frame,
+                _editor_catalog: started.editor_catalog,
+                snapshot,
+                _runtime: started.runtime,
+            });
+            if shell.shutdown == GuiShutdownState::Waiting {
+                shutdown::attach(shell)
+            } else {
+                Task::none()
+            }
+        }
+        Message::Refresh => refresh::latest_values(shell),
+        Message::Exit | Message::WindowClose => leave::request(shell, leave::LeaveIntent::Shutdown),
+        Message::ShutdownFinished(_) => {
+            shell.shutdown = GuiShutdownState::Completed;
+            iced::exit()
+        }
+        Message::ChooseFile if !shell.dialog_open => {
+            shell.dialog_open = true;
+            Task::perform(
+                async {
+                    rfd::AsyncFileDialog::new()
+                        .add_filter("JSON 方案文件", &["json"])
+                        .pick_file()
+                        .await
+                        .map(|file| file.path().to_path_buf())
+                },
+                Message::FileChosen,
+            )
+        }
+        Message::ChooseFile => Task::none(),
+        Message::FileChosen(path) => {
+            shell.dialog_open = false;
+            if let Some(path) = path {
+                shell.candidate_path = Some(path);
+                shell.notice = None;
+            }
+            Task::none()
+        }
+        Message::EnterEdit => {
+            let (Some(runtime), Some(path)) =
+                (shell.started.as_ref(), shell.candidate_path.clone())
+            else {
+                return Task::none();
+            };
+            shell.command_in_flight = true;
+            let client = runtime.client.clone();
+            Task::perform(
+                async move { client.enter_edit_mode(path).await },
+                Message::EnteredEdit,
+            )
+        }
+        Message::EnteredEdit(response) => {
+            shell.command_in_flight = false;
+            shell.edit_error = None;
+            shell.notice = Some(enter_edit_response_text(&response));
+            let _ = refresh::latest_values(shell);
+            Task::none()
+        }
+        Message::SelectStage(stage_id) => {
+            shell.stage_selection.select(stage_id.clone());
+            shell.edit_error = None;
+            shell.roi_selection.cancel();
+            shell.color_extraction = ColorExtractionState::Idle;
+            shell.shape_authoring.clear();
+            if let Some(Screen::Edit(screen)) = shell
+                .started
+                .as_ref()
+                .map(|runtime| &runtime.snapshot.screen)
+                && let Some(stage) = screen.draft.stages.iter().find(|stage| {
+                    stage.stage_id == stage_id
+                        && stage.operator_id.as_str()
+                            == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+                })
+                && let Ok(form) = ShapeTemplateMatchForm::from_parameters(&stage.parameters)
+            {
+                shell.shape_form = form;
+                shell.shape_display_name = stage.display_name.clone();
+            }
+            Task::none()
+        }
+        _ => unreachable!("message dispatched to the wrong update category"),
+    }
+}

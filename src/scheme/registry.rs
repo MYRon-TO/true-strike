@@ -343,5 +343,5 @@ mod validation;
 pub(crate) use validation::validate_parameters;
 
 #[cfg(test)]
-#[path = "registry_tests.rs"]
+#[path = "registry_tests/mod.rs"]
 mod tests;

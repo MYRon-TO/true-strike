@@ -1,0 +1,178 @@
+use super::*;
+
+#[test]
+fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
+    let session = ModeSessionIdGenerator::new().next();
+    let mut shell = Shell {
+        shape_form: shape_form(),
+        ..Shell::default()
+    };
+    assert!(shell.shape_authoring.begin_new_roi(session, 4, false));
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::LowThreshold, "70".into()),
+    );
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::MaximumRotation, "7".into()),
+    );
+    assert_eq!(shell.shape_form.preprocessing.low_threshold, "70");
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
+    shell.shape_form = shape_form();
+    let mut candidate = shape_candidate(None);
+    candidate.mode_session_id = session;
+    let generation = shell
+        .shape_authoring
+        .begin_extraction(
+            session,
+            4,
+            ShapeExtractionSource::NewStage {
+                search_roi: candidate.search_roi,
+                preprocessing: candidate.preprocessing,
+            },
+            false,
+        )
+        .unwrap();
+    let before = shell.shape_form.maximum_rotation_deg.clone();
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::MaximumRotation, "8".into()),
+    );
+    assert_eq!(shell.shape_form.maximum_rotation_deg, before);
+    assert!(shell.shape_authoring.receive(generation, candidate));
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::MaximumRotation, "9".into()),
+    );
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "9");
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::SearchRoiX, "0.3".into()),
+    );
+    assert!(
+        update::new_candidate_parameters(
+            shell.shape_authoring.candidate().unwrap(),
+            &shell.shape_form
+        )
+        .is_err()
+    );
+}
+
+#[tokio::test]
+async fn begin_new_shape_resets_stale_existing_values_once_to_production_defaults() {
+    let (mut shell, _file, barrier) = dispatched_shell().await;
+    shell.shape_form = shape_form();
+    shell.shape_form.maximum_rotation_deg = "99".into();
+    shell.shape_display_name = "stale existing name".into();
+
+    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    assert!(matches!(
+        shell.shape_authoring,
+        ShapeAuthoringState::SelectingNewStageRoi { .. }
+    ));
+    assert_eq!(shell.shape_form, ShapeTemplateMatchForm::default());
+    assert!(shell.shape_display_name.is_empty());
+
+    let _ = update(
+        &mut shell,
+        Message::EditShapeField(ShapeField::MaximumRotation, "7".into()),
+    );
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
+    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
+    cleanup_shell(shell, barrier).await;
+}
+
+#[test]
+fn cancel_extract_message_invalidates_generation_and_late_candidate_is_dropped() {
+    let session = ModeSessionIdGenerator::new().next();
+    let mut candidate = shape_candidate(None);
+    candidate.mode_session_id = session;
+    candidate.source_draft_version = 4;
+    let source = ShapeExtractionSource::NewStage {
+        search_roi: candidate.search_roi,
+        preprocessing: candidate.preprocessing,
+    };
+    let mut shell = Shell::default();
+    assert!(shell.shape_authoring.begin_new_roi(session, 4, false));
+    let generation = shell
+        .shape_authoring
+        .begin_extraction(session, 4, source, false)
+        .unwrap();
+    shell.command_in_flight = true;
+
+    assert_eq!(update(&mut shell, Message::CancelShapeAuthoring).units(), 0);
+    assert!(shell.shape_authoring.is_idle());
+    assert!(shell.modify_observation.is_none());
+
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::ShapeExtracted(
+                generation,
+                ExtractShapeTemplateResponse::Candidate(candidate)
+            )
+        )
+        .units(),
+        0
+    );
+    assert!(shell.shape_authoring.is_idle());
+    assert!(shell.modify_observation.is_none());
+    assert!(!shell.command_in_flight);
+}
+
+#[test]
+fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
+    let session = ModeSessionIdGenerator::new().next();
+    let roi = preview_geometry::NormalizedRect {
+        x: 0.1,
+        y: 0.2,
+        width: 0.3,
+        height: 0.4,
+    };
+    let selection = RoiSelection::LocalShapePending {
+        mode_session_id: session,
+        stage_id: StageId::new("shape_new_roi").unwrap(),
+        pending_roi: roi,
+        preview_size: Some((640, 480)),
+        source: roi::LocalShapeRoiSource::NewStage {
+            source_draft_version: 7,
+        },
+    };
+    let mut screen = EditScreenSnapshot {
+        mode_session_id: session,
+        config_path: std::path::PathBuf::from("draft.json"),
+        draft: draft_with_shape(),
+        presentation: None,
+    };
+    screen.draft.draft_version = 7;
+    assert!(!refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((640, 480))
+    ));
+    assert!(refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((800, 600))
+    ));
+    screen.draft.draft_version = 8;
+    assert!(refresh::roi_selection_stale(
+        &selection,
+        &screen,
+        None,
+        Some((640, 480))
+    ));
+    assert_eq!(selection.temporary_rect(), Some(roi));
+    assert!(matches!(
+        selection,
+        RoiSelection::LocalShapePending {
+            source: roi::LocalShapeRoiSource::NewStage {
+                source_draft_version: 7
+            },
+            ..
+        }
+    ));
+}

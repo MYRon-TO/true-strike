@@ -310,5 +310,5 @@ fn compare(operator: ComparisonOperator, left: &RuntimeValue, right: &RuntimeVal
 }
 
 #[cfg(test)]
-#[path = "core_tests.rs"]
+#[path = "core_tests/mod.rs"]
 mod tests;
