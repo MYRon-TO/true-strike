@@ -20,6 +20,20 @@ pub(super) struct ActorState {
     pub(super) cancellation_grace_period: Duration,
 }
 
+fn presentation_stage_identities(
+    plan: &crate::scheme::plan::InspectionPlan,
+) -> Vec<PresentationStageIdentity> {
+    plan.executable_stages()
+        .iter()
+        .map(|stage| {
+            PresentationStageIdentity::new(
+                stage.stage_id().clone(),
+                stage.display_name().to_owned(),
+            )
+        })
+        .collect()
+}
+
 impl ActorState {
     pub(super) fn submit(&mut self, request: SubmitInspection) -> SubmitInspectionResponse {
         assert_eq!(self.lifecycle, InspectionActorLifecycle::Active);
@@ -190,6 +204,7 @@ impl ActorState {
                             presentation: InspectionPresentation::new(
                                 context.metadata.clone(),
                                 Arc::clone(&context.frame),
+                                presentation_stage_identities(&context.plan),
                                 InspectionPresentationOutcome::Completed(result),
                             ),
                         }
@@ -206,6 +221,7 @@ impl ActorState {
                             presentation: InspectionPresentation::new(
                                 context.metadata.clone(),
                                 Arc::clone(&context.frame),
+                                presentation_stage_identities(&context.plan),
                                 InspectionPresentationOutcome::Failed(error),
                             ),
                         }

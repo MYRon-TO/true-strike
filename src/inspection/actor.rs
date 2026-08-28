@@ -29,7 +29,9 @@ use crate::{
             InspectionEvent, InspectionMetadata, SubmitInspection, SubmitInspectionResponse,
             TerminatedTask, WorkerOutcome,
         },
-        presentation::{InspectionPresentation, InspectionPresentationOutcome},
+        presentation::{
+            InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
+        },
         worker::{InspectionWorker, WorkerOutputEnvelope},
     },
 };

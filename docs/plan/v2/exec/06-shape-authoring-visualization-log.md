@@ -19,7 +19,7 @@
 | WU4 | 完成 | `98a17fe` | 生产参数 authoring seam 与纯 GUI shape form 完成 |
 | WU5 | 完成 | `d859cac` | 可靠提取边界、固定 Frame、结构化失败和完成复核已通过 |
 | WU6 | 完成 | `f06fdcb` | 四类 shape 图元、Core 稳定合并和有序 stage_outputs 已通过 |
-| WU7 | 待执行 | — | WU6 已通过 |
+| WU7 | 完成 | 待提交 | Presentation 固定 Plan 阶段身份及隔离/释放语义已通过 |
 
 ## 基线验证记录
 
@@ -117,6 +117,15 @@ cargo run --release --example shape_qualification -- --check-reports
 - 失败和取消仅返回封闭终态，不发布部分 stage_outputs 或图元；
 - 测试覆盖精确图元 geometry/坐标/点顺序、普通不匹配、多 shape、颜色/shape 混合顺序、七类 Core 图元契约 panic、所有取消边界和逐字段逐点确定性；
 - `cargo test --all-targets --all-features`：431 个库测试及全部集成/示例目标通过；格式、Clippy、diff 和报告检查通过；qualification 未执行。
+
+### WU7：固定 Plan 阶段身份进入 Presentation
+
+- 新增不可变 `PresentationStageIdentity`，Presentation 按固定 Plan 顺序自包含 StageId 和 display_name；重复名称允许，关联仍使用唯一 StageId；
+- Inspection Actor 只从 RunningContext 固定 Plan 的 executable stages 构造身份，Completed 和 Failed 使用同一生产 helper；
+- 检查接受后的编辑草稿名称修改、生产配置文件改写/删除和 Latest Frame 更新均不改变 Presentation 身份或固定 Frame；
+- Cancelling 丢弃迟到 Completed/Failed/Cancelled 载荷并释放固定 Frame/Plan；Timeout 只发送 InspectionTimedOut，不构造 Presentation；
+- App Controller 继续按 mode session 过滤过期/外部事件，旧身份和旧 Frame 不会恢复或覆盖当前 Presentation；
+- `cargo test --all-targets --all-features`：433 个库测试及全部集成/示例目标通过；格式、Clippy、diff 和报告检查通过；qualification 未执行。
 
 ## 批准偏差
 

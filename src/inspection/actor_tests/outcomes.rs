@@ -1,4 +1,5 @@
 use super::*;
+use crate::domain::id::{OperatorId, StageId};
 use crate::inspection::{
     result::{
         DecisionRuleKind, InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision,
@@ -6,6 +7,7 @@ use crate::inspection::{
     },
     worker::InspectionWorker,
 };
+use crate::scheme::{FiniteF64, ParameterValue, StageConfig};
 
 pub(super) fn completed() -> InspectionCoreOutcome {
     InspectionCoreOutcome::Completed(InspectionCoreOutput {
@@ -48,6 +50,108 @@ pub(super) fn actor_with_outcome(
     (handle, output_rx)
 }
 
+fn pinned_two_stage_request(
+    session: crate::domain::id::ModeSessionId,
+) -> (SubmitInspection, InspectionSchemeConfig, Vec<String>) {
+    let names = vec!["Duplicate name".to_owned(), "Duplicate name".to_owned()];
+    let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
+    let stage = |id: &str, name: String| StageConfig {
+        stage_id: StageId::new(id).unwrap(),
+        display_name: name,
+        operator_id: OperatorId::new("color_mean_match").unwrap(),
+        enabled: true,
+        parameters: ParameterValue::Object(vec![
+            (
+                "roi".into(),
+                ParameterValue::Object(vec![
+                    ("x".into(), f(0.0)),
+                    ("y".into(), f(0.0)),
+                    ("width".into(), f(1.0)),
+                    ("height".into(), f(1.0)),
+                ]),
+            ),
+            (
+                "target".into(),
+                ParameterValue::Object(vec![
+                    ("h_deg".into(), f(0.0)),
+                    ("s".into(), f(0.0)),
+                    ("v".into(), f(0.0)),
+                ]),
+            ),
+            (
+                "tolerance".into(),
+                ParameterValue::Object(vec![
+                    ("h_deg".into(), f(0.0)),
+                    ("s".into(), f(0.0)),
+                    ("v".into(), f(0.0)),
+                ]),
+            ),
+        ]),
+    };
+    let config = InspectionSchemeConfig {
+        scheme_id: SchemeId::new("pinned_identity_test").unwrap(),
+        revision: 1,
+        name: "Pinned identity test".into(),
+        stages: vec![
+            stage("first", names[0].clone()),
+            stage("second", names[1].clone()),
+        ],
+        decision_rule: DecisionRule::AlwaysPass,
+    };
+    let plan = Arc::new(
+        build_inspection_plan(
+            &config,
+            &OperatorRegistry::new(
+                vec![crate::scheme::operators::color_mean_match::descriptor()],
+                Duration::from_secs(10),
+            ),
+        )
+        .unwrap(),
+    );
+    let mut submitted = request(session);
+    submitted.plan = plan;
+    (submitted, config, names)
+}
+
+#[tokio::test]
+async fn completed_and_failed_present_exact_pinned_plan_identities_after_sources_are_destroyed() {
+    for outcome in [completed(), failed()] {
+        let (mut handle, mut outputs) = actor_with_outcome(outcome);
+        let (submitted, mut source_config, mut source_names) =
+            pinned_two_stage_request(ModeSessionIdGenerator::new().next());
+        assert!(matches!(
+            handle.client.submit(submitted).await,
+            SubmitInspectionResponse::Accepted(_)
+        ));
+
+        source_config.stages.reverse();
+        source_config.stages.clear();
+        source_names.iter_mut().for_each(String::clear);
+        drop(source_config);
+        drop(source_names);
+
+        handle
+            .client
+            .deliver_worker_output(outputs.recv().await.unwrap());
+        let event = handle.events.recv().await.unwrap();
+        let presentation = match event {
+            InspectionEvent::InspectionCompleted { presentation }
+            | InspectionEvent::InspectionFailed { presentation } => presentation,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let identities: Vec<_> = presentation
+            .stage_identities()
+            .iter()
+            .map(|identity| (identity.stage_id().as_str(), identity.display_name()))
+            .collect();
+        assert_eq!(
+            identities,
+            vec![("first", "Duplicate name"), ("second", "Duplicate name")]
+        );
+        handle.driver.abort();
+    }
+}
+
 #[tokio::test]
 async fn running_completed_and_failed_publish_presentation_after_idle() {
     for (outcome, completed_expected) in [(completed(), true), (failed(), false)] {
@@ -87,14 +191,15 @@ async fn running_completed_and_failed_publish_presentation_after_idle() {
 async fn cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout() {
     for outcome in [completed(), failed(), InspectionCoreOutcome::Cancelled] {
         let (mut handle, mut outputs) = actor_with_outcome(outcome);
-        let metadata = match handle
-            .client
-            .submit(request(ModeSessionIdGenerator::new().next()))
-            .await
-        {
+        let (submitted, _, _) = pinned_two_stage_request(ModeSessionIdGenerator::new().next());
+        let weak_frame = Arc::downgrade(&submitted.frame);
+        let weak_plan = Arc::downgrade(&submitted.plan);
+        let metadata = match handle.client.submit(submitted).await {
             SubmitInspectionResponse::Accepted(metadata) => metadata,
             other => panic!("unexpected response: {other:?}"),
         };
+        assert!(weak_frame.upgrade().is_some());
+        assert!(weak_plan.upgrade().is_some());
         handle
             .client
             .mailbox
@@ -115,6 +220,8 @@ async fn cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout
             InspectionActorProjection::Idle
         );
         assert!(handle.events.try_recv().is_err());
+        assert!(weak_frame.upgrade().is_none());
+        assert!(weak_plan.upgrade().is_none());
         handle.driver.abort();
     }
 }

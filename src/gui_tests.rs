@@ -149,7 +149,7 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
             UtcTimestamp::new(1, 0).unwrap(),
             Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
         ));
-        InspectionPresentation::new(metadata(kind), frame, outcome)
+        InspectionPresentation::new(metadata(kind), frame, vec![], outcome)
     };
     let completed = |decision| {
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
@@ -214,6 +214,7 @@ fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it
     let presentation = InspectionPresentation::new(
         metadata(InspectionKind::Test),
         frame,
+        vec![],
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
             decision: InspectionDecision::Pass,
             stage_outputs: vec![],

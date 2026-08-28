@@ -58,7 +58,9 @@ use crate::{
     },
     frame_store::{LatestFrameWriter, latest_frame_store},
     inspection::{
-        presentation::{InspectionPresentation, InspectionPresentationOutcome},
+        presentation::{
+            InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
+        },
         result::{
             DecisionRuleKind, InspectionCoreOutput, InspectionDecision, InspectionError,
             Visualization,
@@ -218,6 +220,30 @@ fn completed(
     InspectionPresentation::new(
         metadata,
         frame,
+        vec![],
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            decision: InspectionDecision::Pass,
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }),
+    )
+}
+
+fn completed_with_identity(
+    metadata: crate::inspection::message::InspectionMetadata,
+    frame: Arc<Frame>,
+    stage_id: &str,
+    display_name: &str,
+) -> InspectionPresentation {
+    InspectionPresentation::new(
+        metadata,
+        frame,
+        vec![PresentationStageIdentity::new(
+            crate::domain::id::StageId::new(stage_id).unwrap(),
+            display_name.into(),
+        )],
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
             decision: InspectionDecision::Pass,
             stage_outputs: vec![],
@@ -235,6 +261,7 @@ fn failed(
     InspectionPresentation::new(
         metadata,
         frame,
+        vec![],
         InspectionPresentationOutcome::Failed(InspectionError::DecisionEvaluationFailed {
             decision_rule_kind: DecisionRuleKind::AlwaysPass,
             code: "failed".into(),

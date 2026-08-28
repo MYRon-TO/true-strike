@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use crate::domain::frame::Frame;
+use crate::domain::{frame::Frame, id::StageId};
 use crate::inspection::{
     message::InspectionMetadata,
     result::{InspectionCoreOutput, InspectionError},
@@ -10,6 +10,30 @@ use crate::inspection::{
 
 /// The completed business result; it does not duplicate inspection metadata.
 pub type InspectionResult = InspectionCoreOutput;
+
+/// Immutable identity of one executable stage in its pinned plan order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PresentationStageIdentity {
+    stage_id: StageId,
+    display_name: String,
+}
+
+impl PresentationStageIdentity {
+    pub fn new(stage_id: StageId, display_name: String) -> Self {
+        Self {
+            stage_id,
+            display_name,
+        }
+    }
+
+    pub fn stage_id(&self) -> &StageId {
+        &self.stage_id
+    }
+
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+}
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum InspectionPresentationOutcome {
@@ -22,6 +46,7 @@ pub enum InspectionPresentationOutcome {
 pub struct InspectionPresentation {
     metadata: InspectionMetadata,
     frame: Arc<Frame>,
+    stage_identities: Vec<PresentationStageIdentity>,
     outcome: InspectionPresentationOutcome,
 }
 
@@ -29,11 +54,13 @@ impl InspectionPresentation {
     pub fn new(
         metadata: InspectionMetadata,
         frame: Arc<Frame>,
+        stage_identities: Vec<PresentationStageIdentity>,
         outcome: InspectionPresentationOutcome,
     ) -> Self {
         Self {
             metadata,
             frame,
+            stage_identities,
             outcome,
         }
     }
@@ -43,6 +70,9 @@ impl InspectionPresentation {
     }
     pub fn frame(&self) -> &Arc<Frame> {
         &self.frame
+    }
+    pub fn stage_identities(&self) -> &[PresentationStageIdentity] {
+        &self.stage_identities
     }
     pub fn outcome(&self) -> &InspectionPresentationOutcome {
         &self.outcome
@@ -81,6 +111,16 @@ mod tests {
         let presentation = InspectionPresentation::new(
             metadata.clone(),
             Arc::clone(&frame),
+            vec![
+                PresentationStageIdentity::new(
+                    StageId::new("first").unwrap(),
+                    "Shared name".into(),
+                ),
+                PresentationStageIdentity::new(
+                    StageId::new("second").unwrap(),
+                    "Shared name".into(),
+                ),
+            ],
             InspectionPresentationOutcome::Completed(InspectionCoreOutput {
                 decision: InspectionDecision::Pass,
                 stage_outputs: vec![],
@@ -93,6 +133,23 @@ mod tests {
         drop(frame);
         assert_eq!(presentation.metadata(), &metadata);
         assert_eq!(presentation.frame().frame_id(), metadata.frame_id());
+        assert_eq!(presentation.stage_identities().len(), 2);
+        assert_eq!(
+            presentation.stage_identities()[0].stage_id().as_str(),
+            "first"
+        );
+        assert_eq!(
+            presentation.stage_identities()[0].display_name(),
+            "Shared name"
+        );
+        assert_eq!(
+            presentation.stage_identities()[1].stage_id().as_str(),
+            "second"
+        );
+        assert_eq!(
+            presentation.stage_identities()[1].display_name(),
+            "Shared name"
+        );
         assert!(matches!(
             presentation.outcome(),
             InspectionPresentationOutcome::Completed(_)
