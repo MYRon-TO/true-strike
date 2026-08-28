@@ -137,6 +137,48 @@ async fn production_graph_completes_the_no_gui_workflow() {
         application.snapshots.borrow().inspection_status,
         InspectionStatus::Idle
     ));
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Production(production) = &snapshot.screen else {
+            panic!("Production expected");
+        };
+        let presentation = production
+            .presentation
+            .as_ref()
+            .expect("completed presentation");
+        assert_eq!(
+            presentation.frame().frame_id(),
+            presentation.metadata().frame_id()
+        );
+        assert_eq!(presentation.metadata().scheme_id().as_str(), "scheme_a");
+        assert_eq!(presentation.metadata().scheme_revision(), 1);
+        assert_eq!(presentation.stage_identities().len(), 1);
+        assert_eq!(
+            presentation.stage_identities()[0].stage_id().as_str(),
+            "color_check"
+        );
+        assert_eq!(
+            presentation.stage_identities()[0].display_name(),
+            "颜色检查阶段"
+        );
+        let InspectionPresentationOutcome::Completed(output) = presentation.outcome() else {
+            panic!("completed output expected");
+        };
+        assert_eq!(output.stage_outputs.len(), 1);
+        assert_eq!(output.stage_outputs[0].stage_id.as_str(), "color_check");
+        assert_eq!(output.stage_outputs[0].output.fields.len(), 11);
+        assert_eq!(output.measurements.len(), 10);
+        assert!(
+            output
+                .measurements
+                .iter()
+                .all(|measurement| measurement.stage_id.as_str() == "color_check")
+        );
+        assert!(matches!(
+            output.visualization,
+            true_strike::inspection::result::Visualization::None
+        ));
+    }
 
     assert_eq!(
         application.client.return_home().await,

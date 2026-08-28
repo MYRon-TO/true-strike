@@ -23,6 +23,7 @@
 | WU8 | 完成 | `6078efa` | GUI 轮廓 authoring 本地状态机、世代失效、边界清理和颜色互斥已通过 |
 | WU9 | 完成 | `3e72f2c`, `39825a1` | 自动化及 GUI 功能逻辑复测通过 |
 | WU10 | 完成 | `7ff0939`, `39825a1` | 自动化及 GUI 功能逻辑复测通过 |
+| WU11 | 完成 | 待本提交 | 真实 shape 提取到保存重载闭环及生产结果回归通过 |
 
 ## 基线验证记录
 
@@ -171,6 +172,15 @@ cargo run --release --example shape_qualification -- --check-reports
 - shape 阶段不再显示“不支持参数编辑”，Existing 重提取和普通更新只在 Idle 可用；
 - `cargo test gui::update_tests` 实际执行 16 项；shape authoring、roi、gui::tests、编辑/生产工作流、格式、Clippy 和 diff 检查通过；
 - 自动化和独立只读审查无阻塞发现，等待用户复测门禁 A/B。
+
+### WU11：端到端闭环与异常回归
+
+- 新增 tests 层真实 shape 闭环：合成 Frame 通过 App Client 和生产提取引擎生成候选，不使用提取 stub；
+- 同一流程完成一个 InsertStage、一次六项参数替换、测试检查、固定 Presentation/StageOutput/六项测量/四类图元、保存和严格解码；
+- ReturnHome 后重新进入 EditMode，模板和修改后的匹配参数保持；
+- production workflow 增强固定 Frame/metadata、scheme identity、阶段名称、StageOutput、测量和颜色空图元断言；
+- 首轮审查发现真实 shape E2E 缺口，聚焦返工后新增 `real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_loop` 并通过；
+- WU11 指定的编辑、生产、Core、关机、App Controller、Inspection Actor/Worker 和 GUI 回归全部通过；格式、Clippy 和 diff 检查通过。
 
 ## 批准偏差
 

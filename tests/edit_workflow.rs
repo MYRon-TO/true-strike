@@ -476,3 +476,6 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
 
 #[path = "edit_workflow/shape_save.rs"]
 mod shape_save;
+
+#[path = "edit_workflow/real_shape_loop.rs"]
+mod real_shape_loop;
