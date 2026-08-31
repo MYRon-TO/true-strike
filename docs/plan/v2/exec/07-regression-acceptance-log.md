@@ -13,7 +13,7 @@
 | --- | --- | --- | --- |
 | WU0 | 完成 | `653af99` | DF-1 修复后格式、Clippy、全量测试、报告只读检查、Nix 构建和 diff 检查全部通过；基础门禁解除。 |
 | WU1 | 完成 | `eed5fb8` | P0-1～P1-5、阶段 7 自动化矩阵及 P2 无隐式依赖审计已登记；12 个真实缺口唯一分配至 WU2～WU5。 |
-| WU2 | 完成 | — | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
+| WU2 | 完成 | `2deca78` | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
 | WU3～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G3-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
 
 ## 工控机确认
@@ -52,7 +52,7 @@
 
 ## WU2：配置、草稿与表达式回归
 
-- 状态：完成；未提交。G2-1～G2-4 已关闭，不表示 WU3～WU6 或 v2 发布验收完成。
+- 状态：完成；提交 `2deca78`。G2-1～G2-4 已关闭，不表示 WU3～WU6 或 v2 发布验收完成。
 - G2-1：复用 `scheme::mutation::tests::set_stage_display_name_validates_after_lookup_and_only_changes_the_name`，直接串联重复 display_name、改名后 StageId/DecisionRule/参数引用稳定及非法名称原子拒绝。
 - G2-2：新增 `six_stage_mutations_each_produce_exactly_one_atomic_candidate`，以完整期望候选表覆盖插入、删除、移动、启停、替参和改名；失败职责测试更名为 `six_stage_mutation_failures_leave_the_complete_input_unchanged` 并逐案比较完整输入。
 - G2-3：复用 `enter_edit::stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders` 的版本冲突、两种观察顺序与最高版本收敛；新增 `validate_draft::save_io_failure_preserves_revision_version_and_complete_draft_snapshot`，确定性制造原子替换 I/O 失败并断言 revision、draft_version、完整草稿和目标不被替换；未保存确认复用 `gui::leave::tests` 的取消、放弃和保存失败三种真实组合。
