@@ -134,8 +134,8 @@ WU2～WU4 只有在 WU1 明确缺口后才补测试；某一领域无缺口时�
 | Reviewer 检查点 A | 通过 | Reviewer 对 WU2～WU4 无 blocker/major；监督者复验通过 |
 | WU5 | 完成 | G5-1～G5-3 已关闭；GUI 纯逻辑与集成组合通过 |
 | Reviewer 检查点 B | 通过 | 无 blocker/major；监督者范围核验通过，Latest Frame 确定性等待已加固 |
-| WU6 | 完成，待最终 Reviewer | WU6-A 门禁记录提交 `2b4c2d4`；WU6-B 阶段清单与发布证据收口完成，待监督者验收/提交 |
-| 最终 Reviewer | 未开始 | WU6 经监督者验收后启动；当前未执行 |
+| WU6 | 完成，待最终 Reviewer | WU6-A 门禁记录提交 `2b4c2d4`；WU6-B 收口提交 `07262b1` |
+| 最终 Reviewer | 可执行 | WU6 已通过监督者验收并提交 |
 
 ## 7. 分步实施
 
