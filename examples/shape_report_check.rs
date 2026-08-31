@@ -14,9 +14,9 @@ use true_strike::shape::{
 
 const SYNTHETIC_MANIFEST: &str = "tests/fixtures/shape/manifest.json";
 const LOCAL_MANIFEST: &str = "data/git-no-track/shape/manifest.json";
-const TUNING_REPORT: &str = "docs/qualification/shape-tuning-report.md";
-const QUALIFICATION_REPORT: &str = "docs/qualification/shape-qualification-report.md";
-const SAMPLE_REPORT: &str = "docs/qualification/shape-samples.md";
+const TUNING_REPORT: &str = "docs/plan/v2/qualification/shape-tuning-report.md";
+const QUALIFICATION_REPORT: &str = "docs/plan/v2/qualification/shape-qualification-report.md";
+const SAMPLE_REPORT: &str = "docs/plan/v2/qualification/shape-samples.md";
 
 // Cargo treats every top-level examples file as a standalone target as well as this file being
 // reused by shape_qualification.

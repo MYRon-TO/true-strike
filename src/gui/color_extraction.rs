@@ -149,7 +149,6 @@ impl ColorExtractionState {
     }
 
     #[cfg(test)]
-
     pub(super) fn candidate(&self) -> Option<&ColorTargetCandidate> {
         match self {
             Self::Candidate(candidate) | Self::Applying(candidate) => Some(candidate),

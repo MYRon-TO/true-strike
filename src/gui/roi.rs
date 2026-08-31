@@ -16,10 +16,10 @@ pub(super) use previews::{inspection_preview, preview, shape_candidate_preview};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum LocalRoiSource {
-    NewColorStage { source_draft_version: u64 },
-    NewShapeStage { source_draft_version: u64 },
-    ExistingColorStage,
-    ExistingShapeStage,
+    NewColor { source_draft_version: u64 },
+    NewShape { source_draft_version: u64 },
+    ExistingColor,
+    ExistingShape,
 }
 
 #[derive(Clone, Debug, Default, PartialEq)]

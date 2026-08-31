@@ -54,7 +54,7 @@ fn existing_shape_roi_interaction_updates_only_local_form_and_creates_no_mutatio
     let mut shell = Shell::default();
     let changed = interaction::apply_local_roi(
         &mut shell,
-        roi::LocalRoiSource::ExistingShapeStage,
+        roi::LocalRoiSource::ExistingShape,
         preview_geometry::NormalizedRect {
             x: 0.2,
             y: 0.3,

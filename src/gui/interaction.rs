@@ -81,20 +81,20 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
         return Task::none();
     }
     let local_source = if let Some(source_draft_version) = new_color_context {
-        Some(roi::LocalRoiSource::NewColorStage {
+        Some(roi::LocalRoiSource::NewColor {
             source_draft_version,
         })
     } else if let Some((_, source_draft_version)) = new_shape_context {
-        Some(roi::LocalRoiSource::NewShapeStage {
+        Some(roi::LocalRoiSource::NewShape {
             source_draft_version,
         })
     } else {
         match selected_kind {
             Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
-                Some(roi::LocalRoiSource::ExistingColorStage)
+                Some(roi::LocalRoiSource::ExistingColor)
             }
             Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) => {
-                Some(roi::LocalRoiSource::ExistingShapeStage)
+                Some(roi::LocalRoiSource::ExistingShape)
             }
             None => None,
         }
@@ -135,7 +135,7 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
     };
     let new_stage_source = matches!(
         local_source,
-        Some(roi::LocalRoiSource::NewColorStage { .. } | roi::LocalRoiSource::NewShapeStage { .. })
+        Some(roi::LocalRoiSource::NewColor { .. } | roi::LocalRoiSource::NewShape { .. })
     );
     if screen.mode_session_id != mode_session_id
         || shell.preview.is_none()
@@ -173,11 +173,11 @@ pub(super) fn apply_local_roi(
     pending_roi: preview_geometry::NormalizedRect,
 ) -> bool {
     match source {
-        roi::LocalRoiSource::NewColorStage { .. } => {
+        roi::LocalRoiSource::NewColor { .. } => {
             shell.insert_form.set_roi(pending_roi);
             shell.notice = Some("已更新新增颜色阶段的本地 ROI；草稿尚未修改".into());
         }
-        roi::LocalRoiSource::ExistingColorStage => {
+        roi::LocalRoiSource::ExistingColor => {
             let Some(stage_id) = shell.stage_selection.selected().cloned() else {
                 return false;
             };
@@ -196,7 +196,7 @@ pub(super) fn apply_local_roi(
             form.set_roi(pending_roi);
             shell.notice = Some("已更新本地 ROI；草稿尚未修改，请点击更新参数".into());
         }
-        roi::LocalRoiSource::NewShapeStage { .. } | roi::LocalRoiSource::ExistingShapeStage => {
+        roi::LocalRoiSource::NewShape { .. } | roi::LocalRoiSource::ExistingShape => {
             shell.shape_form.set_roi(pending_roi);
             shell.notice = Some("已更新本地 ROI；草稿尚未修改，请点击提取或更新参数".into());
         }

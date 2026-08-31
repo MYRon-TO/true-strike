@@ -162,10 +162,10 @@ pub(super) fn roi_selection_stale(
             *mode_session_id != screen.mode_session_id
                 || match local_source {
                     Some(
-                        LocalRoiSource::NewColorStage {
+                        LocalRoiSource::NewColor {
                             source_draft_version,
                         }
-                        | LocalRoiSource::NewShapeStage {
+                        | LocalRoiSource::NewShape {
                             source_draft_version,
                         },
                     ) => *source_draft_version != screen.draft.draft_version,
@@ -181,13 +181,13 @@ pub(super) fn roi_selection_stale(
         } => {
             *mode_session_id != screen.mode_session_id
                 || match source {
-                    LocalRoiSource::NewColorStage {
+                    LocalRoiSource::NewColor {
                         source_draft_version,
                     }
-                    | LocalRoiSource::NewShapeStage {
+                    | LocalRoiSource::NewShape {
                         source_draft_version,
                     } => *source_draft_version != screen.draft.draft_version,
-                    LocalRoiSource::ExistingColorStage | LocalRoiSource::ExistingShapeStage => {
+                    LocalRoiSource::ExistingColor | LocalRoiSource::ExistingShape => {
                         selected != Some(stage_id)
                     }
                 }

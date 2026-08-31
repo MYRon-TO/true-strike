@@ -85,8 +85,10 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
 
 #[test]
 fn new_color_roi_updates_only_the_insert_form() {
-    let mut shell = Shell::default();
-    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    let mut shell = Shell {
+        new_stage_editor: Some(operator_editor::OperatorEditorKind::ColorMeanMatch),
+        ..Shell::default()
+    };
     let roi = preview_geometry::NormalizedRect {
         x: 0.1,
         y: 0.2,
@@ -96,7 +98,7 @@ fn new_color_roi_updates_only_the_insert_form() {
 
     assert!(interaction::apply_local_roi(
         &mut shell,
-        roi::LocalRoiSource::NewColorStage {
+        roi::LocalRoiSource::NewColor {
             source_draft_version: 0,
         },
         roi,
@@ -193,7 +195,7 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
         stage_id: StageId::new("shape_new_roi").unwrap(),
         pending_roi: roi,
         preview_size: Some((640, 480)),
-        source: roi::LocalRoiSource::NewShapeStage {
+        source: roi::LocalRoiSource::NewShape {
             source_draft_version: 7,
         },
     };
@@ -227,7 +229,7 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
     assert!(matches!(
         selection,
         RoiSelection::LocalPending {
-            source: roi::LocalRoiSource::NewShapeStage {
+            source: roi::LocalRoiSource::NewShape {
                 source_draft_version: 7
             },
             ..

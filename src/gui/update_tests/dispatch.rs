@@ -107,7 +107,7 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
         shell.roi_selection,
         RoiSelection::Dragging {
             ref stage_id,
-            local_source: Some(roi::LocalRoiSource::NewShapeStage { .. }),
+            local_source: Some(roi::LocalRoiSource::NewShape { .. }),
             ..
         } if stage_id.as_str() == "shape_new_roi"
     ));
