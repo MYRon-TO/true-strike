@@ -124,6 +124,13 @@
 - 静态门禁：`cargo fmt --check` 与 `cargo clippy --all-targets --all-features -- -D warnings` 通过；记录更新后 `git diff --check` 通过。上述均为自动化纯逻辑/跨层证据，不改写为手工 GUI 操作证据。
 - 工控机边界：继续引用用户对 `a970bb5` 的 GUI 手工确认。本步骤及 WU5-A/B/C 无新增生产 GUI 变化，因此无需新增工控机 GUI 复测；不推断未导出的逐项数据。
 
+## Reviewer 检查点 B
+
+- 结论：PASS，无 blocker、无 major。
+- 监督者 git 核验：候选 `a8127e3` 的范围 `abbcff1..a8127e3` 仅包含 3 个测试文件和 3 个阶段文档，无 `src/`、`examples/` 或资格材料变化；核验时工作区干净。
+- Reviewer minor-3 已修复：`tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives` 在检查结果字段前使用 `tokio::task::yield_now()` 条件等待 Latest Frame 的 `frame_id` 不同于接受 Frame，再保留前进断言，不依赖检查处理时长，无 sleep 或 wall-clock timeout。
+- 其余 minor 均不阻塞：`tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 的第二次等待可能命中陈旧 presentation；该问题在 WU5 前已存在且不影响 G5-1/2/3，本次不修改。“共80”仅为 Worker 返回摘要错误，未写入权威文档；权威计数为 GUI 命令计数 48（含 messages 重复）和 integration 14，不宣称唯一测试总数。颜色无图元已由图元恰为 4 个且 `source_stage_id` 全部为 shape 充分蕴含，不添加重复断言。
+
 ## 批准偏差与遗留问题
 
 - 偏差：无。DF-1 仅实施批准的机械重命名、测试构造整理、报告路径修正和记录更新。

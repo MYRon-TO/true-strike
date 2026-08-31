@@ -350,6 +350,10 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     })
     .await;
 
+    while application.latest_frame.latest().unwrap().frame_id() == accepted.frame_id() {
+        tokio::task::yield_now().await;
+    }
+
     let snapshot = application.snapshots.borrow();
     let Screen::Production(production) = &snapshot.screen else {
         panic!("Production expected");

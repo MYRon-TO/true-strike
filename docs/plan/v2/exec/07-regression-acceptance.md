@@ -132,9 +132,10 @@ WU2～WU4 只有在 WU1 明确缺口后才补测试；某一领域无缺口时�
 | WU3 | 完成 | `fc4de10` |
 | WU4 | 完成 | `7dd1913` |
 | Reviewer 检查点 A | 通过 | Reviewer 对 WU2～WU4 无 blocker/major；监督者复验通过 |
-| WU5 | 完成，待 Reviewer 检查点 B | G5-1～G5-3 已关闭；GUI 纯逻辑与集成组合通过 |
-| Reviewer 检查点 B | 待执行 | 深审 WU5-A～WU5-D 的累计测试与证据 |
-| WU6、最终 Reviewer | 未开始 | 依赖 Reviewer 检查点 B |
+| WU5 | 完成 | G5-1～G5-3 已关闭；GUI 纯逻辑与集成组合通过 |
+| Reviewer 检查点 B | 通过 | 无 blocker/major；监督者范围核验通过，Latest Frame 确定性等待已加固 |
+| WU6 | 可执行 | 最终门禁、发布证据与阶段收尾 |
+| 最终 Reviewer | 未开始 | 依赖 WU6 |
 
 ## 7. 分步实施
 
