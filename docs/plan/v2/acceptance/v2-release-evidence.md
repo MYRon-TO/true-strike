@@ -134,6 +134,13 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 - 取消：11/11 已批准观察类别均 `partial_result=false`，最大观察延迟 0.253 ms；开发机数据，不替代工控机确认。
 - `--check-reports`：通过，明确 `qualification_images_read=false qualification_executed=false`；格式、Clippy、diff 检查通过。
 
+### 5.2 Reviewer 检查点 A
+
+- 累计范围：WU2～WU4，提交 `2deca78`、`fc4de10`、`7dd1913` 及对应记录提交。
+- Reviewer：PASS，无 blocker、无 major；确认 G2-1～G4-2 的测试有效、无 sleep、无生产语义或资格历史变化，可进入 WU5。
+- 监督者复验：`cargo test scheme` 118 项、`cargo test inspection::actor::tests` 22 项通过；累计 `src/` 变化只有 6 个测试文件。
+- 监督者再次执行 synthetic 14/14、tuning 4/4、最大工作量、11/11 取消和报告检查全部通过；qualification 图像未读、qualification 未执行。
+
 ## 6. P2 状态与无隐式依赖审计
 
 | P2 项 | 实施状态/正式归属 | P0/P1 无隐式依赖证据 | 结论 |
