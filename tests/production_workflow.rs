@@ -11,9 +11,27 @@ use true_strike::{
         snapshot::{InspectionStatus, Screen},
     },
     camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
-    domain::time::UtcClock,
-    inspection::presentation::InspectionPresentationOutcome,
+    domain::{
+        frame::{Frame, Rgb8Image},
+        id::{FrameIdGenerator, OperatorId, StageId},
+        time::{UtcClock, UtcTimestamp},
+    },
+    inspection::{
+        presentation::InspectionPresentationOutcome,
+        result::{Visualization, VisualizationGeometry, VisualizationSemantic},
+    },
     lifecycle::start_application_with_camera_factory,
+    scheme::{
+        DecisionRule, InspectionSchemeConfig, OperatorRegistry, StageConfig, decode, encode,
+        operators::{
+            color_mean_match::NormalizedRoi,
+            shape_template_match::authoring::{AuthoringValues, build_new_parameters},
+        },
+    },
+    shape::{
+        matching::MatchParameters,
+        preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
+    },
 };
 
 #[derive(Clone, Default)]
@@ -56,6 +74,97 @@ impl CameraDevice for FakeCamera {
     fn close(&mut self) -> Result<(), CameraAdapterError> {
         Ok(())
     }
+}
+
+struct MixedFactory(FrameGate);
+
+impl CameraDeviceFactory for MixedFactory {
+    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+        Ok(Box::new(MixedCamera(self.0.clone())))
+    }
+}
+
+struct MixedCamera(FrameGate);
+
+fn mixed_pixels() -> Vec<u8> {
+    support::rgb_by_coordinate(1280, 720, |x, y| {
+        if (400..800).contains(&x) && (200..500).contains(&y) {
+            [255, 255, 255]
+        } else {
+            [0, 0, 0]
+        }
+    })
+    .pixels
+}
+
+impl CameraDevice for MixedCamera {
+    fn capture(&mut self, clock: &dyn UtcClock) -> Result<CapturedImage, CameraAdapterError> {
+        let (ready, changed) = &*self.0.0;
+        let mut ready = ready.lock().unwrap();
+        while !*ready {
+            ready = changed.wait(ready).unwrap();
+        }
+        drop(ready);
+        Ok(CapturedImage {
+            captured_at: clock.now().map_err(CameraAdapterError::ClockFailed)?,
+            width: 1280,
+            height: 720,
+            pixels: mixed_pixels(),
+        })
+    }
+
+    fn close(&mut self) -> Result<(), CameraAdapterError> {
+        Ok(())
+    }
+}
+
+fn mixed_config() -> InspectionSchemeConfig {
+    let template_frame = Frame::new(
+        FrameIdGenerator::new().next(),
+        UtcTimestamp::new(0, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(1280, 720, mixed_pixels()).unwrap(),
+    );
+    let roi = NormalizedRoi {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let thresholds = EdgeThresholds::default();
+    let ExtractionOutcome::Completed(extracted) =
+        extract_shape_template(&template_frame, roi, thresholds, None)
+    else {
+        panic!("deterministic shape template must extract");
+    };
+    let mut config: InspectionSchemeConfig =
+        decode(include_bytes!("fixtures/config/core_documented_v2.json")).unwrap();
+    config.scheme_id = true_strike::domain::id::SchemeId::new("mixed_plan").unwrap();
+    config.name = "Mixed accepted plan".into();
+    config.stages[0].display_name = "Accepted color".into();
+    config.stages.push(StageConfig {
+        stage_id: StageId::new("shape_check").unwrap(),
+        display_name: "Accepted shape".into(),
+        operator_id: OperatorId::new("shape_template_match").unwrap(),
+        enabled: true,
+        parameters: build_new_parameters(
+            extracted.template,
+            AuthoringValues {
+                search_roi: roi,
+                thresholds,
+                match_parameters: MatchParameters {
+                    maximum_translation_x_px: 15,
+                    maximum_translation_y_px: 15,
+                    maximum_rotation_deg: 5.0,
+                    maximum_match_distance: 3.0,
+                    minimum_edge_coverage: 0.77,
+                    maximum_missing_ratio: 0.23,
+                },
+            },
+        )
+        .unwrap(),
+    });
+    config.decision_rule = DecisionRule::AlwaysPass;
+    config
 }
 
 async fn wait_for_snapshot(
@@ -188,6 +297,131 @@ async fn production_graph_completes_the_no_gui_workflow() {
         application.snapshots.borrow().screen,
         Screen::Home
     ));
+    assert_eq!(
+        application.client.shutdown().await,
+        true_strike::app_controller::message::ShutdownCompleted
+    );
+    drop(application.runtime);
+}
+
+#[tokio::test]
+async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() {
+    let gate = FrameGate::default();
+    let mut application =
+        start_application_with_camera_factory(Arc::new(MixedFactory(gate.clone()))).await;
+    let directory = support::temp_directory();
+    let config_path = directory.path().join("mixed-plan.json");
+    let registry = OperatorRegistry::formal();
+    let accepted_config = mixed_config();
+    std::fs::write(&config_path, encode(&accepted_config, &registry).unwrap()).unwrap();
+    assert!(matches!(
+        application
+            .client
+            .enter_production_mode(config_path.clone())
+            .await,
+        EnterProductionModeResponse::EnteredProductionMode(_)
+    ));
+
+    gate.publish();
+    while application.latest_frame.latest().is_none() {
+        tokio::task::yield_now().await;
+    }
+    let StartProductionInspectionResponse::InspectionAccepted(accepted) =
+        application.client.start_production_inspection().await
+    else {
+        panic!("mixed inspection must be accepted");
+    };
+
+    let mut changed_source = accepted_config.clone();
+    changed_source.stages[0].display_name = "Changed color".into();
+    changed_source.stages[1].display_name = "Changed shape".into();
+    changed_source.stages.reverse();
+    std::fs::write(&config_path, encode(&changed_source, &registry).unwrap()).unwrap();
+
+    wait_for_snapshot(&mut application.snapshots, |snapshot| {
+        matches!(
+            &snapshot.screen,
+            Screen::Production(production)
+                if production.presentation.as_ref().is_some_and(|presentation| matches!(
+                    presentation.outcome(),
+                    InspectionPresentationOutcome::Completed(_)
+                ))
+        )
+    })
+    .await;
+
+    let snapshot = application.snapshots.borrow();
+    let Screen::Production(production) = &snapshot.screen else {
+        panic!("Production expected");
+    };
+    let presentation = production.presentation.as_ref().unwrap();
+    assert_eq!(presentation.metadata(), &accepted);
+    assert_eq!(presentation.frame().frame_id(), accepted.frame_id());
+    assert_ne!(
+        application.latest_frame.latest().unwrap().frame_id(),
+        accepted.frame_id(),
+        "camera must have advanced Latest Frame after acceptance"
+    );
+    assert_eq!(
+        presentation
+            .stage_identities()
+            .iter()
+            .map(|identity| (identity.stage_id().as_str(), identity.display_name()))
+            .collect::<Vec<_>>(),
+        [
+            ("color_check", "Accepted color"),
+            ("shape_check", "Accepted shape")
+        ]
+    );
+
+    let InspectionPresentationOutcome::Completed(output) = presentation.outcome() else {
+        unreachable!();
+    };
+    assert_eq!(
+        output
+            .stage_outputs
+            .iter()
+            .map(|stage| stage.stage_id.as_str())
+            .collect::<Vec<_>>(),
+        ["color_check", "shape_check"]
+    );
+    let Visualization::Primitives(primitives) = &output.visualization else {
+        panic!("shape primitives expected");
+    };
+    assert_eq!(primitives.len(), 4);
+    assert_eq!(
+        primitives
+            .iter()
+            .map(|primitive| primitive.semantic)
+            .collect::<Vec<_>>(),
+        [
+            VisualizationSemantic::SearchRegion,
+            VisualizationSemantic::ExpectedTemplate,
+            VisualizationSemantic::BestMatch,
+            VisualizationSemantic::MissingTemplate,
+        ]
+    );
+    assert!(primitives.iter().all(|primitive| {
+        primitive.source_stage_id.as_str() == "shape_check"
+            && match &primitive.geometry {
+                VisualizationGeometry::PixelRect(rect) => {
+                    rect.x().get() >= 0.0
+                        && rect.y().get() >= 0.0
+                        && rect.x().get() + rect.width().get() <= 1280.0
+                        && rect.y().get() + rect.height().get() <= 720.0
+                }
+                VisualizationGeometry::PixelPointSet(points) => {
+                    points.points().iter().all(|point| {
+                        point.x().get() >= 0.0
+                            && point.x().get() < 1280.0
+                            && point.y().get() >= 0.0
+                            && point.y().get() < 720.0
+                    })
+                }
+            }
+    }));
+    drop(snapshot);
+
     assert_eq!(
         application.client.shutdown().await,
         true_strike::app_controller::message::ShutdownCompleted
