@@ -18,7 +18,7 @@
 | P0-4 ROI HSV 提取 | `Scope/v2.md` §7；`Contract/ExecutionAndCancellation.md` 的提取命令；`Operators/ColorMeanMatch.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/scheme/operators/color_measurement.rs`；`src/gui/update.rs` | `app_controller::actor_tests::color_extraction::successful_response_observes_idle_and_preserves_draft_file_and_presentation`、`new_stage_source_extracts_without_an_existing_draft_stage`；`tests/color_extraction_workflow.rs` | 已实现；应用仅改 target/不改 tolerance 的直接断言分配 WU3（G3-1） |
 | P1-1 轮廓表示与算法 | `Scope/v2.md` §9.1～9.4；`Operators/ShapeTemplateMatch.md` | `src/shape/`；`src/scheme/operators/shape_template_match/` | `shape_template_match::tests::execution::adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`；`relations::maximum_template_builds_immutably_and_oversized_declarations_fail_bounded` | 已实现；资格生产路径与取消点补证分配 WU3（G3-2、G3-3） |
 | P1-2 轮廓算子 | `Scope/v2.md` §9.5；`Contract/OperatorDescriptor.md`；`Operators/ShapeTemplateMatch.md` | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/scheme/operators/mod.rs` | `shape_template_match::tests::descriptor::descriptor_is_complete_and_self_validating` | 已覆盖 |
-| P1-3 ROI 提取、预览、确认 | `Scope/v2.md` §10；`Contract/UseCases.md`；`Contract/Messages.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/gui/{update,shape_authoring}.rs` | `shape_extraction::extraction_tests::new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data`、`existing_stage_success_uses_explicit_roi_and_thresholds`；`gui::update_tests::shape_edit::shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits` | 已实现；先提取后插入及重提取身份/容差跨层断言分配 WU5（G5-1） |
+| P1-3 ROI 提取、预览、确认 | `Scope/v2.md` §10；`Contract/UseCases.md`；`Contract/Messages.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/gui/{update,shape_authoring}.rs` | `tests/edit_workflow/real_shape_loop.rs::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract` 串联真实生产提取、单次 Insert/Replace、冲突不重试及最终草稿/保存重载字段级断言；GUI 单 mutation/取消零 mutation 由 `gui::update_tests::shape_confirm` 具名测试覆盖 | 已覆盖；G5-1 关闭 |
 | P1-4 结果与可视化 | `Scope/v2.md` §11；`Contract/Messages.md` 的 Visualization/InspectionPresentation；`Operators/ShapeTemplateMatch.md` 的输出 | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/app_controller/snapshot.rs`；`src/gui/result_views.rs` | `shape_template_match::tests::execution::completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification`；`app_controller::snapshot_tests::production_stage_projection_filters_preserves_order_roi_and_ownership` | 已实现；混合 Plan 的来源 StageId/固定 Frame 跨层证据分配 WU5（G5-2） |
 | P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；用户对 `a970bb5` 的工控机确认（§4） | 进行中；G2～G5 及 WU6 最终门禁完成后关闭 |
 
@@ -65,8 +65,8 @@
 | 要求（阶段 7 §5.4） | 实现 | 具体自动化/报告证据 | 状态 |
 | --- | --- | --- | --- |
 | 提取成功和质量失败 | `src/shape/` | shape extraction 单元测试及 `actor_tests::shape_extraction::mapping::every_extraction_error_has_the_exact_closed_mapping_and_cancelled_is_fatal` | 已覆盖 |
-| 新阶段先提取后插入 | App Controller + GUI new-stage editor | 局部 wiring 已覆盖，缺跨层闭环 | 缺口 G5-1 |
-| 重提取保持身份和容差 | App Controller + GUI existing-stage editor | `existing_stage_success_uses_explicit_roi_and_thresholds` 仅证明请求；缺应用后身份/容差断言 | 缺口 G5-1 |
+| 新阶段先提取后插入 | App Controller + GUI new-stage editor | `real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract` 在 NoFrame 与提取候选期间断言 draft_version=0 且 stages 为空，真实提取成功后仅一次完整 Insert；冲突不重试；`new_shape_confirmation_seam_builds_one_complete_insert_and_cancel_sends_zero` 覆盖取消零 mutation | 已覆盖；G5-1 关闭 |
+| 重提取保持身份和容差 | App Controller + GUI existing-stage editor | 同一跨层测试以真实重提取候选仅提交一次 ReplaceStageParameters，字段级保持 StageId、display_name、OperatorId、enabled 与六项搜索/容差值，仅替换 search ROI、low/high 和 template；草稿快照、保存及重载均可观察；版本冲突后草稿完整不变且无自动重试 | 已覆盖；G5-1 关闭 |
 | 平移、旋转、超限、破损、干扰 | shape matcher | `shape_qualification -- --group synthetic` 经 committed manifest 与当前提取/匹配生产实现逐样本通过 14/14：有限正负平移/旋转通过，超限平移/旋转、局部破损、额外干扰、相似错误图案不通过；未读取 qualification 图像 | 已覆盖；G3-2 关闭 |
 | 输出、测量、DecisionRule、可视化 | shape adapter/descriptor | `descriptor_is_complete_and_self_validating`、`adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`、`completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification` | 已覆盖 |
 | 最大输入和全部取消点 | shape codec/matcher | `qualification_runtime::tests::{maximum_fixture_uses_all_approved_limits,cancellation_covers_every_approved_class_without_partial_results}`；`--max-workload` 验证 1280×720、8192 点、±16 px、±8° 与 18,624,512 bytes；`--cancellation` 对 11 类观察点均 `partial_result=false`，最大 0.253 ms | 已覆盖；G3-3 关闭 |
@@ -96,7 +96,7 @@
 | G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点返回 `Cancelled` 且不发布部分结果 | 最大工作量按 1280×720 Frame/模板搜索、8192 点、±16 px、±8° 和已声明资源公式受界；11 类确定性取消注入均无部分结果 | `shape::qualification_runtime::tests::{maximum_fixture_uses_all_approved_limits,cancellation_covers_every_approved_class_without_partial_results}`；`--max-workload`；`--cancellation` |
 | G4-1 / WU4 | Busy、确定性超时、取消与旧会话仍忙组合遵守 ModeSessionId 和首因固定 | 已由受控时钟组合及 ReturnHome 会话组合关闭；Busy 元数据保持原 inspection_id，错误会话取消无效，Timeout 首因不被同会话取消覆盖 | `inspection::actor::tests::timers::timeout_busy_and_session_cancellation_keep_original_identity_and_first_reason`；`app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` |
 | G4-2 / WU4 | Camera→Worker→Actor 关闭顺序可靠，候选 Frame、临时图像、距离变换和通道最终释放 | 已由真实生命周期关闭确认、晚到事件载荷 Weak 释放、Worker 拒绝/完成任务 Frame/Plan Weak 释放、actor 丢弃 outcome 资源及 shape 取消无部分结果共同关闭；未暴露生产内部缓冲 | `shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`；`app_controller::actor::tests::shutdown::shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation`；`inspection::worker::tests::rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker_boundaries`；`inspection::actor::tests::outcomes::arbitration::presentations_own_resources_but_discarded_cancelling_payloads_release_them`；`shape::qualification_runtime::tests::cancellation_covers_every_approved_class_without_partial_results` |
-| G5-1 / WU5 | 新轮廓先成功提取再一次插入；重提取应用保持 StageId、display_name 与 tolerance | 跨 GUI/App Controller/Scheme 的最终草稿未直接断言 | `tests/shape_extraction_workflow.rs` 或新的端到端职责文件 |
+| G5-1 / WU5 | 新轮廓先成功提取再一次插入；重提取应用保持 StageId、display_name、OperatorId、enabled 与六项搜索/容差值，只替换 ROI、阈值和 template；失败/取消零 mutation，冲突不重试 | 已由真实生产 shape 闭环及 GUI 单 mutation seam 关闭；NoFrame/候选期无半成品，Insert/Replace 冲突完整快照不变，最终草稿/保存/重载逐字段一致 | `tests/edit_workflow/real_shape_loop.rs::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract`；`gui::update_tests::shape_confirm::{new_shape_confirmation_seam_builds_one_complete_insert_and_cancel_sends_zero,existing_confirmation_is_one_replace_and_preserves_identity_enabled_and_six_values}` |
 | G5-2 / WU5 | 混合 Plan 固定一次 Frame；Presentation 图元坐标及 source StageId 归属正确；草稿后改不改变已接受 Plan 身份 | 固定元数据、Plan 身份、图元各自覆盖，缺跨层组合 | `tests/inspection_workflow.rs` 或 App Controller 集成测试 |
 | G5-3 / WU5 | 自动化闭环遍历 Home→Edit（未保存草稿参与测试）→Production→ReturnHome，旧会话不污染 | 用户确认不能替代可复现自动化，现有 workflow 分散 | `tests/application_workflow.rs`（使用门闩/通道，不用 sleep） |
 
@@ -157,7 +157,7 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
 ### 非阻塞/待关闭
 
-- G4-1～G4-2 已由 WU4 关闭；G5-1～G5-3 仍由 WU5 关闭；不得由执行者重新决定范围。
+- G5-1 已由 WU5-A 关闭；G5-2～G5-3 仍由后续 WU5 子步骤关闭；不得由执行者重新决定范围。
 - G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
 
 ### 范围外

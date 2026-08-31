@@ -8,7 +8,8 @@ use true_strike::{
     scheme::operators::{
         color_mean_match::NormalizedRoi,
         shape_template_match::authoring::{
-            AuthoringValues, build_new_parameters, edit_parameters, parse_authoring_parameters,
+            AuthoringValues, build_new_parameters, parse_authoring_parameters,
+            replace_extracted_template,
         },
     },
     scheme::{InspectionSchemeConfig, StageConfig, encode},
@@ -16,7 +17,7 @@ use true_strike::{
 };
 
 #[tokio::test]
-async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_loop() {
+async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract() {
     let gate = FrameGate::default();
     let mut application =
         start_application_with_camera_factory(Arc::new(FakeFactory(gate.clone()))).await;
@@ -57,6 +58,14 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
             .await,
         ExtractShapeTemplateResponse::NoFrame
     );
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("edit expected")
+        };
+        assert_eq!(edit.draft.draft_version, 0);
+        assert!(edit.draft.stages.is_empty());
+    }
     gate.publish();
     while application.latest_frame.latest().is_none() {
         tokio::task::yield_now().await;
@@ -84,8 +93,16 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
         panic!("real extraction did not produce candidate: {response:?}");
     };
     assert!((32..=8192).contains(&candidate.edge_count));
-    let extracted_template = candidate.template.clone();
+    let initial_template = candidate.template.clone();
     let stage_id = StageId::new("extracted_shape").unwrap();
+    let match_parameters = MatchParameters {
+        maximum_translation_x_px: 11,
+        maximum_translation_y_px: 12,
+        maximum_rotation_deg: 7.0,
+        maximum_match_distance: 4.5,
+        minimum_edge_coverage: 0.72,
+        maximum_missing_ratio: 0.18,
+    };
     let initial_parameters = build_new_parameters(
         &candidate.template,
         AuthoringValues {
@@ -94,10 +111,40 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
                 low: candidate.preprocessing.low_threshold,
                 high: candidate.preprocessing.high_threshold,
             },
-            match_parameters: MatchParameters::default(),
+            match_parameters,
         },
     )
     .unwrap();
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                1,
+                DraftMutation::InsertStage {
+                    before_stage_id: None,
+                    stage: StageConfig {
+                        stage_id: stage_id.clone(),
+                        display_name: "Extracted shape".into(),
+                        operator_id: OperatorId::new("shape_template_match").unwrap(),
+                        enabled: true,
+                        parameters: initial_parameters.clone(),
+                    },
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftVersionConflict {
+            expected: 1,
+            actual: 0,
+        }
+    );
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("edit expected")
+        };
+        assert_eq!(edit.draft.draft_version, 0);
+        assert!(edit.draft.stages.is_empty());
+    }
     assert_eq!(
         application
             .client
@@ -119,21 +166,66 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
     );
     drop(candidate);
 
-    let mut values = AuthoringValues {
-        search_roi: parse_authoring_parameters(&initial_parameters)
-            .unwrap()
-            .search_roi,
-        thresholds: EdgeThresholds {
-            low: 112,
-            high: 224,
-        },
-        match_parameters: MatchParameters::default(),
+    let replacement_roi = NormalizedRoi {
+        x: 0.2,
+        y: 0.15,
+        width: 0.6,
+        height: 0.7,
     };
-    values.match_parameters.maximum_rotation_deg = 7.0;
-    let edited_parameters = edit_parameters(&initial_parameters, values).unwrap();
-    let edited = parse_authoring_parameters(&edited_parameters).unwrap();
-    assert_eq!(edited.template, extracted_template);
-    assert_eq!(edited.match_parameters.maximum_rotation_deg, 7.0);
+    let replacement_thresholds = EdgeThresholds { low: 96, high: 200 };
+    let response = application
+        .client
+        .extract_shape_template(
+            1,
+            ShapeExtractionSource::ExistingStage {
+                stage_id: stage_id.clone(),
+                search_roi: replacement_roi,
+                preprocessing: ShapePreprocessing {
+                    low_threshold: replacement_thresholds.low,
+                    high_threshold: replacement_thresholds.high,
+                },
+            },
+        )
+        .await;
+    let ExtractShapeTemplateResponse::Candidate(replacement) = response else {
+        panic!("real re-extraction did not produce candidate: {response:?}");
+    };
+    let replacement_template = replacement.template.clone();
+    assert_ne!(replacement_template, initial_template);
+    let edited_parameters = replace_extracted_template(
+        &initial_parameters,
+        replacement.search_roi,
+        EdgeThresholds {
+            low: replacement.preprocessing.low_threshold,
+            high: replacement.preprocessing.high_threshold,
+        },
+        &replacement.template,
+    )
+    .unwrap();
+    assert_eq!(
+        application
+            .client
+            .modify_draft(
+                0,
+                DraftMutation::ReplaceStageParameters {
+                    stage_id: stage_id.clone(),
+                    parameters: edited_parameters.clone(),
+                },
+            )
+            .await,
+        ModifyDraftResponse::DraftVersionConflict {
+            expected: 0,
+            actual: 1,
+        }
+    );
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("edit expected")
+        };
+        assert_eq!(edit.draft.draft_version, 1);
+        assert_eq!(edit.draft.stages[0].parameters, initial_parameters);
+    }
     assert_eq!(
         application
             .client
@@ -147,6 +239,24 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
             .await,
         ModifyDraftResponse::DraftModified(2)
     );
+    {
+        let snapshot = application.snapshots.borrow();
+        let Screen::Edit(edit) = &snapshot.screen else {
+            panic!("edit expected")
+        };
+        assert_eq!(edit.draft.draft_version, 2);
+        assert_eq!(edit.draft.stages.len(), 1);
+        let stage = &edit.draft.stages[0];
+        assert_eq!(stage.stage_id, stage_id);
+        assert_eq!(stage.display_name, "Extracted shape");
+        assert_eq!(stage.operator_id.as_str(), "shape_template_match");
+        assert!(stage.enabled);
+        let final_values = parse_authoring_parameters(&stage.parameters).unwrap();
+        assert_eq!(final_values.search_roi, replacement_roi);
+        assert_eq!(final_values.thresholds, replacement_thresholds);
+        assert_eq!(final_values.template, replacement_template);
+        assert_eq!(final_values.match_parameters, match_parameters);
+    }
 
     assert!(matches!(
         application.client.start_test_inspection().await,
@@ -196,8 +306,14 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
     let saved = decode(&std::fs::read(&path).unwrap()).unwrap();
     validate_config(&saved, &registry).unwrap();
     let saved_shape = parse_authoring_parameters(&saved.stages[0].parameters).unwrap();
-    assert_eq!(saved_shape.template, extracted_template);
-    assert_eq!(saved_shape.match_parameters.maximum_rotation_deg, 7.0);
+    assert_eq!(saved.stages[0].stage_id, stage_id);
+    assert_eq!(saved.stages[0].display_name, "Extracted shape");
+    assert_eq!(saved.stages[0].operator_id.as_str(), "shape_template_match");
+    assert!(saved.stages[0].enabled);
+    assert_eq!(saved_shape.search_roi, replacement_roi);
+    assert_eq!(saved_shape.thresholds, replacement_thresholds);
+    assert_eq!(saved_shape.template, replacement_template);
+    assert_eq!(saved_shape.match_parameters, match_parameters);
 
     assert_eq!(
         application.client.return_home().await,
@@ -216,8 +332,17 @@ async fn real_shape_extraction_insert_edit_test_save_and_reload_is_one_closed_lo
         "shape_template_match"
     );
     let reloaded = parse_authoring_parameters(&edit.draft.stages[0].parameters).unwrap();
-    assert_eq!(reloaded.template, extracted_template);
-    assert_eq!(reloaded.match_parameters.maximum_rotation_deg, 7.0);
+    assert_eq!(edit.draft.stages[0].stage_id, stage_id);
+    assert_eq!(edit.draft.stages[0].display_name, "Extracted shape");
+    assert_eq!(
+        edit.draft.stages[0].operator_id.as_str(),
+        "shape_template_match"
+    );
+    assert!(edit.draft.stages[0].enabled);
+    assert_eq!(reloaded.search_roi, replacement_roi);
+    assert_eq!(reloaded.thresholds, replacement_thresholds);
+    assert_eq!(reloaded.template, replacement_template);
+    assert_eq!(reloaded.match_parameters, match_parameters);
     drop(snapshot);
 
     assert_eq!(

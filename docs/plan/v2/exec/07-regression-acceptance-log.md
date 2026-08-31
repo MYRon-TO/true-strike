@@ -16,7 +16,8 @@
 | WU2 | 完成 | `2deca78` | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
 | WU3 | 完成 | `fc4de10` | G3-1～G3-3 已由字段级颜色候选断言、committed synthetic 14/14 生产路径回归、最大工作量与 11 类确定性取消证据关闭；仅测试与记录变化。 |
 | WU4 | 完成，Reviewer 检查点 A 通过 | `7dd1913` | G4-1～G4-2 已关闭；Reviewer 无 blocker/major，监督者复验通过。 |
-| WU5～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G5-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
+| WU5-A（仅 G5-1） | 完成，待提交 | — | 真实生产 shape 提取闭环证明先提取后单次 Insert、重提取单次 Replace、失败/取消零 mutation、冲突不重试和最终字段级草稿；G5-2、G5-3 及 WU5-D 未开始。 |
+| WU5 后续、WU6 | 未开始 | — | G5-2、G5-3 及 WU5-D 保持未关闭；WU6 依赖完整 WU5。 |
 
 ## 工控机确认
 
@@ -87,6 +88,14 @@
 - 监督者复验：`git show`/累计 `src` diff 仅包含 6 个测试文件，`cargo test scheme` 118 项通过，`cargo test inspection::actor::tests` 实际 22 项通过；Reviewer 关于 23 项的 minor 计数结论不成立，日志原 22 项准确。
 - 监督者重新执行 synthetic 14/14、tuning 4/4、最大工作量、11/11 取消和 `--check-reports` 均通过；本次最大工作量 266.388 ms、最大取消延迟 0.180 ms，均为开发机证据；`qualification_images_read=false qualification_executed=false`。
 - Reviewer 的可选 minor“固定完整 11 个取消名称集合”不影响当前证明：现有测试逐检查点要求真实到达且返回 Cancelled、无部分结果，不追加重复测试。
+
+## WU5-A：G5-1 真实轮廓编辑闭环
+
+- 状态：完成，已通过监督者验收，待提交；只关闭 G5-1。G5-2、G5-3、WU5-D 均未开始。
+- 跨层证据：增强 `tests/edit_workflow/real_shape_loop.rs::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract`，确定性合成 Frame 经真实生产提取 API；NoFrame 与候选待确认期间草稿保持 version 0/零阶段，成功后仅一次完整 InsertStage。
+- 重提取：已有阶段以不同 ROI/low/high 真实提取新模板，仅一次 ReplaceStageParameters；最终快照、保存和重载逐字段保持 StageId、display_name、OperatorId、enabled 及六项 match 参数，只替换 search ROI、low/high 和 template。
+- 冲突与取消：Insert/Replace 各自以 stale version 得到 DraftVersionConflict 后完整草稿不变，测试显式仅以正确版本提交一次、无自动重试；复用 `gui::update_tests::shape_confirm::new_shape_confirmation_seam_builds_one_complete_insert_and_cancel_sends_zero` 证明取消零 mutation，并复用 existing confirmation 测试证明 GUI 只构造一个 Replace。
+- 验证：`edit_workflow` 4、`gui::update_tests` 18、App Controller shape extraction 8、shape template match 24 项通过；格式、Clippy、diff 检查通过。未运行 qualification，无 sleep，无生产或 GUI 行为变化，无需用户手工复测。
 
 ## 批准偏差与遗留问题
 
