@@ -20,6 +20,7 @@
 | WU5-B（仅 G5-2） | 完成 | `ffc0309` | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
 | WU5-C（仅 G5-3） | 完成 | `a9cf6d9` | 具名应用级闭环证明未保存草稿 Test Plan、放弃后磁盘 Production Plan、会话身份隔离及保存重载；WU5-D、WU6 未开始。 |
 | WU5-D / WU5 自动化 | 完成 | `f42fad6` | GUI 纯状态/视图辅助回归及 WU5-A/B/C 集成组合全部通过；不作为手工 GUI 证据；Reviewer 检查点 B 前不进入 WU6。 |
+| WU6-A（最终质量门禁与发布证据） | 完成 | 未提交 | 候选 `efa95c43deef482f6dbca70a0a470f68a34be983` 的最终门禁全部通过；仅登记可复现证据，不完成阶段 7、不启动最终 Reviewer。 |
 
 ## 工控机确认
 
@@ -130,6 +131,21 @@
 - 监督者 git 核验：候选 `a8127e3` 的范围 `abbcff1..a8127e3` 仅包含 3 个测试文件和 3 个阶段文档，无 `src/`、`examples/` 或资格材料变化；核验时工作区干净。
 - Reviewer minor-3 已修复并提交 `1bb8bbd`：`tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives` 在检查结果字段前使用 `tokio::task::yield_now()` 条件等待 Latest Frame 的 `frame_id` 不同于接受 Frame，再保留前进断言，不依赖检查处理时长，无 sleep 或 wall-clock timeout。
 - 其余 minor 均不阻塞：`tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 的第二次等待可能命中陈旧 presentation；该问题在 WU5 前已存在且不影响 G5-1/2/3，本次不修改。“共80”仅为 Worker 返回摘要错误，未写入权威文档；权威计数为 GUI 命令计数 48（含 messages 重复）和 integration 14，不宣称唯一测试总数。颜色无图元已由图元恰为 4 个且 `source_stage_id` 全部为 shape 充分蕴含，不添加重复断言。
+
+## WU6-A：最终质量门禁与可复现发布证据
+
+- 候选：执行前分支 `pkg`、HEAD `efa95c43deef482f6dbca70a0a470f68a34be983`，工作区干净；本步骤不提交、不暂存，不完成阶段 7，也不启动最终 Reviewer。
+- `cargo fmt --check`：通过，无输出。
+- `cargo clippy --all-targets --all-features -- -D warnings`：通过，无告警。
+- `cargo test --all-targets --all-features`：通过；监督者复跑并按全部 `test result` 汇总为 21 个测试目标共 522 passed、0 failed，其中 17 个目标执行了非零测试；未把 0-test example 目标记作测试通过数，也未将重复过滤执行相加。执行者原汇总 516 项遗漏了部分目标，未采用。
+- `cargo run --release --example shape_qualification -- --group synthetic`：committed synthetic 14/14 通过。
+- `cargo run --release --example shape_qualification -- --group tuning`：本机冻结 tuning 资产 4/4 通过。
+- `cargo run --release --example shape_qualification -- --max-workload`：1280×720 Frame、8192 模板点、±16 px、±8°，release 用时 269.361 ms；保守峰值 18,624,512 bytes。
+- `cargo run --release --example shape_qualification -- --cancellation`：11/11 取消检查点均 `partial_result=false`；最大延迟 0.152 ms（目标 250 ms，硬门禁 10,000 ms）。
+- `cargo run --release --example shape_qualification -- --check-reports`：`shape qualification reports valid`；`qualification_images_read=false qualification_executed=false`。
+- `nix build .#true-strike`：通过，成功构建 `true-strike-0.1.0` derivation；产生的 `result` 符号链接已删除。
+- `git diff --check`：门禁执行后通过，无输出；`git status --short --branch` 当时显示分支 `pkg` 且工作区干净。
+- 证据边界：未运行、恢复或绕过 qualification 分组，未读取 qualification 未跟踪图像，未修改资格历史、样本标签、冻结参数或 P2。上述性能与取消数值来自开发机，不是工控机数据；工控机证据仍仅为用户对 `a970bb5` 的既有确认。
 
 ## 批准偏差与遗留问题
 

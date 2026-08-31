@@ -116,17 +116,33 @@
 
 ## 5. 质量门禁
 
-| 命令 | WU0 结果 | 摘要 |
+### 5.1 WU6-A 最终候选门禁
+
+候选为执行门禁前分支 `pkg` 的 HEAD `efa95c43deef482f6dbca70a0a470f68a34be983`；执行前工作区干净。本记录只形成最终候选门禁证据，不完成阶段 7，也不启动最终 Reviewer。
+
+| 命令 | 结果 | 可复现摘要 |
 | --- | --- | --- |
 | `cargo fmt --check` | 通过 | 无输出。 |
 | `cargo clippy --all-targets --all-features -- -D warnings` | 通过 | 无告警。 |
-| `cargo test --all-targets --all-features` | 通过 | 515 passed、0 failed；不替代本文逐项映射。 |
-| `cargo run --release --example shape_qualification -- --check-reports` | 通过 | 报告有效；未读资格图像、未执行 qualification。 |
-| `nix build .#true-strike` | 通过 | 构建成功，`result` 已移除。 |
+| `cargo test --all-targets --all-features` | 通过 | 监督者复跑并按全部 `test result` 汇总为 21 个测试目标共 522 passed、0 failed；17 个目标执行非零测试。0-test example 目标未计为测试通过，未叠加重复过滤执行。 |
+| `cargo run --release --example shape_qualification -- --group synthetic` | 通过 | committed manifest 的 synthetic 14/14 通过。 |
+| `cargo run --release --example shape_qualification -- --group tuning` | 通过 | 本机冻结 tuning 资产 4/4 通过。 |
+| `cargo run --release --example shape_qualification -- --max-workload` | 通过 | 1280×720、8192 点、±16 px、±8°；269.361 ms；保守峰值 18,624,512 bytes。 |
+| `cargo run --release --example shape_qualification -- --cancellation` | 通过 | 11/11 检查点均 `partial_result=false`；最大延迟 0.152 ms，低于 250 ms 目标和 10,000 ms 硬门禁。 |
+| `cargo run --release --example shape_qualification -- --check-reports` | 通过 | `shape qualification reports valid`；`qualification_images_read=false qualification_executed=false`。 |
+| `nix build .#true-strike` | 通过 | 成功构建 `true-strike-0.1.0` derivation；`result` 符号链接已删除。 |
+| `git diff --check` | 通过 | 门禁执行后无输出。 |
+| `git status --short --branch` | 通过 | 门禁执行后为分支 `pkg`，工作区干净。 |
 
-WU1 仅文档审计；最终门禁由 WU6 重新登记。
+证据边界：未运行、恢复或绕过 qualification 分组，未读取 qualification 未跟踪图像，未修改资格历史、样本标签、冻结参数或 P2。269.361 ms 与 0.152 ms 均为开发机数值，不是工控机数据；§4 的工控机证据仍仅对应用户确认的 `a970bb5`，无原始明细。
 
-### 5.1 WU3 开发机证据
+### 5.2 WU0/DF-1 历史门禁
+
+- `cargo fmt --check`、Clippy 通过；`cargo test --all-targets --all-features` 为 515 passed、0 failed。
+- `--check-reports` 报告有效且未读资格图像、未执行 qualification；Nix 构建成功并移除 `result`。
+- 该历史结果不替代 WU6-A 的 522 项最终候选门禁，也不替代本文逐项映射。
+
+### 5.3 WU3 开发机证据
 
 - `cargo test color`：52 passed；`cargo test shape`：相关目标合计 127 passed（lib 116、`config_codec` 2、`edit_workflow` 2、`inspection_core` 7）；`cargo test --test inspection_core`：12 passed。
 - synthetic：committed manifest 14/14 逐样本通过；tuning：本机 ignored 冻结资产存在，4/4 通过。未运行 qualification。
@@ -134,19 +150,19 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 - 取消：11/11 已批准观察类别均 `partial_result=false`，最大观察延迟 0.253 ms；开发机数据，不替代工控机确认。
 - `--check-reports`：通过，明确 `qualification_images_read=false qualification_executed=false`；格式、Clippy、diff 检查通过。
 
-### 5.2 Reviewer 检查点 A
+### 5.4 Reviewer 检查点 A
 
 - 累计范围：WU2～WU4，提交 `2deca78`、`fc4de10`、`7dd1913` 及对应记录提交。
 - Reviewer：PASS，无 blocker、无 major；确认 G2-1～G4-2 的测试有效、无 sleep、无生产语义或资格历史变化，可进入 WU5。
 - 监督者复验：`cargo test scheme` 118 项、`cargo test inspection::actor::tests` 22 项通过；累计 `src/` 变化只有 6 个测试文件。
 - 监督者再次执行 synthetic 14/14、tuning 4/4、最大工作量、11/11 取消和报告检查全部通过；qualification 图像未读、qualification 未执行。
 
-### 5.3 WU5-D GUI 纯逻辑与 WU5 集成
+### 5.5 WU5-D GUI 纯逻辑与 WU5 集成
 
 - GUI 纯状态/视图辅助回归：`gui::update_tests` 18、`gui::roi::tests` 2、`gui::preview_geometry::tests` 5、`gui::leave::tests` 3、`gui::tests` 18、`gui::tests::messages` 2 项通过，覆盖命令锁定、颜色/轮廓候选失效与取消、ROI/图元及固定 Frame 几何、结构化中文错误映射、未保存离开确认和可靠退出。此证据不声称手工 GUI 操作验收。
 - 原请求过滤器 `gui::error_mapping::tests` 与 `gui_tests` 各执行 0 项，未记为通过；核对源码后使用真实模块路径 `gui::tests::messages` 与 `gui::tests`，分别通过 2、18 项。
-- WU5 组合回归：`color_extraction_workflow` 2、`edit_workflow` 4、`production_workflow` 2、`application_workflow` 1、`shutdown_workflow` 2、`v1_acceptance` 3 项通过；与 G5-1～G5-3 已登记的真实轮廓编辑、混合固定 Plan/Frame/Presentation、跨模式会话隔离证据共同支持 WU5 自动化验收。
-- `cargo fmt --check`、Clippy 与 `git diff --check` 通过。WU5-D 未新增测试或修改生产/GUI 代码，未运行 qualification；继续使用用户对 `a970bb5` 的工控机 GUI 手工确认，无新增生产 GUI 变化，因此无需复测。WU6 未开始。
+- WU5 组合回归：`color_extraction_workflow` 2、`edit_workflow` 4、`production_workflow` 2、`application_workflow` 1、`shutdown_workflow` 2、`v1_acceptance` 3 项通过；与 G5-1～G5-3 已登记证据共同支持 WU5 自动化验收。
+- WU5-D 的格式、Clippy 与 diff 检查通过；未新增测试或修改生产/GUI 代码，未运行 qualification。Reviewer 检查点 B 已 PASS；Latest Frame 确定性等待加固提交为 `1bb8bbd`。
 
 ## 6. P2 状态与无隐式依赖审计
 
