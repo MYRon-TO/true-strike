@@ -14,7 +14,8 @@
 | WU0 | 完成 | `653af99` | DF-1 修复后格式、Clippy、全量测试、报告只读检查、Nix 构建和 diff 检查全部通过；基础门禁解除。 |
 | WU1 | 完成 | `eed5fb8` | P0-1～P1-5、阶段 7 自动化矩阵及 P2 无隐式依赖审计已登记；12 个真实缺口唯一分配至 WU2～WU5。 |
 | WU2 | 完成 | `2deca78` | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
-| WU3～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G3-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
+| WU3 | 完成（待提交） | — | G3-1～G3-3 已由字段级颜色候选断言、committed synthetic 14/14 生产路径回归、最大工作量与 11 类确定性取消证据关闭；仅测试与记录变化。 |
+| WU4～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G4-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
 
 ## 工控机确认
 
@@ -60,6 +61,15 @@
 - 过滤器修正：原计划中的 `gui::expression_tests`、`gui::reference_candidates_tests`、`app_controller::actor_tests` 各执行 0 项；监督者确认是模块路径错误并将权威计划修正为 `gui::expression::tests`、`gui::reference_candidates::tests`、`app_controller::actor::tests`。正确过滤器分别通过 10、14、48 项。
 - 验证：`config_codec` 10、`config_domain` 5、`edit_workflow_stage2` 1、`scheme` 118、`gui::expression::tests` 10、`gui::reference_candidates::tests` 14、`gui::update_tests` 18、`app_controller::actor::tests` 48、`gui::leave::tests` 3，均 0 failed；格式、Clippy、diff 检查通过。
 - 边界：未运行 qualification；未修改生产代码、公共类型、正式规约、资格材料或 GUI 行为。
+
+## WU3：颜色、轮廓与资格证据回归
+
+- 状态：完成（待提交）。只关闭 G3-1～G3-3，不表示 WU4～WU6 或 v2 发布验收完成。
+- G3-1：复用 `gui::color_extraction::tests::confirm_builds_one_replace_and_preserves_every_non_target_value` 证明已有阶段确认只替换 target 并保留 roi+tolerance；增强 `gui::update_tests::forms::new_color_candidate_is_applied_only_to_the_insert_form`，以非推荐用户 tolerance 和独立 ROI 字段快照证明新建阶段提取不自动改写，确认仅替换 target。
+- G3-2：`--group synthetic` 使用 committed manifest 和当前提取/匹配实现逐样本 14/14 通过；有限正负平移/旋转匹配，超限平移、超限旋转、局部破损、额外干扰及相似错误图案均不匹配。未读取 qualification 图像，未运行 qualification。
+- G3-3：具名测试验证最大 fixture 使用 1280×720、8192 点、±16 px、±8°；`--max-workload` 开发机 release 为 265.170 ms，保守峰值 18,624,512 bytes。`--cancellation` 对 ROI 行、横/纵平滑、Sobel/NMS、滞后队列、模板输出前、距离正/反向、搜索批次、最终反向候选、输出构造前共 11 类确定性注入均 `partial_result=false`，最大 0.253 ms。
+- 验证：`cargo test color` 52 passed；`cargo test shape` 相关目标 127 passed；`cargo test --test inspection_core` 12 passed；synthetic 14/14、tuning 4/4；最大工作量、11/11 取消、报告只读检查、格式、Clippy、diff 检查全部通过。
+- 证据边界：tuning 使用本机已存在 ignored 冻结资产；性能/取消数值是开发机结果，不是工控机数据。`--check-reports` 明确 `qualification_images_read=false qualification_executed=false`；首次 2/4 与授权重试 4/4 历史未变。
 
 ## 批准偏差与遗留问题
 

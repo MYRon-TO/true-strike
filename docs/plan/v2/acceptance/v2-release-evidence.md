@@ -57,8 +57,8 @@
 | 黑白灰忽略 Hue | 同上 | `achromatic::approved_rgb_samples_have_the_expected_classification`、`target_thresholds_are_inclusive_and_target_only` | 已覆盖 |
 | 忽略 Hue 时 S/V 可拒绝 | 同上 | `achromatic::ignored_hue_skips_only_hue_condition_and_keeps_hue_outputs` | 已覆盖 |
 | 提取与正式算子一致 | `color_measurement.rs`、`color_mean_match.rs` | `execution::operator_fields_are_identical_to_shared_measurement` | 已覆盖 |
-| 应用候选只改 target | App Controller/GUI apply 路径 | 流程测试覆盖成功，但缺少 parameters 前后字段级断言 | 缺口 G3-1 |
-| tolerance 从不自动覆盖 | 同上 | 规约明确禁止；现有测试未覆盖新建与重提取应用两条路径 | 缺口 G3-1 |
+| 应用候选只改 target | App Controller/GUI apply 路径 | `gui::color_extraction::tests::confirm_builds_one_replace_and_preserves_every_non_target_value` 对已有阶段逐字段比较前后 `roi`、`target`、`tolerance`；`gui::update_tests::forms::new_color_candidate_is_applied_only_to_the_insert_form` 对新建表单确认提取只替换 target，保留用户 ROI 与 tolerance | 已覆盖；G3-1 关闭 |
+| tolerance 从不自动覆盖 | 同上 | 上述已有阶段测试保留原 tolerance；新建阶段测试在提取前写入非推荐用户 tolerance，确认后字段级保持不变 | 已覆盖；G3-1 关闭 |
 
 ### 2.4 轮廓
 
@@ -67,9 +67,9 @@
 | 提取成功和质量失败 | `src/shape/` | shape extraction 单元测试及 `actor_tests::shape_extraction::mapping::every_extraction_error_has_the_exact_closed_mapping_and_cancelled_is_fatal` | 已覆盖 |
 | 新阶段先提取后插入 | App Controller + GUI new-stage editor | 局部 wiring 已覆盖，缺跨层闭环 | 缺口 G5-1 |
 | 重提取保持身份和容差 | App Controller + GUI existing-stage editor | `existing_stage_success_uses_explicit_roi_and_thresholds` 仅证明请求；缺应用后身份/容差断言 | 缺口 G5-1 |
-| 平移、旋转、超限、破损、干扰 | shape matcher | 资格报告 §“首次资格/授权重试”；synthetic 执行测试未完整锁定全部类别 | 缺口 G3-2 |
+| 平移、旋转、超限、破损、干扰 | shape matcher | `shape_qualification -- --group synthetic` 经 committed manifest 与当前提取/匹配生产实现逐样本通过 14/14：有限正负平移/旋转通过，超限平移/旋转、局部破损、额外干扰、相似错误图案不通过；未读取 qualification 图像 | 已覆盖；G3-2 关闭 |
 | 输出、测量、DecisionRule、可视化 | shape adapter/descriptor | `descriptor_is_complete_and_self_validating`、`adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`、`completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification` | 已覆盖 |
-| 最大输入和全部取消点 | shape codec/matcher | 最大模板测试存在；adapter pre-cancel 存在，缺生产路径全部取消注入点 | 缺口 G3-3 |
+| 最大输入和全部取消点 | shape codec/matcher | `qualification_runtime::tests::{maximum_fixture_uses_all_approved_limits,cancellation_covers_every_approved_class_without_partial_results}`；`--max-workload` 验证 1280×720、8192 点、±16 px、±8° 与 18,624,512 bytes；`--cancellation` 对 11 类观察点均 `partial_result=false`，最大 0.253 ms | 已覆盖；G3-3 关闭 |
 | 相同输入确定性 | shape matcher | `adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism` | 已覆盖 |
 
 ### 2.5 应用和并发
@@ -91,9 +91,9 @@
 | G2-2 / WU2 | 六类 mutation 各自原子，失败不产生局部草稿变化 | 已由成功完整候选表和失败完整输入快照关闭 | `scheme::mutation::tests::{six_stage_mutations_each_produce_exactly_one_atomic_candidate,six_stage_mutation_failures_leave_the_complete_input_unchanged}` |
 | G2-3 / WU2 | 版本冲突及响应/快照两种顺序收敛到最高版本；保存 I/O 失败不提交 revision、draft_version、模板/草稿；未保存确认可靠 | 已由 enter_edit 顺序测试、保存 I/O 完整快照/原文件测试及既有未保存组合测试关闭 | `app_controller::actor::tests::{enter_edit::stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders,validate_draft::save_io_failure_preserves_revision_version_and_complete_draft_snapshot}`；`scheme::storage::tests::write_failure_preserves_original` |
 | G2-4 / WU2 | 颜色+轮廓 DecisionField 全集且按上下文过滤；禁用/删除/替换后旧引用保留为 invalid，不自动修复 | 已由正式双算子全集/过滤测试及三类 invalid 状态保留测试关闭 | `gui::reference_candidates::tests::{formal_color_and_shape_fields_are_complete_and_exactly_type_filtered,statuses_preserve_original_ids_and_never_auto_select,registered_operator_replacement_reports_field_missing_and_preserves_ids}` |
-| G3-1 / WU3 | 应用颜色候选只替换 target，新建/重提取都不自动覆盖 tolerance | 成功流程未比较完整参数 | `src/app_controller/actor_tests/color_extraction.rs` 或 `tests/color_extraction_workflow.rs` |
-| G3-2 / WU3 | committed synthetic 经生产算子路径覆盖有限位姿通过、超限/破损/干扰失败，并与资格报告分类边界一致 | 单元和历史报告之间缺当前代码生产路径回归 | 轮廓 integration test；只读引用 `qualification/shape-qualification-report.md`，不得运行 qualification |
-| G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点发布 `Cancelled` 且不发布部分结果 | 仅 pre-cancel/最大模板分散覆盖 | `src/shape/*_tests.rs`、`shape_template_match/tests/execution.rs`，使用确定性 observer hook |
+| G3-1 / WU3 | 应用颜色候选只替换 target，新建/重提取都不自动覆盖 tolerance | 已由已有阶段完整参数前后比较及新建表单用户 ROI/tolerance 保留断言关闭 | `gui::color_extraction::tests::confirm_builds_one_replace_and_preserves_every_non_target_value`；`gui::update_tests::forms::new_color_candidate_is_applied_only_to_the_insert_form` |
+| G3-2 / WU3 | committed synthetic 经生产提取/匹配路径覆盖有限位姿通过、超限/破损/干扰/相似错误图案失败 | committed manifest 14 个样本由当前代码逐样本 14/14 通过；包含正负有限平移/旋转及五类要求的拒绝样本 | `cargo run --release --example shape_qualification -- --group synthetic`；qualification 未执行 |
+| G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点返回 `Cancelled` 且不发布部分结果 | 最大工作量按 1280×720 Frame/模板搜索、8192 点、±16 px、±8° 和已声明资源公式受界；11 类确定性取消注入均无部分结果 | `shape::qualification_runtime::tests::{maximum_fixture_uses_all_approved_limits,cancellation_covers_every_approved_class_without_partial_results}`；`--max-workload`；`--cancellation` |
 | G4-1 / WU4 | Busy、确定性超时、取消与旧会话仍忙组合遵守 ModeSessionId 和首因固定 | 各项分散，缺受控时钟/握手组合 | `src/inspection/actor_tests/`、`app_controller/actor_tests/return_home.rs` |
 | G4-2 / WU4 | Camera→Worker→Actor 关闭顺序可靠，候选 Frame、临时图像、距离变换和通道最终释放 | 终止测试没有资源 Drop/引用计数证明 | `src/app_controller/actor_tests/shutdown.rs`、`src/inspection/actor_tests/` |
 | G5-1 / WU5 | 新轮廓先成功提取再一次插入；重提取应用保持 StageId、display_name 与 tolerance | 跨 GUI/App Controller/Scheme 的最终草稿未直接断言 | `tests/shape_extraction_workflow.rs` 或新的端到端职责文件 |
@@ -126,6 +126,14 @@
 
 WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
+### 5.1 WU3 开发机证据
+
+- `cargo test color`：52 passed；`cargo test shape`：相关目标合计 127 passed（lib 116、`config_codec` 2、`edit_workflow` 2、`inspection_core` 7）；`cargo test --test inspection_core`：12 passed。
+- synthetic：committed manifest 14/14 逐样本通过；tuning：本机 ignored 冻结资产存在，4/4 通过。未运行 qualification。
+- 最大工作量：1280×720 Frame/模板搜索、8192 点、±16 px、±8°，保守峰值 18,624,512 bytes，开发机 release 265.170 ms；该值不是工控机数据。
+- 取消：11/11 已批准观察类别均 `partial_result=false`，最大观察延迟 0.253 ms；开发机数据，不替代工控机确认。
+- `--check-reports`：通过，明确 `qualification_images_read=false qualification_executed=false`；格式、Clippy、diff 检查通过。
+
 ## 6. P2 状态与无隐式依赖审计
 
 | P2 项 | 实施状态/正式归属 | P0/P1 无隐式依赖证据 | 结论 |
@@ -142,7 +150,7 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
 ### 非阻塞/待关闭
 
-- G3-1～G3-3、G4-1～G4-2、G5-1～G5-3：仍分别由 WU3～WU5 关闭；不得由执行者重新决定范围。
+- G4-1～G4-2、G5-1～G5-3：仍分别由 WU4～WU5 关闭；不得由执行者重新决定范围。
 - G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
 
 ### 范围外

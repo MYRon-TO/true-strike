@@ -127,6 +127,24 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
     extracted.target_s = 0.45;
     extracted.target_v = 0.67;
     shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    shell.insert_form.roi_x = "0.11".into();
+    shell.insert_form.roi_y = "0.22".into();
+    shell.insert_form.roi_width = "0.33".into();
+    shell.insert_form.roi_height = "0.44".into();
+    shell.insert_form.tolerance_h_deg = "27".into();
+    shell.insert_form.tolerance_s = "0.23".into();
+    shell.insert_form.tolerance_v = "0.19".into();
+    let before_roi = (
+        shell.insert_form.roi_x.clone(),
+        shell.insert_form.roi_y.clone(),
+        shell.insert_form.roi_width.clone(),
+        shell.insert_form.roi_height.clone(),
+    );
+    let before_tolerance = (
+        shell.insert_form.tolerance_h_deg.clone(),
+        shell.insert_form.tolerance_s.clone(),
+        shell.insert_form.tolerance_v.clone(),
+    );
     assert!(
         shell
             .color_extraction
@@ -138,6 +156,23 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
     assert_eq!(shell.insert_form.target_h_deg, "123");
     assert_eq!(shell.insert_form.target_s, "0.45");
     assert_eq!(shell.insert_form.target_v, "0.67");
+    assert_eq!(
+        (
+            shell.insert_form.roi_x.clone(),
+            shell.insert_form.roi_y.clone(),
+            shell.insert_form.roi_width.clone(),
+            shell.insert_form.roi_height.clone(),
+        ),
+        before_roi
+    );
+    assert_eq!(
+        (
+            shell.insert_form.tolerance_h_deg.clone(),
+            shell.insert_form.tolerance_s.clone(),
+            shell.insert_form.tolerance_v.clone(),
+        ),
+        before_tolerance
+    );
     assert!(matches!(shell.color_extraction, ColorExtractionState::Idle));
     assert!(shell.modify_observation.is_none());
     cleanup_shell(shell, barrier).await;
