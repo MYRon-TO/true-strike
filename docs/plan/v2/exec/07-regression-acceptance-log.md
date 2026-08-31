@@ -20,7 +20,9 @@
 | WU5-B（仅 G5-2） | 完成 | `ffc0309` | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
 | WU5-C（仅 G5-3） | 完成 | `a9cf6d9` | 具名应用级闭环证明未保存草稿 Test Plan、放弃后磁盘 Production Plan、会话身份隔离及保存重载；WU5-D、WU6 未开始。 |
 | WU5-D / WU5 自动化 | 完成 | `f42fad6` | GUI 纯状态/视图辅助回归及 WU5-A/B/C 集成组合全部通过；不作为手工 GUI 证据；Reviewer 检查点 B 前不进入 WU6。 |
-| WU6-A（最终质量门禁与发布证据） | 完成 | 未提交 | 候选 `efa95c43deef482f6dbca70a0a470f68a34be983` 的最终门禁全部通过；仅登记可复现证据，不完成阶段 7、不启动最终 Reviewer。 |
+| WU6-A（最终质量门禁与发布证据） | 完成 | `2b4c2d4` | 候选 `efa95c43deef482f6dbca70a0a470f68a34be983` 的最终门禁全部通过并形成可复现证据。 |
+| WU6-B（证据一致性与阶段清单收口） | 完成，待监督者验收/提交 | 待提交 | 四份阶段文档已统一自动化、工控机与资格边界；P0/P1 逐项映射及 G2-1～G5-3 均关闭；不启动最终 Reviewer。 |
+| 最终 Reviewer | 未开始 | — | 仅在 WU6-B 经监督者验收/提交后启动；当前不得写为通过。 |
 
 ## 工控机确认
 
@@ -130,7 +132,7 @@
 - 结论：PASS，无 blocker、无 major。
 - 监督者 git 核验：候选 `a8127e3` 的范围 `abbcff1..a8127e3` 仅包含 3 个测试文件和 3 个阶段文档，无 `src/`、`examples/` 或资格材料变化；核验时工作区干净。
 - Reviewer minor-3 已修复并提交 `1bb8bbd`：`tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives` 在检查结果字段前使用 `tokio::task::yield_now()` 条件等待 Latest Frame 的 `frame_id` 不同于接受 Frame，再保留前进断言，不依赖检查处理时长，无 sleep 或 wall-clock timeout。
-- 其余 minor 均不阻塞：`tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 的第二次等待可能命中陈旧 presentation；该问题在 WU5 前已存在且不影响 G5-1/2/3，本次不修改。“共80”仅为 Worker 返回摘要错误，未写入权威文档；权威计数为 GUI 命令计数 48（含 messages 重复）和 integration 14，不宣称唯一测试总数。颜色无图元已由图元恰为 4 个且 `source_stage_id` 全部为 shape 充分蕴含，不添加重复断言。
+- 其余 minor 均不阻塞：`tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 的第二次等待可能命中陈旧 Presentation；该问题在 WU5 前已存在且不影响 G5-1/2/3，本次不修改。颜色无图元已由图元恰为 4 个且 `source_stage_id` 全部为 shape 充分蕴含，不添加重复断言。
 
 ## WU6-A：最终质量门禁与可复现发布证据
 
@@ -149,10 +151,12 @@
 
 ## 批准偏差与遗留问题
 
-- 偏差：无。DF-1 仅实施批准的机械重命名、测试构造整理、报告路径修正和记录更新。
-- 阻塞：WU0 的 Clippy 与报告路径阻塞均已由 DF-1 关闭。
-- 已知问题骨架：后续 WU 尚未审计非阻塞和范围外问题。
-- P2：阶段 8 的单实例与启动期摄像头部署配置、阶段 9 的持久预览纹理均未实施；WU0 未验证 P0/P1 对其不存在隐式依赖，该项留待 WU1。
+- 偏差：无。
+- 阻塞：无。
+- 非阻塞：Reviewer B 指出 WU5 前既有的 `tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 第二次等待可能命中陈旧 Presentation；不影响 G5 证据，本阶段不修改。
+- 非阻塞证据限制：用户已确认 `a970bb5` 完成阶段 7 所需工控机端到端、性能、取消、GUI 和 30 分钟运行且无异常，但原始环境参数、逐项测量、资源曲线、定期采样和操作流水未导出。
+- 范围外：P2-1～P2-3 属阶段 8/9，未实施且不阻塞；WU1 已确认 P0/P1 无隐式依赖。
+- 最终 Reviewer：未开始，待 WU6-B 经监督者验收/提交。
 
 ## DF-1：修复 WU0 基线静态检查与报告路径
 

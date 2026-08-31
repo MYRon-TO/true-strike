@@ -1,6 +1,6 @@
 # v2 发布证据
 
-> 状态：阶段 7 WU5 自动化已完成，待监督者验收；WU6 最终门禁未开始。下表保留 WU2～WU5 缺口及其关闭证据，不表示阶段 7 或 v2 已完成发布验收。
+> 状态：阶段 7 WU6 已完成，待最终 Reviewer；WU6-A 记录提交 `2b4c2d4`，WU6-B 待监督者验收/提交。最终 Reviewer 尚未开始，本文不将其写为通过。下表保留逐项证据，不以 522 passed 汇总替代映射。
 
 ## 1. 范围与规约
 
@@ -12,15 +12,15 @@
 
 | 范围项 | 正式规约 | 实现符号或文件 | 具体证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| P0-1 配置格式 v2 与显示名称 | `Scope/v2.md` §5；`Contract/ConfigFileFormat.md`；`Contract/SchemeAndOperators.md` | `src/scheme/{codec,model,mutation,manager}.rs` | `tests/config_codec.rs::version_and_stage_display_name_wire_contract_is_strict`、`encode_is_canonical_validated_and_round_trips`；`tests/config_domain.rs` | 已实现；部分阶段 7 边界测试分配 WU2（G2-1～G2-3） |
-| P0-2 判定引用下拉 | `Scope/v2.md` §6；`Contract/SchemeAndOperators.md` 的 DecisionRule/DecisionField | `src/gui/{expression,reference_candidates}.rs`；`src/scheme/{expression,validation}.rs` | `gui::expression_tests::equality_and_ordering_constraints_cover_all_operators_without_conversion`、`local_reference_resolution_distinguishes_valid_invalid_and_unknown_types`；`tests/edit_workflow_stage2.rs::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test` | 已实现；候选完整性与失效引用边界分配 WU2（G2-4） |
+| P0-1 配置格式 v2 与显示名称 | `Scope/v2.md` §5；`Contract/ConfigFileFormat.md`；`Contract/SchemeAndOperators.md` | `src/scheme/{codec,model,mutation,manager}.rs` | `tests/config_codec.rs::version_and_stage_display_name_wire_contract_is_strict`、`encode_is_canonical_validated_and_round_trips`；`tests/config_domain.rs` | 已覆盖；G2-1～G2-3 关闭 |
+| P0-2 判定引用下拉 | `Scope/v2.md` §6；`Contract/SchemeAndOperators.md` 的 DecisionRule/DecisionField | `src/gui/{expression,reference_candidates}.rs`；`src/scheme/{expression,validation}.rs` | `gui::expression_tests::equality_and_ordering_constraints_cover_all_operators_without_conversion`、`local_reference_resolution_distinguishes_valid_invalid_and_unknown_types`；`tests/edit_workflow_stage2.rs::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test` | 已覆盖；G2-4 关闭 |
 | P0-3 无彩色 Hue | `Scope/v2.md` §8；`Operators/ColorMeanMatch.md` 的无彩色判定 | `src/scheme/operators/color_mean_match.rs` | `color_mean_match_tests::achromatic::target_thresholds_are_inclusive_and_target_only`、`ignored_hue_skips_only_hue_condition_and_keeps_hue_outputs`、`chromatic_target_uses_shortest_circular_hue_distance` | 已覆盖 |
-| P0-4 ROI HSV 提取 | `Scope/v2.md` §7；`Contract/ExecutionAndCancellation.md` 的提取命令；`Operators/ColorMeanMatch.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/scheme/operators/color_measurement.rs`；`src/gui/update.rs` | `app_controller::actor_tests::color_extraction::successful_response_observes_idle_and_preserves_draft_file_and_presentation`、`new_stage_source_extracts_without_an_existing_draft_stage`；`tests/color_extraction_workflow.rs` | 已实现；应用仅改 target/不改 tolerance 的直接断言分配 WU3（G3-1） |
-| P1-1 轮廓表示与算法 | `Scope/v2.md` §9.1～9.4；`Operators/ShapeTemplateMatch.md` | `src/shape/`；`src/scheme/operators/shape_template_match/` | `shape_template_match::tests::execution::adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`；`relations::maximum_template_builds_immutably_and_oversized_declarations_fail_bounded` | 已实现；资格生产路径与取消点补证分配 WU3（G3-2、G3-3） |
+| P0-4 ROI HSV 提取 | `Scope/v2.md` §7；`Contract/ExecutionAndCancellation.md` 的提取命令；`Operators/ColorMeanMatch.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/scheme/operators/color_measurement.rs`；`src/gui/update.rs` | `app_controller::actor_tests::color_extraction::successful_response_observes_idle_and_preserves_draft_file_and_presentation`、`new_stage_source_extracts_without_an_existing_draft_stage`；`tests/color_extraction_workflow.rs` | 已覆盖；G3-1 关闭 |
+| P1-1 轮廓表示与算法 | `Scope/v2.md` §9.1～9.4；`Operators/ShapeTemplateMatch.md` | `src/shape/`；`src/scheme/operators/shape_template_match/` | `shape_template_match::tests::execution::adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`；`relations::maximum_template_builds_immutably_and_oversized_declarations_fail_bounded` | 已覆盖；G3-2、G3-3 关闭 |
 | P1-2 轮廓算子 | `Scope/v2.md` §9.5；`Contract/OperatorDescriptor.md`；`Operators/ShapeTemplateMatch.md` | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/scheme/operators/mod.rs` | `shape_template_match::tests::descriptor::descriptor_is_complete_and_self_validating` | 已覆盖 |
 | P1-3 ROI 提取、预览、确认 | `Scope/v2.md` §10；`Contract/UseCases.md`；`Contract/Messages.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/gui/{update,shape_authoring}.rs` | `tests/edit_workflow/real_shape_loop.rs::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract` 串联真实生产提取、单次 Insert/Replace、冲突不重试及最终草稿/保存重载字段级断言；GUI 单 mutation/取消零 mutation 由 `gui::update_tests::shape_confirm` 具名测试覆盖 | 已覆盖；G5-1 关闭 |
 | P1-4 结果与可视化 | `Scope/v2.md` §11；`Contract/Messages.md` 的 Visualization/InspectionPresentation；`Operators/ShapeTemplateMatch.md` 的输出 | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/app_controller/snapshot.rs`；`src/gui/result_views.rs` | `tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives` 串联接受时固定 Frame/Plan/身份、有序双算子输出及 shape 四类在界图元；Failed/Cancelled 无部分结果复用 `inspection_core::failed_and_cancelled_are_distinct_end_to_end_and_release_inputs` 与 `inspection::actor::tests::outcomes` | 已覆盖；G5-2 关闭 |
-| P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；WU5-A/B/C 跨层闭环与 WU5-D GUI 纯逻辑组合；用户对 `a970bb5` 的工控机确认（§4） | WU5 自动化完成，待监督者验收；WU6 最终门禁未开始 |
+| P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；WU5-A/B/C 跨层闭环与 WU5-D GUI 纯逻辑组合；用户对 `a970bb5` 的工控机确认（§4） | P0/P1 逐项映射与 WU6 门禁完成；待最终 Reviewer |
 
 规约一致性结论：对稳定字段、错误码、单位、GUI 文本、固定 Frame、`StageId`、`ModeSessionId`、`draft_version`、候选所有权、Visualization 坐标和 Plan 身份，以及两个正式描述符的参数顺序、DecisionField、测量、图元、取消值和资源上限进行静态对照，未发现需要行为裁决的冲突；本 WU 未修改正式规约。
 
@@ -105,8 +105,8 @@
 - 权威材料：`docs/plan/v2/qualification/shape-qualification-report.md`、`shape-samples.md`、`shape-tuning-report.md`。
 - 历史证据保持不变：首次 held-out 分类 2/4 通过；确认采集平移错误后，唯一一次用户授权重试 4/4 通过。
 - 阶段 4 参考工控机门禁由用户明确豁免；开发机性能和取消数据不是参考工控机证据。
-- qualification 执行次数已消耗，`--group qualification` 永久关闭；WU1 未运行测试或该分组。
-- WU0 `--check-reports` 通过并确认 `qualification_images_read=false qualification_executed=false`。
+- qualification 执行次数已消耗，`--group qualification` 永久关闭；WU6 未运行、恢复或绕过该分组。
+- WU6 当前只运行 synthetic 14/14、tuning 4/4、最大工作量、取消和 `--check-reports`；报告检查明确 `qualification_images_read=false qualification_executed=false`。资格文件及首次 2/4、唯一授权重试 4/4、设备豁免历史均未修改。
 
 ## 4. 工控机确认
 
@@ -176,12 +176,12 @@
 
 ### 阻塞
 
-- 无已知规约冲突；若后续补测暴露行为冲突，必须停止并提交监督者裁决。
+- 无。
 
-### 非阻塞/待关闭
+### 非阻塞
 
-- G5-1～G5-3 已分别由 WU5-A～WU5-C 关闭；WU5-D GUI 纯逻辑回归与 WU5 自动化组合已完成，待监督者验收；WU6 未开始。
-- G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
+- Reviewer B 指出 WU5 前既有的 `tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 第二次等待可能命中陈旧 Presentation；不影响 G5 证据，本阶段不修改。
+- 工控机验收的数据来源仅为用户对 `a970bb5` 的完成且无异常确认；原始环境参数、逐项测量、资源曲线、定期采样和操作流水未导出。这是证据粒度限制，不改写为原始明细存在。
 
 ### 范围外
 
@@ -190,3 +190,12 @@
 ## 8. WU0/DF-1 证据引用
 
 WU0/DF-1 的机械修复、报告路径修正和完整门禁记录见 `docs/plan/v2/exec/07-regression-acceptance-log.md`；其结果不改变 GUI 行为，不使 `a970bb5` 工控机证据失效。
+
+## 9. 阶段收口摘要
+
+- P0-1～P1-5 已逐项映射到正式规约、实现和具名自动化/手工证据；阶段 7 §4～§6、§8、§9 清单已按对应证据收口。
+- 唯一缺口 G2-1～G5-3 全部关闭；最终门禁通过：格式、Clippy、21 个测试目标 522 passed/0 failed（17 个非零目标）、synthetic 14/14、tuning 4/4、最大工作量 269.361 ms / 18,624,512 bytes、取消 11/11 / 0.152 ms、报告只读检查和 Nix 构建均通过，`result` 已删除。
+- 工控机状态仅依据用户确认：`a970bb5` 已完成阶段 7 所需端到端、性能、取消、GUI 和 30 分钟运行且无异常；原始明细未导出。
+- qualification 未在 WU6 执行；继续引用冻结报告的首次 2/4、唯一授权重试 4/4 和设备豁免历史，报告检查确认 `qualification_images_read=false qualification_executed=false`。
+- P2-1～P2-3 属阶段 8/9 范围外，不阻塞 P0/P1 收口。
+- 阻塞为无；§7 两项非阻塞事项如实保留。WU6 完成待监督者验收/提交，最终 Reviewer 尚未开始。
