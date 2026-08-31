@@ -15,7 +15,7 @@
 | WU1 | 完成 | `eed5fb8` | P0-1～P1-5、阶段 7 自动化矩阵及 P2 无隐式依赖审计已登记；12 个真实缺口唯一分配至 WU2～WU5。 |
 | WU2 | 完成 | `2deca78` | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
 | WU3 | 完成 | `fc4de10` | G3-1～G3-3 已由字段级颜色候选断言、committed synthetic 14/14 生产路径回归、最大工作量与 11 类确定性取消证据关闭；仅测试与记录变化。 |
-| WU4 | 完成，待 Reviewer 检查点 A | — | G4-1～G4-2 已由确定性 Actor 组合、资源引用释放和既有关闭确认边界关闭；仅测试与记录变化。 |
+| WU4 | 完成，待 Reviewer 检查点 A | `7dd1913` | G4-1～G4-2 已由确定性 Actor 组合、资源引用释放和既有关闭确认边界关闭；仅测试与记录变化。 |
 | WU5～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G5-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
 
 ## 工控机确认
@@ -74,7 +74,7 @@
 
 ## WU4：Actor、并发、取消、关机与资源回归
 
-- 状态：实现与验证完成，等待监督者安排 Reviewer 检查点 A；只关闭 G4-1～G4-2，不表示 G5、WU6 或 v2 发布验收完成。
+- 状态：实现与验证完成；提交 `7dd1913`，等待监督者安排 Reviewer 检查点 A。只关闭 G4-1～G4-2，不表示 G5、WU6 或 v2 发布验收完成。
 - G4-1：新增 `inspection::actor::tests::timers::timeout_busy_and_session_cancellation_keep_original_identity_and_first_reason`，使用受控时钟组合证明运行中第二会话收到携带原 inspection_id 的 Busy，错误 ModeSessionId 取消无效，到时后 Timeout 首因不被错误或正确会话的后续取消覆盖；复用 `app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` 证明 ReturnHome、旧事件过滤和新会话仍忙。
 - G4-2：新增 `inspection::worker::tests::rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker_boundaries`，以 Weak 引用证明 Worker 忙拒绝及完成输出边界释放任务 Frame/Plan；复用 shutdown workflow 的真实生命周期 Camera 停止/关闭确认、App Controller 三阶段关闭确认、晚到 InspectionEvent 通道载荷 Frame 释放、actor 丢弃 Presentation 资源，以及 shape 全取消点无部分结果，覆盖规约可观察资源而不暴露内部缓冲。
 - 验证：App Controller actor 48、Inspection actor 22、Inspection worker 5、Camera actor 11、Frame Store 6、camera_actor 1、shutdown_workflow 2，均 0 failed；格式、Clippy、diff 检查通过。
