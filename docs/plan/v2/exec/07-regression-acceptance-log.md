@@ -17,7 +17,7 @@
 | WU3 | 完成 | `fc4de10` | G3-1～G3-3 已由字段级颜色候选断言、committed synthetic 14/14 生产路径回归、最大工作量与 11 类确定性取消证据关闭；仅测试与记录变化。 |
 | WU4 | 完成，Reviewer 检查点 A 通过 | `7dd1913` | G4-1～G4-2 已关闭；Reviewer 无 blocker/major，监督者复验通过。 |
 | WU5-A（仅 G5-1） | 完成 | `d0712da` | 真实生产 shape 提取闭环证明先提取后单次 Insert、重提取单次 Replace、失败/取消零 mutation、冲突不重试和最终字段级草稿；G5-2、G5-3 及 WU5-D 未开始。 |
-| WU5-B（仅 G5-2） | 完成，待提交 | - | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
+| WU5-B（仅 G5-2） | 完成 | `ffc0309` | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
 | WU5 后续、WU6 | 未开始 | — | G5-3 及 WU5-D 保持未关闭；WU6 依赖完整 WU5。 |
 
 ## 工控机确认
@@ -100,7 +100,7 @@
 
 ## WU5-B：G5-2 混合 Plan 固定输入与 Presentation
 
-- 状态：完成，已通过监督者验收，待提交；只关闭 G5-2。G5-3、WU5-D 均未开始。
+- 状态：完成，已通过监督者验收；提交 `ffc0309`。只关闭 G5-2。G5-3、WU5-D 均未开始。
 - 跨层证据：新增 `tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives`，由确定性 1280×720 合成 Frame 构建真实颜色+轮廓 Plan，经 App Controller、Inspection Actor/Worker 和生产算子完成检查；不使用 sleep 或真实未跟踪图像。
 - 固定输入：接受后改写配置来源中的阶段显示名与顺序，并等待 Latest Frame 前进；Presentation 仍自持有 metadata.frame_id 对应 Frame，metadata 等于接受响应，stage identities 保持接受时 Plan 的 StageId、顺序和显示名。
 - 输出与图元：stage_outputs 严格按 Plan 为 color、shape；color 不贡献图元，shape 恰好贡献 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 四类，source_stage_id 均为 shape StageId，PixelRect/PixelPointSet 坐标均在固定 Frame 界内。Failed/Cancelled 不泄漏部分结果复用 `inspection_core::failed_and_cancelled_are_distinct_end_to_end_and_release_inputs` 与 `inspection::actor::tests::outcomes` 既有直接证据。
