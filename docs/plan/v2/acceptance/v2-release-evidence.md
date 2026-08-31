@@ -1,87 +1,153 @@
 # v2 发布证据
 
-> 状态：阶段 7 WU0 经 DF-1 修复后基础门禁通过；本文仍是发布证据骨架，不代表阶段 7 或 v2 已完成发布验收。
+> 状态：阶段 7 WU1 规约、范围和现有覆盖审计已通过监督者验收；下表中的“缺口”是 WU2～WU5 的唯一补齐范围，不代表阶段 7 或 v2 已完成发布验收。
 
 ## 1. 范围与规约
 
-- 候选基线：分支 `pkg`，HEAD `a970bb5a9a0ff2e05f9f2c77c706bc04a9a0f651`。
-- 发布范围：v2 P0、P1；阶段 7 冻结功能，不新增用户功能。
-- 正式规约、实现和逐项证据映射：待 WU1 审计。
-- 阶段 1～6 的执行日志均将所属步骤或 WU 标记完成；当前集成状态的 WU0 自动化基础门禁已通过。
+- 候选基线：分支 `pkg`；WU0 基线 `a970bb5a9a0ff2e05f9f2c77c706bc04a9a0f651`，WU0/DF-1 记录提交 `653af99`、`9d387c4`。
+- 发布范围：`docs/core/Scope/v2.md` §4～§11、§13 定义的 P0、P1 与验收要求；阶段 7 冻结功能，不新增用户功能。
+- 审计方法：逐项对照正式规约、实现文件/符号和具名测试；WU0 的 515 项汇总不作为逐项证据。
 
-## 2. 自动化回归矩阵
+### 1.1 P0/P1 可追溯表
 
-| 领域 | 规约/范围项 | 实现 | 自动化或其他证据 | 状态 |
+| 范围项 | 正式规约 | 实现符号或文件 | 具体证据 | 状态 |
 | --- | --- | --- | --- | --- |
-| 配置与草稿 | 待 WU1 逐项登记 | 待登记 | WU0 全量测试通过；不足以替代逐项映射 | 待审计 |
-| 表达式 | 待 WU1 逐项登记 | 待登记 | WU0 全量测试通过；不足以替代逐项映射 | 待审计 |
-| 颜色 | 待 WU1 逐项登记 | 待登记 | WU0 全量测试通过；不足以替代逐项映射 | 待审计 |
-| 轮廓 | 待 WU1 逐项登记 | 待登记 | WU0 全量测试与报告只读检查通过 | 待审计 |
-| Actor、并发与资源 | 待 WU1 逐项登记 | 待登记 | WU0 全量测试通过；不足以替代逐项映射 | 待审计 |
-| 端到端与 GUI 纯逻辑 | 待 WU1/WU5 登记 | 待登记 | 用户工控机确认；自动化逐项映射待审计 | 待审计 |
+| P0-1 配置格式 v2 与显示名称 | `Scope/v2.md` §5；`Contract/ConfigFileFormat.md`；`Contract/SchemeAndOperators.md` | `src/scheme/{codec,model,mutation,manager}.rs` | `tests/config_codec.rs::version_and_stage_display_name_wire_contract_is_strict`、`encode_is_canonical_validated_and_round_trips`；`tests/config_domain.rs` | 已实现；部分阶段 7 边界测试分配 WU2（G2-1～G2-3） |
+| P0-2 判定引用下拉 | `Scope/v2.md` §6；`Contract/SchemeAndOperators.md` 的 DecisionRule/DecisionField | `src/gui/{expression,reference_candidates}.rs`；`src/scheme/{expression,validation}.rs` | `gui::expression_tests::equality_and_ordering_constraints_cover_all_operators_without_conversion`、`local_reference_resolution_distinguishes_valid_invalid_and_unknown_types`；`tests/edit_workflow_stage2.rs::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test` | 已实现；候选完整性与失效引用边界分配 WU2（G2-4） |
+| P0-3 无彩色 Hue | `Scope/v2.md` §8；`Operators/ColorMeanMatch.md` 的无彩色判定 | `src/scheme/operators/color_mean_match.rs` | `color_mean_match_tests::achromatic::target_thresholds_are_inclusive_and_target_only`、`ignored_hue_skips_only_hue_condition_and_keeps_hue_outputs`、`chromatic_target_uses_shortest_circular_hue_distance` | 已覆盖 |
+| P0-4 ROI HSV 提取 | `Scope/v2.md` §7；`Contract/ExecutionAndCancellation.md` 的提取命令；`Operators/ColorMeanMatch.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/scheme/operators/color_measurement.rs`；`src/gui/update.rs` | `app_controller::actor_tests::color_extraction::successful_response_observes_idle_and_preserves_draft_file_and_presentation`、`new_stage_source_extracts_without_an_existing_draft_stage`；`tests/color_extraction_workflow.rs` | 已实现；应用仅改 target/不改 tolerance 的直接断言分配 WU3（G3-1） |
+| P1-1 轮廓表示与算法 | `Scope/v2.md` §9.1～9.4；`Operators/ShapeTemplateMatch.md` | `src/shape/`；`src/scheme/operators/shape_template_match/` | `shape_template_match::tests::execution::adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`；`relations::maximum_template_builds_immutably_and_oversized_declarations_fail_bounded` | 已实现；资格生产路径与取消点补证分配 WU3（G3-2、G3-3） |
+| P1-2 轮廓算子 | `Scope/v2.md` §9.5；`Contract/OperatorDescriptor.md`；`Operators/ShapeTemplateMatch.md` | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/scheme/operators/mod.rs` | `shape_template_match::tests::descriptor::descriptor_is_complete_and_self_validating` | 已覆盖 |
+| P1-3 ROI 提取、预览、确认 | `Scope/v2.md` §10；`Contract/UseCases.md`；`Contract/Messages.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/gui/{update,shape_authoring}.rs` | `shape_extraction::extraction_tests::new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data`、`existing_stage_success_uses_explicit_roi_and_thresholds`；`gui::update_tests::shape_edit::shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits` | 已实现；先提取后插入及重提取身份/容差跨层断言分配 WU5（G5-1） |
+| P1-4 结果与可视化 | `Scope/v2.md` §11；`Contract/Messages.md` 的 Visualization/InspectionPresentation；`Operators/ShapeTemplateMatch.md` 的输出 | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/app_controller/snapshot.rs`；`src/gui/result_views.rs` | `shape_template_match::tests::execution::completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification`；`app_controller::snapshot_tests::production_stage_projection_filters_preserves_order_roi_and_ownership` | 已实现；混合 Plan 的来源 StageId/固定 Frame 跨层证据分配 WU5（G5-2） |
+| P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；用户对 `a970bb5` 的工控机确认（§4） | 进行中；G2～G5 及 WU6 最终门禁完成后关闭 |
 
-WU0 的 `cargo test --all-targets --all-features` 汇总为 515 passed、0 failed，覆盖 20 个测试二进制/目标；其中若干 example 测试目标为 0 tests。该汇总不等同于阶段 7 要求的逐项覆盖矩阵。
+规约一致性结论：对稳定字段、错误码、单位、GUI 文本、固定 Frame、`StageId`、`ModeSessionId`、`draft_version`、候选所有权、Visualization 坐标和 Plan 身份，以及两个正式描述符的参数顺序、DecisionField、测量、图元、取消值和资源上限进行静态对照，未发现需要行为裁决的冲突；本 WU 未修改正式规约。
+
+## 2. 阶段 7 自动化回归矩阵
+
+“缺口”行的编号与 §2.6 唯一缺口清单一致。
+
+### 2.1 配置与草稿
+
+| 要求（阶段 7 §5.1） | 实现 | 具体自动化证据 | 状态 |
+| --- | --- | --- | --- |
+| 严格 v2 读写和版本拒绝 | `src/scheme/codec.rs` | `tests/config_codec.rs::version_and_stage_display_name_wire_contract_is_strict`、`strict_syntax_required_fields_and_outer_field_order_are_enforced`、`encode_is_canonical_validated_and_round_trips` | 已覆盖 |
+| display_name 校验、修改、StageId 稳定 | `src/scheme/{model,mutation}.rs` | codec 上述测试；mutation/引用存在分散测试，但未直接覆盖重复名称及修改后引用稳定 | 缺口 G2-1 |
+| 插入、删除、移动、启停、替参、保存 | `src/scheme/mutation.rs`、`manager.rs` | `tests/config_domain.rs`、`tests/edit_workflow_stage2.rs` 有主路径，缺少单 mutation 原子性汇总边界 | 缺口 G2-2 |
+| 模板编解码、完整性、资源上限 | `src/shape/template.rs`；shape 参数验证 | `tests/config_codec.rs::malformed_shape_template_decodes_but_is_config_invalid`、`maximum_shape_template_round_trips_canonically_and_builds_a_plan`；`relations::template_codec_failures_share_external_code_and_keep_structured_reason` | 已覆盖 |
+| 草稿冲突、响应/快照乱序、未保存确认 | `src/app_controller/actor/`；`src/gui/update.rs` | 已有版本冲突与 GUI 状态测试未形成两种观察顺序和更高版本组合 | 缺口 G2-3 |
+| 保存失败无 revision/draft_version/template 部分提交 | `src/scheme/manager.rs`；App Controller driver | `actor_tests::validate_draft::invalid_draft_can_be_repaired_and_saved_without_partial_commit` 不是 I/O 保存失败的完整三项断言 | 缺口 G2-3 |
+
+### 2.2 表达式
+
+| 要求（阶段 7 §5.2） | 实现 | 具体自动化证据 | 状态 |
+| --- | --- | --- | --- |
+| 多算子 DecisionField 候选 | `src/gui/reference_candidates.rs`；operator descriptors | 描述符分别有完整性测试；缺少颜色+轮廓同一草稿候选全集断言 | 缺口 G2-4 |
+| 上下文类型过滤 | `src/gui/expression.rs` | `gui::expression_tests::selected_paths_use_bool_for_root_and_logic_nodes`、`equality_and_ordering_constraints_cover_all_operators_without_conversion` | 已覆盖 |
+| 禁用、删除、替换后的失效引用 | `src/gui/reference_candidates.rs` | `local_reference_resolution_distinguishes_valid_invalid_and_unknown_types` 覆盖解析状态，但未逐 mutation 证明保留且不自动修复 | 缺口 G2-4 |
+| 完整静态类型和运行期求值 | `src/scheme/{validation,expression}.rs` | `tests/edit_workflow_stage2.rs::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test`；scheme expression tests | 已覆盖 |
+| 无隐式转换/自动引用修复 | 同上 | `gui::expression_tests::equality_and_ordering_constraints_cover_all_operators_without_conversion`、`stage_output_ref_round_trip_preserves_typed_ids_and_display_text_is_irrelevant` | 已覆盖 |
+
+### 2.3 颜色
+
+| 要求（阶段 7 §5.3） | 实现 | 具体自动化证据 | 状态 |
+| --- | --- | --- | --- |
+| 彩色目标圆周 Hue | `color_mean_match.rs` | `achromatic::chromatic_target_uses_shortest_circular_hue_distance` | 已覆盖 |
+| 黑白灰忽略 Hue | 同上 | `achromatic::approved_rgb_samples_have_the_expected_classification`、`target_thresholds_are_inclusive_and_target_only` | 已覆盖 |
+| 忽略 Hue 时 S/V 可拒绝 | 同上 | `achromatic::ignored_hue_skips_only_hue_condition_and_keeps_hue_outputs` | 已覆盖 |
+| 提取与正式算子一致 | `color_measurement.rs`、`color_mean_match.rs` | `execution::operator_fields_are_identical_to_shared_measurement` | 已覆盖 |
+| 应用候选只改 target | App Controller/GUI apply 路径 | 流程测试覆盖成功，但缺少 parameters 前后字段级断言 | 缺口 G3-1 |
+| tolerance 从不自动覆盖 | 同上 | 规约明确禁止；现有测试未覆盖新建与重提取应用两条路径 | 缺口 G3-1 |
+
+### 2.4 轮廓
+
+| 要求（阶段 7 §5.4） | 实现 | 具体自动化/报告证据 | 状态 |
+| --- | --- | --- | --- |
+| 提取成功和质量失败 | `src/shape/` | shape extraction 单元测试及 `actor_tests::shape_extraction::mapping::every_extraction_error_has_the_exact_closed_mapping_and_cancelled_is_fatal` | 已覆盖 |
+| 新阶段先提取后插入 | App Controller + GUI new-stage editor | 局部 wiring 已覆盖，缺跨层闭环 | 缺口 G5-1 |
+| 重提取保持身份和容差 | App Controller + GUI existing-stage editor | `existing_stage_success_uses_explicit_roi_and_thresholds` 仅证明请求；缺应用后身份/容差断言 | 缺口 G5-1 |
+| 平移、旋转、超限、破损、干扰 | shape matcher | 资格报告 §“首次资格/授权重试”；synthetic 执行测试未完整锁定全部类别 | 缺口 G3-2 |
+| 输出、测量、DecisionRule、可视化 | shape adapter/descriptor | `descriptor_is_complete_and_self_validating`、`adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism`、`completed_outcome_filters_outside_transformed_points_without_clamping_or_reclassification` | 已覆盖 |
+| 最大输入和全部取消点 | shape codec/matcher | 最大模板测试存在；adapter pre-cancel 存在，缺生产路径全部取消注入点 | 缺口 G3-3 |
+| 相同输入确定性 | shape matcher | `adapter_builds_from_parameters_and_executes_match_translation_nonmatch_and_determinism` | 已覆盖 |
+
+### 2.5 应用和并发
+
+| 要求（阶段 7 §5.5） | 实现 | 具体自动化/手工证据 | 状态 |
+| --- | --- | --- | --- |
+| Home/Edit/Production 端到端 | `src/app_controller/`、`src/gui/` | 用户对 `a970bb5` 的工控机确认；自动化分散于 workflow tests，缺单一跨模式闭环 | 缺口 G5-3 |
+| 提取串行和按钮锁定 | App Controller driver；GUI state | `shape_extraction::extraction_tests::blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state`；`shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits`；颜色对应 FIFO 测试 | 已覆盖 |
+| 固定 Frame 和 Plan | frame store；Inspection Plan | fixed-source 元数据测试；`actor_tests::test_inspection::accepted_test_plan_identity_survives_later_draft_display_name_edit`；缺混合 Plan/Visualization 跨层断言 | 缺口 G5-2 |
+| Busy、超时、取消、上一会话仍忙 | Inspection/App Controller actors | `test_request_uses_test_kind_and_actor_decides_busy`；`inspection::actor_tests::cancellation::return_home_matches_session_and_first_reason_remains_fixed`；超时资源边界未形成确定性组合 | 缺口 G4-1 |
+| ReturnHome 取消和旧事件过滤 | App Controller | `actor_tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` | 已覆盖 |
+| Camera/Worker/Actor 关机和释放 | lifecycle + actors | `actor_tests::shutdown::shutdown_is_unique_rejects_commands_and_terminates_after_components_close`、`shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation`；缺引用计数/Drop 或通道关闭的临时资源证明 | 缺口 G4-2 |
+
+### 2.6 唯一缺口清单（WU2～WU5）
+
+| 编号/归属 | 预期行为 | 现有证据不足 | 建议测试位置 |
+| --- | --- | --- | --- |
+| G2-1 / WU2 | 重复 display_name 合法；修改名称后 StageId 与引用不变；非法名称拒绝 | codec 证明线格式，未把三项域行为串联 | `tests/config_domain.rs`、`tests/edit_workflow_stage2.rs` |
+| G2-2 / WU2 | 六类 mutation 各自原子，失败不产生局部草稿变化 | 主路径分散，无逐 mutation 前后快照表 | `src/scheme/*_tests.rs` 或 `tests/edit_workflow_stage2.rs` |
+| G2-3 / WU2 | 版本冲突及响应/快照两种顺序收敛到最高版本；保存 I/O 失败不提交 revision、draft_version、模板；未保存确认可靠 | 缺组合与 I/O 失败后三项断言 | `src/gui/update_tests/`、`src/app_controller/actor_tests/` |
+| G2-4 / WU2 | 颜色+轮廓 DecisionField 全集且按上下文过滤；禁用/删除/替换后旧引用保留为 invalid，不自动修复 | 单算子/局部解析测试不足 | `src/gui/reference_candidates_tests.rs`、`expression_tests.rs` |
+| G3-1 / WU3 | 应用颜色候选只替换 target，新建/重提取都不自动覆盖 tolerance | 成功流程未比较完整参数 | `src/app_controller/actor_tests/color_extraction.rs` 或 `tests/color_extraction_workflow.rs` |
+| G3-2 / WU3 | committed synthetic 经生产算子路径覆盖有限位姿通过、超限/破损/干扰失败，并与资格报告分类边界一致 | 单元和历史报告之间缺当前代码生产路径回归 | 轮廓 integration test；只读引用 `qualification/shape-qualification-report.md`，不得运行 qualification |
+| G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点发布 `Cancelled` 且不发布部分结果 | 仅 pre-cancel/最大模板分散覆盖 | `src/shape/*_tests.rs`、`shape_template_match/tests/execution.rs`，使用确定性 observer hook |
+| G4-1 / WU4 | Busy、确定性超时、取消与旧会话仍忙组合遵守 ModeSessionId 和首因固定 | 各项分散，缺受控时钟/握手组合 | `src/inspection/actor_tests/`、`app_controller/actor_tests/return_home.rs` |
+| G4-2 / WU4 | Camera→Worker→Actor 关闭顺序可靠，候选 Frame、临时图像、距离变换和通道最终释放 | 终止测试没有资源 Drop/引用计数证明 | `src/app_controller/actor_tests/shutdown.rs`、`src/inspection/actor_tests/` |
+| G5-1 / WU5 | 新轮廓先成功提取再一次插入；重提取应用保持 StageId、display_name 与 tolerance | 跨 GUI/App Controller/Scheme 的最终草稿未直接断言 | `tests/shape_extraction_workflow.rs` 或新的端到端职责文件 |
+| G5-2 / WU5 | 混合 Plan 固定一次 Frame；Presentation 图元坐标及 source StageId 归属正确；草稿后改不改变已接受 Plan 身份 | 固定元数据、Plan 身份、图元各自覆盖，缺跨层组合 | `tests/inspection_workflow.rs` 或 App Controller 集成测试 |
+| G5-3 / WU5 | 自动化闭环遍历 Home→Edit（未保存草稿参与测试）→Production→ReturnHome，旧会话不污染 | 用户确认不能替代可复现自动化，现有 workflow 分散 | `tests/application_workflow.rs`（使用门闩/通道，不用 sleep） |
 
 ## 3. 轮廓资格
 
-- 权威材料：
-  - `docs/plan/v2/qualification/shape-qualification-report.md`
-  - `docs/plan/v2/qualification/shape-samples.md`
-  - `docs/plan/v2/qualification/shape-tuning-report.md`
+- 权威材料：`docs/plan/v2/qualification/shape-qualification-report.md`、`shape-samples.md`、`shape-tuning-report.md`。
 - 历史证据保持不变：首次 held-out 分类 2/4 通过；确认采集平移错误后，唯一一次用户授权重试 4/4 通过。
-- 阶段 4 参考工控机门禁由用户明确豁免；报告中的开发机性能和取消数据不是参考工控机证据。
-- qualification 执行次数已消耗，`--group qualification` 入口永久关闭；阶段 7 未运行该分组。
-- DF-1 修正只读报告路径后核对通过；输出确认 `qualification_images_read=false qualification_executed=false`。
+- 阶段 4 参考工控机门禁由用户明确豁免；开发机性能和取消数据不是参考工控机证据。
+- qualification 执行次数已消耗，`--group qualification` 永久关闭；WU1 未运行测试或该分组。
+- WU0 `--check-reports` 通过并确认 `qualification_images_read=false qualification_executed=false`。
 
 ## 4. 工控机确认
 
 用户确认提交 `a970bb5` 已在工控机上运行阶段 7 所需测试，运行状态良好、未发现异常。该确认作为参考工控机端到端、单次性能、取消、GUI 手工检查和 30 分钟连续运行验收已完成的证据。
 
-数据来源仅为用户确认。设备当前不在用户身边，原始数据未导出；因此本文不提供也不推断硬件/软件环境参数、场景逐项数据、执行时间、取消延迟、资源曲线、定期采样或操作流水。此证据不表示阶段 4 资格样本曾在工控机重新执行。
+数据来源仅为用户确认；原始数据未导出。本文不推断环境参数、逐项测量值、执行时间、取消延迟、资源曲线、采样或操作流水；也不表示阶段 4 资格样本曾在工控机重新执行。
 
 ## 5. 质量门禁
 
 | 命令 | WU0 结果 | 摘要 |
 | --- | --- | --- |
-| `git status --short --branch` | 通过 | 基线时仅有执行前已存在的未跟踪阶段 7 执行计划。 |
 | `cargo fmt --check` | 通过 | 无输出。 |
-| `cargo clippy --all-targets --all-features -- -D warnings` | 通过 | DF-1 修复三项基线静态检查问题后无告警。 |
-| `cargo test --all-targets --all-features` | 通过 | 515 passed、0 failed。 |
-| `cargo run --release --example shape_qualification -- --check-reports` | 通过 | 报告有效；未读取资格图像，未执行 qualification。 |
-| `nix build .#true-strike` | 通过 | Nix derivation 构建成功；`result` 符号链接已移除。 |
-| `git diff --check` | 通过 | 无输出。 |
+| `cargo clippy --all-targets --all-features -- -D warnings` | 通过 | 无告警。 |
+| `cargo test --all-targets --all-features` | 通过 | 515 passed、0 failed；不替代本文逐项映射。 |
+| `cargo run --release --example shape_qualification -- --check-reports` | 通过 | 报告有效；未读资格图像、未执行 qualification。 |
+| `nix build .#true-strike` | 通过 | 构建成功，`result` 已移除。 |
 
-结论：DF-1 完整复验通过，WU0 基础门禁解除；本次未进入 WU1，当前文档仍不得据此声明阶段 7 或 v2 发布验收完成。
+WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
-## 6. P2 状态
+## 6. P2 状态与无隐式依赖审计
 
-| P2 项 | 状态 | 对 P0/P1 的依赖 |
-| --- | --- | --- |
-| P2-1 单实例 | 未实施（阶段 8） | 待 WU1 审计 |
-| P2-2 启动期摄像头部署配置 | 未实施（阶段 8） | 待 WU1 审计 |
-| P2-3 持久预览纹理 | 未实施（阶段 9） | 待 WU1 审计 |
-
-P2 未实施按范围本身不阻塞 v2；但 P0/P1 不存在隐式依赖仍需 WU1 形成可追溯证据。
+| P2 项 | 实施状态/正式归属 | P0/P1 无隐式依赖证据 | 结论 |
+| --- | --- | --- | --- |
+| P2-1 单实例 | 未实施；`Scope/v2.md` §4，阶段 8 | lifecycle/App Controller 测试以进程内 actor 启停为边界；P0/P1 配置、编辑、检查测试无需实例锁或锁错误 | 不阻塞，无隐式依赖 |
+| P2-2 摄像头部署配置 | 未实施；`Scope/v2.md` §4，阶段 8 | `src/config.rs::AppConfig::fixed` 与测试 FakeCamera/FrameStore 提供当前固定部署；P0/P1 规约只要求固定参考摄像头 | 不阻塞，无隐式依赖 |
+| P2-3 持久预览纹理 | 未实施；`Scope/v2.md` §4，阶段 9 | GUI preview/geometry 与 InspectionPresentation 使用 Frame/图元数据契约；功能测试不要求纹理跨帧持久化 | 不阻塞，无隐式依赖 |
 
 ## 7. 已知问题
 
 ### 阻塞
 
-- WU0 的 Clippy 与报告路径阻塞已由 DF-1 关闭；当前无已知 WU0 阻塞。
+- 无已知规约冲突；若后续补测暴露行为冲突，必须停止并提交监督者裁决。
 
-### 非阻塞
+### 非阻塞/待关闭
 
-- 尚未审计；待后续 WU 登记。
+- G2-1～G2-4、G3-1～G3-3、G4-1～G4-2、G5-1～G5-3：分别由 WU2～WU5 关闭；不得由执行者重新决定范围。
 
 ### 范围外
 
-- P2-1～P2-3 未实施，计划归属阶段 8、9。
+- P2-1～P2-3 未实施，计划归属阶段 8、9；上述审计未发现 P0/P1 隐式依赖。
 
-## 8. DF-1 修复证据
+## 8. WU0/DF-1 证据引用
 
-- 删除测试属性后的空行，不使用 Clippy allow。
-- 私有 `LocalRoiSource` 四个变体仅机械重命名；匹配分支、状态转换和数据保持不变。
-- 测试 `Shell` 使用结构体更新语法设置 `new_stage_editor`，断言不变。
-- 三个报告常量改为权威目录 `docs/plan/v2/qualification/`，资格报告内容未修改。
-- 完整验证通过：格式、Clippy、515 项全量测试、报告只读检查、Nix 构建和 diff 检查；未运行 `--group qualification`；`result` 符号链接已移除。
-- 影响判断：不改变 GUI 行为、文本、布局或打包语义，不使 `a970bb5` 工控机证据失效，无需用户复测。
+WU0/DF-1 的机械修复、报告路径修正和完整门禁记录见 `docs/plan/v2/exec/07-regression-acceptance-log.md`；其结果不改变 GUI 行为，不使 `a970bb5` 工控机证据失效。
