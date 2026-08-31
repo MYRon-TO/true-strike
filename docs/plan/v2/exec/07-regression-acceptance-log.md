@@ -22,7 +22,7 @@
 | WU5-D / WU5 自动化 | 完成 | `f42fad6` | GUI 纯状态/视图辅助回归及 WU5-A/B/C 集成组合全部通过；不作为手工 GUI 证据；Reviewer 检查点 B 前不进入 WU6。 |
 | WU6-A（最终质量门禁与发布证据） | 完成 | `2b4c2d4` | 候选 `efa95c43deef482f6dbca70a0a470f68a34be983` 的最终门禁全部通过并形成可复现证据。 |
 | WU6-B（证据一致性与阶段清单收口） | 完成 | `07262b1` | 四份阶段文档已统一自动化、工控机与资格边界；P0/P1 逐项映射及 G2-1～G5-3 均关闭。 |
-| 最终 Reviewer | 可执行 | — | WU6 已通过监督者验收并提交；等待最终只读审查。 |
+| 最终 Reviewer | 通过 | — | PASS，无 blocker/major；阶段 7 可最终接受，v2 P0/P1 可发布。 |
 
 ## 工控机确认
 
@@ -149,6 +149,13 @@
 - `git diff --check`：门禁执行后通过，无输出；`git status --short --branch` 当时显示分支 `pkg` 且工作区干净。
 - 证据边界：未运行、恢复或绕过 qualification 分组，未读取 qualification 未跟踪图像，未修改资格历史、样本标签、冻结参数或 P2。上述性能与取消数值来自开发机，不是工控机数据；工控机证据仍仅为用户对 `a970bb5` 的既有确认。
 
+## 最终 Reviewer
+
+- 审查候选：`bcc51a1`，累计范围 `a970bb5..bcc51a1`；只读核对四份阶段文档、三份资格材料、阶段 7 测试、资格运行时和提交历史。
+- 结论：PASS，无 blocker、无 major；阶段 7 可最终接受，v2 P0/P1 可发布，P2 不阻塞。
+- Reviewer 唯一新增 minor 为发布证据头部仍写 WU6-B 待验收；已在最终记录提交前修正。
+- 保留两项非阻塞：WU5 前既有 formal_graph 第二次等待可能命中陈旧 Presentation；工控机原始环境与测量明细未导出。两项均不影响阶段 7 验收结论。
+
 ## 批准偏差与遗留问题
 
 - 偏差：无。
@@ -156,7 +163,7 @@
 - 非阻塞：Reviewer B 指出 WU5 前既有的 `tests/edit_workflow.rs::formal_graph_completes_edit_validate_test_save_and_return_home` 第二次等待可能命中陈旧 Presentation；不影响 G5 证据，本阶段不修改。
 - 非阻塞证据限制：用户已确认 `a970bb5` 完成阶段 7 所需工控机端到端、性能、取消、GUI 和 30 分钟运行且无异常，但原始环境参数、逐项测量、资源曲线、定期采样和操作流水未导出。
 - 范围外：P2-1～P2-3 属阶段 8/9，未实施且不阻塞；WU1 已确认 P0/P1 无隐式依赖。
-- 最终 Reviewer：可执行，WU6-B 已通过监督者验收并提交 `07262b1`。
+- 最终 Reviewer：PASS，无 blocker/major；阶段 7 可最终接受，v2 P0/P1 可发布。
 
 ## DF-1：修复 WU0 基线静态检查与报告路径
 
