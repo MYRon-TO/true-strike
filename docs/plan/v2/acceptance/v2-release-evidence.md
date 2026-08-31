@@ -33,19 +33,19 @@
 | 要求（阶段 7 §5.1） | 实现 | 具体自动化证据 | 状态 |
 | --- | --- | --- | --- |
 | 严格 v2 读写和版本拒绝 | `src/scheme/codec.rs` | `tests/config_codec.rs::version_and_stage_display_name_wire_contract_is_strict`、`strict_syntax_required_fields_and_outer_field_order_are_enforced`、`encode_is_canonical_validated_and_round_trips` | 已覆盖 |
-| display_name 校验、修改、StageId 稳定 | `src/scheme/{model,mutation}.rs` | codec 上述测试；mutation/引用存在分散测试，但未直接覆盖重复名称及修改后引用稳定 | 缺口 G2-1 |
-| 插入、删除、移动、启停、替参、保存 | `src/scheme/mutation.rs`、`manager.rs` | `tests/config_domain.rs`、`tests/edit_workflow_stage2.rs` 有主路径，缺少单 mutation 原子性汇总边界 | 缺口 G2-2 |
+| display_name 校验、修改、StageId 稳定 | `src/scheme/{model,mutation}.rs` | `scheme::mutation::tests::set_stage_display_name_validates_after_lookup_and_only_changes_the_name` 串联证明重复名称合法、StageId/DecisionRule/参数引用不变及三类非法名称原子拒绝 | 已覆盖；G2-1 关闭 |
+| 插入、删除、移动、启停、替参、名称修改、保存 | `src/scheme/mutation.rs`、`manager.rs` | `scheme::mutation::tests::six_stage_mutations_each_produce_exactly_one_atomic_candidate`、`six_stage_mutation_failures_leave_the_complete_input_unchanged`；完整候选与输入快照逐案相等 | 已覆盖；G2-2 关闭 |
 | 模板编解码、完整性、资源上限 | `src/shape/template.rs`；shape 参数验证 | `tests/config_codec.rs::malformed_shape_template_decodes_but_is_config_invalid`、`maximum_shape_template_round_trips_canonically_and_builds_a_plan`；`relations::template_codec_failures_share_external_code_and_keep_structured_reason` | 已覆盖 |
-| 草稿冲突、响应/快照乱序、未保存确认 | `src/app_controller/actor/`；`src/gui/update.rs` | 已有版本冲突与 GUI 状态测试未形成两种观察顺序和更高版本组合 | 缺口 G2-3 |
-| 保存失败无 revision/draft_version/template 部分提交 | `src/scheme/manager.rs`；App Controller driver | `actor_tests::validate_draft::invalid_draft_can_be_repaired_and_saved_without_partial_commit` 不是 I/O 保存失败的完整三项断言 | 缺口 G2-3 |
+| 草稿冲突、响应/快照乱序、未保存确认 | `src/app_controller/actor/`；`src/gui/update.rs` | `app_controller::actor::tests::enter_edit::stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders` 覆盖两种观察顺序、冲突与最高版本收敛；`gui::leave::tests::{cancel_only_closes_confirmation,discard_clears_unsaved_before_continuation,save_failure_preserves_unsaved_and_original_intent}` 覆盖未保存确认取消、放弃及保存失败组合 | 已覆盖；G2-3 关闭 |
+| 保存失败无 revision/draft_version/模板或草稿部分提交 | `src/scheme/{manager,storage}.rs`；App Controller driver | `app_controller::actor::tests::validate_draft::save_io_failure_preserves_revision_version_and_complete_draft_snapshot` 比较完整前后草稿；`scheme::storage::tests::write_failure_preserves_original` 直接断言失败时原目标字节不变 | 已覆盖；G2-3 关闭 |
 
 ### 2.2 表达式
 
 | 要求（阶段 7 §5.2） | 实现 | 具体自动化证据 | 状态 |
 | --- | --- | --- | --- |
-| 多算子 DecisionField 候选 | `src/gui/reference_candidates.rs`；operator descriptors | 描述符分别有完整性测试；缺少颜色+轮廓同一草稿候选全集断言 | 缺口 G2-4 |
+| 多算子 DecisionField 候选 | `src/gui/reference_candidates.rs`；operator descriptors | `gui::reference_candidates::tests::formal_color_and_shape_fields_are_complete_and_exactly_type_filtered` 断言同一草稿 11 项正式字段全集、顺序和 Bool/Float64 上下文过滤 | 已覆盖；G2-4 关闭 |
 | 上下文类型过滤 | `src/gui/expression.rs` | `gui::expression_tests::selected_paths_use_bool_for_root_and_logic_nodes`、`equality_and_ordering_constraints_cover_all_operators_without_conversion` | 已覆盖 |
-| 禁用、删除、替换后的失效引用 | `src/gui/reference_candidates.rs` | `local_reference_resolution_distinguishes_valid_invalid_and_unknown_types` 覆盖解析状态，但未逐 mutation 证明保留且不自动修复 | 缺口 G2-4 |
+| 禁用、删除、替换后的失效引用 | `src/gui/reference_candidates.rs` | `gui::reference_candidates::tests::statuses_preserve_original_ids_and_never_auto_select`（禁用/删除）及 `registered_operator_replacement_reports_field_missing_and_preserves_ids`（替换）逐案保留原 StageId/FieldId 并返回 invalid 状态 | 已覆盖；G2-4 关闭 |
 | 完整静态类型和运行期求值 | `src/scheme/{validation,expression}.rs` | `tests/edit_workflow_stage2.rs::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test`；scheme expression tests | 已覆盖 |
 | 无隐式转换/自动引用修复 | 同上 | `gui::expression_tests::equality_and_ordering_constraints_cover_all_operators_without_conversion`、`stage_output_ref_round_trip_preserves_typed_ids_and_display_text_is_irrelevant` | 已覆盖 |
 
@@ -87,10 +87,10 @@
 
 | 编号/归属 | 预期行为 | 现有证据不足 | 建议测试位置 |
 | --- | --- | --- | --- |
-| G2-1 / WU2 | 重复 display_name 合法；修改名称后 StageId 与引用不变；非法名称拒绝 | codec 证明线格式，未把三项域行为串联 | `tests/config_domain.rs`、`tests/edit_workflow_stage2.rs` |
-| G2-2 / WU2 | 六类 mutation 各自原子，失败不产生局部草稿变化 | 主路径分散，无逐 mutation 前后快照表 | `src/scheme/*_tests.rs` 或 `tests/edit_workflow_stage2.rs` |
-| G2-3 / WU2 | 版本冲突及响应/快照两种顺序收敛到最高版本；保存 I/O 失败不提交 revision、draft_version、模板；未保存确认可靠 | 缺组合与 I/O 失败后三项断言 | `src/gui/update_tests/`、`src/app_controller/actor_tests/` |
-| G2-4 / WU2 | 颜色+轮廓 DecisionField 全集且按上下文过滤；禁用/删除/替换后旧引用保留为 invalid，不自动修复 | 单算子/局部解析测试不足 | `src/gui/reference_candidates_tests.rs`、`expression_tests.rs` |
+| G2-1 / WU2 | 重复 display_name 合法；修改名称后 StageId 与引用不变；非法名称拒绝 | 已由具名 mutation 串联测试关闭 | `scheme::mutation::tests::set_stage_display_name_validates_after_lookup_and_only_changes_the_name` |
+| G2-2 / WU2 | 六类 mutation 各自原子，失败不产生局部草稿变化 | 已由成功完整候选表和失败完整输入快照关闭 | `scheme::mutation::tests::{six_stage_mutations_each_produce_exactly_one_atomic_candidate,six_stage_mutation_failures_leave_the_complete_input_unchanged}` |
+| G2-3 / WU2 | 版本冲突及响应/快照两种顺序收敛到最高版本；保存 I/O 失败不提交 revision、draft_version、模板/草稿；未保存确认可靠 | 已由 enter_edit 顺序测试、保存 I/O 完整快照/原文件测试及既有未保存组合测试关闭 | `app_controller::actor::tests::{enter_edit::stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders,validate_draft::save_io_failure_preserves_revision_version_and_complete_draft_snapshot}`；`scheme::storage::tests::write_failure_preserves_original` |
+| G2-4 / WU2 | 颜色+轮廓 DecisionField 全集且按上下文过滤；禁用/删除/替换后旧引用保留为 invalid，不自动修复 | 已由正式双算子全集/过滤测试及三类 invalid 状态保留测试关闭 | `gui::reference_candidates::tests::{formal_color_and_shape_fields_are_complete_and_exactly_type_filtered,statuses_preserve_original_ids_and_never_auto_select,registered_operator_replacement_reports_field_missing_and_preserves_ids}` |
 | G3-1 / WU3 | 应用颜色候选只替换 target，新建/重提取都不自动覆盖 tolerance | 成功流程未比较完整参数 | `src/app_controller/actor_tests/color_extraction.rs` 或 `tests/color_extraction_workflow.rs` |
 | G3-2 / WU3 | committed synthetic 经生产算子路径覆盖有限位姿通过、超限/破损/干扰失败，并与资格报告分类边界一致 | 单元和历史报告之间缺当前代码生产路径回归 | 轮廓 integration test；只读引用 `qualification/shape-qualification-report.md`，不得运行 qualification |
 | G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点发布 `Cancelled` 且不发布部分结果 | 仅 pre-cancel/最大模板分散覆盖 | `src/shape/*_tests.rs`、`shape_template_match/tests/execution.rs`，使用确定性 observer hook |
@@ -142,7 +142,8 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
 ### 非阻塞/待关闭
 
-- G2-1～G2-4、G3-1～G3-3、G4-1～G4-2、G5-1～G5-3：分别由 WU2～WU5 关闭；不得由执行者重新决定范围。
+- G3-1～G3-3、G4-1～G4-2、G5-1～G5-3：仍分别由 WU3～WU5 关闭；不得由执行者重新决定范围。
+- G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
 
 ### 范围外
 

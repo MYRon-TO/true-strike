@@ -13,7 +13,8 @@
 | --- | --- | --- | --- |
 | WU0 | 完成 | `653af99` | DF-1 修复后格式、Clippy、全量测试、报告只读检查、Nix 构建和 diff 检查全部通过；基础门禁解除。 |
 | WU1 | 完成 | `eed5fb8` | P0-1～P1-5、阶段 7 自动化矩阵及 P2 无隐式依赖审计已登记；12 个真实缺口唯一分配至 WU2～WU5。 |
-| WU2～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G2-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
+| WU2 | 完成 | — | G2-1～G2-4 已由确定性测试及具名既有证据关闭；仅测试与发布记录变化，未修改生产代码。 |
+| WU3～WU6 | 未开始 | — | 后续 WU 仅按发布证据 G3-1～G5-3 执行；WU6 负责最终门禁和收尾。 |
 
 ## 工控机确认
 
@@ -48,6 +49,17 @@
 - 缺口：发布证据 §2.6 定义唯一清单：WU2 为 G2-1～G2-4，WU3 为 G3-1～G3-3，WU4 为 G4-1～G4-2，WU5 为 G5-1～G5-3。每项均记录预期行为、现有不足和建议测试位置。
 - P2：P2-1 单实例、P2-2 摄像头部署配置、P2-3 持久预览纹理均未实施，分别仍属阶段 8/9；现有 P0/P1 以 actor 生命周期、固定部署 Frame 接口和数据型 Presentation 为边界，未发现隐式依赖。
 - 资格边界：只读引用既有报告；WU1 未运行测试、`--check-reports` 或 qualification，未读取未跟踪真实图像。
+
+## WU2：配置、草稿与表达式回归
+
+- 状态：完成；未提交。G2-1～G2-4 已关闭，不表示 WU3～WU6 或 v2 发布验收完成。
+- G2-1：复用 `scheme::mutation::tests::set_stage_display_name_validates_after_lookup_and_only_changes_the_name`，直接串联重复 display_name、改名后 StageId/DecisionRule/参数引用稳定及非法名称原子拒绝。
+- G2-2：新增 `six_stage_mutations_each_produce_exactly_one_atomic_candidate`，以完整期望候选表覆盖插入、删除、移动、启停、替参和改名；失败职责测试更名为 `six_stage_mutation_failures_leave_the_complete_input_unchanged` 并逐案比较完整输入。
+- G2-3：复用 `enter_edit::stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders` 的版本冲突、两种观察顺序与最高版本收敛；新增 `validate_draft::save_io_failure_preserves_revision_version_and_complete_draft_snapshot`，确定性制造原子替换 I/O 失败并断言 revision、draft_version、完整草稿和目标不被替换；未保存确认复用 `gui::leave::tests` 的取消、放弃和保存失败三种真实组合。
+- G2-4：新增 `formal_color_and_shape_fields_are_complete_and_exactly_type_filtered`，断言同一草稿颜色+轮廓 11 项 DecisionField 全集、稳定顺序及 Bool/Float64 精确过滤；复用 `statuses_preserve_original_ids_and_never_auto_select` 与 `registered_operator_replacement_reports_field_missing_and_preserves_ids` 证明禁用、删除、替换后旧 ID 保留为 invalid 且不自动选择。
+- 过滤器修正：原计划中的 `gui::expression_tests`、`gui::reference_candidates_tests`、`app_controller::actor_tests` 各执行 0 项；监督者确认是模块路径错误并将权威计划修正为 `gui::expression::tests`、`gui::reference_candidates::tests`、`app_controller::actor::tests`。正确过滤器分别通过 10、14、48 项。
+- 验证：`config_codec` 10、`config_domain` 5、`edit_workflow_stage2` 1、`scheme` 118、`gui::expression::tests` 10、`gui::reference_candidates::tests` 14、`gui::update_tests` 18、`app_controller::actor::tests` 48、`gui::leave::tests` 3，均 0 failed；格式、Clippy、diff 检查通过。
+- 边界：未运行 qualification；未修改生产代码、公共类型、正式规约、资格材料或 GUI 行为。
 
 ## 批准偏差与遗留问题
 

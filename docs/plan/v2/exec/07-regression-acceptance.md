@@ -240,8 +240,8 @@ cargo test --test config_codec
 cargo test --test config_domain
 cargo test --test edit_workflow_stage2
 cargo test scheme
-cargo test gui::expression_tests
-cargo test gui::reference_candidates_tests
+cargo test gui::expression::tests
+cargo test gui::reference_candidates::tests
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 git diff --check
@@ -337,7 +337,7 @@ git diff --check
 **验证**：
 
 ```bash
-cargo test app_controller::actor_tests
+cargo test app_controller::actor::tests
 cargo test inspection::actor_tests
 cargo test inspection::worker_tests
 cargo test camera::actor_tests

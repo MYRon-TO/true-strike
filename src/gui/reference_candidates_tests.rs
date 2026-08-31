@@ -132,6 +132,78 @@ fn candidates_allow_a_later_enabled_stage_and_preserve_order() {
 }
 
 #[test]
+fn formal_color_and_shape_fields_are_complete_and_exactly_type_filtered() {
+    let catalog = formal_catalog();
+    let candidates = reference_candidates(
+        &snapshot(vec![
+            stage("color", "Color", "color_mean_match", true),
+            stage("shape", "Shape", "shape_template_match", true),
+        ]),
+        &catalog,
+    )
+    .unwrap();
+    let actual = candidates
+        .iter()
+        .map(|candidate| {
+            (
+                candidate.stage_id.as_str(),
+                candidate.field_id.as_str(),
+                candidate.value_type,
+            )
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(
+        actual,
+        vec![
+            ("color", "matched", ExpressionType::Bool),
+            ("color", "mean_h_deg", ExpressionType::Float64),
+            ("color", "mean_s", ExpressionType::Float64),
+            ("color", "mean_v", ExpressionType::Float64),
+            ("color", "delta_h_deg", ExpressionType::Float64),
+            ("color", "delta_s", ExpressionType::Float64),
+            ("color", "delta_v", ExpressionType::Float64),
+            ("shape", "matched", ExpressionType::Bool),
+            ("shape", "score", ExpressionType::Float64),
+            ("shape", "edge_coverage", ExpressionType::Float64),
+            ("shape", "missing_ratio", ExpressionType::Float64),
+        ]
+    );
+
+    let equality = ExpressionNodeForm::Compare {
+        operator: crate::scheme::ComparisonOperator::Eq,
+        left: Box::new(ExpressionNodeForm::Literal {
+            kind: LiteralKind::Bool,
+            value: "true".into(),
+        }),
+        right: Box::default(),
+    };
+    let bool_candidates = filter_reference_candidates(&equality, &[1], &candidates).unwrap();
+    assert_eq!(
+        bool_candidates
+            .iter()
+            .map(|candidate| (candidate.stage_id.as_str(), candidate.field_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![("color", "matched"), ("shape", "matched")]
+    );
+
+    let ordering = ExpressionNodeForm::Compare {
+        operator: crate::scheme::ComparisonOperator::Lt,
+        left: Box::default(),
+        right: Box::new(ExpressionNodeForm::Literal {
+            kind: LiteralKind::Float64,
+            value: "0.5".into(),
+        }),
+    };
+    let float_candidates = filter_reference_candidates(&ordering, &[0], &candidates).unwrap();
+    assert_eq!(float_candidates.len(), 9);
+    assert!(
+        float_candidates
+            .iter()
+            .all(|candidate| candidate.value_type == ExpressionType::Float64)
+    );
+}
+
+#[test]
 fn empty_candidate_reasons_distinguish_no_enabled_and_no_fields() {
     let empty = OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::new(
         vec![],

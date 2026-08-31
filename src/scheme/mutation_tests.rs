@@ -174,7 +174,81 @@ fn all_variants_build_candidates_without_changing_identity() {
 }
 
 #[test]
-fn targets_anchors_duplicates_and_values_fail_structurally_and_leave_input_unchanged() {
+fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
+    let registry = registry();
+    let original = config();
+    let mut cases = Vec::new();
+
+    let mut inserted = original.clone();
+    inserted.stages.insert(1, stage("c"));
+    cases.push((
+        "insert",
+        DraftMutation::InsertStage {
+            before_stage_id: Some(sid("b")),
+            stage: stage("c"),
+        },
+        inserted,
+    ));
+
+    let mut removed = original.clone();
+    removed.stages.remove(0);
+    cases.push(("remove", DraftMutation::RemoveStage(sid("a")), removed));
+
+    let mut moved = original.clone();
+    let first = moved.stages.remove(0);
+    moved.stages.push(first);
+    cases.push((
+        "move",
+        DraftMutation::MoveStage {
+            stage_id: sid("a"),
+            before_stage_id: None,
+        },
+        moved,
+    ));
+
+    let mut disabled = original.clone();
+    disabled.stages[0].enabled = false;
+    cases.push((
+        "enable",
+        DraftMutation::SetStageEnabled {
+            stage_id: sid("a"),
+            enabled: false,
+        },
+        disabled,
+    ));
+
+    let mut replaced = original.clone();
+    replaced.stages[0].parameters = ParameterValue::Bool(false);
+    cases.push((
+        "replace parameters",
+        DraftMutation::ReplaceStageParameters {
+            stage_id: sid("a"),
+            parameters: ParameterValue::Bool(false),
+        },
+        replaced,
+    ));
+
+    let mut renamed = original.clone();
+    renamed.stages[0].display_name = "Renamed".into();
+    cases.push((
+        "rename",
+        DraftMutation::SetStageDisplayName {
+            stage_id: sid("a"),
+            display_name: "Renamed".into(),
+        },
+        renamed,
+    ));
+
+    for (case, mutation, expected) in cases {
+        let actual = apply_draft_mutation(&original, mutation, &registry)
+            .unwrap_or_else(|error| panic!("{case} failed: {error:?}"));
+        assert_eq!(actual, expected, "{case} changed more than its target");
+        assert_eq!(original, config(), "{case} mutated its input");
+    }
+}
+
+#[test]
+fn six_stage_mutation_failures_leave_the_complete_input_unchanged() {
     let registry = registry();
     let original = config();
     let cases = vec![
