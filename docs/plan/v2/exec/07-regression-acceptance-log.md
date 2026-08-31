@@ -18,7 +18,7 @@
 | WU4 | 完成，Reviewer 检查点 A 通过 | `7dd1913` | G4-1～G4-2 已关闭；Reviewer 无 blocker/major，监督者复验通过。 |
 | WU5-A（仅 G5-1） | 完成 | `d0712da` | 真实生产 shape 提取闭环证明先提取后单次 Insert、重提取单次 Replace、失败/取消零 mutation、冲突不重试和最终字段级草稿；G5-2、G5-3 及 WU5-D 未开始。 |
 | WU5-B（仅 G5-2） | 完成 | `ffc0309` | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
-| WU5 后续、WU6 | 未开始 | — | G5-3 及 WU5-D 保持未关闭；WU6 依赖完整 WU5。 |
+| WU5-C（仅 G5-3） | 完成，待提交 | — | 具名应用级闭环证明未保存草稿 Test Plan、放弃后磁盘 Production Plan、会话身份隔离及保存重载；WU5-D、WU6 未开始。 |
 
 ## 工控机确认
 
@@ -105,6 +105,14 @@
 - 固定输入：接受后改写配置来源中的阶段显示名与顺序，并等待 Latest Frame 前进；Presentation 仍自持有 metadata.frame_id 对应 Frame，metadata 等于接受响应，stage identities 保持接受时 Plan 的 StageId、顺序和显示名。
 - 输出与图元：stage_outputs 严格按 Plan 为 color、shape；color 不贡献图元，shape 恰好贡献 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 四类，source_stage_id 均为 shape StageId，PixelRect/PixelPointSet 坐标均在固定 Frame 界内。Failed/Cancelled 不泄漏部分结果复用 `inspection_core::failed_and_cancelled_are_distinct_end_to_end_and_release_inputs` 与 `inspection::actor::tests::outcomes` 既有直接证据。
 - 验证：`production_workflow` 2、`edit_workflow` 4、`inspection_core` 12、App Controller test inspection 2、Inspection actor outcomes 9 项通过；格式、Clippy、diff 检查通过。仅测试与记录变化，未运行 qualification，无 GUI/生产行为变化，无需用户手工复测。
+
+## WU5-C：G5-3 应用跨模式生命周期闭环
+
+- 状态：完成，已通过监督者验收，待提交。只关闭 G5-3；WU5-D、WU6 未开始。
+- 跨模式证据：新增 `tests/application_workflow.rs::home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle`，从初始 Home 进入 Edit，将未保存阶段名和 AlwaysPass mutation 立即用于 Test inspection，并断言接受 metadata、ModeSessionId、固定阶段身份和 Pass 结果。
+- 磁盘与隔离：ReturnHome 放弃未保存草稿后进入 Production，断言新 ModeSessionId、磁盘原阶段名及 Fail 正常结果，直接排除 Production 复用已放弃草稿；随后再次 Edit 保存名称、Home、重载并观察 revision 2 和已保存名称。
+- 组合证据：ReturnHome 期间旧完成/取消事件过滤及无隐式重试复用 `app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels`；活动检查关闭可靠性复用 `shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` 与 `app_controller::actor::tests::shutdown` 具名测试，避免重复巨型闭环。
+- 边界：FakeCamera 使用门闩，结果等待使用 watch；无 sleep、wall-clock 猜测或真实未跟踪图像。仅测试与记录变化，无生产/GUI 行为变化，不需用户手工复测；未运行 qualification。
 
 ## 批准偏差与遗留问题
 
