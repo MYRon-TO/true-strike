@@ -11,7 +11,7 @@
 
 | WU | 状态 | 提交 | 说明 |
 | --- | --- | --- | --- |
-| WU0 | 完成 | 未提交 | DF-1 修复后格式、Clippy、全量测试、报告只读检查、Nix 构建和 diff 检查全部通过；基础门禁解除。 |
+| WU0 | 完成 | `653af99` | DF-1 修复后格式、Clippy、全量测试、报告只读检查、Nix 构建和 diff 检查全部通过；基础门禁解除。 |
 | WU1～WU6 | 未开始 | — | WU0 已通过；本次仅执行 DF-1，未开始后续 WU。 |
 
 ## 工控机确认
@@ -48,7 +48,7 @@
 
 ## DF-1：修复 WU0 基线静态检查与报告路径
 
-- 状态：完成；未提交。
+- 状态：完成；提交 `653af99`。
 - 变更：删除测试属性后的空行；将私有 `LocalRoiSource` 变体机械重命名为 `NewColor`、`NewShape`、`ExistingColor`、`ExistingShape`；测试在构造 `Shell` 时设置 `new_stage_editor`；三个只读报告常量指向 `docs/plan/v2/qualification/`。
 - 行为影响：无 GUI 文本、布局、交互、状态分支或数据变化；不影响 `a970bb5` 工控机证据，无需用户复测。
 - 复验：`cargo fmt --check`、Clippy、515 项全量测试、报告只读检查和 Nix 构建均通过；未运行 qualification 分组；Nix `result` 符号链接已移除。
