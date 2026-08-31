@@ -79,9 +79,9 @@
 | Home/Edit/Production 端到端 | `src/app_controller/`、`src/gui/` | 用户对 `a970bb5` 的工控机确认；自动化分散于 workflow tests，缺单一跨模式闭环 | 缺口 G5-3 |
 | 提取串行和按钮锁定 | App Controller driver；GUI state | `shape_extraction::extraction_tests::blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state`；`shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits`；颜色对应 FIFO 测试 | 已覆盖 |
 | 固定 Frame 和 Plan | frame store；Inspection Plan | fixed-source 元数据测试；`actor_tests::test_inspection::accepted_test_plan_identity_survives_later_draft_display_name_edit`；缺混合 Plan/Visualization 跨层断言 | 缺口 G5-2 |
-| Busy、超时、取消、上一会话仍忙 | Inspection/App Controller actors | `test_request_uses_test_kind_and_actor_decides_busy`；`inspection::actor_tests::cancellation::return_home_matches_session_and_first_reason_remains_fixed`；超时资源边界未形成确定性组合 | 缺口 G4-1 |
+| Busy、超时、取消、上一会话仍忙 | Inspection/App Controller actors | `inspection::actor::tests::timers::timeout_busy_and_session_cancellation_keep_original_identity_and_first_reason` 以受控时钟组合证明 Busy 保留同一 inspection_id、错误 ModeSessionId 不取消、超时首因固定；`app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` 证明 ReturnHome 后旧事件过滤和新会话仍忙 | 已覆盖；G4-1 关闭 |
 | ReturnHome 取消和旧事件过滤 | App Controller | `actor_tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` | 已覆盖 |
-| Camera/Worker/Actor 关机和释放 | lifecycle + actors | `actor_tests::shutdown::shutdown_is_unique_rejects_commands_and_terminates_after_components_close`、`shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation`；缺引用计数/Drop 或通道关闭的临时资源证明 | 缺口 G4-2 |
+| Camera/Worker/Actor 关机和释放 | lifecycle + actors | `shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`、`app_controller::actor::tests::shutdown::{shutdown_is_unique_rejects_commands_and_terminates_after_components_close,shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation}` 证明 Camera→Worker→Actor 关闭确认边界及事件载荷 Frame 释放；`inspection::worker::tests::rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker_boundaries` 以 Weak 引用证明拒绝/完成任务释放 Frame/Plan；actor outcome 资源与 shape 无部分结果测试覆盖 Presentation/临时执行资源 | 已覆盖；G4-2 关闭 |
 
 ### 2.6 唯一缺口清单（WU2～WU5）
 
@@ -94,8 +94,8 @@
 | G3-1 / WU3 | 应用颜色候选只替换 target，新建/重提取都不自动覆盖 tolerance | 已由已有阶段完整参数前后比较及新建表单用户 ROI/tolerance 保留断言关闭 | `gui::color_extraction::tests::confirm_builds_one_replace_and_preserves_every_non_target_value`；`gui::update_tests::forms::new_color_candidate_is_applied_only_to_the_insert_form` |
 | G3-2 / WU3 | committed synthetic 经生产提取/匹配路径覆盖有限位姿通过、超限/破损/干扰/相似错误图案失败 | committed manifest 14 个样本由当前代码逐样本 14/14 通过；包含正负有限平移/旋转及五类要求的拒绝样本 | `cargo run --release --example shape_qualification -- --group synthetic`；qualification 未执行 |
 | G3-3 / WU3 | 最大合法输入受界；描述符列出的全部取消检查点返回 `Cancelled` 且不发布部分结果 | 最大工作量按 1280×720 Frame/模板搜索、8192 点、±16 px、±8° 和已声明资源公式受界；11 类确定性取消注入均无部分结果 | `shape::qualification_runtime::tests::{maximum_fixture_uses_all_approved_limits,cancellation_covers_every_approved_class_without_partial_results}`；`--max-workload`；`--cancellation` |
-| G4-1 / WU4 | Busy、确定性超时、取消与旧会话仍忙组合遵守 ModeSessionId 和首因固定 | 各项分散，缺受控时钟/握手组合 | `src/inspection/actor_tests/`、`app_controller/actor_tests/return_home.rs` |
-| G4-2 / WU4 | Camera→Worker→Actor 关闭顺序可靠，候选 Frame、临时图像、距离变换和通道最终释放 | 终止测试没有资源 Drop/引用计数证明 | `src/app_controller/actor_tests/shutdown.rs`、`src/inspection/actor_tests/` |
+| G4-1 / WU4 | Busy、确定性超时、取消与旧会话仍忙组合遵守 ModeSessionId 和首因固定 | 已由受控时钟组合及 ReturnHome 会话组合关闭；Busy 元数据保持原 inspection_id，错误会话取消无效，Timeout 首因不被同会话取消覆盖 | `inspection::actor::tests::timers::timeout_busy_and_session_cancellation_keep_original_identity_and_first_reason`；`app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels` |
+| G4-2 / WU4 | Camera→Worker→Actor 关闭顺序可靠，候选 Frame、临时图像、距离变换和通道最终释放 | 已由真实生命周期关闭确认、晚到事件载荷 Weak 释放、Worker 拒绝/完成任务 Frame/Plan Weak 释放、actor 丢弃 outcome 资源及 shape 取消无部分结果共同关闭；未暴露生产内部缓冲 | `shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`；`app_controller::actor::tests::shutdown::shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_confirmation`；`inspection::worker::tests::rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker_boundaries`；`inspection::actor::tests::outcomes::arbitration::presentations_own_resources_but_discarded_cancelling_payloads_release_them`；`shape::qualification_runtime::tests::cancellation_covers_every_approved_class_without_partial_results` |
 | G5-1 / WU5 | 新轮廓先成功提取再一次插入；重提取应用保持 StageId、display_name 与 tolerance | 跨 GUI/App Controller/Scheme 的最终草稿未直接断言 | `tests/shape_extraction_workflow.rs` 或新的端到端职责文件 |
 | G5-2 / WU5 | 混合 Plan 固定一次 Frame；Presentation 图元坐标及 source StageId 归属正确；草稿后改不改变已接受 Plan 身份 | 固定元数据、Plan 身份、图元各自覆盖，缺跨层组合 | `tests/inspection_workflow.rs` 或 App Controller 集成测试 |
 | G5-3 / WU5 | 自动化闭环遍历 Home→Edit（未保存草稿参与测试）→Production→ReturnHome，旧会话不污染 | 用户确认不能替代可复现自动化，现有 workflow 分散 | `tests/application_workflow.rs`（使用门闩/通道，不用 sleep） |
@@ -150,7 +150,7 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
 ### 非阻塞/待关闭
 
-- G4-1～G4-2、G5-1～G5-3：仍分别由 WU4～WU5 关闭；不得由执行者重新决定范围。
+- G4-1～G4-2 已由 WU4 关闭；G5-1～G5-3 仍由 WU5 关闭；不得由执行者重新决定范围。
 - G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
 
 ### 范围外

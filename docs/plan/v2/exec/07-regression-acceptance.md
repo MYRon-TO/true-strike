@@ -338,10 +338,10 @@ git diff --check
 
 ```bash
 cargo test app_controller::actor::tests
-cargo test inspection::actor_tests
-cargo test inspection::worker_tests
-cargo test camera::actor_tests
-cargo test frame_store
+cargo test inspection::actor::tests
+cargo test inspection::worker::tests
+cargo test camera::actor::tests
+cargo test frame_store::tests
 cargo test --test camera_actor
 cargo test --test shutdown_workflow
 cargo fmt --check

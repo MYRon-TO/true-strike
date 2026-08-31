@@ -122,6 +122,30 @@ async fn pending_output_guards_submission_and_close_until_acknowledged() {
 }
 
 #[tokio::test]
+async fn rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker_boundaries() {
+    let (tx, mut rx) = mpsc::unbounded_channel();
+    let worker = InspectionWorker::spawn_with_runner(tx, Arc::new(|_| completed()));
+
+    let accepted = task();
+    let accepted_frame = Arc::downgrade(&accepted.frame);
+    let accepted_plan = Arc::downgrade(&accepted.plan);
+    worker.submit(accepted).unwrap();
+
+    let rejected = task();
+    let rejected_frame = Arc::downgrade(&rejected.frame);
+    let rejected_plan = Arc::downgrade(&rejected.plan);
+    assert_eq!(worker.submit(rejected), Err(WorkerProtocolError::NotIdle));
+    assert!(rejected_frame.upgrade().is_none());
+    assert!(rejected_plan.upgrade().is_none());
+
+    let envelope = rx.recv().await.unwrap();
+    assert!(accepted_frame.upgrade().is_none());
+    assert!(accepted_plan.upgrade().is_none());
+    envelope.receipt.acknowledge().unwrap();
+    worker.close().await.unwrap();
+}
+
+#[tokio::test]
 async fn close_waits_for_thread_exit_and_is_idempotent() {
     let (tx, _rx) = mpsc::unbounded_channel();
     let worker = InspectionWorker::spawn(tx);
