@@ -19,6 +19,7 @@
 | WU5-A（仅 G5-1） | 完成 | `d0712da` | 真实生产 shape 提取闭环证明先提取后单次 Insert、重提取单次 Replace、失败/取消零 mutation、冲突不重试和最终字段级草稿；G5-2、G5-3 及 WU5-D 未开始。 |
 | WU5-B（仅 G5-2） | 完成 | `ffc0309` | 混合颜色+轮廓生产检查跨层测试固定接受时 Frame/Plan/身份，并验证有序输出与四类轮廓图元；G5-3、WU5-D 未开始。 |
 | WU5-C（仅 G5-3） | 完成 | `a9cf6d9` | 具名应用级闭环证明未保存草稿 Test Plan、放弃后磁盘 Production Plan、会话身份隔离及保存重载；WU5-D、WU6 未开始。 |
+| WU5-D / WU5 自动化 | 完成，待提交 | — | GUI 纯状态/视图辅助回归及 WU5-A/B/C 集成组合全部通过；不作为手工 GUI 证据；Reviewer 检查点 B 前不进入 WU6。 |
 
 ## 工控机确认
 
@@ -113,6 +114,15 @@
 - 磁盘与隔离：ReturnHome 放弃未保存草稿后进入 Production，断言新 ModeSessionId、磁盘原阶段名及 Fail 正常结果，直接排除 Production 复用已放弃草稿；随后再次 Edit 保存名称、Home、重载并观察 revision 2 和已保存名称。
 - 组合证据：ReturnHome 期间旧完成/取消事件过滤及无隐式重试复用 `app_controller::actor::tests::return_home::late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels`；活动检查关闭可靠性复用 `shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values` 与 `app_controller::actor::tests::shutdown` 具名测试，避免重复巨型闭环。
 - 边界：FakeCamera 使用门闩，结果等待使用 watch；无 sleep、wall-clock 猜测或真实未跟踪图像。仅测试与记录变化，无生产/GUI 行为变化，不需用户手工复测；未运行 qualification。
+
+## WU5-D：GUI 纯逻辑回归与 WU5 集成收口
+
+- 状态：WU5-D 与 WU5 自动化完成，已通过监督者验收，待提交；Reviewer 检查点 B 前不进入 WU6。仅复核既有测试并更新记录，未新增或修改测试、生产代码、正式规约或资格材料，未运行 qualification。
+- GUI 纯逻辑：`gui::update_tests` 18 项覆盖 Edit 提取/修改命令锁定、颜色与轮廓候选 generation 失效、晚到候选丢弃、取消零 mutation 及 ROI 表单隔离；`gui::roi::tests` 2 项与 `gui::preview_geometry::tests` 5 项覆盖图元排序/样式、ROI/像素/letterbox 几何和固定 Frame 映射；`gui::tests` 18 项覆盖 Home/Edit/Production 本地按钮可用性、生产预览/ROI、结果身份与可靠退出；`gui::tests::messages` 2 项覆盖结构化错误/状态到中文可操作文本且隐藏内部诊断；`gui::leave::tests` 3 项覆盖未保存离开的取消、放弃和保存失败。
+- 过滤器核对：请求中的 `gui::error_mapping::tests` 与 `gui_tests` 均实际执行 0 项，不能记为通过；源码模块路径分别为 `gui::tests::messages`（2 项）与 `gui::tests`（18 项），改用正确过滤器后均通过。其余 GUI 过滤器分别为 18、2、5、3 项，均 0 failed。
+- WU5 集成组合：`color_extraction_workflow` 2、`edit_workflow` 4、`production_workflow` 2、`application_workflow` 1、`shutdown_workflow` 2、`v1_acceptance` 3 项，均 0 failed；与 WU5-A 的真实轮廓 Insert/Replace、WU5-B 的混合固定 Frame/Plan/图元、WU5-C 的跨模式隔离闭环共同支持 WU5 自动化验收。
+- 静态门禁：`cargo fmt --check` 与 `cargo clippy --all-targets --all-features -- -D warnings` 通过；记录更新后 `git diff --check` 通过。上述均为自动化纯逻辑/跨层证据，不改写为手工 GUI 操作证据。
+- 工控机边界：继续引用用户对 `a970bb5` 的 GUI 手工确认。本步骤及 WU5-A/B/C 无新增生产 GUI 变化，因此无需新增工控机 GUI 复测；不推断未导出的逐项数据。
 
 ## 批准偏差与遗留问题
 

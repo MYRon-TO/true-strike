@@ -1,6 +1,6 @@
 # v2 发布证据
 
-> 状态：阶段 7 WU1 规约、范围和现有覆盖审计已通过监督者验收；下表中的“缺口”是 WU2～WU5 的唯一补齐范围，不代表阶段 7 或 v2 已完成发布验收。
+> 状态：阶段 7 WU5 自动化已完成，待监督者验收；WU6 最终门禁未开始。下表保留 WU2～WU5 缺口及其关闭证据，不表示阶段 7 或 v2 已完成发布验收。
 
 ## 1. 范围与规约
 
@@ -20,7 +20,7 @@
 | P1-2 轮廓算子 | `Scope/v2.md` §9.5；`Contract/OperatorDescriptor.md`；`Operators/ShapeTemplateMatch.md` | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/scheme/operators/mod.rs` | `shape_template_match::tests::descriptor::descriptor_is_complete_and_self_validating` | 已覆盖 |
 | P1-3 ROI 提取、预览、确认 | `Scope/v2.md` §10；`Contract/UseCases.md`；`Contract/Messages.md` | `src/app_controller/actor/{driver,driver_responses}.rs`；`src/gui/{update,shape_authoring}.rs` | `tests/edit_workflow/real_shape_loop.rs::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract` 串联真实生产提取、单次 Insert/Replace、冲突不重试及最终草稿/保存重载字段级断言；GUI 单 mutation/取消零 mutation 由 `gui::update_tests::shape_confirm` 具名测试覆盖 | 已覆盖；G5-1 关闭 |
 | P1-4 结果与可视化 | `Scope/v2.md` §11；`Contract/Messages.md` 的 Visualization/InspectionPresentation；`Operators/ShapeTemplateMatch.md` 的输出 | `src/scheme/operators/shape_template_match/{mod,contracts}.rs`；`src/app_controller/snapshot.rs`；`src/gui/result_views.rs` | `tests/production_workflow.rs::accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives` 串联接受时固定 Frame/Plan/身份、有序双算子输出及 shape 四类在界图元；Failed/Cancelled 无部分结果复用 `inspection_core::failed_and_cancelled_are_distinct_end_to_end_and_release_inputs` 与 `inspection::actor::tests::outcomes` | 已覆盖；G5-2 关闭 |
-| P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；用户对 `a970bb5` 的工控机确认（§4） | 进行中；G2～G5 及 WU6 最终门禁完成后关闭 |
+| P1-5 自动化回归与整机验收 | `Scope/v2.md` §13.1～§13.3；`docs/plan/v2/07-regression-acceptance.md` §4～§11 | `tests/`、各模块 `*_tests.rs`；本发布证据 | WU0 门禁；本文矩阵；WU5-A/B/C 跨层闭环与 WU5-D GUI 纯逻辑组合；用户对 `a970bb5` 的工控机确认（§4） | WU5 自动化完成，待监督者验收；WU6 最终门禁未开始 |
 
 规约一致性结论：对稳定字段、错误码、单位、GUI 文本、固定 Frame、`StageId`、`ModeSessionId`、`draft_version`、候选所有权、Visualization 坐标和 Plan 身份，以及两个正式描述符的参数顺序、DecisionField、测量、图元、取消值和资源上限进行静态对照，未发现需要行为裁决的冲突；本 WU 未修改正式规约。
 
@@ -141,6 +141,13 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 - 监督者复验：`cargo test scheme` 118 项、`cargo test inspection::actor::tests` 22 项通过；累计 `src/` 变化只有 6 个测试文件。
 - 监督者再次执行 synthetic 14/14、tuning 4/4、最大工作量、11/11 取消和报告检查全部通过；qualification 图像未读、qualification 未执行。
 
+### 5.3 WU5-D GUI 纯逻辑与 WU5 集成
+
+- GUI 纯状态/视图辅助回归：`gui::update_tests` 18、`gui::roi::tests` 2、`gui::preview_geometry::tests` 5、`gui::leave::tests` 3、`gui::tests` 18、`gui::tests::messages` 2 项通过，覆盖命令锁定、颜色/轮廓候选失效与取消、ROI/图元及固定 Frame 几何、结构化中文错误映射、未保存离开确认和可靠退出。此证据不声称手工 GUI 操作验收。
+- 原请求过滤器 `gui::error_mapping::tests` 与 `gui_tests` 各执行 0 项，未记为通过；核对源码后使用真实模块路径 `gui::tests::messages` 与 `gui::tests`，分别通过 2、18 项。
+- WU5 组合回归：`color_extraction_workflow` 2、`edit_workflow` 4、`production_workflow` 2、`application_workflow` 1、`shutdown_workflow` 2、`v1_acceptance` 3 项通过；与 G5-1～G5-3 已登记的真实轮廓编辑、混合固定 Plan/Frame/Presentation、跨模式会话隔离证据共同支持 WU5 自动化验收。
+- `cargo fmt --check`、Clippy 与 `git diff --check` 通过。WU5-D 未新增测试或修改生产/GUI 代码，未运行 qualification；继续使用用户对 `a970bb5` 的工控机 GUI 手工确认，无新增生产 GUI 变化，因此无需复测。WU6 未开始。
+
 ## 6. P2 状态与无隐式依赖审计
 
 | P2 项 | 实施状态/正式归属 | P0/P1 无隐式依赖证据 | 结论 |
@@ -157,7 +164,7 @@ WU1 仅文档审计；最终门禁由 WU6 重新登记。
 
 ### 非阻塞/待关闭
 
-- G5-1～G5-3 已分别由 WU5-A～WU5-C 关闭；WU5-D 未开始；不得由执行者重新决定范围。
+- G5-1～G5-3 已分别由 WU5-A～WU5-C 关闭；WU5-D GUI 纯逻辑回归与 WU5 自动化组合已完成，待监督者验收；WU6 未开始。
 - G2-1～G2-4 已由 WU2 关闭；不表示 WU3～WU6 或 v2 发布验收完成。
 
 ### 范围外
