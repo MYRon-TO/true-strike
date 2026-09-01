@@ -88,8 +88,9 @@ CancellationReason
 
 ```text
 AppCommand
-├── EnterEditMode(config_path)
-├── EnterProductionMode(config_path)
+├── EnumerateCameraDevices
+├── EnterEditMode(config_path, camera_device_id)
+├── EnterProductionMode(config_path, camera_device_id)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
 ├── ExtractColorTarget(expected_draft_version, source)
@@ -98,6 +99,8 @@ AppCommand
 ├── SaveDraft
 ├── StartTestInspection
 ├── StartProductionInspection
+
+可靠枚举响应返回 `CameraDeviceSummary[]`，每项仅含稳定 `device_id` 和简短 `display_name`。枚举和模式进入不自动重试。摄像头打开业务错误为封闭集合 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；底层 diagnostic 和设备摘要仅写 tracing，GUI 不得解析 diagnostic 或展示原文。模式进入失败保持 Home，响应完成前释放临时 Actor 和设备资源。
 └── Shutdown
 ```
 
@@ -410,7 +413,7 @@ CameraActorProjection
 └── Stopped
 ```
 
-GUI 所见 `Starting` 由 ApplicationLifecycle 和 CameraActorProjection 组合得到，不是 Camera Actor 内部状态。
+GUI 的“打开中”来自 `command_status = Executing(..., OpeningCamera)`，不是 Camera Actor 内部状态；快照只组合已经随活动工作会话提交的 Camera Actor 投影，临时 Actor 的打开失败不进入快照。
 
 投影发送方是 Camera Actor，接收方是 App Controller。
 
@@ -484,6 +487,8 @@ CommandStatus
     └── operation: ForegroundOperation
 
 ForegroundOperation
+├── EnumeratingCameraDevices
+├── OpeningCamera
 ├── EnteringEditMode
 ├── EnteringProductionMode
 ├── ReturningHome
@@ -505,6 +510,8 @@ App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前�
 v1 不为 Scheme Manager 操作提供进度回报，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
 App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。v2 不把只读算子编辑目录放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
+
+GUI 设备选择的未选择、枚举中、可选择、打开中、已连接和失败由 GUI 本地状态、可靠响应、`command_status` 与当前已提交摄像头投影组合；一次性枚举/打开错误不得放入可跳过快照。
 
 `DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 
@@ -540,35 +547,32 @@ StageConfig
 
 一次性命令响应和颜色目标候选不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
 
-## 10. Camera Actor 控制消息
+## 10. Camera Actor 会话控制消息
 
 ```text
-StartCameraResponse
+OpenCamera(device_id) -> OpenCameraResponse
+
+OpenCameraResponse
 ├── CameraCapturing
-└── CameraStartRejected
-    └── reason: CameraStartRejectReason
+└── CameraOpenFailed(error: CameraOpenError)
 
-CameraStartRejectReason
-└── RestartNotSupported
+CameraOpenError
+├── DeviceNotFound
+├── DeviceBusy
+├── UnsupportedMode
+└── BackendInitializationFailed
 
-StartCamera -> StartCameraResponse
-
-StopCameraResponse
-├── CameraWasNotStarted
-└── CameraStopped
-
-StopCamera -> StopCameraResponse
+StopCamera -> CameraStopped
 ```
 
-发送方是 App Controller，接收方是 Camera Actor。
+发送方是 App Controller，接收方是本次工作会话新创建的 Camera Actor。应用启动和 Home 不创建 Actor，也不发送打开消息。
 
-- `StartCamera` 只在应用启动期间发送；Camera Actor 在 `NotStarted` 中成功启动后返回 `CameraCapturing`，表示摄像头初始化完成、采集循环已启动且 Actor 为 `Capturing`，不等待首帧；在 `Stopped` 中返回 `CameraStartRejected(RestartNotSupported)` 并保持 `Stopped`；
-- `Capturing` 或 `Stopping` 中收到 `StartCamera` 属于内部控制协议错误，直接 `panic`；启动协调方收到 `CameraStartRejected` 表示启动顺序契约被破坏，按组件初始化失败直接 `panic`，不得向 GUI 转换为业务错误；
-- `StopCamera` 在 `NotStarted` 时返回 `CameraWasNotStarted`，状态保持不变；在 `Stopped` 时幂等返回 `CameraStopped`；
-- `Capturing` 中收到 `StopCamera` 后先进入 `Stopping`，停止发布 Frame，再关闭采集循环和 SDK，最后响应 `CameraStopped`；
-- `Stopping` 中的重复停止附着到同一停止流程；
-- `CameraStopped` 只对应 Actor 的 `Stopped` 状态，表示此后不会再发布 Frame；ApplicationLifecycle 已为 `Running` 时发起的正常关机必须得到该响应；
-- 摄像头初始化、采集或关闭失败直接 `panic`。
-- 关机协调方在正常关机中发送 `StopCamera` 时启动应用级固定 Camera 停止截止；`CameraStopped` 与截止按协调方实际处理顺序裁决，截止先被处理时直接 `panic`。
+- App Controller 每次准备 EditMode 或 ProductionMode 时创建新的 Camera Actor，并在独立阻塞执行环境按稳定 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
+- `NotStarted` 收到 `OpenCamera(device_id)` 后临时取得后端资源；成功启动采集循环、提交 `Capturing` 后返回 `CameraCapturing`，不等待首帧。
+- 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 保持 Home。底层 diagnostic 只写 tracing，不进入响应分类。
+- 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
+- 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。
+- `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。ReturnHome 的可靠响应必须等待该确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
+- 关机协调方发送停止请求时启动应用级固定 Camera 停止截止；确认与截止按协调方实际处理顺序裁决，截止先处理属于关机内部失败边界。
 
 Camera Actor 的采集结果和 Latest Frame Store 更新属于组件内部数据流，不是应用命令或检查消息。GUI 和 App Controller 均不向 Camera Actor 请求单帧。

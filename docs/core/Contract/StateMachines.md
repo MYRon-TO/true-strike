@@ -44,8 +44,8 @@ Starting → Running → ShuttingDown → Terminated
 
 | 当前状态 | 输入 | 下一状态 | 条件与动作 |
 | --- | --- | --- | --- |
-| Starting | 初始化完成 | Running | Camera Actor 已进入 `Capturing`，Home 与 `Running` 在同一启动成功边界提交；不等待首帧 |
-| Starting | 初始化失败 | 异常终止 | `panic` |
+| Starting | 非摄像头核心组件初始化完成 | Running | Home 与 `Running` 提交；不创建 Camera Actor、不打开设备或等待首帧 |
+| Starting | 非摄像头核心组件初始化失败 | 异常终止 | 按未声明内部错误规则处理 |
 | Running | 首个优雅关机请求 | ShuttingDown | 原子提交状态并异步启动关机协调流程 |
 | ShuttingDown | 应用命令 | ShuttingDown | 返回 `ShuttingDown`，不执行命令内容 |
 | ShuttingDown | 重复关机请求 | ShuttingDown | 附着到同一关机流程，等待同一完成结果 |
@@ -57,7 +57,7 @@ Starting → Running → ShuttingDown → Terminated
 
 关机采用异步、严格分阶段的协调流程。等待是逻辑异步等待，不得阻塞 GUI、Actor 或异步运行时的执行线程：
 
-1. 请求 Camera Actor 停止采集并关闭摄像头，启动应用级固定 Camera 停止截止，等待 `Stopped` 确认；
+1. 若存在活动 Camera Actor，请求其停止采集并关闭摄像头，启动应用级固定停止截止并等待 `Stopped`；不存在则跳过；
 2. Camera Actor 停止后，发送 `CancelCurrentForShutdown` 并等待 `InspectionBecameIdle`；Actor 已为 `Idle` 时立即响应，检查取消继续使用既定取消宽限期；
 3. 关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同一阶段内无依赖的关闭操作可以并行发起并统一等待；
 4. 释放原 AppState、Latest Frame Store、状态发布边界及其他核心应用资源；
@@ -83,13 +83,13 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 
 | 当前状态 | 输入 | 下一状态 | 条件 |
 | --- | --- | --- | --- |
-| Home | 进入编辑模式 | EditMode | 配置读取、解析和校验成功 |
-| Home | 进入生产模式 | ProductionMode | 配置读取、校验和方案构建成功 |
+| Home | 进入编辑模式 | EditMode | 配置读取、解析、校验及按设备打开新 Camera Actor 均成功 |
+| Home | 进入生产模式 | ProductionMode | 配置读取、校验、方案构建及按设备打开新 Camera Actor 均成功 |
 | Home | 返回主页 | Home | 幂等成功 |
 | EditMode | 返回主页 | Home | 无 |
 | ProductionMode | 返回主页 | Home | 无 |
 
-模式进入采用状态外准备和单点提交，不增加显式过渡状态。准备期间 App Controller 保持原状态；可能阻塞的 Scheme Manager 操作在独立执行环境中进行，App Controller 异步等待，并可以处理 InspectionEvent 和维持 GUI 状态发布，但后续应用命令必须排队且不得越过当前命令。准备失败时释放临时资源并保留原状态。GUI 使用命令状态投影展示当前前台操作，不增加 AppState 过渡状态；该投影的类型和发布边界以消息规约为准。
+模式进入采用状态外准备和单点提交，不增加显式过渡状态。顺序固定为配置读取/解析/校验、生产 Plan 构建、创建并按稳定设备标识打开新 Camera Actor、一次性提交目标 AppState 与活动会话。阻塞方案和设备调用均离开异步执行线程。任一步失败释放临时资源、清空 Store 并保留 Home。GUI 使用 `command_status` 展示枚举/打开进度，但可靠响应才裁决结果。
 
 ### 3.1 命令与状态矩阵
 
@@ -98,6 +98,7 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 | 进入编辑模式 | 执行 | `InvalidMode` | `InvalidMode` |
 | 进入生产模式 | 执行 | `InvalidMode` | `InvalidMode` |
 | 返回主页 | 幂等成功 | 执行 | 执行 |
+| 枚举摄像头设备 | 执行 | `InvalidMode` | `InvalidMode` |
 | 修改草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 校验草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 保存草稿 | `InvalidMode` | 执行 | `InvalidMode` |
@@ -293,39 +294,12 @@ Worker 对每个任务只产生一个终止输出：`Completed`、`Failed` 或 `
 
 ## 5. Camera Actor
 
-Camera Actor 状态：
+每个工作模式会话创建独立 Camera Actor：
 
 ```text
 NotStarted → Capturing → Stopping → Stopped
 ```
 
-- `NotStarted`：尚未取得摄像头资源，允许在应用启动期间执行一次启动；
-- `Capturing`：持续采集并发布不可变 Frame；
-- `Stopping`：已处理停止请求，正在停止采集循环并关闭 SDK 资源；
-- `Stopped`：采集循环和 SDK 已关闭，不会再发布 Frame，v1 不允许重新启动。
+`NotStarted` 按稳定设备标识执行一次打开；成功才进入 `Capturing`。打开失败完成内部清理并终止该临时 Actor，以封闭业务错误返回，不能进入活动 AppState。`Stopping` 停止发布并关闭采集循环和 SDK；`Stopped` 表示资源已释放且本 Actor 不可重启。再次进入模式创建新 Actor，因此“Stopped 不可重启”不限制建立新会话。
 
-不设置独立 `Starting` 状态；Camera Actor 的初始化过程由 ApplicationLifecycle 的 `Starting` 覆盖。`NotStarted` 与 `Stopped` 不合并，因为二者允许的后续转换不同，合并后启动是否合法将依赖隐藏历史。
-
-转换规则：
-
-| 当前状态 | 输入 | 下一状态 | 结果 |
-| --- | --- | --- | --- |
-| NotStarted | `StartCamera` | Capturing | 初始化摄像头并开始采集，返回 `CameraCapturing` |
-| NotStarted | 停止 | NotStarted | 幂等确认尚未运行 |
-| Capturing | 停止 | Stopping | 停止发布新帧，开始关闭采集循环和 SDK |
-| Stopping | 重复停止 | Stopping | 附着到已有停止流程，不重复关闭 |
-| Stopping | 关闭完成 | Stopped | 发布停止确认 |
-| Stopping 或 Stopped | 迟到采集结果 | 保持原状态 | 丢弃，不发布 Frame |
-| Stopped | 重复停止 | Stopped | 幂等确认已停止 |
-| Stopped | `StartCamera` | Stopped | 返回 `CameraStartRejected(RestartNotSupported)`；v1 不支持摄像头重启 |
-| Capturing 或 Stopping | `StartCamera` | 异常终止 | 内部控制协议错误，直接 `panic` |
-| 任意相关状态 | 初始化、采集或关闭失败 | 异常终止 | `panic` |
-
-应用启动成功前，Camera Actor 必须进入 `Capturing`。一旦处理停止请求并进入 `Stopping`，不得再向 Latest Frame Store 发布新帧。`Stopped` 确认表示：
-
-- 采集循环已经停止；
-- 摄像头 SDK 资源已经关闭；
-- 不会再发布新 Frame；
-- 之前发布或由检查固定的 Frame 仍可通过共享引用继续存活。
-
-GUI 摄像头状态投影至少区分 `Starting`、`Capturing`、`Stopping` 和 `Stopped`。其中 `Starting` 是 ApplicationLifecycle 与 Camera Actor 状态组合得到的展示状态，不是 Camera Actor 的内部状态。v1 的摄像头故障直接终止进程，不设置可恢复的 `Error` 展示状态。
+枚举不是 Actor 状态转换，不创建采集流。打开、枚举、采集和关闭等阻塞后端调用必须位于独立阻塞执行环境。迟到采集结果在 `Stopping/Stopped` 丢弃。打开错误仅为 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；不得解析 diagnostic 分支或自动重试。

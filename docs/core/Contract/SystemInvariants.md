@@ -22,7 +22,7 @@ GUI 只读算子目录只能作为查询视图存在，不得反向取得注册�
 2. **SI-A2-02 命令守卫优先**：普通应用命令只有在 ApplicationLifecycle 为 `Running` 时才能进入 AppState 守卫裁决；生命周期或模式不匹配时不得执行命令内容，不得提交状态或资源变化。
 3. **SI-A2-03 单一活动检查**：Inspection Actor 同一时间最多持有一个尚未终止的已接受任务；Inspection Worker 同一时间最多接受并执行一个检查任务。`Running` 和 `Cancelling` 均必须拒绝新检查申请。
 4. **SI-A2-04 Actor 关闭守卫**：Inspection Actor 只有在任务状态为 `Idle` 时才能关闭；Inspection Worker 只有在不存在活动任务和待交付 WorkerOutcome 时才能关闭。
-5. **SI-A2-05 Camera 停止不可逆**：Camera Actor 进入 `Stopping` 后不得再发布 Frame，进入 `Stopped` 后不得重新启动。
+5. **SI-A2-05 Camera 会话停止不可逆**：单个 Camera Actor 进入 `Stopping` 后不得再发布 Frame，进入 `Stopped` 后不得重启；再次进入工作模式必须创建新 Actor，因此停止不禁止建立新会话。
 6. **SI-A2-06 Cancelled 状态约束**：当前任务匹配的 `Cancelled` 只能正常终结 `Cancelling` 中的任务；Inspection Actor 在 `Running` 中收到该输出必须视为内部不变量破坏并直接 `panic`。
 
 ## 3. A3 身份、关联与作用域
@@ -38,12 +38,12 @@ GUI 只读算子目录只能作为查询视图存在，不得反向取得注册�
 
 1. **SI-A4-01 状态与资源同边界提交**：状态转换及其资源取得或释放必须由状态所有者在同一逻辑提交边界保持一致；状态外准备只有在操作成功后才能成为领域状态资源。
 2. **SI-A4-02 失败不产生部分提交**：业务失败、申请拒绝、消息丢弃和事件过滤不得改变原状态或已提交资源，并必须释放未提交资源及被丢弃载荷。
-3. **SI-A4-03 模式进入全有或全无**：进入 EditMode 或 ProductionMode 时，各自规定的配置读取、校验、草稿创建或方案构建及模式资源准备必须在新 AppState 提交前完成；任一步骤业务失败时必须保留 Home。
+3. **SI-A4-03 模式进入全有或全无**：配置读取/解析/校验、草稿或生产 Plan 构建、创建并按设备标识打开 Camera Actor 均须在目标 AppState 前完成；成功一次性提交模式和活动会话，任一步失败释放临时资源、清空 Store 并保留 Home。
 4. **SI-A4-04 方案发布全有或全无**：Inspection Plan 只有在所有可执行阶段和判定规则完整构建成功后才能跨组件发布；部分构建结果不得进入模式状态或检查申请。
 5. **SI-A4-05 检查接受提交边界**：Worker 接受任务之前，Inspection Actor 不得提交 `Running` 或返回 `Accepted`；`Accepted` 返回时，Actor 必须已经处于 `Running`，Worker 必须已经接受任务并开始执行超时计时。
 6. **SI-A4-06 检查终止提交边界**：Inspection Actor 必须先构造可独立存活的终止事件所需载荷，再释放任务上下文并提交 `Idle`；关机等待响应只能在任务资源已释放且 `Idle` 已提交后完成。
 7. **SI-A4-07 Presentation 原子替换**：只有通过生命周期、模式和会话过滤的 InspectionCompleted 或 InspectionFailed 才能原子替换当前模式的 Presentation；InspectionTimedOut 不得替换 Presentation。
-8. **SI-A4-08 启动成功提交边界**：应用启动成功时，Camera Actor 必须已经进入 `Capturing`，Home 与 ApplicationLifecycle 的 `Running` 必须在同一启动成功边界提交；启动完成不得等待首帧发布。
+8. **SI-A4-08 启动成功提交边界**：应用启动不得创建 Camera Actor、打开设备或等待首帧；非摄像头核心组件准备完成后提交 Home 与 `Running`。
 9. **SI-A4-09 保存提交一致性**：保存草稿只有在完整校验、方案实际构建和配置文件原子替换均成功后，才能原子提交新的内存 `revision` 与 `draft_version`；业务失败时原文件和两个已提交版本均必须保持不变。保存成功只保证同一运行环境中的原子替换和后续读取一致，不承诺掉电或操作系统崩溃后的持久性。
 10. **SI-A4-10 Frame 完整发布**：Camera Actor 只有在图像数据和摄像头元数据完整复制、`frame_id` 分配且不可变 Frame 构造完成后，才能将该 Frame 发布到 Latest Frame Store；部分 Frame 不得对消费者可见。
 11. **SI-A4-11 最新值替换一致性**：Latest Frame Store 和 GUI 预览替换最新 Frame 时，必须在同一逻辑提交边界建立新引用并释放自身旧引用；替换不得修改旧 Frame 或使其他持有者失效。
@@ -52,6 +52,8 @@ GUI 只读算子目录只能作为查询视图存在，不得反向取得注册�
 只读算子编辑目录不进入快照，也不改变草稿版本协议。
 13. **SI-A4-13 单次草稿修改原子性**：一次 `ModifyDraft` 只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
 14. **SI-A4-14 阶段名称修改原子性**：`SetStageDisplayName` 必须先定位目标阶段，再校验新名称；成功只能替换目标 `display_name` 并使 `draft_version` 递增一次，不得改变 StageId、任何 StageId 引用、阶段顺序、OperatorId、参数、启用状态或 DecisionRule。目标不存在、名称校验失败或其他业务失败时，草稿与版本必须保持不变，且不得发布部分草稿快照。
+15. **SI-A4-15 GUI-only 百分比**：百分比不得进入 ParameterValue、配置、描述符、Plan 或输出；模式切换和反向识别不得修改权威参数，主动修改仍只产生一次既有 mutation。
+16. **SI-A4-16 目录驱动新增**：新增候选完全来自只读 OperatorEditorCatalog；未知专用表单项可见但禁用，成功只在观察目标草稿版本后按新 StageId 选择。
 
 Stage 的 display_name 只影响展示，不改变引用或执行身份。
 
@@ -68,6 +70,7 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 9. **SI-A5-09 命令状态投影边界**：App Controller 开始处理前台命令时必须先发布 `Executing(command_seq, operation)`；等待期间发布的快照保持同一执行状态；命令成功或业务失败时必须先提交领域变化，再发布 `Idle`，最后完成可靠响应。排队命令不得改变当前投影，最新值通道可以跳过短暂状态。
 10. **SI-A5-10 命令状态非协议依据**：`command_status` 和 `command_seq` 只用于观察当前前台命令及区分投影世代，不得用于证明命令成功、失败或完成，也不提供取消、截止或恢复能力。
 11. **SI-A5-11 名称修改乱序观察**：`SetStageDisplayName` 的可靠成功响应与对应 `draft_version` 的完整不可变草稿快照不规定 GUI 观察顺序；观察到更高版本也表示目标提交已被观察。旧快照仍物理存活不得使旧版本重新取得逻辑有效性。
+12. **SI-A5-12 ReturnHome 资源顺序**：先停止并等待活动摄像头释放、清空 Store，再提交 Home，随后发送旧会话检查取消；响应不得早于设备释放。
 
 ## 6. A6 资源生命周期与隔离
 
@@ -81,6 +84,8 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 8. **SI-A6-08 Presentation 独立存活**：InspectionPresentation 必须持有关联 Frame，并能独立于 Inspection Actor 的任务上下文继续存活；超时、返回 Home 和关机取消不得构造 Presentation。
 9. **SI-A6-09 Plan 展示身份固定**：Inspection Plan 的每个可执行阶段必须保留构建时的 `display_name`；任务接受后，后续草稿名称修改或配置文件变化不得改变该任务的展示身份。`display_name` 不得参与阶段身份、引用、输出关联或执行裁决。
 10. **SI-A6-10 颜色候选来源固定**：提取命令固定的 Frame 和 ROI 必须贯穿测量及候选预览；Latest Frame 后续更新不得改变候选来源。候选 Frame 只从 App Controller 成功响应转移给 GUI，并在取消、应用完成或失败、适用性变化及关机时释放。
+11. **SI-A6-11 摄像头会话隔离**：活动模式最多一个 Camera Actor；新会话前与旧会话后 Store 为空，旧帧不得成为新会话当前帧；打开失败 Actor 必须清理且不提交。
+12. **SI-A6-12 条件化关机**：关机只在活动 Camera Actor 存在时先停止摄像头，不存在则跳过；检查取消及其后关闭顺序不变。
 
 ## 7. A7 协议基数与交付语义
 

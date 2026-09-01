@@ -1,0 +1,67 @@
+# v2.1 功能执行日志
+
+## 1. 实时基线
+
+- 记录时间：2026-09-01（WU0 执行环境）
+- 分支：`v2_1`
+- HEAD：`d3f6182e349f3148e00c85ec341f796e4afed7f3`
+- WU0 开始前工作区：`git status --short` 无输出；无已跟踪或未跟踪改动
+- 既有测试基线：`cargo test --all-targets --all-features` 通过（WU0 前运行，全部目标零失败）
+- WU0 不修改生产代码或测试。
+
+## 2. 工作单元状态
+
+| 项目 | 状态 | 证据 |
+| --- | --- | --- |
+| WU0 | 完成 | 监督者已验收；正式规约更新、C01～C25 覆盖矩阵、`git diff --check` 通过 |
+| WU1 | 待执行 | 见覆盖矩阵 |
+| WU2 | 待执行 | 见覆盖矩阵 |
+| Reviewer 检查点 A | 待执行 | WU1/WU2 累计 diff 与资源释放证据 |
+| WU3 | 待执行 | 见覆盖矩阵 |
+| 用户手工测试门禁 A | 待用户执行 | 见覆盖矩阵 C15 |
+| WU4 | 待执行 | 见覆盖矩阵 |
+| WU5 | 待执行 | 见覆盖矩阵 |
+| WU6 | 待执行 | 见覆盖矩阵 |
+| Reviewer 检查点 B | 待执行 | WU4～WU6 累计 diff 与协议证据 |
+| WU7 | 待执行 | 逐项回填本矩阵具体测试名和用户结论 |
+| 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
+
+## 3. 逐项覆盖矩阵
+
+“自动化证据”栏指定后续必须提供的具体测试位置/断言；WU7 应回填最终测试函数名，不得以“全量测试”替代。手工项必须由用户执行。
+
+| ID | 正式要求 | 实现位置 / WU | 自动化证据 | 用户手工证据 |
+| --- | --- | --- | --- | --- |
+| C01 | 启动不创建/打开摄像头，Home + Running 不等首帧 | `src/lifecycle.rs::{start_application_with_camera_factory, StartedApplication}`；WU2 | `src/app_controller/actor_tests/`：启动无 Camera Actor、无设备仍 Home | 门禁 A-1、A-2 |
+| C02 | 工厂阻塞枚举稳定 ID/名称，枚举不打开或占用 | `src/camera/adapter.rs::CameraDeviceFactory`、`nokhwa_adapter.rs`、`fake.rs`；WU1 | camera factory fake：枚举顺序、零 open、可重复枚举 | 门禁 A-3 |
+| C03 | 打开错误封闭分类且不解析 diagnostic | `src/camera/adapter.rs`、`nokhwa_adapter.rs`；WU1 | adapter 分类测试覆盖四变体并断言 diagnostic 文本变化不影响分类 | 门禁 A-5、A-7 |
+| C04 | 打开失败清理，单会话 Actor 不重启，新会话新 Actor | `src/camera/actor.rs`、`actor_tests.rs`；WU1 | 无 sleep 的部分初始化失败释放、Stopped 后新 Actor 重开、双实例竞争测试 | 门禁 A-5、A-6 |
+| C05 | 枚举和打开均在独立阻塞执行环境，无重试 | camera factory 调用边界（WU1）及 App Controller driver（WU2） | 同步点测试证明 driver/运行时可推进；fake 断言每命令一次调用 | 连接失败后手动重试（A-8） |
+| C06 | 枚举为可靠 App Controller 命令及明确 operation | `src/app_controller/message.rs`、`actor/driver.rs`；WU2 | App Controller 命令响应与 `EnumeratingCameraDevices`/Idle 顺序测试 | Home 刷新设备（A-1） |
+| C07 | 进入模式携带路径和设备 ID，按配置→Plan→打开→原子提交 | `message.rs`、`actor/driver.rs`、`state.rs`；WU2 | 配置失败零 open、打开失败保持 Home、成功前无半状态的编辑/生产测试 | A-3、A-4、A-7 |
+| C08 | 模式最多一个活动会话；首帧前 NoFrame | `state.rs`、`snapshot.rs` 及检查/提取守卫；WU2 | 编辑/生产首帧前预览为空且检查/提取 `NoFrame` | A-4 |
+| C09 | Store 启动为空、会话前后清空、旧帧不跨会话 | `src/frame_store.rs`、App Controller 模式事务；WU2 | 两个连续会话使用不同 Frame，Home/失败后 Store 为空 | WU7-8 |
+| C10 | ReturnHome 等设备释放→清 Store→Home→检查取消，之后响应 | `actor/driver.rs` ReturnHome 路径；WU2 | fake barrier 断言响应前可由另一 Actor 打开，取消在 Home 后发送 | A-6、WU7-8 |
+| C11 | Shutdown 有会话先停相机，无会话跳过，再取消检查并关闭 | `src/app_controller/shutdown.rs`；WU2 | Home 无相机关机、活动相机关机及顺序 barrier 测试 | WU7-8 |
+| C12 | GUI 方案后枚举/选择/连接，本地六态，防重复操作 | `src/gui.rs`、`gui/update.rs`、`views.rs`；WU3 | GUI 消息测试覆盖响应乱序、重复点击、刷新选择、模式清理 | 门禁 A-1～A-4、A-8 |
+| C13 | GUI 类型化中文错误且失败可刷新/重连，不展示 diagnostic | `src/gui/texts.rs`、update；WU3 | 四类错误逐项映射及失败保留选择测试 | 门禁 A-5、A-7、A-8 |
+| C14 | GUI 不持有工厂/句柄，候选只来自可靠响应 | `Shell` 与 Home view/update；WU3 | 构造测试证明响应前无候选、类型不含后端能力 | 门禁 A-2、A-3 |
+| C15 | 真实设备双实例与释放闭环 | WU3 后用户手工门禁 A；WU7 重复 | 不由 GUI 自动化替代；WU1/WU2 fake 竞争只作辅助 | 门禁 A-1～A-8 完整记录环境、版本、结论 |
+| C16 | 百分比纯映射：颜色/轮廓公式、整数识别、单调性 | 新纯模块、`gui/form.rs`、`shape_form.rs`；WU4 | 0/50/100 向量、101 往返、相邻单调、单字段偏离测试 | WU7-4、WU7-5 |
+| C17 | 百分比仅 GUI；默认 50%；自定义加载/切换零修改 | 表单状态（WU4）与 GUI 视图/update（WU5） | `from_parsed` 不归一化、切换无消息/无 mutation、自定义保持测试 | WU7-2～WU7-5 |
+| C18 | 主动改百分比只替换三字段，详细模式保留全部权威字段 | 表单映射 WU4、编辑交互 WU5 | ROI/目标/模板/阈值/搜索范围逐字段保持测试 | WU7-3、WU7-5 |
+| C19 | 提交仍为一次 ReplaceStageParameters 和 draft_version 协议 | GUI update/observation；WU5 | 单 mutation、失败、冲突、快照乱序/重建测试 | WU7-3～WU7-5 |
+| C20 | 新增候选完全来自目录，保持顺序/显示名/OperatorId，初始不选 | `edit_views.rs`、`operator_editor.rs`；WU6 | 目录注入顺序、显示名、无选择禁用测试 | WU7-6、WU7-7 |
+| C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | GUI editing/extraction update；WU6 | 两算子可达、旧顶层消息/入口不可达测试 | WU7-2、WU7-6 |
+| C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor.rs` 与 view；WU6 | 注入未知目录项并断言零 mutation/明确提示 | WU7-7 |
+| C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | GUI ModifyObservation/update；WU6 | 成功快照先后、版本冲突、失败保留表单/ROI/候选/草稿测试 | WU7-6、WU7-7 |
+| C24 | 集成回归和配置保存重载保持具体参数 | WU7；受影响集成测试 | `production_workflow`、`edit_workflow_stage2` 中具名场景及 WU7 完整质量门禁 | WU7-5、WU7-6、WU7-8 |
+| C25 | 最终规约、实现、证据一致且无废弃入口/无关改动 | 本矩阵、正式规约、累计 diff；WU7 | WU7 按 C01～C24 回填具体函数名并执行 lint/test/diff 门禁 | 用户全部结果与最终 Reviewer 结论 |
+
+## 4. 验证、Reviewer 与偏差记录
+
+- WU0 基线测试：通过。
+- WU0 文档验证：见本次执行报告；无批准偏差。
+- WU0 已由监督者验收；无单独 Reviewer 门禁，本计划 Reviewer 检查点 A 在 WU2 完成后执行。
+- 用户手工测试：尚未开始；不得据此宣称摄像头或 GUI 实机流程通过。
+- 遗留问题：无 WU0 规约层未决产品或架构问题；实现风险由各 WU 按矩阵验证。

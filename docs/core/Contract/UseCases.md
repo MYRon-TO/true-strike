@@ -10,35 +10,31 @@ ApplicationLifecycle 为 `Running` 时，App Controller 开始和结束前台命
 
 ## 1. 启动应用
 
-- **触发方**：应用运行环境。
-- **接收方**：应用入口及各应用组件。
-- **前置状态**：应用尚未运行。
-- **输入**：应用级固定配置。
-- **处理过程**：初始化应用组件，Camera Actor 初始化摄像头并开始采集。具体初始化顺序由实现根据依赖关系决定。
-- **成功结果**：应用进入 Home，Camera Actor 已开始采集。
-- **失败结果**：v1 中任何组件初始化失败均直接 `panic`。
-- **状态转换**：ApplicationLifecycle 从 `Starting` 转入 `Running`，AppState 从无转为 Home；二者在同一启动成功边界提交。
-- **完成边界**：Home 已提交，Camera Actor 已成功开始采集；不等待首帧发布。
-- **异步后续**：Camera Actor 持续发布最新帧。首帧发布前，预览为空，检查命令可能返回 `NoFrame`。
-- **资源变化**：各组件取得其运行期资源；具体持有关系在资源生命周期规约中定义。
-- **并发关系**：应用完成启动前不处理 GUI 命令。
+- **处理过程**：创建非设备核心组件、初始为空的 Latest Frame Store，并由应用核心持有摄像头工厂；不得创建 Camera Actor、枚举或打开设备、等待首帧。
+- **成功结果**：Home 与 `ApplicationLifecycle::Running` 在非摄像头组件准备完成后提交；`StartedApplication` 向 GUI 提供 App Controller、快照、Latest Frame Reader 和只读算子目录，不提供摄像头工厂。
+- **失败结果**：非摄像头核心组件初始化的未声明内部失败按通用致命错误规则处理；无设备不影响启动。
+- **资源变化**：Home 不持有摄像头会话。方案路径、设备列表、选择及最近连接错误属于 GUI 本地状态。
+
+### 1.1 枚举摄像头设备
+
+GUI 选择方案路径后发送可靠枚举命令。App Controller 在独立阻塞执行环境调用工厂，返回保持后端顺序的 `CameraDeviceSummary { device_id, display_name }`；枚举不打开采集流、不长期占用设备且不自动重试。一次性结果不得依赖可跳过快照。
 
 ## 2. 进入编辑模式
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
 - **前置状态**：Home。
-- **输入**：用户选择的配置文件路径。
+- **输入**：用户选择的 `config_path` 与稳定 `camera_device_id`。
 - **处理过程**：
   1. Scheme Manager 读取并解析配置文件；
   2. Scheme Manager 校验配置；
   3. App Controller 根据有效配置创建 Draft Config，并将编辑会话 `draft_version` 初始化为 `0`；
-  4. App Controller 生成新的 `ModeSessionId`；
-  5. App Controller 一次性提交 EditMode；
+  4. 创建本次会话的 Camera Actor，并按设备标识打开设备；
+  5. App Controller 生成新的 `ModeSessionId`，一次性提交 EditMode 与活动摄像头会话；
   6. App Controller 根据已提交的完整 Draft Config 和 `draft_version = 0` 生成并提交编辑屏幕快照发布；
   7. 按命令状态终止边界发布 `Idle`，返回 `EnteredEditMode(mode_session_id)`。
 - **成功结果**：进入 EditMode，并持有配置路径、Draft Config 和 `draft_version = 0`；完整草稿及其版本通过编辑屏幕快照对 GUI 可观察。
-- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则返回 `ConfigLoadFailed` 或 `ConfigInvalid`，并保留 Home。
+- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则返回 `ConfigLoadFailed`、`ConfigInvalid` 或封闭的摄像头打开错误，并保留 Home、清空 Latest Frame Store、释放全部临时资源。
 - **状态转换**：Home → EditMode；失败时保持命令处理前的 AppState。
 - **完成边界**：EditMode 和对应编辑屏幕快照发布已经依次提交，成功响应随后完成。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定。
@@ -52,17 +48,17 @@ v1 不允许使用可解析但校验失败的配置进入 EditMode。
 - **触发方**：GUI。
 - **接收方**：App Controller。
 - **前置状态**：Home。
-- **输入**：用户选择的配置文件路径。
+- **输入**：用户选择的 `config_path` 与稳定 `camera_device_id`。
 - **处理过程**：
   1. Scheme Manager 读取并解析配置文件；
   2. Scheme Manager 校验配置；
   3. Scheme Manager 构建不可变可执行 Inspection Plan；
-  4. App Controller 生成新的 `ModeSessionId`；
-  5. App Controller 一次性提交 ProductionMode；
+  4. 创建本次会话的 Camera Actor，并按设备标识打开设备；
+  5. App Controller 生成新的 `ModeSessionId`，一次性提交 ProductionMode 与活动摄像头会话；
   6. App Controller 根据已提交的 ProductionMode 生成并提交生产屏幕快照发布；
   7. 按命令状态终止边界发布 `Idle`，返回 `EnteredProductionMode(mode_session_id)`。
 - **成功结果**：进入 ProductionMode，并持有配置、配置路径和有效生产方案；生产信息通过生产屏幕快照对 GUI 可观察。
-- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则按处理阶段返回 `ConfigLoadFailed` 或 `ConfigInvalid`，并保留 Home。
+- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则按阶段返回 `ConfigLoadFailed`、`ConfigInvalid` 或封闭的摄像头打开错误，并保留 Home、清空 Store、释放临时资源。
 - **状态转换**：Home → ProductionMode；失败时保持命令处理前的 AppState。
 - **完成边界**：ProductionMode 和对应生产屏幕快照发布已经依次提交，成功响应随后完成。
 - **异步后续**：无。
@@ -77,19 +73,9 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 - **接收方**：App Controller。
 - **前置状态**：任意 AppState。
 - **输入**：无。
-- **处理过程**：
-  1. 当前已为 Home 时直接完成，不执行取消或资源释放；
-  2. 当前为 EditMode 或 ProductionMode 时，记录该模式的 `ModeSessionId`，再将状态切换为 Home；
-  3. 释放原模式持有的配置、方案和展示对象；
-  4. 清除 GUI 的名称输入错误、引用选择和表达式本地状态；
-  5. 向 Inspection Actor 无条件发送携带该 `ModeSessionId` 和 `ReturnHome` 原因的会话级取消通知。
-- **成功结果**：进入或保持 Home，不等待取消结束。
-- **失败结果**：ApplicationLifecycle 为 `Running` 时无业务失败；`ShuttingDown` 期间按生命周期规则返回 `ShuttingDown`；内部取消通信失效时直接 `panic`。
-- **状态转换**：EditMode 或 ProductionMode → Home；Home → Home 幂等成功。
-- **完成边界**：Home 已提交，模式资源已释放，会话级取消通知已发出。
-- **异步后续**：Inspection Actor 可能继续执行取消流程。
-- **资源变化**：原模式资源被释放；任务资源继续由 Inspection Actor 持有，直至任务终止。
-- **并发关系**：检查事件和返回主页命令按 App Controller 的串行处理顺序裁决。Home 提交后处理的旧会话事件不得更新展示状态。迟到或会话不匹配的取消通知不得影响其他任务。
+- **处理过程**：活动模式先停止并等待 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，随后发送旧 `ModeSessionId` 的检查取消通知。
+- **成功结果/完成边界**：Home 已提交且设备已释放；可靠响应只在该边界后完成，不等待检查取消结束。
+- **并发关系**：检查事件和 ReturnHome 按 App Controller 顺序裁决；Home 后旧会话事件不得更新展示。
 
 ## 5. 修改配置草稿
 
@@ -179,6 +165,12 @@ StageConfig
 - **并发/取消**：命令投影为 `ForegroundOperation::ExtractingShapeTemplate`；等待时可处理 InspectionEvent 和投影，后续应用命令 FIFO。GUI 取消只放弃本地请求，已开始的有界计算继续完成，迟到候选立即释放。
 
 候选确认前复核 ModeSessionId、来源版本和来源类型。NewStage 在确认时才按当前权威草稿生成 StageId，并发送一个包含完整有效名称、`shape_template_match`、enabled=true 和参数的 `InsertStage`。ExistingStage 以当前权威参数为基础，只替换 search ROI、两个阈值和 template，通过一次 `ReplaceStageParameters` 提交；六项搜索/容差、display_name、StageId、OperatorId 和 enabled 保持不变。版本冲突不得自动重试；取消或失败发送零个额外 mutation。
+
+### GUI-only 容错度与目录新增协议
+
+百分比输入只接受 0..=100 整数。颜色映射仅替换 `tolerance.h_deg=30.0×p`、`tolerance.s=0.20×p`、`tolerance.v=0.20×p`；轮廓仅替换 `maximum_match_distance=6.0×p`、`minimum_edge_coverage=1.0-0.46×p`、`maximum_missing_ratio=0.46×p`。反向识别枚举 101 个整数并用同一正向函数逐字段精确比较。新表单默认 50%；不精确匹配时显示“自定义”。打开、模式切换或加载均不得修改权威字段；用户主动改百分比才更新映射字段，提交仍是一次 `ReplaceStageParameters` 与既有 `draft_version` 协议。
+
+新增候选仅取自 `OperatorEditorCatalog`，保持目录顺序、显示 `display_name`、保存 `OperatorId`；初始不选择。颜色和轮廓进入各自现有专用流程并使用 50% 默认值。成功后须等待目标 `draft_version` 快照，再按新 `StageId` 选择；失败保留选择、输入和草稿。无专用表单的目录项仍显示，但添加禁用并明确提示，且不得构造默认参数。
 
 ## 6. 校验配置草稿
 

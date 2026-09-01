@@ -31,6 +31,8 @@
 - `ExtractShapeTemplate` 同样在固定会话、版本、显式来源 ROI/阈值和最新完整 Frame 后，于独立阻塞执行环境调用 `src/shape/` 生产提取 API；不得在 GUI、App Controller Actor 处理线程或 Inspection Actor/Worker 遍历像素，也不建立 Authoring Actor；
 - 轮廓提取等待期间保持同一 `Executing(ExtractingShapeTemplate)`，事件与投影可继续处理，后续应用命令保持 FIFO；GUI 取消仅放弃本地请求，不新增取消命令，迟到候选释放；显式提取错误可靠返回，阻塞任务 panic 或 Join 失败直接 `panic`。
 
+- 摄像头设备枚举与按标识打开同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。
+
 ### 1.3 顺序定义
 
 同一状态所有者收到的竞争输入，以该所有者的实际处理顺序裁决，不以发送时间、业务 UTC 时间或不同线程上的实际发生时间裁决。
@@ -235,7 +237,7 @@ Inspection Actor 在 `Cancelling` 中：
 
 ## 8. 返回 Home 的并发规则
 
-App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，提交 Home 并释放模式资源，再发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待取消完成。
+App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，停止并等待活动 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，最后发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待检查取消完成。ReturnHome 可靠响应仅在设备释放与 Home 提交后完成。
 
 检查事件和 ReturnHome 由 App Controller 按实际处理顺序裁决：
 
@@ -250,7 +252,7 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 
 关机严格按以下顺序推进：
 
-1. 请求 Camera Actor 停止，启动应用级固定 Camera 停止截止，异步等待 `CameraStopped`；
+1. 若存在活动 Camera Actor，则请求停止、启动应用级固定截止并异步等待 `CameraStopped`；不存在则跳过；
 2. 摄像头停止后发送 CancelCurrentForShutdown，异步等待 `InspectionBecameIdle`；
 3. Actor 已为 `Idle` 后关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同阶段无依赖的关闭可以并行发起并统一等待；
 4. 释放 AppState、Latest Frame Store、状态发布边界及核心所有者持有的其他运行期资源；

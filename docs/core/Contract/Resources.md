@@ -26,7 +26,7 @@ Camera Actor 是 Camera SDK 及其采集缓冲区的唯一访问者。每次成�
 3. 构造不可变 Frame；
 4. 取得 Frame 的共享引用并发布到 Latest Frame Store。
 
-Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)。Frame 不得保存对 SDK 缓冲区的借用。转换、复制、元数据构造或 Frame 构造未完成时不得发布部分 Frame；摄像头初始化、采集、转换、复制或关闭失败按摄像头致命错误处理。
+Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)。Frame 不得保存对 SDK 缓冲区的借用。转换、复制、元数据构造或 Frame 构造未完成时不得发布部分 Frame。设备打开失败按封闭业务错误清理并返回；未声明的采集/关闭内部错误按通用致命错误规则处理。
 
 ### 2.2 发布后的所有权
 
@@ -37,14 +37,13 @@ Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)�
 - Frame 在最后一个共享引用释放后销毁；
 - Camera Actor 停止不使已经发布或固定的 Frame 失效。
 
-### 2.3 Camera SDK 资源
+### 2.3 Camera SDK 会话资源
 
-- `NotStarted` 不持有已初始化的 Camera SDK 设备资源；
-- 处理启动请求时，Camera Actor 临时取得初始化资源；只有设备初始化完成且采集循环已启动后，才提交 `Capturing`；
-- `Capturing` 期间 Camera Actor 唯一持有设备和采集循环资源；
-- 处理停止请求并提交 `Stopping` 后，Camera Actor 停止发布，结束采集循环并关闭 SDK；该关闭流程只执行一次；
-- `Stopped` 表示采集循环和 SDK 资源均已释放，v1 不允许重新取得设备资源；
-- 初始化、采集或关闭失败直接 `panic`。
+- 应用启动及 Home 不创建 Camera Actor、不持有已打开设备；摄像头工厂由应用核心持有。
+- 枚举在独立阻塞环境进行，不打开流或长期占用设备。
+- 每次模式进入创建新 Camera Actor；`NotStarted` 临时取得按设备标识打开所需资源，成功后才随 AppState 一次性提交活动会话。
+- 打开失败必须关闭部分初始化资源并退出临时 Actor；失败 Actor 不进入活动状态。
+- `Capturing` 中 Actor 唯一持有设备和采集循环；`Stopping` 只关闭一次；`Stopped` 已释放资源且该 Actor 不可重启，新会话使用新 Actor。
 
 ## 3. Latest Frame Store
 
@@ -55,8 +54,8 @@ Latest Frame Store 在 Camera Actor 启动前创建，初始为空。Camera Acto
 - 替换不得修改旧帧，也不得等待仍持有旧帧的消费者；
 - 每次读取返回读取边界上最新 Frame 的独立共享引用；尚未发布帧时返回无帧；
 - Camera Actor 进入 `Stopping` 后不得再更新 Store；迟到的采集结果必须丢弃；
-- Camera Actor 进入 `Stopped` 时 Store 可以继续持有最后一帧；
-- 关机资源释放阶段清空并释放 Store。该操作只释放 Store 自己的引用，不使其他持有者的 Frame 失效。
+- 新摄像头会话建立前和旧会话结束后必须清空 Store；旧会话最后一帧不得跨会话成为当前帧；
+- 关机资源释放阶段清空并释放 Store。该操作只释放 Store 自己的引用，不使其他合法持有者的 Frame 失效。
 
 ## 4. GUI 预览 Frame
 
@@ -77,13 +76,13 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 | AppState | 持有的模式资源 |
 | --- | --- |
-| Home | 不持有配置路径、配置、草稿、方案、展示对象或 `ModeSessionId` |
-| EditMode | `ModeSessionId`、配置路径、Draft Config、可选 InspectionPresentation |
-| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、可选 InspectionPresentation |
+| Home | 不持有配置路径、配置、草稿、方案、展示对象、`ModeSessionId` 或摄像头会话 |
+| EditMode | `ModeSessionId`、配置路径、Draft Config、活动 Camera Actor、可选 InspectionPresentation |
+| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、活动 Camera Actor、可选 InspectionPresentation |
 
 ### 5.1 进入模式
 
-进入 EditMode 或 ProductionMode 时，配置读取、解析、校验、方案构建以及新 `ModeSessionId` 的创建均属于状态外准备：
+进入 EditMode 或 ProductionMode 时，配置读取、解析、校验、生产方案构建、新 Camera Actor 按设备打开以及新 `ModeSessionId` 的创建均属于状态外准备：
 
 - 准备期间 App Controller 保持 Home，并临时持有准备结果；
 - 只有全部步骤成功后，临时资源才随新 AppState 一次性提交为模式资源；
@@ -92,12 +91,7 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 ### 5.2 离开模式
 
-返回 Home 时，App Controller：
-
-1. 记录被关闭模式的 `ModeSessionId`；
-2. 提交 Home；
-3. 释放原模式持有的配置路径、配置或草稿、生产方案及 InspectionPresentation；
-4. 发送该会话的取消通知。
+ReturnHome 先请求活动 Camera Actor 停止并等待设备释放，随后清空 Latest Frame Store，再提交 Home 并释放模式资源，最后发送旧 `ModeSessionId` 的检查取消通知；可靠响应只在设备释放和 Home 提交后完成。关机时存在活动 Camera Actor 才执行同一停止等待，不存在则跳过；之后才取消检查并按既有顺序关闭组件。
 
 模式资源的释放不影响 Inspection Actor 已经为任务固定的 Frame 和 Inspection Plan。Home 中重复返回 Home 不创建或释放模式资源，也不发送取消通知。
 

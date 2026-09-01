@@ -57,7 +57,7 @@ App Controller
 Starting → Running → ShuttingDown → Terminated
 ```
 
-ApplicationLifecycle 描述应用进程生命周期，独立于 GUI 业务模式。`AppState` 仅在 `Running` 期间有效。进入 `ShuttingDown` 后拒绝后续普通命令，并启动异步、严格分阶段的关机协调：先停止 Camera Actor，再取消并等待当前检查，随后关闭 Worker 和 Actor、释放核心应用资源。Camera 停止和各组件关闭使用应用级固定截止；异步等待不得阻塞 GUI、Actor 或运行时执行线程。`Terminated` 不等待 GUI 本地不可变共享引用物理销毁，但这些引用在 `ShuttingDown` 中不再具有业务逻辑有效性。
+ApplicationLifecycle 描述应用进程生命周期，独立于 GUI 业务模式。`AppState` 仅在 `Running` 期间有效。进入 `ShuttingDown` 后拒绝后续普通命令，并启动异步、严格分阶段的关机协调：存在活动 Camera Actor 时先停止并等待它释放设备（不存在则跳过），再取消并等待当前检查，随后关闭 Worker 和 Actor、释放核心应用资源。Camera 停止和各组件关闭使用应用级固定截止；异步等待不得阻塞 GUI、Actor 或运行时执行线程。`Terminated` 不等待 GUI 本地不可变共享引用物理销毁，但这些引用在 `ShuttingDown` 中不再具有业务逻辑有效性。
 
 ### 3.2 AppState
 
@@ -121,31 +121,21 @@ Frame
 
 v1 Frame 只包含由类型系统保证有效的规范 Rgb8Image，不保存运行期 `FrameFormatId` 与裸字节的可错配组合。具体通道、布局、尺寸、构造和 Camera SDK 转换规则见[规范 Frame 规约](./Contract/FrameFormat.md)。Frame 在发布后不可变，通过共享引用在组件之间传递；图像内存归应用所有，不依赖 Camera SDK 缓冲区的后续生命周期。
 
-### 4.2 Camera Actor
+### 4.2 Camera Actor 与延迟会话
 
-Camera Actor 是摄像头及其 SDK 的唯一访问者，负责：
+应用核心启动不创建 Camera Actor、不打开摄像头，也不等待首帧。摄像头工厂由应用核心持有且不向 GUI 暴露；GUI 仅通过 App Controller 的可靠命令枚举设备和建立模式会话。
 
-- 初始化和关闭摄像头；
-- 在独立执行环境中执行阻塞采集；
-- 复制采集图像并构造不可变 Frame；
-- 分配唯一 `frame_id`；
-- 更新 Latest Frame Store；
-- 暴露运行状态。
+每次成功进入 EditMode 或 ProductionMode 都创建一个新的单次会话 Camera Actor。该 Actor 是本会话设备、Camera SDK、采集循环和缓冲区的唯一所有者，负责按稳定 `camera_device_id` 打开设备、在独立阻塞执行环境采集、构造不可变 Frame、更新 Latest Frame Store，并在停止时关闭设备。枚举同样在独立阻塞执行环境完成，但不打开采集流或长期占用设备。
 
-Camera Actor 不等待 GUI 或检查任务，不执行检查逻辑，不读写配置，也不建立待处理帧队列。
-
-状态模型：
+单个会话 Actor 的状态为：
 
 ```text
 NotStarted → Capturing → Stopping → Stopped
 ```
 
-- `NotStarted` 只在应用启动期间允许启动；
-- `Capturing` 跨所有 AppState 持续采集；
-- `Stopping` 停止采集循环并关闭 SDK，进入后不再发布新 Frame；
-- `Stopped` 表示 SDK 已关闭且不会再发布 Frame，v1 不允许重新启动。
+`Stopping` 后不再发布 Frame，`Stopped` 后该 Actor 不可重启；再次进入工作模式必须创建新 Actor，而不是复用旧 Actor。打开失败时 Actor 清理临时 SDK 资源并退出，不进入活动应用状态；这是可恢复业务失败而非 `panic`。内部通信破坏等未声明内部错误仍按通用致命错误规则处理。
 
-Camera Actor 不设置独立 `Starting` 状态，初始化过程由 ApplicationLifecycle 的 `Starting` 覆盖。初始化、采集或关闭失败时直接 `panic`。已发布或由检查固定的 Frame 不受摄像头停止影响。
+App Controller 按“配置读取、解析和校验 → 生产模式额外构建 Inspection Plan → 创建并打开会话 Actor → 一次性提交目标 AppState 和活动会话”执行模式事务。任一步失败释放全部临时资源并保持 Home。活动模式最多持有一个摄像头会话。
 
 ### 4.3 Latest Frame Store
 
@@ -157,6 +147,8 @@ Latest Frame Store 是当前最新帧的唯一可信入口：
 - 替换不修改旧帧，也不等待消费者。
 
 GUI 用其预览，App Controller 用其固定检查输入。
+
+Latest Frame Store 在应用核心启动时创建且初始为空。每次新会话建立前及旧会话结束后都必须清空，旧会话最后一帧不得成为新会话的当前帧。
 
 ## 5. 配置与检查方案
 
@@ -213,6 +205,12 @@ Scheme Manager 不持有 AppState、当前模式、编辑草稿或当前方案�
 - 返回配置读取、校验和保存业务错误；完整校验成功后的方案构建失败直接 `panic`。
 
 文件访问和持久化副作用集中在该边界内。
+
+## 5.4 GUI 编辑辅助边界
+
+容错度百分比仅是 GUI 编辑方式，不进入 `ParameterValue`、配置文件、算子描述符、Inspection Plan 或执行输出。颜色映射为 `h_deg=30.0×p, s=0.20×p, v=0.20×p`；轮廓映射为 `maximum_match_distance=6.0×p, minimum_edge_coverage=1.0-0.46×p, maximum_missing_ratio=0.46×p`。反向识别必须枚举 0..=100 并复用正向函数逐字段精确比较。
+
+阶段新增候选只来自注入 GUI 的只读 `OperatorEditorCatalog`，保持目录顺序并以 `OperatorId` 作为内部身份。GUI 可为已知算子提供专用表单；目录中无专用表单的算子仍显示，但添加禁用且不得伪造参数。
 
 ## 6. 检查执行
 
