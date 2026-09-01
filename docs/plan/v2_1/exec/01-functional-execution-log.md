@@ -15,7 +15,8 @@
 | --- | --- | --- |
 | WU0 | 完成 | 监督者已验收；正式规约更新、C01～C25 覆盖矩阵、`git diff --check` 通过 |
 | WU1 | 完成 | 监督者已验收；工厂枚举/按稳定 ID 打开、direct-v4l errno 分类、单会话 Actor、资源释放与竞争测试通过 |
-| WU2 | 待执行 | 见覆盖矩阵 |
+| WU2-A | 待执行 | 启动、枚举、模式进入事务与最小 GUI 编译桥接 |
+| WU2-B | 待执行 | ReturnHome、Shutdown、Store 会话清理与集成回归 |
 | Reviewer 检查点 A | 待执行 | WU1/WU2 累计 diff 与资源释放证据 |
 | WU3 | 待执行 | 见覆盖矩阵 |
 | 用户手工测试门禁 A | 待用户执行 | 见覆盖矩阵 C15 |
@@ -68,3 +69,4 @@
 - WU1 自动化验证：`cargo test camera` 通过；direct-v4l 在 Device、格式、MmapStream 分配及 STREAMON 边界保留 raw errno，未解析 diagnostic。
 - WU1 过渡项：`CameraDeviceFactory::start()` 仅为现有生命周期调用兼容保留，WU2 迁移为按 `device_id` 创建新 Actor 并调用 `open(device_id)` 后必须删除；不得作为新协议使用。
 - WU1 已由监督者验收；真实设备行为仍等待计划中的用户手工测试。
+- WU2 首次委派未产生文件修改或验证结果；监督者已重新规划为顺序 WU2-A/WU2-B，完成 WU2-B 前不提交中间状态。
