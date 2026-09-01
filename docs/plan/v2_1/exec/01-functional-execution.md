@@ -160,9 +160,9 @@ WU1 与 WU4 在 WU0 后技术上可独立，但本计划默认顺序执行，避
 | --- | --- | --- |
 | WU0 | 完成 | 正式规约与 C01～C25 覆盖矩阵；`git diff --check` 通过 |
 | WU1 | 完成 | direct-v4l 枚举/打开、结构化错误、单会话 Actor、28 个 camera 单元测试；监督者验收 |
-| WU2-A | 待执行 | 启动、枚举、模式进入事务与最小 GUI 编译桥接 |
-| WU2-B | 待执行 | ReturnHome、Shutdown、Store 会话清理与集成回归 |
-| Reviewer 检查点 A | 待执行 | — |
+| WU2-A | 完成 | 启动解耦、可靠枚举、模式进入事务、活动会话与 75 个 app_controller 测试；监督者验收 |
+| WU2-B | 完成 | ReturnHome/Shutdown 严格顺序、Store 隔离、旧协议删除、全量测试；监督者验收 |
+| Reviewer 检查点 A | 通过 | 无 blocker/major；tracing 与 errno 分类发现已修复 |
 | WU3 | 待执行 | — |
 | 用户手工测试门禁 A | 待执行 | — |
 | WU4 | 待执行 | — |

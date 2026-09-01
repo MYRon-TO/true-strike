@@ -64,6 +64,11 @@ impl FakeBarrier {
         changed.notify_all();
     }
 
+    pub(crate) fn reset(&self) {
+        let (released, _) = &*self.0;
+        *released.lock().expect("fake barrier mutex poisoned") = false;
+    }
+
     fn wait(&self) {
         let (released, changed) = &*self.0;
         let mut released = released.lock().expect("fake barrier mutex poisoned");
@@ -118,20 +123,15 @@ impl CameraDeviceFactory for FakeCameraFactory {
         if device_id != "camera-0" {
             return Err(CameraOpenError::DeviceNotFound);
         }
-        self.start()
-            .map_err(|_| CameraOpenError::BackendInitializationFailed)
-    }
-
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
         if self.initialization_fails {
-            return Err(CameraAdapterError::InitializationFailed);
+            return Err(CameraOpenError::BackendInitializationFailed);
         }
         let steps = self
             .steps
             .lock()
             .expect("fake script mutex poisoned")
             .take()
-            .expect("fake factory may only start one device");
+            .expect("fake factory may only open one device");
         let _ = self.receipts.send(FakeReceipt::Started);
         Ok(Box::new(FakeCameraDevice {
             steps,
@@ -413,7 +413,7 @@ mod tests {
             ))],
             false,
         );
-        let mut device = factory.start().unwrap();
+        let mut device = factory.open("camera-0").unwrap();
         let clock = CountingClock {
             calls: AtomicUsize::new(0),
             fails: false,
@@ -443,7 +443,7 @@ mod tests {
             false,
         );
         let thread = std::thread::spawn(move || {
-            let mut device = factory.start().unwrap();
+            let mut device = factory.open("camera-0").unwrap();
             device
                 .capture(&CountingClock {
                     calls: AtomicUsize::new(0),
@@ -462,12 +462,12 @@ mod tests {
     fn scripts_initialization_capture_conversion_clock_and_close_failures() {
         let (factory, _) = FakeCameraFactory::failing_initialization();
         assert!(matches!(
-            factory.start(),
-            Err(CameraAdapterError::InitializationFailed)
+            factory.open("camera-0"),
+            Err(CameraOpenError::BackendInitializationFailed)
         ));
 
         let (factory, _) = FakeCameraFactory::scripted([FakeCaptureStep::Fail], true);
-        let mut device = factory.start().unwrap();
+        let mut device = factory.open("camera-0").unwrap();
         let clock = CountingClock {
             calls: AtomicUsize::new(0),
             fails: false,
@@ -485,7 +485,7 @@ mod tests {
             ))],
             false,
         );
-        let mut device = factory.start().unwrap();
+        let mut device = factory.open("camera-0").unwrap();
         assert!(matches!(
             device.capture(&clock),
             Err(CameraAdapterError::ConversionFailed(_))
@@ -498,7 +498,7 @@ mod tests {
             ))],
             false,
         );
-        let mut device = factory.start().unwrap();
+        let mut device = factory.open("camera-0").unwrap();
         let failing_clock = CountingClock {
             calls: AtomicUsize::new(0),
             fails: true,

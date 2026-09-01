@@ -11,11 +11,15 @@ use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
 
 use crate::{
     camera::{
-        actor::{CameraActorClient, CameraActorShutdown},
+        actor::{CameraActorClient, CameraActorShutdown, spawn_camera_actor},
+        adapter::CameraDeviceFactory,
         message::CameraActorProjection,
     },
-    domain::id::{CommandSeq, ModeSessionIdGenerator},
-    frame_store::{LatestFrameReader, LatestFrameShutdown},
+    domain::{
+        id::{CommandSeq, FrameIdGenerator, ModeSessionIdGenerator},
+        time::UtcClock,
+    },
+    frame_store::{LatestFrameReader, LatestFrameShutdown, LatestFrameWriter},
     inspection::{
         actor::InspectionActorClient,
         message::{
@@ -33,10 +37,10 @@ use crate::{
 use super::{
     message::{
         ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
-        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode, ModifyDraftResponse,
-        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
-        ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
-        ValidateDraftResponse,
+        EnumerateCameraDevicesResponse, ExtractColorTargetResponse, ExtractShapeTemplateResponse,
+        InvalidMode, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
+        ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
+        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
     state::{AppMode, AppState, ApplicationLifecycle},
@@ -113,15 +117,7 @@ impl ShapeExtraction for SharedShapeExtraction {
 }
 
 /// Core shutdown ownership transferred into the unique lifecycle coordinator.
-///
-/// Step 4 only establishes ownership. The ordered protocol consumes these capabilities in step 5.
-#[allow(
-    dead_code,
-    reason = "step 4 transfers these capabilities before step 5 implements their ordered consumption"
-)]
 pub(crate) struct AppControllerShutdownDependencies {
-    camera_shutdown: CameraActorShutdown,
-    camera_driver: JoinHandle<()>,
     inspection_client: InspectionActorClient,
     inspection_driver: JoinHandle<()>,
     inspection_worker: InspectionWorker,
@@ -129,12 +125,22 @@ pub(crate) struct AppControllerShutdownDependencies {
     camera_stop_deadline: std::time::Duration,
     worker_close_deadline: std::time::Duration,
     actor_close_deadline: std::time::Duration,
+    #[cfg(test)]
+    stage_receipts: Option<mpsc::UnboundedSender<ShutdownStage>>,
+}
+
+#[cfg(test)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum ShutdownStage {
+    CameraStopped,
+    InspectionIdle,
+    WorkerClosed,
+    ActorClosed,
+    StoreCleared,
 }
 
 impl AppControllerShutdownDependencies {
     pub(crate) fn new(
-        camera_shutdown: CameraActorShutdown,
-        camera_driver: JoinHandle<()>,
         inspection_client: InspectionActorClient,
         inspection_driver: JoinHandle<()>,
         inspection_worker: InspectionWorker,
@@ -142,8 +148,6 @@ impl AppControllerShutdownDependencies {
         config: crate::config::AppConfig,
     ) -> Self {
         Self {
-            camera_shutdown,
-            camera_driver,
             inspection_client,
             inspection_driver,
             inspection_worker,
@@ -151,8 +155,81 @@ impl AppControllerShutdownDependencies {
             camera_stop_deadline: config.camera_stop_deadline,
             worker_close_deadline: config.inspection_worker_shutdown_deadline,
             actor_close_deadline: config.inspection_actor_shutdown_deadline,
+            #[cfg(test)]
+            stage_receipts: None,
         }
     }
+
+    #[cfg(test)]
+    pub(crate) fn with_stage_receipts(
+        mut self,
+        receipts: mpsc::UnboundedSender<ShutdownStage>,
+    ) -> Self {
+        self.stage_receipts = Some(receipts);
+        self
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct CameraSessionDependencies {
+    factory: Arc<dyn CameraDeviceFactory>,
+    writer: LatestFrameWriter,
+    store: LatestFrameShutdown,
+    clock: Arc<dyn UtcClock>,
+    frame_ids: Arc<FrameIdGenerator>,
+}
+
+impl CameraSessionDependencies {
+    pub(crate) fn new(
+        factory: Arc<dyn CameraDeviceFactory>,
+        writer: LatestFrameWriter,
+        store: LatestFrameShutdown,
+        clock: Arc<dyn UtcClock>,
+        frame_ids: Arc<FrameIdGenerator>,
+    ) -> Self {
+        Self {
+            factory,
+            writer,
+            store,
+            clock,
+            frame_ids,
+        }
+    }
+
+    fn spawn(&self) -> ActiveCameraSession {
+        let actor = spawn_camera_actor(
+            self.writer.clone(),
+            Arc::clone(&self.factory),
+            Arc::clone(&self.clock),
+            Arc::clone(&self.frame_ids),
+        );
+        ActiveCameraSession {
+            client: actor.client,
+            shutdown: actor.shutdown,
+            completion: actor.completion,
+        }
+    }
+}
+
+pub(super) struct ActiveCameraSession {
+    client: CameraActorClient,
+    shutdown: CameraActorShutdown,
+    completion: JoinHandle<()>,
+}
+
+pub(super) struct PreparedEditMode {
+    loaded: LoadedEditScheme,
+    camera: ActiveCameraSession,
+}
+
+pub(super) struct PreparedProductionMode {
+    loaded: LoadedProductionScheme,
+    camera: ActiveCameraSession,
+}
+
+pub(super) enum ModePreparationError {
+    Scheme(AppCommandError),
+    Camera(crate::camera::adapter::CameraOpenError),
 }
 
 pub struct AppController {
@@ -163,7 +240,7 @@ pub struct AppController {
 }
 
 impl AppController {
-    /// Waits for the reliable `CameraCapturing` startup boundary.
+    /// Waits for the non-device core `Running + Home` startup boundary.
     pub async fn wait_until_running(&mut self) {
         (&mut self.startup)
             .await
@@ -174,7 +251,7 @@ impl AppController {
 /// Spawns the unique application lifecycle and mode-state owner.
 #[must_use]
 pub(crate) fn spawn_app_controller(
-    camera: CameraActorClient,
+    camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: InspectionActorClient,
@@ -197,7 +274,7 @@ pub(crate) fn spawn_app_controller(
 
 #[allow(clippy::too_many_arguments)]
 fn spawn_app_controller_with_commands(
-    camera: CameraActorClient,
+    camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
@@ -211,7 +288,7 @@ fn spawn_app_controller_with_commands(
     let initial = compose_snapshot(
         ApplicationLifecycle::Starting,
         None,
-        *camera.projection().borrow(),
+        CameraActorProjection::NotStarted,
         &inspection_projection.borrow(),
         CommandStatus::Idle,
     );
@@ -241,8 +318,9 @@ fn spawn_app_controller_with_commands(
 
 const fn operation(command: &Command) -> ForegroundOperation {
     match command {
-        Command::EnterEditMode(_, _) => ForegroundOperation::EnteringEditMode,
-        Command::EnterProductionMode(_, _) => ForegroundOperation::EnteringProductionMode,
+        Command::EnumerateCameraDevices(_) => ForegroundOperation::EnumeratingCameraDevices,
+        Command::EnterEditMode { .. } => ForegroundOperation::EnteringEditMode,
+        Command::EnterProductionMode { .. } => ForegroundOperation::EnteringProductionMode,
         Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
         Command::ExtractColorTarget { .. } => ForegroundOperation::ExtractingColorTarget,
         Command::ExtractShapeTemplate { .. } => ForegroundOperation::ExtractingShapeTemplate,
@@ -257,13 +335,15 @@ const fn operation(command: &Command) -> ForegroundOperation {
 
 const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
     match message {
-        InternalMessage::EditLoaded { command_seq, .. }
-        | InternalMessage::SchemeLoaded { command_seq, .. }
+        InternalMessage::CameraDevicesEnumerated { command_seq, .. }
+        | InternalMessage::EditPrepared { command_seq, .. }
+        | InternalMessage::ProductionPrepared { command_seq, .. }
         | InternalMessage::DraftValidated { command_seq, .. }
         | InternalMessage::DraftSaved { command_seq, .. }
         | InternalMessage::TestPlanBuilt { command_seq, .. }
         | InternalMessage::ColorTargetExtracted { command_seq, .. }
-        | InternalMessage::ShapeTemplateExtracted { command_seq, .. } => *command_seq,
+        | InternalMessage::ShapeTemplateExtracted { command_seq, .. }
+        | InternalMessage::CameraSessionStopped { command_seq } => *command_seq,
     }
 }
 

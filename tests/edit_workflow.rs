@@ -11,7 +11,9 @@ use true_strike::{
         },
         snapshot::Screen,
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::id::{DecisionFieldId, OperatorId, StageId},
     domain::time::UtcClock,
     inspection::{
@@ -25,30 +27,52 @@ use true_strike::{
     },
 };
 
-#[derive(Clone, Default)]
-struct FrameGate(Arc<(Mutex<bool>, Condvar)>);
+#[derive(Clone)]
+struct FrameGate {
+    release: Arc<(Mutex<bool>, Condvar)>,
+    capture_entries: tokio::sync::watch::Sender<u64>,
+}
+
+impl Default for FrameGate {
+    fn default() -> Self {
+        Self {
+            release: Arc::new((Mutex::new(false), Condvar::new())),
+            capture_entries: tokio::sync::watch::channel(0).0,
+        }
+    }
+}
+
 impl FrameGate {
     fn publish(&self) {
-        let (ready, changed) = &*self.0;
+        let (ready, changed) = &*self.release;
         *ready.lock().unwrap() = true;
         changed.notify_all();
+    }
+
+    fn capture_entries(&self) -> tokio::sync::watch::Receiver<u64> {
+        self.capture_entries.subscribe()
     }
 }
 struct FakeFactory(FrameGate);
 impl CameraDeviceFactory for FakeFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
 }
 struct FakeCamera(FrameGate);
 impl CameraDevice for FakeCamera {
     fn capture(&mut self, clock: &dyn UtcClock) -> Result<CapturedImage, CameraAdapterError> {
-        let (ready, changed) = &*self.0.0;
+        let (ready, changed) = &*self.0.release;
         let mut ready = ready.lock().unwrap();
         while !*ready {
             ready = changed.wait(ready).unwrap();
         }
         drop(ready);
+        self.0.capture_entries.send_modify(|entries| {
+            *entries = entries
+                .checked_add(1)
+                .expect("capture entry count exhausted");
+        });
         Ok(CapturedImage {
             captured_at: clock.now().map_err(CameraAdapterError::ClockFailed)?,
             width: 1280,
@@ -104,7 +128,11 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     )
     .unwrap();
 
-    let session = match application.client.enter_edit_mode(path.clone()).await {
+    let session = match application
+        .client
+        .enter_edit_mode(path.clone(), "camera-0".into())
+        .await
+    {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -271,7 +299,10 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         Screen::Home
     ));
     assert!(matches!(
-        application.client.enter_edit_mode(path).await,
+        application
+            .client
+            .enter_edit_mode(path, "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {
@@ -379,7 +410,11 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
     )
     .unwrap();
 
-    let session = match application.client.enter_edit_mode(path.clone()).await {
+    let session = match application
+        .client
+        .enter_edit_mode(path.clone(), "camera-0".into())
+        .await
+    {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -444,12 +479,16 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
                 && field_id == DecisionFieldId::new("matched").unwrap()
     ));
 
+    gate.publish();
     assert_eq!(
         application.client.return_home().await,
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application.client.enter_edit_mode(path).await,
+        application
+            .client
+            .enter_edit_mode(path, "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {
@@ -465,8 +504,6 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
         assert_eq!(edit.draft.stages[0].display_name, "Renamed first");
         assert_eq!(edit.draft.decision_rule, original_rule);
     }
-
-    gate.publish();
     assert_eq!(
         application.client.shutdown().await,
         true_strike::app_controller::message::ShutdownCompleted

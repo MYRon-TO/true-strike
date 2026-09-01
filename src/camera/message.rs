@@ -9,17 +9,6 @@ pub enum CameraActorProjection {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CameraStartRejectReason {
-    RestartNotSupported,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum StartCameraResponse {
-    CameraCapturing,
-    CameraStartRejected(CameraStartRejectReason),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OpenCameraResponse {
     CameraCapturing,
     CameraOpenFailed(super::adapter::CameraOpenError),
@@ -52,10 +41,6 @@ mod tests {
             ]
         );
         assert_eq!(
-            StartCameraResponse::CameraStartRejected(CameraStartRejectReason::RestartNotSupported),
-            StartCameraResponse::CameraStartRejected(CameraStartRejectReason::RestartNotSupported)
-        );
-        assert_eq!(
             [
                 StopCameraResponse::CameraWasNotStarted,
                 StopCameraResponse::CameraStopped,
@@ -71,8 +56,7 @@ mod tests {
     fn protocol_values_are_owned_and_copyable() {
         fn require<T: Copy + Send + Sync + 'static>() {}
         require::<CameraActorProjection>();
-        require::<CameraStartRejectReason>();
-        require::<StartCameraResponse>();
+        require::<OpenCameraResponse>();
         require::<StopCameraResponse>();
     }
 }

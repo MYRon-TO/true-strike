@@ -211,14 +211,17 @@ async fn dispatched_shell() -> (
     }
     let response = started
         .client
-        .enter_edit_mode(file.path().to_path_buf())
+        .enter_edit_mode(file.path().to_path_buf(), "camera-0".into())
         .await;
     assert!(
         matches!(response, EnterEditModeResponse::EnteredEditMode(_)),
         "{response:?}"
     );
     let snapshot = started.snapshots.borrow().clone();
-    let mut shell = Shell::default();
+    let mut shell = Shell {
+        camera_device_id: Some("camera-0".into()),
+        ..Shell::default()
+    };
     shell.stage_selection.reconcile(&snapshot.screen);
     shell.edit_form = match &snapshot.screen {
         Screen::Edit(screen) => Some(EditFormState::from_snapshot(&screen.draft)),
@@ -244,6 +247,41 @@ async fn cleanup_shell(mut shell: Shell, barrier: crate::camera::fake::FakeBarri
         let _ = shutdown.await;
         runtime._runtime.cleanup_for_test().await;
     }
+}
+
+#[tokio::test]
+async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice() {
+    let (factory, receipts) = crate::camera::fake::FakeCameraFactory::scripted([], false);
+    let started = crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+    let snapshot = started.snapshots.borrow().clone();
+    let mut shell = Shell {
+        candidate_path: Some(std::path::PathBuf::from("selected.json")),
+        started: Some(GuiRuntime {
+            client: started.client,
+            snapshots: started.snapshots,
+            latest_frame: started.latest_frame,
+            _editor_catalog: started.editor_catalog,
+            snapshot,
+            _runtime: started.runtime,
+        }),
+        ..Shell::default()
+    };
+
+    let edit = update(&mut shell, Message::EnterEdit);
+    assert_eq!(edit.units(), 0);
+    assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
+    assert!(!shell.command_in_flight);
+    assert!(receipts.try_recv().is_err());
+
+    shell.notice = None;
+    let production = update(&mut shell, Message::EnterProduction);
+    assert_eq!(production.units(), 0);
+    assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
+    assert!(!shell.command_in_flight);
+    assert!(receipts.try_recv().is_err());
+
+    let runtime = shell.started.take().unwrap();
+    runtime._runtime.cleanup_for_test().await;
 }
 
 mod color_extraction;

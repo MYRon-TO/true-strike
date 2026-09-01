@@ -5,14 +5,37 @@ use std::{
 
 use true_strike::{
     app_controller::{
-        message::ShutdownCompleted,
+        message::{EnterEditModeResponse, ShutdownCompleted},
         snapshot::{CameraStatus, Screen},
         state::ApplicationLifecycle,
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::time::UtcClock,
     lifecycle::start_application_with_camera_factory,
 };
+
+const VALID_EMPTY: &str = r#"{
+  "format_version": 2,
+  "scheme_id": "shutdown_workflow",
+  "revision": 1,
+  "name": "Shutdown workflow",
+  "stages": [],
+  "decision_rule": {"kind": "always_pass"}
+}"#;
+
+async fn enter_edit_mode(application: &true_strike::lifecycle::StartedApplication) {
+    let config = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(config.path(), VALID_EMPTY).unwrap();
+    assert!(matches!(
+        application
+            .client
+            .enter_edit_mode(config.path().into(), "camera-0".into())
+            .await,
+        EnterEditModeResponse::EnteredEditMode(_)
+    ));
+}
 
 #[derive(Clone)]
 struct CaptureGate(Arc<(Mutex<bool>, Condvar)>);
@@ -74,7 +97,7 @@ impl ControlledCameraFactory {
 }
 
 impl CameraDeviceFactory for ControlledCameraFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(ControlledCamera {
             steps: self
                 .steps
@@ -141,6 +164,7 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
         false,
     );
     let mut application = start_application_with_camera_factory(Arc::new(factory)).await;
+    enter_edit_mode(&application).await;
     assert_eq!(receipts.recv().unwrap(), Receipt::ImagePublished);
     assert_eq!(receipts.recv().unwrap(), Receipt::Blocking);
 
@@ -172,7 +196,7 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
         Screen::Unavailable
     ));
     assert!(application.latest_frame.latest().is_none());
-    assert!(matches!(retained_snapshot.screen, Screen::Home));
+    assert!(matches!(retained_snapshot.screen, Screen::Edit(_)));
     assert_eq!(retained_frame.image().pixels(), &[1, 2, 3]);
     drop(application.runtime);
 }
@@ -183,6 +207,7 @@ async fn camera_close_failure_panics_and_never_completes_shutdown() {
     let (factory, receipts) =
         ControlledCameraFactory::new([CaptureStep::Block(gate.clone()), CaptureStep::Image], true);
     let mut application = start_application_with_camera_factory(Arc::new(factory)).await;
+    enter_edit_mode(&application).await;
     assert_eq!(receipts.recv().unwrap(), Receipt::Blocking);
 
     let client = application.client.clone();

@@ -11,7 +11,7 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-one.json"))
+            .enter_production_mode(PathBuf::from("missing-one.json"), "camera-0".into())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -32,7 +32,7 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-two.json"))
+            .enter_production_mode(PathBuf::from("missing-two.json"), "camera-0".into())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -63,7 +63,7 @@ async fn unfinished_command_prevents_fifo_successor_from_starting() {
     let client = app.client.clone();
     let current = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("scheme.json"))
+            .enter_production_mode(PathBuf::from("scheme.json"), "camera-0".into())
             .await
     });
     app.snapshots.changed().await.unwrap();

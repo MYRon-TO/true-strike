@@ -11,7 +11,9 @@ use true_strike::{
         },
         snapshot::Screen,
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::id::{DecisionFieldId, StageId},
     domain::time::UtcClock,
     lifecycle::start_application_with_camera_factory,
@@ -32,7 +34,7 @@ impl FrameGate {
 struct FakeFactory(FrameGate);
 
 impl CameraDeviceFactory for FakeFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
 }
@@ -82,7 +84,10 @@ async fn invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_t
     )
     .unwrap();
     assert!(matches!(
-        application.client.enter_edit_mode(path.clone()).await,
+        application
+            .client
+            .enter_edit_mode(path.clone(), "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
 

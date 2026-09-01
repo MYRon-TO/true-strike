@@ -266,12 +266,18 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         )
     );
     assert_eq!(modify.await.unwrap(), ModifyDraftResponse::DraftModified(1));
+    app.snapshots
+        .wait_for(|snapshot| {
+            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+        })
+        .await
+        .unwrap();
+    barrier.release();
     assert_eq!(home.await.unwrap(), ReturnHomeResponse::ReturnedHome);
     assert!(inspection.requests.lock().unwrap().is_empty());
     assert_eq!(std::fs::read(file.path()).unwrap(), COLOR_STAGE);
     drop(candidate);
     assert!(weak.upgrade().is_none());
-    barrier.release();
     app.completion.abort();
     camera.completion.abort();
 }

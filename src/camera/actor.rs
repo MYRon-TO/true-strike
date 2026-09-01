@@ -17,10 +17,7 @@ use tokio::{
 use crate::{
     camera::{
         adapter::{CameraDeviceFactory, CameraOpenError, CapturedImage},
-        message::{
-            CameraActorProjection, CameraStartRejectReason, OpenCameraResponse,
-            StartCameraResponse, StopCameraResponse,
-        },
+        message::{CameraActorProjection, OpenCameraResponse, StopCameraResponse},
     },
     domain::{
         frame::{Frame, Rgb8Image},
@@ -34,7 +31,6 @@ const MAILBOX_CAPACITY: usize = 2;
 const CAPTURE_THREAD_NAME: &str = "camera-capture";
 
 enum ActorMessage {
-    Start(oneshot::Sender<StartCameraResponse>),
     Open(String, oneshot::Sender<OpenCameraResponse>),
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
@@ -50,16 +46,6 @@ pub struct CameraActorClient {
 }
 
 impl CameraActorClient {
-    /// Starts the single camera capture loop.
-    pub async fn start(&self) -> StartCameraResponse {
-        let (respond, response) = oneshot::channel();
-        self.mailbox
-            .send(ActorMessage::Start(respond))
-            .await
-            .expect("camera actor mailbox closed unexpectedly");
-        response.await.expect("camera actor dropped Start response")
-    }
-
     /// Opens the selected stable device ID for this one-shot session.
     pub async fn open(&self, device_id: String) -> OpenCameraResponse {
         let (respond, response) = oneshot::channel();
@@ -122,8 +108,9 @@ pub fn spawn_camera_actor(
     writer: LatestFrameWriter,
     factory: Arc<dyn CameraDeviceFactory>,
     clock: Arc<dyn UtcClock>,
-    frame_ids: FrameIdGenerator,
+    frame_ids: impl Into<Arc<FrameIdGenerator>>,
 ) -> CameraActor {
+    let frame_ids = frame_ids.into();
     let (mailbox, receiver) = mpsc::channel(MAILBOX_CAPACITY);
     let (projection, projection_receiver) = watch::channel(CameraActorProjection::NotStarted);
     let client = CameraActorClient {
@@ -154,7 +141,7 @@ async fn run_actor(
     writer: LatestFrameWriter,
     factory: Arc<dyn CameraDeviceFactory>,
     clock: Arc<dyn UtcClock>,
-    frame_ids: FrameIdGenerator,
+    frame_ids: Arc<FrameIdGenerator>,
 ) {
     let mut state = CameraActorProjection::NotStarted;
     let mut stop_signal: Option<Arc<AtomicBool>> = None;
@@ -162,53 +149,13 @@ async fn run_actor(
     let mut stop_waiters = Vec::new();
     while let Some(message) = receiver.recv().await {
         match message {
-            ActorMessage::Start(respond) => match state {
+            ActorMessage::Open(device_id, respond) => match state {
                 CameraActorProjection::NotStarted => {
                     let (started, started_receiver) = oneshot::channel();
                     let signal = Arc::new(AtomicBool::new(false));
                     capture_thread = Some(spawn_capture_thread(
                         factory.clone(),
-                        clock.clone(),
-                        mailbox.clone(),
-                        signal.clone(),
-                        started,
-                    ));
-                    let initialized = started_receiver
-                        .await
-                        .expect("camera capture thread exited during initialization");
-                    if initialized.is_err() {
-                        let thread = capture_thread.take().expect("missing capture thread");
-                        tokio::task::spawn_blocking(move || thread.join())
-                            .await
-                            .expect("camera capture join task failed")
-                            .expect("camera capture thread panicked");
-                        panic!("camera initialization failed");
-                    }
-                    stop_signal = Some(signal);
-                    state = CameraActorProjection::Capturing;
-                    projection
-                        .send(state)
-                        .expect("camera projection receivers closed unexpectedly");
-                    respond
-                        .send(StartCameraResponse::CameraCapturing)
-                        .expect("StartCamera requester dropped response");
-                }
-                CameraActorProjection::Stopped => respond
-                    .send(StartCameraResponse::CameraStartRejected(
-                        CameraStartRejectReason::RestartNotSupported,
-                    ))
-                    .expect("StartCamera requester dropped response"),
-                CameraActorProjection::Capturing | CameraActorProjection::Stopping => {
-                    panic!("StartCamera received while camera active")
-                }
-            },
-            ActorMessage::Open(device_id, respond) => match state {
-                CameraActorProjection::NotStarted => {
-                    let (started, started_receiver) = oneshot::channel();
-                    let signal = Arc::new(AtomicBool::new(false));
-                    capture_thread = Some(spawn_capture_thread_for_device(
-                        factory.clone(),
-                        Some(device_id),
+                        device_id,
                         clock.clone(),
                         mailbox.clone(),
                         signal.clone(),
@@ -323,17 +270,7 @@ async fn run_actor(
 
 fn spawn_capture_thread(
     factory: Arc<dyn CameraDeviceFactory>,
-    clock: Arc<dyn UtcClock>,
-    mailbox: mpsc::Sender<ActorMessage>,
-    stop: Arc<AtomicBool>,
-    started: oneshot::Sender<Result<(), CameraOpenError>>,
-) -> ThreadJoinHandle<()> {
-    spawn_capture_thread_for_device(factory, None, clock, mailbox, stop, started)
-}
-
-fn spawn_capture_thread_for_device(
-    factory: Arc<dyn CameraDeviceFactory>,
-    device_id: Option<String>,
+    device_id: String,
     clock: Arc<dyn UtcClock>,
     mailbox: mpsc::Sender<ActorMessage>,
     stop: Arc<AtomicBool>,
@@ -344,12 +281,7 @@ fn spawn_capture_thread_for_device(
         .spawn(move || {
             let mut initialization_failed = false;
             let result = catch_unwind(AssertUnwindSafe(|| {
-                let opened = match device_id {
-                    Some(device_id) => factory.open(&device_id),
-                    None => factory
-                        .start()
-                        .map_err(|_| CameraOpenError::BackendInitializationFailed),
-                };
+                let opened = factory.open(&device_id);
                 let mut device = match opened {
                     Ok(device) => device,
                     Err(error) => {

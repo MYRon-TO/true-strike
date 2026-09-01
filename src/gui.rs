@@ -98,6 +98,7 @@ const PREVIEW_MAX_HEIGHT: u32 = 540;
 struct Shell {
     started: Option<GuiRuntime>,
     candidate_path: Option<PathBuf>,
+    camera_device_id: Option<String>,
     dialog_open: bool,
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
@@ -147,6 +148,7 @@ impl Default for Shell {
         Self {
             started: None,
             candidate_path: None,
+            camera_device_id: None,
             dialog_open: false,
             command_in_flight: false,
             modify_observation: None,

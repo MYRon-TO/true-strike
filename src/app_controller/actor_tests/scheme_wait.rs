@@ -12,7 +12,7 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
     let client = app.client.clone();
     let entering = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing.json"))
+            .enter_production_mode(PathBuf::from("missing.json"), "camera-0".into())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -73,7 +73,7 @@ async fn scheme_manager_wait_task_panic_is_driver_fatal() {
     let client = app.client.clone();
     let request = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("unused.json"))
+            .enter_production_mode(PathBuf::from("unused.json"), "camera-0".into())
             .await
     });
     let driver_error = app.completion.await.expect_err("driver must fail fatally");

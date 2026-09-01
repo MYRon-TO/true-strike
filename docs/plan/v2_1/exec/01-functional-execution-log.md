@@ -15,9 +15,9 @@
 | --- | --- | --- |
 | WU0 | 完成 | 监督者已验收；正式规约更新、C01～C25 覆盖矩阵、`git diff --check` 通过 |
 | WU1 | 完成 | 监督者已验收；工厂枚举/按稳定 ID 打开、direct-v4l errno 分类、单会话 Actor、资源释放与竞争测试通过 |
-| WU2-A | 待执行 | 启动、枚举、模式进入事务与最小 GUI 编译桥接 |
-| WU2-B | 待执行 | ReturnHome、Shutdown、Store 会话清理与集成回归 |
-| Reviewer 检查点 A | 待执行 | WU1/WU2 累计 diff 与资源释放证据 |
+| WU2-A | 完成 | 监督者已验收；启动解耦、可靠枚举、双参数模式事务、失败清理、活动会话、首帧守卫与最小 GUI Option 桥接 |
+| WU2-B | 完成 | 监督者已验收；ReturnHome/Shutdown 严格顺序、Store 会话隔离、WU1 过渡协议删除及全量回归通过 |
+| Reviewer 检查点 A | 通过 | Reviewer 无 blocker/major；tracing 与 errno 分类发现已修复并复验 |
 | WU3 | 待执行 | 见覆盖矩阵 |
 | 用户手工测试门禁 A | 待用户执行 | 见覆盖矩阵 C15 |
 | WU4 | 待执行 | 见覆盖矩阵 |
@@ -33,17 +33,17 @@
 
 | ID | 正式要求 | 实现位置 / WU | 自动化证据 | 用户手工证据 |
 | --- | --- | --- | --- | --- |
-| C01 | 启动不创建/打开摄像头，Home + Running 不等首帧 | `src/lifecycle.rs::{start_application_with_camera_factory, StartedApplication}`；WU2 | `src/app_controller/actor_tests/`：启动无 Camera Actor、无设备仍 Home | 门禁 A-1、A-2 |
+| C01 | 启动不创建/打开摄像头，Home + Running 不等首帧 | `src/lifecycle.rs::{start_application_with_camera_factory, StartedApplication}`；WU2 | `app_controller_startup_with_no_devices_is_running_home_without_camera_actor_or_open`；`lifecycle::tests::startup_exposes_formal_editor_catalog` | 门禁 A-1、A-2 |
 | C02 | 工厂阻塞枚举稳定 ID/名称，枚举不打开或占用 | `src/camera/adapter.rs::CameraDeviceFactory`、`nokhwa_adapter.rs`、`fake.rs`；WU1 | `session_model::repeated_enumeration_is_stable_and_performs_zero_open_or_occupancy` 断言两次稳定枚举、open=0、occupied=0；生产枚举仅使用 v4l context/sysfs | 门禁 A-3 |
 | C03 | 打开错误封闭分类且不解析 diagnostic | `src/camera/adapter.rs`、`nokhwa_adapter.rs`；WU1 | `camera::nokhwa_adapter::tests::errno_mapping_is_structural_and_covers_stable_open_errors` 覆盖 errno 与 diagnostic 文本不影响分类；`camera::actor::tests::failures::typed_open_failures_respond_and_exit_without_frame_or_resource` 覆盖四变体 | 门禁 A-5、A-7 |
 | C04 | 打开失败清理，单会话 Actor 不重启，新会话新 Actor | `src/camera/actor.rs`、`actor_tests.rs`；WU1 | `typed_open_failures_respond_and_exit_without_frame_or_resource`；`same_device_competes_then_new_actor_reopens_after_confirmed_close`；`different_devices_open_independently_and_release_both_leases`；`partial_initialization_failure_releases_lease_before_response_and_retry` | 门禁 A-5、A-6 |
-| C05 | 枚举和打开均在独立阻塞执行环境，无重试 | camera factory 调用边界（WU1）及 App Controller driver（WU2） | `start::succeeds_without_waiting_for_first_frame_and_runs_off_tokio`；按 ID 打开由 Camera Actor 专用采集线程执行一次；App Controller 枚举边界留 WU2 | 连接失败后手动重试（A-8） |
-| C06 | 枚举为可靠 App Controller 命令及明确 operation | `src/app_controller/message.rs`、`actor/driver.rs`；WU2 | App Controller 命令响应与 `EnumeratingCameraDevices`/Idle 顺序测试 | Home 刷新设备（A-1） |
-| C07 | 进入模式携带路径和设备 ID，按配置→Plan→打开→原子提交 | `message.rs`、`actor/driver.rs`、`state.rs`；WU2 | 配置失败零 open、打开失败保持 Home、成功前无半状态的编辑/生产测试 | A-3、A-4、A-7 |
-| C08 | 模式最多一个活动会话；首帧前 NoFrame | `state.rs`、`snapshot.rs` 及检查/提取守卫；WU2 | 编辑/生产首帧前预览为空且检查/提取 `NoFrame` | A-4 |
-| C09 | Store 启动为空、会话前后清空、旧帧不跨会话 | `src/frame_store.rs`、App Controller 模式事务；WU2 | 两个连续会话使用不同 Frame，Home/失败后 Store 为空 | WU7-8 |
-| C10 | ReturnHome 等设备释放→清 Store→Home→检查取消，之后响应 | `actor/driver.rs` ReturnHome 路径；WU2 | fake barrier 断言响应前可由另一 Actor 打开，取消在 Home 后发送 | A-6、WU7-8 |
-| C11 | Shutdown 有会话先停相机，无会话跳过，再取消检查并关闭 | `src/app_controller/shutdown.rs`；WU2 | Home 无相机关机、活动相机关机及顺序 barrier 测试 | WU7-8 |
+| C05 | 枚举和打开均在独立阻塞执行环境，无重试 | camera factory 调用边界（WU1）及 App Controller driver（WU2） | `open::opens_selected_id_without_waiting_for_first_frame_and_runs_off_tokio`；`app_controller_enumeration_is_reliable_blocking_home_only_and_exactly_once_per_command`；`app_controller_modes_commit_only_after_open_and_match_the_active_session` | 连接失败后手动重试（A-8） |
+| C06 | 枚举为可靠 App Controller 命令及明确 operation | `src/app_controller/message.rs`、`actor/driver.rs`；WU2 | `app_controller_enumeration_is_reliable_blocking_home_only_and_exactly_once_per_command`；`app_controller_enumeration_failure_has_one_reliable_response_and_returns_idle`；`app_controller_enumeration_is_rejected_outside_home_without_factory_call` | Home 刷新设备（A-1） |
+| C07 | 进入模式携带路径和设备 ID，按配置→Plan→打开→原子提交 | `message.rs`、`actor/driver.rs`、`state.rs`；WU2 | `app_controller_config_load_and_validation_failures_perform_zero_camera_opens`；`app_controller_edit_and_production_open_failures_leave_home_no_session_empty_store_and_clean_actor`；`app_controller_modes_commit_only_after_open_and_match_the_active_session` | A-3、A-4、A-7 |
+| C08 | 模式最多一个活动会话；首帧前 NoFrame | `state.rs`、`snapshot.rs` 及检查/提取守卫；WU2 | `app_controller_first_frame_guards_keep_inspection_and_affected_extractions_at_no_frame`；`inspection::invalid_mode_and_no_frame_never_contact_actor`；`color_extraction::guards_are_ordered_and_business_failures_leave_authoritative_state_unchanged` | A-4 |
+| C09 | Store 启动为空、会话前后清空、旧帧不跨会话 | `src/frame_store.rs`、App Controller 模式事务；WU2 | `app_controller_startup_with_no_devices_is_running_home_without_camera_actor_or_open`；`app_controller_edit_and_production_open_failures_leave_home_no_session_empty_store_and_clean_actor`；`latest_frame_store_is_empty_between_mode_sessions_and_after_return_home`；三个严格 shutdown 顺序测试均断言终态 Store 为空 | WU7-8 |
+| C10 | ReturnHome 等设备释放→清 Store→Home→检查取消，之后响应 | `actor/driver.rs` ReturnHome 异步 pending/internal 完成路径；WU2 | `return_home_strict_order_clears_store_cancels_before_response_and_preserves_fifo`：stop barrier 前保持旧模式/旧帧；释放后在取消回调中观察 Home+空 Store，响应仍未完成；同一工厂另一 Actor 可先成功打开；FIFO 后继未越过；Home→Home 不重复取消 | A-6、WU7-8 |
+| C11 | Shutdown 有会话先停相机，无会话跳过，再取消检查并关闭 | `src/app_controller/actor/shutdown.rs`；WU2 | `shutdown_without_active_camera_skips_stop_and_follows_strict_component_order`；`shutdown_with_edit_camera_follows_strict_cleanup_order`；`shutdown_with_production_camera_follows_strict_cleanup_order`；`shutdown_is_unique_rejects_commands_and_terminates_after_components_close`；camera/worker/actor confirmation/deadline 确定性竞争测试 | WU7-8 |
 | C12 | GUI 方案后枚举/选择/连接，本地六态，防重复操作 | `src/gui.rs`、`gui/update.rs`、`views.rs`；WU3 | GUI 消息测试覆盖响应乱序、重复点击、刷新选择、模式清理 | 门禁 A-1～A-4、A-8 |
 | C13 | GUI 类型化中文错误且失败可刷新/重连，不展示 diagnostic | `src/gui/texts.rs`、update；WU3 | 四类错误逐项映射及失败保留选择测试 | 门禁 A-5、A-7、A-8 |
 | C14 | GUI 不持有工厂/句柄，候选只来自可靠响应 | `Shell` 与 Home view/update；WU3 | 构造测试证明响应前无候选、类型不含后端能力 | 门禁 A-2、A-3 |
@@ -67,8 +67,15 @@
 - 用户手工测试：尚未开始；不得据此宣称摄像头或 GUI 实机流程通过。
 - 遗留问题：无 WU0 规约层未决产品或架构问题；实现风险由各 WU 按矩阵验证。
 - WU1 自动化验证：`cargo test camera` 通过；direct-v4l 在 Device、格式、MmapStream 分配及 STREAMON 边界保留 raw errno，未解析 diagnostic。
-- WU1 过渡项：`CameraDeviceFactory::start()` 仅为现有生命周期调用兼容保留，WU2 迁移为按 `device_id` 创建新 Actor 并调用 `open(device_id)` 后必须删除；不得作为新协议使用。
+- WU1 过渡项已在 WU2-B 删除：`CameraDeviceFactory::start()`、Camera Actor `start()`/Start 消息及 `StartCameraResponse`、`CameraStartRejectReason`、`RestartNotSupported` 均无残留；所有会话显式 `open(device_id)`。
 - WU1 已由监督者验收；真实设备行为仍等待计划中的用户手工测试。
 - WU2 首次委派未产生文件修改或验证结果；监督者已重新规划为顺序 WU2-A/WU2-B，完成 WU2-B 前不提交中间状态。
 - WU2-A 首次拆分委派因协调重构超出执行窗口而撤销全部局部编辑，未产生实现或验证结果。
 - 用户批准使用默认 Worker 模型 `openai-codex/gpt-5.6-sol` 的 high 思考强度和更长执行窗口重新执行 WU2-A。
+- WU2-A 批准的 shutdown 最小接缝 `active_camera_session: Option<_>` 已在 WU2-B 扩展为完整严格顺序；原有 None/Some 边界测试已改名并增强为组件阶段顺序、Store 清理和 Terminated 断言。
+- WU2-B 实现证据：ReturnHome 使用 pending/internal 异步完成边界，顺序为 stop/确认释放→清 Store→提交 Home/释放会话→取消旧检查→完成命令并响应；Shutdown 对 None/Some 分流后按相机→检查 Idle→worker→actor→Store/AppState→Terminated；模式进入前、打开失败、ReturnHome 与 shutdown 均清理 Store；旧过渡协议已删除。监督者已验收。
+- WU2-A 验证：`cargo fmt --check`、`cargo test app_controller`（75 个匹配测试通过）、`cargo check --all-targets --all-features`、`git diff --check` 均通过；`git diff --cached --name-only` 无输出。监督者已验收。
+- WU2-B 验证：`cargo test --all-targets --all-features`（479 个库测试及全部集成/示例测试通过）、`cargo fmt --check`、`cargo check --all-targets --all-features`、`cargo clippy --all-targets --all-features -- -D warnings`、`git diff --check` 均通过；`git diff --cached --name-only` 无输出。监督者已验收。
+- Reviewer 检查点 A 聚焦修复：生产枚举完成后记录有界的稳定设备摘要；设备打开、格式、参数及 stream 初始化边界记录底层 `io::Error`、raw errno 和操作阶段，diagnostic 不进入 GUI/响应且不参与分类。
+- Reviewer 检查点 A 聚焦修复：errno 分类保持 `EBUSY`/`ENOENT`/`ENODEV` 优先，仅格式/参数操作的 `EINVAL`/`ENOTTY` 归为 `UnsupportedMode`，`EIO` 等其余后端错误回退 `BackendInitializationFailed`；纯单元测试、Clippy 和 diff-check 通过。
+- Reviewer 检查点 A 结论：PASS，无 blocker/major。保留到 WU7 的 report-only 风险：采集中途故障诊断、ReturnHome 无独立停止截止、`camera_probe` 仍使用 nokhwa、两个 actor 测试卫生及 shutdown 额外拒绝分支覆盖；真实设备风险由用户门禁 A 验证。

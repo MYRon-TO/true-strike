@@ -23,6 +23,7 @@ use crate::domain::time::UtcClock;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FRAME_RATE: u32 = 30;
+const MAX_LOGGED_DEVICES: usize = 16;
 fn mjpeg() -> FourCC {
     FourCC::new(b"MJPG")
 }
@@ -49,25 +50,43 @@ impl CameraDeviceFactory for NokhwaCameraFactory {
             })
             .collect();
         devices.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+        let summaries: Vec<_> = devices
+            .iter()
+            .take(MAX_LOGGED_DEVICES)
+            .map(|device| (&device.device_id, &device.display_name))
+            .collect();
+        tracing::debug!(
+            device_count = devices.len(),
+            logged_device_count = summaries.len(),
+            devices = ?summaries,
+            "completed camera device enumeration"
+        );
         Ok(devices)
     }
 
     fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
-        let device = Device::with_path(device_id).map_err(classify_initialization_error)?;
-        let mut format = device.format().map_err(classify_initialization_error)?;
+        let device = Device::with_path(device_id)
+            .map_err(|error| classify_initialization_error(error, "open_device"))?;
+        let mut format = device
+            .format()
+            .map_err(|error| classify_format_error(error, "get_format"))?;
         format.width = WIDTH;
         format.height = HEIGHT;
         format.fourcc = mjpeg();
-        let applied = device.set_format(&format).map_err(classify_format_error)?;
+        let applied = device
+            .set_format(&format)
+            .map_err(|error| classify_format_error(error, "set_format"))?;
         if applied.width != WIDTH || applied.height != HEIGHT || applied.fourcc != mjpeg() {
             return Err(CameraOpenError::UnsupportedMode);
         }
-        let mut parameters = device.params().map_err(classify_initialization_error)?;
+        let mut parameters = device
+            .params()
+            .map_err(|error| classify_format_error(error, "get_params"))?;
         parameters.interval.numerator = 1;
         parameters.interval.denominator = FRAME_RATE;
         let applied_parameters = device
             .set_params(&parameters)
-            .map_err(classify_format_error)?;
+            .map_err(|error| classify_format_error(error, "set_params"))?;
         if applied_parameters.interval.numerator != 1
             || applied_parameters.interval.denominator != FRAME_RATE
         {
@@ -75,17 +94,14 @@ impl CameraDeviceFactory for NokhwaCameraFactory {
         }
 
         let mut stream: Stream<'static> = Stream::with_buffers(&device, Type::VideoCapture, 4)
-            .map_err(classify_initialization_error)?;
-        stream.start().map_err(classify_initialization_error)?;
+            .map_err(|error| classify_initialization_error(error, "create_stream"))?;
+        stream
+            .start()
+            .map_err(|error| classify_initialization_error(error, "start_stream"))?;
         drop(device);
         Ok(Box::new(V4lCamera {
             stream: Some(stream),
         }))
-    }
-
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
-        self.open("/dev/video0")
-            .map_err(|_| CameraAdapterError::InitializationFailed)
     }
 }
 
@@ -137,12 +153,18 @@ fn classify_errno(error: &io::Error, fallback: CameraOpenError) -> CameraOpenErr
     }
 }
 
-fn classify_initialization_error(error: io::Error) -> CameraOpenError {
+fn classify_initialization_error(error: io::Error, stage: &'static str) -> CameraOpenError {
+    tracing::debug!(stage, raw_errno = ?error.raw_os_error(), error = %error, "camera initialization operation failed");
     classify_errno(&error, CameraOpenError::BackendInitializationFailed)
 }
 
-fn classify_format_error(error: io::Error) -> CameraOpenError {
-    classify_errno(&error, CameraOpenError::UnsupportedMode)
+fn classify_format_error(error: io::Error, stage: &'static str) -> CameraOpenError {
+    let fallback = match error.raw_os_error() {
+        Some(libc::EINVAL | libc::ENOTTY) => CameraOpenError::UnsupportedMode,
+        _ => CameraOpenError::BackendInitializationFailed,
+    };
+    tracing::debug!(stage, raw_errno = ?error.raw_os_error(), error = %error, "camera format or parameter operation failed");
+    classify_errno(&error, fallback)
 }
 
 #[cfg(test)]
@@ -152,27 +174,33 @@ mod tests {
     #[test]
     fn errno_mapping_is_structural_and_covers_stable_open_errors() {
         assert_eq!(
-            classify_initialization_error(io::Error::from_raw_os_error(libc::EBUSY)),
-            CameraOpenError::DeviceBusy
-        );
-        assert_eq!(
-            classify_initialization_error(io::Error::from_raw_os_error(libc::ENOENT)),
-            CameraOpenError::DeviceNotFound
-        );
-        assert_eq!(
-            classify_initialization_error(io::Error::from_raw_os_error(libc::ENODEV)),
-            CameraOpenError::DeviceNotFound
-        );
-        assert_eq!(
-            classify_format_error(io::Error::from_raw_os_error(libc::EINVAL)),
+            classify_format_error(io::Error::from_raw_os_error(libc::EINVAL), "test"),
             CameraOpenError::UnsupportedMode
         );
         assert_eq!(
-            classify_initialization_error(io::Error::other("any diagnostic text")),
+            classify_format_error(io::Error::from_raw_os_error(libc::EIO), "test"),
+            CameraOpenError::BackendInitializationFailed
+        );
+        for classify in [classify_initialization_error, classify_format_error] {
+            assert_eq!(
+                classify(io::Error::from_raw_os_error(libc::EBUSY), "test"),
+                CameraOpenError::DeviceBusy
+            );
+            assert_eq!(
+                classify(io::Error::from_raw_os_error(libc::ENOENT), "test"),
+                CameraOpenError::DeviceNotFound
+            );
+            assert_eq!(
+                classify(io::Error::from_raw_os_error(libc::ENODEV), "test"),
+                CameraOpenError::DeviceNotFound
+            );
+        }
+        assert_eq!(
+            classify_initialization_error(io::Error::other("device busy"), "test"),
             CameraOpenError::BackendInitializationFailed
         );
         assert_eq!(
-            classify_initialization_error(io::Error::other("device busy")),
+            classify_format_error(io::Error::other("invalid argument"), "test"),
             CameraOpenError::BackendInitializationFailed
         );
     }

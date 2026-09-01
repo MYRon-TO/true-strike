@@ -1,92 +1,177 @@
 use super::*;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn late_old_event_is_filtered_and_new_session_is_busy_while_old_cancels() {
+async fn return_home_strict_order_clears_store_cancels_before_response_and_preserves_fifo() {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    let (mut app, camera, barrier, writer, inspection, projection, events) = recording_controller();
+    let ((mut app, camera, barrier, writer, inspection, _projection, _events), shared_factory) =
+        recording_controller_with_shared_factory();
     app.wait_until_running().await;
-    let old = inspection::enter(&app.client, file.path()).await;
-    app.snapshots.borrow_and_update();
-    let retained_frame = frame(8);
-    let retained_weak = Arc::downgrade(&retained_frame);
-    events
-        .send(InspectionEvent::InspectionCompleted {
-            presentation: completed(metadata(old, &retained_frame), retained_frame),
-        })
-        .unwrap();
-    app.snapshots.changed().await.unwrap();
+    let old_session = inspection::enter(&app.client, file.path()).await;
+
+    let stored_frame = frame(99);
+    let stored_weak = Arc::downgrade(&stored_frame);
+    writer.publish(stored_frame);
+    assert!(stored_weak.upgrade().is_some());
+
     let snapshot = app.snapshots.clone();
-    let retained_snapshot = Arc::new(Mutex::new(Some(app.snapshots.borrow().clone())));
-    let probe_retained_snapshot = retained_snapshot.clone();
-    let probe_retained_weak = retained_weak.clone();
+    let probe_stored_weak = stored_weak.clone();
+    let cancel_gate = Arc::new((Mutex::new(false), std::sync::Condvar::new()));
+    let probe_cancel_gate = cancel_gate.clone();
+    let (cancel_started, cancel_started_rx) = oneshot::channel();
+    let cancel_started = Mutex::new(Some(cancel_started));
     *inspection.cancel_probe.lock().unwrap() = Some(Box::new(move || {
         assert!(matches!(
             snapshot.borrow().screen,
             crate::app_controller::snapshot::Screen::Home
         ));
-        assert!(probe_retained_weak.upgrade().is_some());
-        assert!(matches!(
-            probe_retained_snapshot
-                .lock()
-                .unwrap()
-                .as_ref()
-                .unwrap()
-                .screen,
-            crate::app_controller::snapshot::Screen::Production(_)
-        ));
+        assert_eq!(
+            snapshot.borrow().camera_status,
+            crate::app_controller::snapshot::CameraStatus::Starting
+        );
+        assert!(probe_stored_weak.upgrade().is_none());
+        cancel_started
+            .lock()
+            .unwrap()
+            .take()
+            .unwrap()
+            .send(())
+            .unwrap();
+        let (lock, condition) = &*probe_cancel_gate;
+        let released = lock.lock().unwrap();
+        drop(
+            condition
+                .wait_while(released, |released| !*released)
+                .unwrap(),
+        );
     }));
+
+    let (return_response, mut returned) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::ReturnHome(return_response))
+        .await
+        .unwrap();
+    app.snapshots
+        .wait_for(|snapshot| {
+            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+        })
+        .await
+        .expect("snapshot sender closed before Camera entered Stopping");
+    assert!(matches!(
+        app.snapshots.borrow().screen,
+        crate::app_controller::snapshot::Screen::Production(_)
+    ));
+    assert!(stored_weak.upgrade().is_some());
+
+    let (enumerated, mut enumeration) = oneshot::channel();
+    app.client
+        .mailbox
+        .send(Command::EnumerateCameraDevices(enumerated))
+        .await
+        .unwrap();
+    assert!(matches!(
+        enumeration.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+
+    barrier.release();
+    cancel_started_rx.await.unwrap();
+    assert!(matches!(
+        returned.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+    assert!(matches!(
+        enumeration.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+
+    barrier.reset();
+    let competitor = spawn_camera_actor(
+        writer.clone(),
+        shared_factory,
+        Arc::new(SystemUtcClock),
+        FrameIdGenerator::new(),
+    );
+    let mut competitor_projection = competitor.client.projection();
+    assert_eq!(
+        competitor.client.open("camera-0".into()).await,
+        crate::camera::message::OpenCameraResponse::CameraCapturing
+    );
+    let competitor_stop_client = competitor.client.clone();
+    let competitor_stop = tokio::spawn(async move { competitor_stop_client.stop().await });
+    competitor_projection
+        .wait_for(|projection| *projection == CameraActorProjection::Stopping)
+        .await
+        .expect("competitor projection closed before Stopping");
+    barrier.release();
+    assert_eq!(
+        competitor_stop.await.unwrap(),
+        crate::camera::message::StopCameraResponse::CameraStopped
+    );
+    competitor.shutdown.finish(competitor.completion).await;
+
+    let (lock, condition) = &*cancel_gate;
+    *lock.lock().unwrap() = true;
+    condition.notify_one();
+    assert_eq!(returned.await.unwrap(), ReturnHomeResponse::ReturnedHome);
+    assert!(matches!(
+        enumeration.await.unwrap(),
+        EnumerateCameraDevicesResponse::Devices(_)
+    ));
+    assert_eq!(&*inspection.cancellations.lock().unwrap(), &[old_session]);
+
     assert_eq!(
         app.client.return_home().await,
         ReturnHomeResponse::ReturnedHome
     );
-    retained_snapshot.lock().unwrap().take();
-    assert!(retained_weak.upgrade().is_none());
-    assert_eq!(&*inspection.cancellations.lock().unwrap(), &[old]);
-    app.client.return_home().await;
     assert_eq!(inspection.cancellations.lock().unwrap().len(), 1);
+    assert!(stored_weak.upgrade().is_none());
 
-    // A reliable old-session event arriving after Home must not recreate its result.
-    let late_frame = frame(9);
-    events
-        .send(InspectionEvent::InspectionCompleted {
-            presentation: completed(metadata(old, &late_frame), late_frame),
-        })
-        .unwrap();
+    app.completion.abort();
+    camera.completion.abort();
+}
 
-    let second = inspection::enter(&app.client, file.path()).await;
-    assert!(matches!(
-        &app.snapshots.borrow().screen,
-        crate::app_controller::snapshot::Screen::Production(screen)
-            if screen.presentation.is_none()
-    ));
-    app.snapshots.borrow_and_update();
-    let old_metadata = metadata(old, &frame(7));
-    projection
-        .send(InspectionActorProjection::Cancelling(
-            old_metadata.clone(),
-            crate::inspection::message::CancellationReason::ReturnHome,
-        ))
-        .unwrap();
-    app.snapshots.changed().await.unwrap();
-    assert!(
-        matches!(&app.snapshots.borrow().inspection_status, crate::app_controller::snapshot::InspectionStatus::BusyWithPreviousSession { metadata, .. } if metadata.mode_session_id() == old && second != old)
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn latest_frame_store_is_empty_between_mode_sessions_and_after_return_home() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(file.path(), VALID_EMPTY).unwrap();
+    let (mut app, camera, barrier, writer, inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+
+    let first_session = inspection::enter(&app.client, file.path()).await;
+    let first_frame = frame(1);
+    let first_weak = Arc::downgrade(&first_frame);
+    writer.publish(first_frame);
+    assert_eq!(
+        return_home_after_camera_stop_boundary(&mut app, &barrier).await,
+        ReturnHomeResponse::ReturnedHome
     );
-    let new_frame = frame(10);
-    writer.publish(new_frame);
-    inspection.respond_with(SubmitInspectionResponse::Busy(old_metadata.clone()));
+    assert!(first_weak.upgrade().is_none());
+
+    barrier.reset();
+    let second_session = inspection::enter(&app.client, file.path()).await;
+    assert_ne!(first_session, second_session);
     assert_eq!(
         app.client.start_production_inspection().await,
-        StartProductionInspectionResponse::Busy(old_metadata)
+        StartProductionInspectionResponse::NoFrame
     );
-    app.snapshots.borrow_and_update();
-    projection.send(InspectionActorProjection::Idle).unwrap();
-    app.snapshots.changed().await.unwrap();
-    assert!(matches!(
-        app.snapshots.borrow().inspection_status,
-        crate::app_controller::snapshot::InspectionStatus::Idle
-    ));
-    barrier.release();
+    assert_eq!(inspection.requests.lock().unwrap().len(), 0);
+
+    let second_frame = frame(2);
+    let second_weak = Arc::downgrade(&second_frame);
+    writer.publish(second_frame);
+    assert_eq!(
+        return_home_after_camera_stop_boundary(&mut app, &barrier).await,
+        ReturnHomeResponse::ReturnedHome
+    );
+    assert!(second_weak.upgrade().is_none());
+    assert_eq!(
+        &*inspection.cancellations.lock().unwrap(),
+        &[first_session, second_session]
+    );
+
     app.completion.abort();
     camera.completion.abort();
 }

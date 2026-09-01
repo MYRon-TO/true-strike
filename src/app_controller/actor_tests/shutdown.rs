@@ -18,7 +18,7 @@ fn shutdown_snapshots(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_close() {
     let barrier = FakeBarrier::new();
-    let (factory, _) = FakeCameraFactory::scripted(
+    let (factory, receipts) = FakeCameraFactory::scripted(
         [
             FakeCaptureStep::Block(barrier.clone()),
             FakeCaptureStep::Image(FakeSourceImage {
@@ -33,6 +33,23 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
     );
     let mut application =
         crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+    let config = tempfile::NamedTempFile::new().unwrap();
+    std::fs::write(config.path(), VALID_EMPTY).unwrap();
+    assert!(matches!(
+        application
+            .client
+            .enter_edit_mode(config.path().into(), "camera-0".into())
+            .await,
+        EnterEditModeResponse::EnteredEditMode(_)
+    ));
+    assert_eq!(
+        receipts.recv().unwrap(),
+        crate::camera::fake::FakeReceipt::Started
+    );
+    assert_eq!(
+        receipts.recv().unwrap(),
+        crate::camera::fake::FakeReceipt::Blocking
+    );
     let first_client = application.client.clone();
     let second_client = application.client.clone();
     let first = tokio::spawn(async move { first_client.shutdown().await });
@@ -46,14 +63,14 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
     assert_eq!(
         application
             .client
-            .enter_edit_mode(PathBuf::from("ignored"))
+            .enter_edit_mode(PathBuf::from("ignored"), "camera-0".into())
             .await,
         EnterEditModeResponse::ShuttingDown
     );
     assert_eq!(
         application
             .client
-            .enter_production_mode(PathBuf::from("ignored"))
+            .enter_production_mode(PathBuf::from("ignored"), "camera-0".into())
             .await,
         EnterProductionModeResponse::ShuttingDown
     );
@@ -146,8 +163,15 @@ enum ShutdownOrigin {
 
 async fn shutdown_from(origin: ShutdownOrigin) {
     let capture = FakeBarrier::new();
-    let (factory, _) = FakeCameraFactory::scripted(
+    let (factory, receipts) = FakeCameraFactory::scripted(
         [
+            FakeCaptureStep::Image(FakeSourceImage {
+                width: 1,
+                height: 1,
+                stride: 3,
+                format: FakePixelFormat::Rgb8,
+                bytes: vec![1, 2, 3],
+            }),
             FakeCaptureStep::Block(capture.clone()),
             FakeCaptureStep::Image(FakeSourceImage {
                 width: 1,
@@ -159,8 +183,13 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         ],
         false,
     );
+    let (stage_tx, mut stages) = mpsc::unbounded_channel();
     let mut application =
-        crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+        crate::lifecycle::start_application_with_camera_factory_and_shutdown_receipts(
+            Arc::new(factory),
+            stage_tx,
+        )
+        .await;
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), VALID_EMPTY).unwrap();
     match origin {
@@ -168,36 +197,84 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         ShutdownOrigin::Edit => assert!(matches!(
             application
                 .client
-                .enter_edit_mode(config.path().into())
+                .enter_edit_mode(config.path().into(), "camera-0".into())
                 .await,
             EnterEditModeResponse::EnteredEditMode(_)
         )),
         ShutdownOrigin::Production => assert!(matches!(
             application
                 .client
-                .enter_production_mode(config.path().into())
+                .enter_production_mode(config.path().into(), "camera-0".into())
                 .await,
             EnterProductionModeResponse::EnteredProductionMode(_)
         )),
     }
+    if !matches!(origin, ShutdownOrigin::Home) {
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::ImageAcquired);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::ClockRead);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Converted);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
+        assert!(application.latest_frame.latest().is_some());
+    }
     let client = application.client.clone();
     let completed = tokio::spawn(async move { client.shutdown().await });
-    application
-        .snapshots
-        .wait_for(|snapshot| {
-            snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
-                && snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
-        })
-        .await
-        .expect("shutdown snapshot sender closed before Camera entered Stopping");
-    assert!(matches!(
-        application.snapshots.borrow().screen,
-        crate::app_controller::snapshot::Screen::Unavailable
-    ));
-    // Stopping proves StopCamera was processed and its stop signal was set. Only then may the
-    // finite fake capture return without racing into a second, unscripted capture.
-    capture.release();
+    if matches!(origin, ShutdownOrigin::Home) {
+        application
+            .snapshots
+            .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::ShuttingDown)
+            .await
+            .expect("shutdown snapshot sender closed");
+        assert!(
+            receipts.try_recv().is_err(),
+            "shutdown without an active session must not open or stop a camera"
+        );
+    } else {
+        application
+            .snapshots
+            .wait_for(|snapshot| {
+                snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
+                    && snapshot.camera_status
+                        == crate::app_controller::snapshot::CameraStatus::Stopping
+            })
+            .await
+            .expect("shutdown snapshot sender closed before Camera entered Stopping");
+        assert!(matches!(
+            application.snapshots.borrow().screen,
+            crate::app_controller::snapshot::Screen::Unavailable
+        ));
+        assert!(application.latest_frame.latest().is_some());
+        capture.release();
+    }
     assert_eq!(completed.await.unwrap(), ShutdownCompleted);
+    let expected_stages: &[ShutdownStage] = if matches!(origin, ShutdownOrigin::Home) {
+        &[
+            ShutdownStage::InspectionIdle,
+            ShutdownStage::WorkerClosed,
+            ShutdownStage::ActorClosed,
+            ShutdownStage::StoreCleared,
+        ]
+    } else {
+        &[
+            ShutdownStage::CameraStopped,
+            ShutdownStage::InspectionIdle,
+            ShutdownStage::WorkerClosed,
+            ShutdownStage::ActorClosed,
+            ShutdownStage::StoreCleared,
+        ]
+    };
+    for expected in expected_stages {
+        assert_eq!(stages.recv().await, Some(*expected));
+    }
+    assert!(stages.try_recv().is_err());
+    assert!(application.latest_frame.latest().is_none());
+    if !matches!(origin, ShutdownOrigin::Home) {
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Released);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::ImageAcquired);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::ClockRead);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Converted);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Closed);
+    }
     assert_eq!(
         application.snapshots.borrow().lifecycle,
         ApplicationLifecycle::Terminated
@@ -206,17 +283,17 @@ async fn shutdown_from(origin: ShutdownOrigin) {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn shutdown_can_start_from_home() {
+async fn shutdown_without_active_camera_skips_stop_and_follows_strict_component_order() {
     shutdown_from(ShutdownOrigin::Home).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn shutdown_can_start_from_edit_mode() {
+async fn shutdown_with_edit_camera_follows_strict_cleanup_order() {
     shutdown_from(ShutdownOrigin::Edit).await;
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn shutdown_can_start_from_production_mode() {
+async fn shutdown_with_production_camera_follows_strict_cleanup_order() {
     shutdown_from(ShutdownOrigin::Production).await;
 }
 
@@ -386,10 +463,11 @@ async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
     let (enter_respond, entering) = oneshot::channel();
     app.client
         .mailbox
-        .send(Command::EnterProductionMode(
-            PathBuf::from("missing.json"),
-            enter_respond,
-        ))
+        .send(Command::EnterProductionMode {
+            path: PathBuf::from("missing.json"),
+            camera_device_id: "camera-0".into(),
+            respond: enter_respond,
+        })
         .await
         .unwrap();
     app.snapshots.changed().await.unwrap();

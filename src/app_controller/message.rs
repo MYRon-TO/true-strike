@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
+    camera::adapter::{CameraDeviceSummary, CameraEnumerationError, CameraOpenError},
     domain::{
         frame::Frame,
         id::{FrameId, ModeSessionId, OperatorId, SchemeId, StageId},
@@ -19,6 +20,7 @@ use super::state::AppMode;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppCommandKind {
+    EnumerateCameraDevices,
     EnterEditMode,
     EnterProductionMode,
     ModifyDraft,
@@ -34,8 +36,15 @@ pub enum AppCommandKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppCommand {
-    EnterEditMode(PathBuf),
-    EnterProductionMode(PathBuf),
+    EnumerateCameraDevices,
+    EnterEditMode {
+        config_path: PathBuf,
+        camera_device_id: String,
+    },
+    EnterProductionMode {
+        config_path: PathBuf,
+        camera_device_id: String,
+    },
     ModifyDraft {
         expected_draft_version: u64,
         mutation: DraftMutation,
@@ -60,8 +69,9 @@ impl AppCommand {
     #[must_use]
     pub const fn kind(&self) -> AppCommandKind {
         match self {
-            Self::EnterEditMode(_) => AppCommandKind::EnterEditMode,
-            Self::EnterProductionMode(_) => AppCommandKind::EnterProductionMode,
+            Self::EnumerateCameraDevices => AppCommandKind::EnumerateCameraDevices,
+            Self::EnterEditMode { .. } => AppCommandKind::EnterEditMode,
+            Self::EnterProductionMode { .. } => AppCommandKind::EnterProductionMode,
             Self::ModifyDraft { .. } => AppCommandKind::ModifyDraft,
             Self::ValidateDraft => AppCommandKind::ValidateDraft,
             Self::SaveDraft => AppCommandKind::SaveDraft,
@@ -83,6 +93,14 @@ pub struct InvalidMode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum EnumerateCameraDevicesResponse {
+    Devices(Vec<CameraDeviceSummary>),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    EnumerationFailed(CameraEnumerationError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterEditModeResponse {
     EnteredEditMode(ModeSessionId),
     ShuttingDown,
@@ -97,6 +115,7 @@ pub enum EnterEditModeResponse {
         code: String,
         diagnostic: String,
     },
+    CameraOpenFailed(CameraOpenError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -114,6 +133,7 @@ pub enum EnterProductionModeResponse {
         code: String,
         diagnostic: String,
     },
+    CameraOpenFailed(CameraOpenError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -323,7 +343,11 @@ mod tests {
         };
         assert_eq!(command.kind(), AppCommandKind::ModifyDraft);
         assert_eq!(
-            AppCommand::EnterEditMode("scheme.json".into()).kind(),
+            AppCommand::EnterEditMode {
+                config_path: "scheme.json".into(),
+                camera_device_id: "camera-0".into(),
+            }
+            .kind(),
             AppCommandKind::EnterEditMode
         );
         assert_eq!(

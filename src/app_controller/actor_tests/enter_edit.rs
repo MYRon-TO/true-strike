@@ -1,7 +1,7 @@
 use super::*;
 
 pub(super) async fn enter(app: &AppControllerClient, path: &std::path::Path) -> ModeSessionId {
-    match app.enter_edit_mode(path.into()).await {
+    match app.enter_edit_mode(path.into(), "camera-0".into()).await {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected response: {response:?}"),
     }

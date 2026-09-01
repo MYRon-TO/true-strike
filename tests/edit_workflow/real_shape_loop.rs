@@ -34,7 +34,10 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
     std::fs::write(&path, encode(&empty, &registry).unwrap()).unwrap();
 
     assert!(matches!(
-        application.client.enter_edit_mode(path.clone()).await,
+        application
+            .client
+            .enter_edit_mode(path.clone(), "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     assert_eq!(
@@ -320,7 +323,10 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application.client.enter_edit_mode(path).await,
+        application
+            .client
+            .enter_edit_mode(path, "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     let snapshot = application.snapshots.borrow();

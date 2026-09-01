@@ -105,6 +105,7 @@ async fn wait_decision(
 #[tokio::test]
 async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate() {
     let gate = FrameGate::default();
+    let mut capture_entries = gate.capture_entries();
     let mut application =
         start_application_with_camera_factory(Arc::new(FakeFactory(gate.clone()))).await;
     let directory = support::temp_directory();
@@ -114,13 +115,18 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     std::fs::write(&path, encode(&original, &registry).unwrap()).unwrap();
 
     assert!(matches!(
-        application.client.enter_edit_mode(path.clone()).await,
+        application
+            .client
+            .enter_edit_mode(path.clone(), "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     gate.publish();
-    while application.latest_frame.latest().is_none() {
-        tokio::task::yield_now().await;
-    }
+    capture_entries
+        .wait_for(|entries| *entries >= 2)
+        .await
+        .expect("capture receipt sender closed before first frame was processed");
+    assert!(application.latest_frame.latest().is_some());
 
     assert_eq!(
         application.client.validate_draft().await,
@@ -170,10 +176,22 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
         application.client.return_home().await,
         ReturnHomeResponse::ReturnedHome
     );
+    let previous_entries = *capture_entries.borrow_and_update();
     assert!(matches!(
-        application.client.enter_production_mode(path.clone()).await,
+        application
+            .client
+            .enter_production_mode(path.clone(), "camera-0".into())
+            .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
+    let processed_entry = previous_entries
+        .checked_add(2)
+        .expect("capture entry count exhausted");
+    capture_entries
+        .wait_for(|entries| *entries >= processed_entry)
+        .await
+        .expect("capture receipt sender closed before production frame was processed");
+    assert!(application.latest_frame.latest().is_some());
     assert!(matches!(
         application.client.start_production_inspection().await,
         StartProductionInspectionResponse::InspectionAccepted(_)

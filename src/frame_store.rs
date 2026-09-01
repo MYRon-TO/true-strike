@@ -32,7 +32,7 @@ pub fn latest_frame_store_with_shutdown()
 }
 
 /// The unique capability to publish the latest frame.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LatestFrameWriter {
     latest: SharedLatestFrame,
 }
@@ -45,7 +45,7 @@ impl LatestFrameWriter {
 }
 
 /// The shutdown-only capability to release the Store's latest Frame reference.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LatestFrameShutdown {
     latest: SharedLatestFrame,
 }

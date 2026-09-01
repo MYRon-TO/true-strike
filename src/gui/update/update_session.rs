@@ -66,10 +66,14 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             else {
                 return Task::none();
             };
+            let Some(camera_device_id) = shell.camera_device_id.clone() else {
+                shell.notice = Some("请先选择摄像头".into());
+                return Task::none();
+            };
             shell.command_in_flight = true;
             let client = runtime.client.clone();
             Task::perform(
-                async move { client.enter_edit_mode(path).await },
+                async move { client.enter_edit_mode(path, camera_device_id).await },
                 Message::EnteredEdit,
             )
         }

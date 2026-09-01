@@ -21,6 +21,7 @@ use super::state::{AppState, ApplicationLifecycle};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForegroundOperation {
+    EnumeratingCameraDevices,
     EnteringProductionMode,
     ReturningHome,
     StartingProductionInspection,

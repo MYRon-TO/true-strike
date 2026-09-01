@@ -47,16 +47,16 @@ impl InspectionCommands for RecordingInspection {
     }
 }
 use crate::{
-    camera::{
-        actor::spawn_camera_actor,
-        fake::{FakeBarrier, FakeCameraFactory, FakeCaptureStep, FakePixelFormat, FakeSourceImage},
+    camera::fake::{
+        FakeBarrier, FakeCameraFactory, FakeCaptureStep, FakePixelFormat, FakeReceipt,
+        FakeSourceImage, MultiDeviceFakeFactory,
     },
     domain::{
         frame::{Frame, Rgb8Image},
         id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionId, SchemeId},
         time::{SystemUtcClock, UtcTimestamp},
     },
-    frame_store::{LatestFrameWriter, latest_frame_store},
+    frame_store::{LatestFrameWriter, latest_frame_store_with_shutdown},
     inspection::{
         presentation::{
             InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
@@ -78,9 +78,59 @@ const VALID_EMPTY: &[u8] = br#"{
         "decision_rule": {"kind": "always_pass"}
     }"#;
 
+struct TestCameraRuntime {
+    completion: JoinHandle<()>,
+}
+
+fn test_camera_runtime() -> TestCameraRuntime {
+    TestCameraRuntime {
+        completion: tokio::spawn(std::future::pending()),
+    }
+}
+
+fn terminal_camera_image() -> FakeSourceImage {
+    FakeSourceImage {
+        width: 1,
+        height: 1,
+        stride: 3,
+        format: FakePixelFormat::Rgb8,
+        bytes: vec![0, 0, 0],
+    }
+}
+
+fn reusable_camera_factory(barrier: &FakeBarrier) -> MultiDeviceFakeFactory {
+    let (factory, _receipts) = MultiDeviceFakeFactory::new([("camera-0", "Fake camera")]);
+    for _ in 0..8 {
+        factory.push_script(
+            "camera-0",
+            [
+                FakeCaptureStep::Block(barrier.clone()),
+                FakeCaptureStep::Image(terminal_camera_image()),
+            ],
+        );
+    }
+    factory
+}
+
+async fn return_home_after_camera_stop_boundary(
+    app: &mut AppController,
+    capture: &FakeBarrier,
+) -> ReturnHomeResponse {
+    let client = app.client.clone();
+    let response = tokio::spawn(async move { client.return_home().await });
+    app.snapshots
+        .wait_for(|snapshot| {
+            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+        })
+        .await
+        .expect("snapshot sender closed before active camera reached Stopping");
+    capture.release();
+    response.await.expect("ReturnHome task panicked")
+}
+
 fn controller() -> (
     AppController,
-    crate::camera::actor::CameraActor,
+    TestCameraRuntime,
     FakeBarrier,
     watch::Sender<InspectionActorProjection>,
     mpsc::UnboundedSender<InspectionEvent>,
@@ -92,25 +142,25 @@ fn controller_with_manager(
     scheme_manager: SchemeManager,
 ) -> (
     AppController,
-    crate::camera::actor::CameraActor,
+    TestCameraRuntime,
     FakeBarrier,
     watch::Sender<InspectionActorProjection>,
     mpsc::UnboundedSender<InspectionEvent>,
 ) {
     let barrier = FakeBarrier::new();
-    let (factory, _) =
-        FakeCameraFactory::scripted([FakeCaptureStep::Block(barrier.clone())], false);
-    let (writer, reader) = latest_frame_store();
-    let camera = spawn_camera_actor(
-        writer,
+    let factory = reusable_camera_factory(&barrier);
+    let (writer, reader, store) = latest_frame_store_with_shutdown();
+    let camera_dependencies = CameraSessionDependencies::new(
         Arc::new(factory),
+        writer,
+        store,
         Arc::new(SystemUtcClock),
-        FrameIdGenerator::new(),
+        Arc::new(FrameIdGenerator::new()),
     );
     let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let controller = spawn_app_controller_with_commands(
-        camera.client.clone(),
+        camera_dependencies,
         scheme_manager,
         reader,
         Arc::new(TestInspection),
@@ -120,12 +170,18 @@ fn controller_with_manager(
         events_rx,
         None,
     );
-    (controller, camera, barrier, projection_tx, events_tx)
+    (
+        controller,
+        test_camera_runtime(),
+        barrier,
+        projection_tx,
+        events_tx,
+    )
 }
 
 type RecordingController = (
     AppController,
-    crate::camera::actor::CameraActor,
+    TestCameraRuntime,
     FakeBarrier,
     LatestFrameWriter,
     Arc<RecordingInspection>,
@@ -153,22 +209,38 @@ fn recording_controller_with_shape(
     extraction: Arc<dyn ColorExtraction>,
     shape_extraction: Arc<dyn ShapeExtraction>,
 ) -> RecordingController {
+    recording_controller_with_shape_and_factory(manager, extraction, shape_extraction).0
+}
+
+fn recording_controller_with_shared_factory() -> (RecordingController, Arc<MultiDeviceFakeFactory>)
+{
+    recording_controller_with_shape_and_factory(
+        SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+        Arc::new(SharedColorExtraction),
+        Arc::new(SharedShapeExtraction),
+    )
+}
+
+fn recording_controller_with_shape_and_factory(
+    manager: SchemeManager,
+    extraction: Arc<dyn ColorExtraction>,
+    shape_extraction: Arc<dyn ShapeExtraction>,
+) -> (RecordingController, Arc<MultiDeviceFakeFactory>) {
     let barrier = FakeBarrier::new();
-    let (factory, _) =
-        FakeCameraFactory::scripted([FakeCaptureStep::Block(barrier.clone())], false);
-    let (writer, reader) = latest_frame_store();
-    let camera = spawn_camera_actor(
-        writer,
-        Arc::new(factory),
+    let factory = Arc::new(reusable_camera_factory(&barrier));
+    let (store_writer, store_reader, store) = latest_frame_store_with_shutdown();
+    let camera_dependencies = CameraSessionDependencies::new(
+        factory.clone(),
+        store_writer.clone(),
+        store,
         Arc::new(SystemUtcClock),
-        FrameIdGenerator::new(),
+        Arc::new(FrameIdGenerator::new()),
     );
-    let (store_writer, store_reader) = latest_frame_store();
     let inspection = Arc::new(RecordingInspection::default());
     let (projection_tx, projection_rx) = watch::channel(InspectionActorProjection::Idle);
     let (events_tx, events_rx) = mpsc::unbounded_channel();
     let controller = spawn_app_controller_with_commands(
-        camera.client.clone(),
+        camera_dependencies,
         manager,
         store_reader,
         inspection.clone(),
@@ -178,15 +250,17 @@ fn recording_controller_with_shape(
         events_rx,
         None,
     );
-    drop(reader);
     (
-        controller,
-        camera,
-        barrier,
-        store_writer,
-        inspection,
-        projection_tx,
-        events_tx,
+        (
+            controller,
+            test_camera_runtime(),
+            barrier,
+            store_writer,
+            inspection,
+            projection_tx,
+            events_tx,
+        ),
+        factory,
     )
 }
 
@@ -283,3 +357,4 @@ mod shutdown;
 mod startup;
 mod test_inspection;
 mod validate_draft;
+mod wu2_a;

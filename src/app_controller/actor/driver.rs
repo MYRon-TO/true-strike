@@ -5,7 +5,7 @@ use super::*;
 use super::super::message::AppCommandKind;
 use super::super::state::{EditMode, Home, ProductionMode};
 use super::shutdown::run_shutdown;
-use crate::camera::message::StartCameraResponse;
+use crate::camera::message::OpenCameraResponse;
 use crate::domain::id::CommandSeqGenerator;
 use tracing::info;
 
@@ -17,9 +17,56 @@ use driver_responses::increment_version;
 pub(super) use driver_responses::shape_response;
 pub(super) use driver_responses::{background_completion, shape_completion_response};
 
+async fn open_camera_session(
+    camera: CameraSessionDependencies,
+    device_id: String,
+) -> Result<ActiveCameraSession, ModePreparationError> {
+    camera.store.clear();
+    let session = camera.spawn();
+    match session.client.open(device_id).await {
+        OpenCameraResponse::CameraCapturing => Ok(session),
+        OpenCameraResponse::CameraOpenFailed(error) => {
+            session
+                .completion
+                .await
+                .expect("failed camera actor panicked or was cancelled");
+            camera.store.clear();
+            Err(ModePreparationError::Camera(error))
+        }
+    }
+}
+
+async fn prepare_edit_mode(
+    manager: SchemeManager,
+    camera: CameraSessionDependencies,
+    path: PathBuf,
+    device_id: String,
+) -> Result<PreparedEditMode, ModePreparationError> {
+    let loaded = manager
+        .load_for_edit(path)
+        .await
+        .map_err(ModePreparationError::Scheme)?;
+    let camera = open_camera_session(camera, device_id).await?;
+    Ok(PreparedEditMode { loaded, camera })
+}
+
+async fn prepare_production_mode(
+    manager: SchemeManager,
+    camera: CameraSessionDependencies,
+    path: PathBuf,
+    device_id: String,
+) -> Result<PreparedProductionMode, ModePreparationError> {
+    let loaded = manager
+        .load_for_production(path)
+        .await
+        .map_err(ModePreparationError::Scheme)?;
+    let camera = open_camera_session(camera, device_id).await?;
+    Ok(PreparedProductionMode { loaded, camera })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_driver(
-    camera: CameraActorClient,
+    camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
@@ -33,16 +80,14 @@ pub(super) async fn run_driver(
     shutdown: Option<AppControllerShutdownDependencies>,
 ) {
     let mut shutdown = shutdown;
-    assert_eq!(
-        camera.start().await,
-        StartCameraResponse::CameraCapturing,
-        "camera rejected initial application startup"
-    );
+    let mut active_camera_session: Option<ActiveCameraSession> = None;
 
     // Home and Running become valid together; no AppState exists before this boundary.
     let lifecycle = ApplicationLifecycle::Running;
     let mut app_state = AppState::Home(Home);
-    let mut camera_projection = camera.projection();
+    let (inactive_camera_projection, mut camera_projection) =
+        watch::channel(CameraActorProjection::NotStarted);
+    let mut camera_projection_open = true;
     let mut command_status = CommandStatus::Idle;
     publish(
         &snapshots,
@@ -68,7 +113,7 @@ pub(super) async fn run_driver(
                 if let Command::Shutdown(respond) = command {
                     let dependencies = shutdown.take().expect("app controller has no formal shutdown ownership");
                     run_shutdown(
-                        camera,
+                        active_camera_session.take(),
                         commands,
                         camera_projection,
                         inspection_projection,
@@ -85,27 +130,47 @@ pub(super) async fn run_driver(
                 publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
                 match command {
-                    Command::EnterEditMode(path, respond) => {
+                    Command::EnumerateCameraDevices(respond) => {
+                        if app_state.mode() != AppMode::Home {
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnumerateCameraDevicesResponse::InvalidMode(invalid_mode(AppCommandKind::EnumerateCameraDevices, app_state.mode(), AppMode::Home))).expect("EnumerateCameraDevices requester dropped response");
+                        } else {
+                            pending_command = Some(PendingCommand::Enumerate { command_seq, respond });
+                            let factory = Arc::clone(&camera.factory);
+                            scheme_task = Some(tokio::task::spawn_blocking(move || {
+                                InternalMessage::CameraDevicesEnumerated { command_seq, result: factory.enumerate() }
+                            }));
+                        }
+                    }
+                    Command::EnterEditMode { path, camera_device_id, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterEditModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterEditMode, app_state.mode(), AppMode::Home))).expect("EnterEditMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterEdit { command_seq, respond });
                             let manager = scheme_manager.clone();
+                            let camera = camera.clone();
                             scheme_task = Some(tokio::spawn(async move {
-                                InternalMessage::EditLoaded { command_seq, result: manager.load_for_edit(path).await }
+                                InternalMessage::EditPrepared {
+                                    command_seq,
+                                    result: prepare_edit_mode(manager, camera, path, camera_device_id).await,
+                                }
                             }));
                         }
                     }
-                    Command::EnterProductionMode(path, respond) => {
+                    Command::EnterProductionMode { path, camera_device_id, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
                             let manager = scheme_manager.clone();
+                            let camera = camera.clone();
                             scheme_task = Some(tokio::spawn(async move {
-                                InternalMessage::SchemeLoaded { command_seq, result: manager.load_for_production(path).await }
+                                InternalMessage::ProductionPrepared {
+                                    command_seq,
+                                    result: prepare_production_mode(manager, camera, path, camera_device_id).await,
+                                }
                             }));
                         }
                     }
@@ -312,14 +377,35 @@ pub(super) async fn run_driver(
                         respond.send(result).expect("StartProductionInspection requester dropped response");
                     }
                     Command::ReturnHome(respond) => {
-                        let closed_session = app_state.mode_session_id();
-                        if let Some(mode_session_id) = closed_session {
-                            app_state = AppState::Home(Home);
-                            publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
-                            inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
+                        if let Some(mode_session_id) = app_state.mode_session_id() {
+                            let camera_session = active_camera_session
+                                .take()
+                                .expect("active mode has no camera session");
+                            pending_command = Some(PendingCommand::ReturnHome {
+                                command_seq,
+                                respond,
+                                mode_session_id,
+                            });
+                            scheme_task = Some(tokio::spawn(async move {
+                                let camera_client = camera_session.client.clone();
+                                assert_eq!(
+                                    camera_client.stop().await,
+                                    crate::camera::message::StopCameraResponse::CameraStopped
+                                );
+                                camera_session
+                                    .shutdown
+                                    .finish(camera_session.completion)
+                                    .await;
+                                InternalMessage::CameraSessionStopped { command_seq }
+                            }));
+                        } else {
+                            assert!(
+                                active_camera_session.is_none(),
+                                "Home unexpectedly retained an active camera session"
+                            );
+                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                         }
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                        respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                     }
                     Command::Shutdown(_) => unreachable!("Shutdown is handled before foreground sequencing"),
                 }
@@ -330,22 +416,46 @@ pub(super) async fn run_driver(
                 let pending = pending_command.take().expect("Scheme Manager completion without current command");
                 assert_eq!(pending.command_seq(), internal_command_seq(&message), "Scheme Manager completion generation mismatch");
                 match (pending, message) {
-                    (PendingCommand::EnterEdit { respond, .. }, InternalMessage::EditLoaded { result, .. }) => {
+                    (PendingCommand::Enumerate { respond, .. }, InternalMessage::CameraDevicesEnumerated { result, .. }) => {
                         let response = match result {
-                            Ok(loaded) => { let id = mode_sessions.next(); app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: loaded.config_path, draft_config: loaded.config, draft_version: 0, presentation: None }); EnterEditModeResponse::EnteredEditMode(id) }
-                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
-                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => EnterEditModeResponse::ConfigInvalid { location, code, diagnostic },
-                            Err(error) => panic!("edit load returned unrelated error: {error:?}"),
+                            Ok(devices) => EnumerateCameraDevicesResponse::Devices(devices),
+                            Err(error) => EnumerateCameraDevicesResponse::EnumerationFailed(error),
+                        };
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("EnumerateCameraDevices requester dropped response");
+                    }
+                    (PendingCommand::EnterEdit { respond, .. }, InternalMessage::EditPrepared { result, .. }) => {
+                        let response = match result {
+                            Ok(prepared) => {
+                                assert!(active_camera_session.is_none(), "Home unexpectedly retained an active camera session");
+                                let id = mode_sessions.next();
+                                app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: prepared.loaded.config_path, draft_config: prepared.loaded.config, draft_version: 0, presentation: None });
+                                camera_projection = prepared.camera.client.projection();
+                                active_camera_session = Some(prepared.camera);
+                                EnterEditModeResponse::EnteredEditMode(id)
+                            }
+                            Err(ModePreparationError::Scheme(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic })) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(ModePreparationError::Scheme(AppCommandError::ConfigInvalid { location, code, diagnostic })) => EnterEditModeResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(ModePreparationError::Scheme(error)) => panic!("edit load returned unrelated error: {error:?}"),
+                            Err(ModePreparationError::Camera(error)) => EnterEditModeResponse::CameraOpenFailed(error),
                         };
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterEditMode requester dropped response");
                     }
-                    (PendingCommand::EnterProduction { respond, .. }, InternalMessage::SchemeLoaded { result, .. }) => {
+                    (PendingCommand::EnterProduction { respond, .. }, InternalMessage::ProductionPrepared { result, .. }) => {
                         let response = match result {
-                            Ok(loaded) => { let id = mode_sessions.next(); app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, presentation: None }); EnterProductionModeResponse::EnteredProductionMode(id) }
-                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
-                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic },
-                            Err(error) => panic!("production load returned unrelated error: {error:?}"),
+                            Ok(prepared) => {
+                                assert!(active_camera_session.is_none(), "Home unexpectedly retained an active camera session");
+                                let id = mode_sessions.next();
+                                app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: prepared.loaded.config_path, loaded_config: prepared.loaded.config, production_plan: prepared.loaded.plan, presentation: None });
+                                camera_projection = prepared.camera.client.projection();
+                                active_camera_session = Some(prepared.camera);
+                                EnterProductionModeResponse::EnteredProductionMode(id)
+                            }
+                            Err(ModePreparationError::Scheme(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic })) => EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(ModePreparationError::Scheme(AppCommandError::ConfigInvalid { location, code, diagnostic })) => EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(ModePreparationError::Scheme(error)) => panic!("production load returned unrelated error: {error:?}"),
+                            Err(ModePreparationError::Camera(error)) => EnterProductionModeResponse::CameraOpenFailed(error),
                         };
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterProductionMode requester dropped response");
@@ -439,12 +549,37 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractShapeTemplate requester dropped response");
                     }
+                    (PendingCommand::ReturnHome { respond, mode_session_id, .. }, InternalMessage::CameraSessionStopped { .. }) => {
+                        camera.store.clear();
+                        app_state = AppState::Home(Home);
+                        inactive_camera_projection.send_replace(CameraActorProjection::NotStarted);
+                        camera_projection = inactive_camera_projection.subscribe();
+                        camera_projection_open = true;
+                        publish(
+                            &snapshots,
+                            lifecycle,
+                            &app_state,
+                            *camera_projection.borrow_and_update(),
+                            &inspection_projection.borrow(),
+                            command_status,
+                        );
+                        inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
+                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
+                    }
                     _ => panic!("background completion type mismatch"),
                 }
             }
-            changed = camera_projection.changed() => {
-                changed.expect("camera projection sender closed unexpectedly");
-                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
+            changed = camera_projection.changed(), if camera_projection_open => {
+                if changed.is_err() {
+                    assert!(
+                        matches!(pending_command, Some(PendingCommand::ReturnHome { .. })),
+                        "camera projection sender closed unexpectedly"
+                    );
+                    camera_projection_open = false;
+                } else {
+                    publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
+                }
             }
             changed = inspection_projection.changed() => {
                 changed.expect("inspection projection sender closed unexpectedly");

@@ -31,11 +31,10 @@ async fn test_request_uses_test_kind_and_actor_decides_busy() {
         assert_eq!(requests[0].mode_session_id, session);
     }
     assert_eq!(
-        app.client.return_home().await,
+        return_home_after_camera_stop_boundary(&mut app, &barrier).await,
         ReturnHomeResponse::ReturnedHome
     );
     assert_eq!(&*inspection.cancellations.lock().unwrap(), &[session]);
-    barrier.release();
     app.completion.abort();
     camera.completion.abort();
 }

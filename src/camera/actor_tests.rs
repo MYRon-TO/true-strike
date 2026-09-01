@@ -286,19 +286,19 @@ mod session_model {
     }
 }
 
-mod start {
+mod open {
     use super::*;
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn succeeds_without_waiting_for_first_frame_and_runs_off_tokio() {
+    async fn opens_selected_id_without_waiting_for_first_frame_and_runs_off_tokio() {
         let barrier = FakeBarrier::new();
         let (actor, reader, receipts, _clock) =
             spawn_test_actor([FakeCaptureStep::Block(barrier.clone())], vec![]);
         let actor_thread = std::thread::current().id();
 
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         assert_eq!(
             *actor.client.projection().borrow(),
@@ -315,18 +315,18 @@ mod start {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn repeated_start_is_fatal() {
+    async fn repeated_open_is_fatal() {
         let barrier = FakeBarrier::new();
         let (actor, _, receipts, _) =
             spawn_test_actor([FakeCaptureStep::Block(barrier.clone())], vec![]);
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
         let second_client = actor.client.clone();
-        let second = tokio::spawn(async move { second_client.start().await });
+        let second = tokio::spawn(async move { second_client.open("camera-0".into()).await });
         assert!(actor.completion.await.unwrap_err().is_panic());
         assert!(second.await.unwrap_err().is_panic());
         barrier.release();
@@ -355,8 +355,8 @@ mod stop {
             StopCameraResponse::CameraWasNotStarted
         );
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         for expected in [
             FakeReceipt::Started,
@@ -402,10 +402,6 @@ mod stop {
         assert_eq!(reader.latest().unwrap().frame_id(), retained.frame_id());
         assert_eq!(retained.image().pixels(), &[1, 2, 3]);
         assert_eq!(actor.client.stop().await, StopCameraResponse::CameraStopped);
-        assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraStartRejected(CameraStartRejectReason::RestartNotSupported)
-        );
 
         actor.shutdown.finish(actor.completion).await;
     }
@@ -453,8 +449,8 @@ mod failures {
     async fn capture_failure_is_fatal_and_does_not_publish() {
         let (actor, reader, receipts, _) = spawn_test_actor([FakeCaptureStep::Fail], vec![]);
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::CaptureFailed);
@@ -463,7 +459,7 @@ mod failures {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn initialization_failure_is_fatal_without_state_or_frame_publication() {
+    async fn initialization_failure_responds_and_exits_without_state_or_frame_publication() {
         let (factory, _receipts) = FakeCameraFactory::failing_initialization();
         let (writer, reader) = latest_frame_store();
         let actor = spawn_camera_actor(
@@ -473,13 +469,16 @@ mod failures {
             FrameIdGenerator::new(),
         );
         let projection = actor.client.projection();
-        let start = tokio::spawn({
+        let opening = tokio::spawn({
             let client = actor.client.clone();
-            async move { client.start().await }
+            async move { client.open("camera-0".into()).await }
         });
 
-        assert!(actor.completion.await.unwrap_err().is_panic());
-        assert!(start.await.unwrap_err().is_panic());
+        actor.completion.await.unwrap();
+        assert_eq!(
+            opening.await.unwrap(),
+            OpenCameraResponse::CameraOpenFailed(CameraOpenError::BackendInitializationFailed)
+        );
         assert_eq!(*projection.borrow(), CameraActorProjection::NotStarted);
         assert!(reader.latest().is_none());
     }
@@ -490,20 +489,18 @@ mod failures {
     }
 
     impl CameraDeviceFactory for BlockedInitializationFailure {
-        fn start(
+        fn open(
             &self,
-        ) -> Result<
-            Box<dyn crate::camera::adapter::CameraDevice>,
-            crate::camera::adapter::CameraAdapterError,
-        > {
+            _device_id: &str,
+        ) -> Result<Box<dyn crate::camera::adapter::CameraDevice>, CameraOpenError> {
             self.entered.send(()).unwrap();
             self.release.lock().unwrap().recv().unwrap();
-            Err(crate::camera::adapter::CameraAdapterError::InitializationFailed)
+            Err(CameraOpenError::BackendInitializationFailed)
         }
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn initialization_failure_panics_when_control_messages_fill_mailbox() {
+    async fn initialization_failure_responds_when_control_messages_fill_mailbox() {
         let (entered, initialization_entered) = std::sync::mpsc::channel();
         let (release_initialization, release) = std::sync::mpsc::channel();
         let factory = BlockedInitializationFailure {
@@ -517,9 +514,9 @@ mod failures {
             Arc::new(ScriptClock::new(vec![])),
             FrameIdGenerator::new(),
         );
-        let start = tokio::spawn({
+        let opening = tokio::spawn({
             let client = actor.client.clone();
-            async move { client.start().await }
+            async move { client.open("camera-0".into()).await }
         });
 
         initialization_entered.recv().unwrap();
@@ -535,11 +532,11 @@ mod failures {
         }
         release_initialization.send(()).unwrap();
 
-        let completion = tokio::time::timeout(std::time::Duration::from_secs(1), actor.completion)
-            .await
-            .expect("initialization failure deadlocked with the full actor mailbox");
-        assert!(completion.unwrap_err().is_panic());
-        assert!(start.await.unwrap_err().is_panic());
+        actor.completion.await.unwrap();
+        assert_eq!(
+            opening.await.unwrap(),
+            OpenCameraResponse::CameraOpenFailed(CameraOpenError::BackendInitializationFailed)
+        );
         for response in stop_responses {
             assert!(response.await.is_err());
         }
@@ -562,8 +559,8 @@ mod failures {
         ] {
             let (actor, reader, _receipts, _) = spawn_test_actor([step], times);
             assert_eq!(
-                actor.client.start().await,
-                StartCameraResponse::CameraCapturing
+                actor.client.open("camera-0".into()).await,
+                OpenCameraResponse::CameraCapturing
             );
             assert!(actor.completion.await.unwrap_err().is_panic());
             assert!(reader.latest().is_none());
@@ -574,8 +571,8 @@ mod failures {
     async fn capture_thread_panic_is_supervised_and_does_not_publish() {
         let (actor, reader, _receipts, _) = spawn_test_actor([FakeCaptureStep::Panic], vec![]);
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         assert!(actor.completion.await.unwrap_err().is_panic());
         assert!(reader.latest().is_none());
@@ -599,8 +596,8 @@ mod failures {
             FrameIdGenerator::new(),
         );
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
@@ -609,7 +606,10 @@ mod failures {
             let client = actor.client.clone();
             async move { client.stop().await }
         });
-        projection.changed().await.unwrap();
+        projection
+            .wait_for(|projection| *projection == CameraActorProjection::Stopping)
+            .await
+            .unwrap();
         barrier.release();
         for expected in [
             FakeReceipt::Released,
@@ -645,8 +645,8 @@ mod capture {
             clock_times,
         );
         assert_eq!(
-            actor.client.start().await,
-            StartCameraResponse::CameraCapturing
+            actor.client.open("camera-0".into()).await,
+            OpenCameraResponse::CameraCapturing
         );
         for expected in [
             FakeReceipt::Started,
@@ -696,7 +696,14 @@ mod capture {
         let (mailbox, mut receiver) = mpsc::channel(MAILBOX_CAPACITY);
         let stop = Arc::new(AtomicBool::new(false));
         let (started, start_result) = oneshot::channel();
-        let thread = spawn_capture_thread(Arc::new(factory), clock, mailbox, stop.clone(), started);
+        let thread = spawn_capture_thread(
+            Arc::new(factory),
+            "camera-0".into(),
+            clock,
+            mailbox,
+            stop.clone(),
+            started,
+        );
         assert_eq!(start_result.blocking_recv().unwrap(), Ok(()));
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         let processed = match receiver.blocking_recv().unwrap() {

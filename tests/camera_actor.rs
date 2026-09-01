@@ -3,7 +3,7 @@ use std::sync::Arc;
 use true_strike::{
     camera::{
         actor::spawn_camera_actor,
-        adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory},
+        adapter::{CameraDevice, CameraDeviceFactory, CameraOpenError},
         message::{CameraActorProjection, StopCameraResponse},
     },
     domain::{
@@ -16,7 +16,7 @@ use true_strike::{
 struct UnusedFactory;
 
 impl CameraDeviceFactory for UnusedFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         panic!("NotStarted stop must not initialize a camera")
     }
 }

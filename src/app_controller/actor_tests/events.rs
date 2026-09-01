@@ -21,7 +21,19 @@ async fn completed_failed_timeout_home_and_foreign_sessions_are_filtered() {
             ),
         })
         .unwrap();
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|snapshot| {
+            matches!(
+                &snapshot.screen,
+                crate::app_controller::snapshot::Screen::Production(screen)
+                    if screen.presentation.as_ref().is_some_and(|presentation| {
+                        presentation.stage_identities()[0].display_name() == "Current identity"
+                            && Arc::ptr_eq(presentation.frame(), &owned)
+                    })
+            )
+        })
+        .await
+        .unwrap();
     app.snapshots.borrow_and_update();
     events
         .send(InspectionEvent::InspectionTimedOut {
@@ -43,24 +55,30 @@ async fn completed_failed_timeout_home_and_foreign_sessions_are_filtered() {
             ),
         })
         .unwrap();
-    tokio::task::yield_now().await;
-    assert!(matches!(&app.snapshots.borrow().screen,
-        crate::app_controller::snapshot::Screen::Production(screen)
-            if screen.presentation.as_ref().unwrap().stage_identities()[0].display_name()
-                == "Current identity"
-            && Arc::ptr_eq(screen.presentation.as_ref().unwrap().frame(), &owned)));
     events
         .send(InspectionEvent::InspectionFailed {
             presentation: failed(current.clone(), owned.clone()),
         })
         .unwrap();
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|snapshot| {
+            matches!(
+                &snapshot.screen,
+                crate::app_controller::snapshot::Screen::Production(screen)
+                    if matches!(
+                        screen.presentation.as_ref().map(|value| value.outcome()),
+                        Some(InspectionPresentationOutcome::Failed(_))
+                    )
+            )
+        })
+        .await
+        .unwrap();
     assert!(weak_foreign.upgrade().is_none());
-    assert!(
-        matches!(&app.snapshots.borrow().screen, crate::app_controller::snapshot::Screen::Production(screen) if matches!(screen.presentation.as_ref().unwrap().outcome(), InspectionPresentationOutcome::Failed(_)))
+    assert_eq!(
+        return_home_after_camera_stop_boundary(&mut app, &barrier).await,
+        ReturnHomeResponse::ReturnedHome
     );
-
-    app.client.return_home().await;
+    barrier.reset();
     let home_frame = frame(5);
     let weak_home = Arc::downgrade(&home_frame);
     events
@@ -89,14 +107,24 @@ async fn completed_failed_timeout_home_and_foreign_sessions_are_filtered() {
             ),
         })
         .unwrap();
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|snapshot| {
+            matches!(
+                &snapshot.screen,
+                crate::app_controller::snapshot::Screen::Production(screen)
+                    if screen.presentation.as_ref().is_some_and(|presentation| {
+                        presentation.stage_identities()[0].display_name() == "Second identity"
+                            && Arc::ptr_eq(presentation.frame(), &second_frame)
+                    })
+            )
+        })
+        .await
+        .unwrap();
     assert!(weak_home.upgrade().is_none());
-    assert!(matches!(&app.snapshots.borrow().screen,
-        crate::app_controller::snapshot::Screen::Production(screen)
-            if screen.presentation.as_ref().unwrap().stage_identities()[0].display_name()
-                == "Second identity"
-            && Arc::ptr_eq(screen.presentation.as_ref().unwrap().frame(), &second_frame)));
-    barrier.release();
+    assert_eq!(
+        return_home_after_camera_stop_boundary(&mut app, &barrier).await,
+        ReturnHomeResponse::ReturnedHome
+    );
     app.completion.abort();
     camera.completion.abort();
 }

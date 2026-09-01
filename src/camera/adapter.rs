@@ -51,17 +51,7 @@ pub trait CameraDeviceFactory: Send + Sync {
     }
 
     /// Opens the selected device and starts its capture stream on the calling thread.
-    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
-        self.start()
-            .map_err(|_| CameraOpenError::BackendInitializationFailed)
-    }
-
-    /// Transitional entry point for callers migrated in WU2.
-    #[doc(hidden)]
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
-        self.open("camera-0")
-            .map_err(|_| CameraAdapterError::InitializationFailed)
-    }
+    fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError>;
 }
 
 pub trait CameraDevice {

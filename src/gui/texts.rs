@@ -23,6 +23,7 @@ pub(super) fn command_status_text(status: CommandStatus) -> &'static str {
 
 fn operation_text(operation: ForegroundOperation) -> &'static str {
     match operation {
+        ForegroundOperation::EnumeratingCameraDevices => "正在枚举摄像头设备",
         ForegroundOperation::EnteringEditMode => "正在进入编辑模式",
         ForegroundOperation::EnteringProductionMode => "正在进入生产模式",
         ForegroundOperation::ReturningHome => "正在返回主页",
@@ -69,6 +70,7 @@ pub(super) fn enter_edit_response_text(response: &EnterEditModeResponse) -> Stri
             log_diagnostic("ConfigInvalid", Some(code), diagnostic);
             config_invalid_text(location, code)
         }
+        EnterEditModeResponse::CameraOpenFailed(error) => camera_open_error_text(*error),
     }
 }
 
@@ -159,6 +161,7 @@ pub(super) fn enter_response_text(response: &EnterProductionModeResponse) -> Str
             log_diagnostic("ConfigInvalid", Some(code), diagnostic);
             config_invalid_text(location, code)
         }
+        EnterProductionModeResponse::CameraOpenFailed(error) => camera_open_error_text(*error),
     }
 }
 
@@ -169,6 +172,19 @@ pub(super) fn inspection_response_text(response: &StartProductionInspectionRespo
         StartProductionInspectionResponse::InvalidMode(_) => "当前模式无法执行生产检查".into(),
         StartProductionInspectionResponse::NoFrame => no_frame_text(),
         StartProductionInspectionResponse::Busy(_) => busy_text(),
+    }
+}
+
+fn camera_open_error_text(error: crate::camera::adapter::CameraOpenError) -> String {
+    match error {
+        crate::camera::adapter::CameraOpenError::DeviceNotFound => "未找到所选摄像头".into(),
+        crate::camera::adapter::CameraOpenError::DeviceBusy => "所选摄像头正被占用".into(),
+        crate::camera::adapter::CameraOpenError::UnsupportedMode => {
+            "所选摄像头不支持所需采集模式".into()
+        }
+        crate::camera::adapter::CameraOpenError::BackendInitializationFailed => {
+            "摄像头后端初始化失败".into()
+        }
     }
 }
 

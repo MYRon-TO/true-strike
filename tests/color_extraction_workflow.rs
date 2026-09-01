@@ -11,7 +11,9 @@ use true_strike::{
         },
         snapshot::Screen,
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::{id::StageId, time::UtcClock},
     inspection::{
         presentation::InspectionPresentationOutcome,
@@ -38,7 +40,7 @@ impl FrameSource {
 
 struct FakeFactory(FrameSource);
 impl CameraDeviceFactory for FakeFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
 }
@@ -86,7 +88,10 @@ async fn enter(
     let directory = support::temp_directory();
     let path = directory.path().join("color.json");
     support::write_utf8(&path, contents).unwrap();
-    let response = app.client.enter_edit_mode(path.clone()).await;
+    let response = app
+        .client
+        .enter_edit_mode(path.clone(), "camera-0".into())
+        .await;
     assert!(
         matches!(response, EnterEditModeResponse::EnteredEditMode(_)),
         "{response:?}"
@@ -262,7 +267,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        app.client.enter_edit_mode(path).await,
+        app.client.enter_edit_mode(path, "camera-0".into()).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {

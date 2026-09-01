@@ -6,10 +6,13 @@ use tokio::{sync::watch, task::JoinHandle};
 
 use crate::{
     app_controller::{
-        actor::{AppControllerClient, AppControllerShutdownDependencies, spawn_app_controller},
+        actor::{
+            AppControllerClient, AppControllerShutdownDependencies, CameraSessionDependencies,
+            spawn_app_controller,
+        },
         snapshot::AppViewSnapshot,
     },
-    camera::{NokhwaCameraFactory, actor::spawn_camera_actor, adapter::CameraDeviceFactory},
+    camera::{NokhwaCameraFactory, adapter::CameraDeviceFactory},
     config::AppConfig,
     domain::{
         id::FrameIdGenerator,
@@ -44,7 +47,7 @@ impl ApplicationRuntime {
     }
 }
 
-/// Starts the fixed production component graph using the `/dev/video0` adapter.
+/// Starts the fixed production component graph with the production camera adapter.
 pub async fn start_application() -> StartedApplication {
     start_application_with_camera_factory(Arc::new(NokhwaCameraFactory::new())).await
 }
@@ -55,6 +58,24 @@ pub async fn start_application() -> StartedApplication {
 /// the Camera Actor and never exposed to the GUI.
 pub async fn start_application_with_camera_factory(
     camera_factory: Arc<dyn CameraDeviceFactory>,
+) -> StartedApplication {
+    start_application_with_camera_factory_inner(camera_factory, None).await
+}
+
+#[cfg(test)]
+pub(crate) async fn start_application_with_camera_factory_and_shutdown_receipts(
+    camera_factory: Arc<dyn CameraDeviceFactory>,
+    stage_receipts: tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
+) -> StartedApplication {
+    start_application_with_camera_factory_inner(camera_factory, Some(stage_receipts)).await
+}
+
+async fn start_application_with_camera_factory_inner(
+    camera_factory: Arc<dyn CameraDeviceFactory>,
+    #[cfg(test)] stage_receipts: Option<
+        tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
+    >,
+    #[cfg(not(test))] _stage_receipts: Option<()>,
 ) -> StartedApplication {
     let config = AppConfig::fixed();
     validate_before_resource_creation(config, || ());
@@ -69,30 +90,38 @@ pub async fn start_application_with_camera_factory(
     let (inspection_handle, inspection_worker) = inspection;
     let inspection_projection = inspection_handle.client.projection();
 
-    let camera = spawn_camera_actor(
-        writer,
+    let camera = CameraSessionDependencies::new(
         camera_factory,
+        writer,
+        store_shutdown.clone(),
         Arc::new(SystemUtcClock),
-        FrameIdGenerator::new(),
+        Arc::new(FrameIdGenerator::new()),
     );
 
     let inspection_client = inspection_handle.client.clone();
     let mut controller = spawn_app_controller(
-        camera.client,
+        camera,
         scheme_manager,
         latest_frame.clone(),
         inspection_handle.client,
         inspection_projection,
         inspection_handle.events,
-        AppControllerShutdownDependencies::new(
-            camera.shutdown,
-            camera.completion,
-            inspection_client,
-            inspection_handle.driver,
-            inspection_worker,
-            store_shutdown,
-            config,
-        ),
+        {
+            let dependencies = AppControllerShutdownDependencies::new(
+                inspection_client,
+                inspection_handle.driver,
+                inspection_worker,
+                store_shutdown,
+                config,
+            );
+            #[cfg(test)]
+            let dependencies = if let Some(receipts) = stage_receipts {
+                dependencies.with_stage_receipts(receipts)
+            } else {
+                dependencies
+            };
+            dependencies
+        },
     );
     controller.wait_until_running().await;
 
@@ -167,7 +196,10 @@ mod tests {
                 ("shape_template_match", "轮廓模板匹配"),
             ]
         );
-        assert!(receipts.try_recv().is_ok());
+        assert!(
+            receipts.try_recv().is_err(),
+            "startup must not create or open a camera session"
+        );
 
         started.runtime.cleanup_for_test().await;
     }

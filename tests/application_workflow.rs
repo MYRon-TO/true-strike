@@ -12,7 +12,9 @@ use true_strike::{
         },
         snapshot::Screen,
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::{id::StageId, time::UtcClock},
     inspection::{
         message::InspectionKind, presentation::InspectionPresentationOutcome,
@@ -36,7 +38,7 @@ impl FrameLatch {
 struct FakeFactory(FrameLatch);
 
 impl CameraDeviceFactory for FakeFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
 }
@@ -96,7 +98,11 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
     )
     .unwrap();
 
-    let edit_session = match application.client.enter_edit_mode(path.clone()).await {
+    let edit_session = match application
+        .client
+        .enter_edit_mode(path.clone(), "camera-0".into())
+        .await
+    {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -157,7 +163,11 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         application.snapshots.borrow().screen,
         Screen::Home
     ));
-    let production_session = match application.client.enter_production_mode(path.clone()).await {
+    let production_session = match application
+        .client
+        .enter_production_mode(path.clone(), "camera-0".into())
+        .await
+    {
         EnterProductionModeResponse::EnteredProductionMode(session) => session,
         response => panic!("unexpected production entry: {response:?}"),
     };
@@ -191,7 +201,10 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application.client.enter_edit_mode(path.clone()).await,
+        application
+            .client
+            .enter_edit_mode(path.clone(), "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     assert_eq!(
@@ -213,7 +226,10 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application.client.enter_edit_mode(path).await,
+        application
+            .client
+            .enter_edit_mode(path, "camera-0".into())
+            .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     let snapshot = application.snapshots.borrow();

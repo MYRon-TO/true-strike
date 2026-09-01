@@ -11,7 +11,7 @@ use std::{
 
 use true_strike::{
     camera::{
-        CameraActorProjection, NokhwaCameraFactory, StartCameraResponse, StopCameraResponse,
+        CameraActorProjection, NokhwaCameraFactory, OpenCameraResponse, StopCameraResponse,
         actor::spawn_camera_actor,
     },
     config::CAMERA_STOP_DEADLINE,
@@ -92,8 +92,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     );
     let mut projection = actor.client.projection();
     assert_eq!(
-        actor.client.start().await,
-        StartCameraResponse::CameraCapturing
+        actor.client.open("/dev/video0".into()).await,
+        OpenCameraResponse::CameraCapturing
     );
     assert_eq!(*projection.borrow(), CameraActorProjection::Capturing);
 

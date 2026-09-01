@@ -1,7 +1,10 @@
 use super::*;
 
 pub(super) async fn enter(app: &AppControllerClient, path: &std::path::Path) -> ModeSessionId {
-    match app.enter_production_mode(path.into()).await {
+    match app
+        .enter_production_mode(path.into(), "camera-0".into())
+        .await
+    {
         EnterProductionModeResponse::EnteredProductionMode(session) => session,
         response => panic!("unexpected response: {response:?}"),
     }

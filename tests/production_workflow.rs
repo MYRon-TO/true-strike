@@ -10,7 +10,9 @@ use true_strike::{
         },
         snapshot::{InspectionStatus, Screen},
     },
-    camera::adapter::{CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage},
+    camera::adapter::{
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+    },
     domain::{
         frame::{Frame, Rgb8Image},
         id::{FrameIdGenerator, OperatorId, StageId},
@@ -48,7 +50,7 @@ impl FrameGate {
 struct FakeFactory(FrameGate);
 
 impl CameraDeviceFactory for FakeFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
 }
@@ -79,7 +81,7 @@ impl CameraDevice for FakeCamera {
 struct MixedFactory(FrameGate);
 
 impl CameraDeviceFactory for MixedFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(MixedCamera(self.0.clone())))
     }
 }
@@ -213,7 +215,7 @@ async fn production_graph_completes_the_no_gui_workflow() {
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone())
+            .enter_production_mode(config_path.clone(), "camera-0".into())
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
@@ -317,7 +319,7 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone())
+            .enter_production_mode(config_path.clone(), "camera-0".into())
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
