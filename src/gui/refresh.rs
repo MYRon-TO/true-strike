@@ -9,6 +9,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        if !matches!(runtime.snapshot.screen, Screen::Home) {
+            shell.camera_devices.clear();
+            shell.camera_device_id = None;
+            shell.home_camera_state = HomeCameraState::Unselected;
+            shell.home_open_target = None;
+        }
         if let Screen::Edit(screen) = &runtime.snapshot.screen
             && let Some(stage_id) = shell
                 .shape_authoring

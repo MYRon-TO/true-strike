@@ -105,6 +105,9 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 return Task::none();
             };
             shell.command_in_flight = true;
+            shell.home_camera_state = HomeCameraState::Opening;
+            shell.home_open_target = Some(HomeOpenTarget::Production);
+            shell.notice = None;
             let client = runtime.client.clone();
             Task::perform(
                 async move { client.enter_production_mode(path, camera_device_id).await },
@@ -112,9 +115,26 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             )
         }
         Message::Entered(response) => {
+            if !matches!(shell.home_camera_state, HomeCameraState::Opening)
+                || shell.home_open_target != Some(HomeOpenTarget::Production)
+            {
+                return Task::none();
+            }
             shell.command_in_flight = false;
+            shell.home_open_target = None;
             shell.edit_error = None;
             shell.notice = Some(enter_response_text(&response));
+            if matches!(
+                response,
+                EnterProductionModeResponse::EnteredProductionMode(_)
+            ) {
+                shell.home_camera_state = HomeCameraState::Connected;
+                shell.camera_devices.clear();
+                shell.camera_device_id = None;
+                shell.notice = None;
+            } else {
+                shell.home_camera_state = HomeCameraState::Failed;
+            }
             Task::none()
         }
         Message::StartInspection => {
@@ -148,7 +168,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.color_extraction = ColorExtractionState::Idle;
             shell.insert_form = ColorMeanMatchForm::default();
             shell.new_stage_editor = None;
-            shell.candidate_path = None;
+            update_session::clear_home_camera(shell);
             shell.notice = None;
             shell.presentation = None;
             shell.result_flash.clear();

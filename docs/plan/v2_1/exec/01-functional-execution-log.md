@@ -18,7 +18,7 @@
 | WU2-A | 完成 | 监督者已验收；启动解耦、可靠枚举、双参数模式事务、失败清理、活动会话、首帧守卫与最小 GUI Option 桥接 |
 | WU2-B | 完成 | 监督者已验收；ReturnHome/Shutdown 严格顺序、Store 会话隔离、WU1 过渡协议删除及全量回归通过 |
 | Reviewer 检查点 A | 通过 | Reviewer 无 blocker/major；tracing 与 errno 分类发现已修复并复验 |
-| WU3 | 待执行 | 见覆盖矩阵 |
+| WU3 | 完成 | 监督者已验收；Home 本地六态、可靠枚举/刷新/选择、双参数连接、错误与迟到响应测试通过 |
 | 用户手工测试门禁 A | 待用户执行 | 见覆盖矩阵 C15 |
 | WU4 | 待执行 | 见覆盖矩阵 |
 | WU5 | 待执行 | 见覆盖矩阵 |
@@ -44,9 +44,9 @@
 | C09 | Store 启动为空、会话前后清空、旧帧不跨会话 | `src/frame_store.rs`、App Controller 模式事务；WU2 | `app_controller_startup_with_no_devices_is_running_home_without_camera_actor_or_open`；`app_controller_edit_and_production_open_failures_leave_home_no_session_empty_store_and_clean_actor`；`latest_frame_store_is_empty_between_mode_sessions_and_after_return_home`；三个严格 shutdown 顺序测试均断言终态 Store 为空 | WU7-8 |
 | C10 | ReturnHome 等设备释放→清 Store→Home→检查取消，之后响应 | `actor/driver.rs` ReturnHome 异步 pending/internal 完成路径；WU2 | `return_home_strict_order_clears_store_cancels_before_response_and_preserves_fifo`：stop barrier 前保持旧模式/旧帧；释放后在取消回调中观察 Home+空 Store，响应仍未完成；同一工厂另一 Actor 可先成功打开；FIFO 后继未越过；Home→Home 不重复取消 | A-6、WU7-8 |
 | C11 | Shutdown 有会话先停相机，无会话跳过，再取消检查并关闭 | `src/app_controller/actor/shutdown.rs`；WU2 | `shutdown_without_active_camera_skips_stop_and_follows_strict_component_order`；`shutdown_with_edit_camera_follows_strict_cleanup_order`；`shutdown_with_production_camera_follows_strict_cleanup_order`；`shutdown_is_unique_rejects_commands_and_terminates_after_components_close`；camera/worker/actor confirmation/deadline 确定性竞争测试 | WU7-8 |
-| C12 | GUI 方案后枚举/选择/连接，本地六态，防重复操作 | `src/gui.rs`、`gui/update.rs`、`views.rs`；WU3 | GUI 消息测试覆盖响应乱序、重复点击、刷新选择、模式清理 | 门禁 A-1～A-4、A-8 |
-| C13 | GUI 类型化中文错误且失败可刷新/重连，不展示 diagnostic | `src/gui/texts.rs`、update；WU3 | 四类错误逐项映射及失败保留选择测试 | 门禁 A-5、A-7、A-8 |
-| C14 | GUI 不持有工厂/句柄，候选只来自可靠响应 | `Shell` 与 Home view/update；WU3 | 构造测试证明响应前无候选、类型不含后端能力 | 门禁 A-2、A-3 |
+| C12 | GUI 方案后枚举/选择/连接，本地六态，防重复操作 | `src/gui.rs`、`gui/update.rs`、`views.rs`；WU3 | `home_camera_initial_and_scheme_first_guards_have_no_candidates_or_commands`；`enumeration_success_failure_refresh_retention_and_disappearance_are_local`；`duplicate_selection_and_late_mode_response_do_not_restore_cleared_state`；`successful_entry_and_return_home_clear_devices_and_require_reselection` | 门禁 A-1～A-4、A-8 |
+| C13 | GUI 类型化中文错误且失败可刷新/重连，不展示 diagnostic | `src/gui/texts.rs`、update；WU3 | `four_camera_open_errors_have_distinct_actionable_chinese_text`；`opening_failure_retains_path_devices_and_selection_and_late_results_are_ignored`；`enumeration_success_failure_refresh_retention_and_disappearance_are_local` | 门禁 A-5、A-7、A-8 |
+| C14 | GUI 不持有工厂/句柄，候选只来自可靠响应 | `Shell` 与 Home view/update；WU3 | `home_camera_initial_and_scheme_first_guards_have_no_candidates_or_commands`；`enumeration_success_failure_refresh_retention_and_disappearance_are_local`（响应前无候选，候选仅为 `CameraDeviceSummary`） | 门禁 A-2、A-3 |
 | C15 | 真实设备双实例与释放闭环 | WU3 后用户手工门禁 A；WU7 重复 | 不由 GUI 自动化替代；WU1/WU2 fake 竞争只作辅助 | 门禁 A-1～A-8 完整记录环境、版本、结论 |
 | C16 | 百分比纯映射：颜色/轮廓公式、整数识别、单调性 | 新纯模块、`gui/form.rs`、`shape_form.rs`；WU4 | 0/50/100 向量、101 往返、相邻单调、单字段偏离测试 | WU7-4、WU7-5 |
 | C17 | 百分比仅 GUI；默认 50%；自定义加载/切换零修改 | 表单状态（WU4）与 GUI 视图/update（WU5） | `from_parsed` 不归一化、切换无消息/无 mutation、自定义保持测试 | WU7-2～WU7-5 |
@@ -79,3 +79,5 @@
 - Reviewer 检查点 A 聚焦修复：生产枚举完成后记录有界的稳定设备摘要；设备打开、格式、参数及 stream 初始化边界记录底层 `io::Error`、raw errno 和操作阶段，diagnostic 不进入 GUI/响应且不参与分类。
 - Reviewer 检查点 A 聚焦修复：errno 分类保持 `EBUSY`/`ENOENT`/`ENODEV` 优先，仅格式/参数操作的 `EINVAL`/`ENOTTY` 归为 `UnsupportedMode`，`EIO` 等其余后端错误回退 `BackendInitializationFailed`；纯单元测试、Clippy 和 diff-check 通过。
 - Reviewer 检查点 A 结论：PASS，无 blocker/major。保留到 WU7 的 report-only 风险：采集中途故障诊断、ReturnHome 无独立停止截止、`camera_probe` 仍使用 nokhwa、两个 actor 测试卫生及 shutdown 额外拒绝分支覆盖；真实设备风险由用户门禁 A 验证。
+- WU3 实现：Home 先选择方案，再可靠枚举/刷新、按稳定 ID 选择并以方案路径和设备 ID 进入编辑/生产；本地状态覆盖未选择、枚举中、可选择、打开中、已连接、失败，失败保留候选与选择，成功/返回 Home/模式变化/关机清理设备状态。
+- WU3 自动验证：`cargo fmt --check`、`cargo test gui`（126 个匹配测试通过）、`cargo clippy --all-targets --all-features -- -D warnings`、`git diff --check` 通过；`git diff --cached --name-only` 无输出。监督者已验收。用户手工门禁 A 仍待用户执行，不宣称实机或 GUI 手工通过。

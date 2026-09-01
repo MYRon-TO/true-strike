@@ -56,6 +56,7 @@ pub(super) fn begin_attachment(shell: &mut Shell, runtime_available: bool) -> bo
 
 pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.candidate_path = None;
+    update::update_session::clear_home_camera(shell);
     shell.dialog_open = false;
     shell.command_in_flight = false;
     shell.modify_observation = None;

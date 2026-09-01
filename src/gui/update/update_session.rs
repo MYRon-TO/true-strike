@@ -56,6 +56,77 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             shell.dialog_open = false;
             if let Some(path) = path {
                 shell.candidate_path = Some(path);
+                clear_home_camera(shell);
+                shell.notice = None;
+            }
+            Task::none()
+        }
+        Message::EnumerateCameras => {
+            if shell.candidate_path.is_none()
+                || shell.command_in_flight
+                || !matches!(
+                    shell.home_camera_state,
+                    HomeCameraState::Unselected | HomeCameraState::Ready | HomeCameraState::Failed
+                )
+            {
+                return Task::none();
+            }
+            let Some(runtime) = shell.started.as_ref() else {
+                return Task::none();
+            };
+            shell.command_in_flight = true;
+            shell.home_camera_state = HomeCameraState::Enumerating;
+            shell.notice = None;
+            let client = runtime.client.clone();
+            Task::perform(
+                async move { client.enumerate_camera_devices().await },
+                Message::CamerasEnumerated,
+            )
+        }
+        Message::CamerasEnumerated(response) => {
+            if !matches!(shell.home_camera_state, HomeCameraState::Enumerating) {
+                return Task::none();
+            }
+            shell.command_in_flight = false;
+            match response {
+                EnumerateCameraDevicesResponse::Devices(devices) => {
+                    let selected_disappeared =
+                        shell.camera_device_id.as_ref().is_some_and(|selected| {
+                            !devices.iter().any(|device| &device.device_id == selected)
+                        });
+                    shell.camera_devices = devices;
+                    if selected_disappeared {
+                        shell.camera_device_id = None;
+                        shell.notice = Some("先前选择的摄像头已消失，请重新选择".into());
+                    } else {
+                        shell.notice = None;
+                    }
+                    shell.home_camera_state = HomeCameraState::Ready;
+                }
+                EnumerateCameraDevicesResponse::EnumerationFailed(_) => {
+                    shell.home_camera_state = HomeCameraState::Failed;
+                    shell.notice = Some("枚举摄像头失败，请刷新后重试".into());
+                }
+                EnumerateCameraDevicesResponse::ShuttingDown
+                | EnumerateCameraDevicesResponse::InvalidMode(_) => {
+                    clear_home_camera(shell);
+                }
+            }
+            Task::none()
+        }
+        Message::SelectCamera(device_id) => {
+            if !shell.command_in_flight
+                && matches!(
+                    shell.home_camera_state,
+                    HomeCameraState::Ready | HomeCameraState::Failed
+                )
+                && shell
+                    .camera_devices
+                    .iter()
+                    .any(|device| device.device_id == device_id)
+            {
+                shell.camera_device_id = Some(device_id);
+                shell.home_camera_state = HomeCameraState::Ready;
                 shell.notice = None;
             }
             Task::none()
@@ -71,6 +142,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 return Task::none();
             };
             shell.command_in_flight = true;
+            shell.home_camera_state = HomeCameraState::Opening;
+            shell.home_open_target = Some(HomeOpenTarget::Edit);
+            shell.notice = None;
             let client = runtime.client.clone();
             Task::perform(
                 async move { client.enter_edit_mode(path, camera_device_id).await },
@@ -78,9 +152,23 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             )
         }
         Message::EnteredEdit(response) => {
+            if !matches!(shell.home_camera_state, HomeCameraState::Opening)
+                || shell.home_open_target != Some(HomeOpenTarget::Edit)
+            {
+                return Task::none();
+            }
             shell.command_in_flight = false;
+            shell.home_open_target = None;
             shell.edit_error = None;
             shell.notice = Some(enter_edit_response_text(&response));
+            if matches!(response, EnterEditModeResponse::EnteredEditMode(_)) {
+                shell.home_camera_state = HomeCameraState::Connected;
+                shell.camera_devices.clear();
+                shell.camera_device_id = None;
+                shell.notice = None;
+            } else {
+                shell.home_camera_state = HomeCameraState::Failed;
+            }
             let _ = refresh::latest_values(shell);
             Task::none()
         }
@@ -110,4 +198,11 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
         }
         _ => unreachable!("message dispatched to the wrong update category"),
     }
+}
+
+pub(crate) fn clear_home_camera(shell: &mut Shell) {
+    shell.camera_devices.clear();
+    shell.camera_device_id = None;
+    shell.home_camera_state = HomeCameraState::Unselected;
+    shell.home_open_target = None;
 }

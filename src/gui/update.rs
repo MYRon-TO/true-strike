@@ -9,7 +9,7 @@ use super::texts::{
 mod update_editing;
 mod update_extraction;
 mod update_flows;
-mod update_session;
+pub(super) mod update_session;
 
 use update_editing::update_editing;
 use update_extraction::update_extraction;
@@ -99,6 +99,9 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::ShutdownFinished(_)
         | Message::ChooseFile
         | Message::FileChosen(_)
+        | Message::EnumerateCameras
+        | Message::CamerasEnumerated(_)
+        | Message::SelectCamera(_)
         | Message::EnterEdit
         | Message::EnteredEdit(_)
         | Message::SelectStage(_) => update_session(shell, message),

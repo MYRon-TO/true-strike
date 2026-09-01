@@ -287,5 +287,6 @@ async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows
 mod color_extraction;
 mod dispatch;
 mod forms;
+mod home_camera;
 mod shape_confirm;
 mod shape_edit;

@@ -66,10 +66,10 @@ use crate::{
         actor::AppControllerClient,
         message::{
             ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
-            ExtractColorTargetResponse, ExtractShapeTemplateResponse, ModifyDraftResponse,
-            ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing,
-            ShutdownCompleted, StartProductionInspectionResponse, StartTestInspectionResponse,
-            ValidateDraftResponse,
+            EnumerateCameraDevicesResponse, ExtractColorTargetResponse,
+            ExtractShapeTemplateResponse, ModifyDraftResponse, ReturnHomeResponse,
+            SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
+            StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::{
             AppViewSnapshot, CameraStatus, CommandStatus, EditScreenSnapshot, InspectionStatus,
@@ -77,6 +77,7 @@ use crate::{
         },
         state::ApplicationLifecycle,
     },
+    camera::adapter::CameraDeviceSummary,
     domain::{
         frame::Frame,
         id::{DecisionFieldId, FrameId, StageId},
@@ -99,6 +100,9 @@ struct Shell {
     started: Option<GuiRuntime>,
     candidate_path: Option<PathBuf>,
     camera_device_id: Option<String>,
+    camera_devices: Vec<CameraDeviceSummary>,
+    home_camera_state: HomeCameraState,
+    home_open_target: Option<HomeOpenTarget>,
     dialog_open: bool,
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
@@ -127,6 +131,23 @@ struct Shell {
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum HomeCameraState {
+    #[default]
+    Unselected,
+    Enumerating,
+    Ready,
+    Opening,
+    Connected,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum HomeOpenTarget {
+    Edit,
+    Production,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 enum GuiShutdownState {
     #[default]
     Running,
@@ -149,6 +170,9 @@ impl Default for Shell {
             started: None,
             candidate_path: None,
             camera_device_id: None,
+            camera_devices: Vec::new(),
+            home_camera_state: HomeCameraState::Unselected,
+            home_open_target: None,
             dialog_open: false,
             command_in_flight: false,
             modify_observation: None,
@@ -190,6 +214,9 @@ enum Message {
     ShutdownFinished(ShutdownCompleted),
     ChooseFile,
     FileChosen(Option<PathBuf>),
+    EnumerateCameras,
+    CamerasEnumerated(EnumerateCameraDevicesResponse),
+    SelectCamera(String),
     EnterEdit,
     EnteredEdit(EnterEditModeResponse),
     EnterProduction,
@@ -266,6 +293,9 @@ impl fmt::Debug for Message {
             Self::ShutdownFinished(_) => "ShutdownFinished",
             Self::ChooseFile => "ChooseFile",
             Self::FileChosen(_) => "FileChosen",
+            Self::EnumerateCameras => "EnumerateCameras",
+            Self::CamerasEnumerated(_) => "CamerasEnumerated",
+            Self::SelectCamera(_) => "SelectCamera",
             Self::EnterEdit => "EnterEdit",
             Self::EnteredEdit(_) => "EnteredEdit",
             Self::EnterProduction => "EnterProduction",

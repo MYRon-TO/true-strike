@@ -74,6 +74,58 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         .candidate_path
         .as_ref()
         .map_or_else(|| "尚未选择方案".into(), |path| path.display().to_string());
+    let mut device_list = column![].spacing(6);
+    for device in &shell.camera_devices {
+        let selected = shell.camera_device_id.as_deref() == Some(device.device_id.as_str());
+        let label = if selected {
+            format!("● {}", device.display_name)
+        } else {
+            format!("○ {}", device.display_name)
+        };
+        device_list = device_list.push(button(text(label)).on_press_maybe(
+            (!shell.command_in_flight).then(|| Message::SelectCamera(device.device_id.clone())),
+        ));
+    }
+    let camera_state = match shell.home_camera_state {
+        HomeCameraState::Unselected => "未选择",
+        HomeCameraState::Enumerating => "枚举中",
+        HomeCameraState::Ready => "可选择",
+        HomeCameraState::Opening => "打开中",
+        HomeCameraState::Connected => "已连接",
+        HomeCameraState::Failed => "失败",
+    };
+    let has_path = shell.candidate_path.is_some();
+    let can_connect = has_path
+        && shell.camera_device_id.is_some()
+        && !shell.command_in_flight
+        && matches!(
+            shell.home_camera_state,
+            HomeCameraState::Ready | HomeCameraState::Failed
+        );
+    let camera_controls: Element<'_, Message> = if has_path {
+        column![
+            text(format!("摄像头选择：{camera_state}")).size(18),
+            button(if shell.camera_devices.is_empty() {
+                "枚举摄像头"
+            } else {
+                "刷新摄像头"
+            })
+            .on_press_maybe((!shell.command_in_flight).then_some(Message::EnumerateCameras)),
+            device_list,
+            row![
+                button("使用所选摄像头进入编辑模式")
+                    .on_press_maybe(can_connect.then_some(Message::EnterEdit)),
+                button("使用所选摄像头进入生产模式")
+                    .on_press_maybe(can_connect.then_some(Message::EnterProduction)),
+            ]
+            .spacing(12)
+            .wrap(),
+        ]
+        .spacing(8)
+        .into()
+    } else {
+        column![].into()
+    };
     let content = column![
         text("主页").size(28),
         text("当前候选配置文件").size(18),
@@ -81,18 +133,7 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         button("选择方案").on_press_maybe(
             (!shell.dialog_open && !shell.command_in_flight).then_some(Message::ChooseFile)
         ),
-        row![
-            button("进入编辑模式").on_press_maybe(
-                (shell.candidate_path.is_some() && !shell.command_in_flight)
-                    .then_some(Message::EnterEdit)
-            ),
-            button("进入生产模式").on_press_maybe(
-                (shell.candidate_path.is_some() && !shell.command_in_flight)
-                    .then_some(Message::EnterProduction)
-            ),
-        ]
-        .spacing(12)
-        .wrap(),
+        camera_controls,
     ]
     .spacing(14)
     .max_width(680);
