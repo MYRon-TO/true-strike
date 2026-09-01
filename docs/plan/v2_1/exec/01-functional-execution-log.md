@@ -14,7 +14,7 @@
 | 项目 | 状态 | 证据 |
 | --- | --- | --- |
 | WU0 | 完成 | 监督者已验收；正式规约更新、C01～C25 覆盖矩阵、`git diff --check` 通过 |
-| WU1 | 待执行 | 见覆盖矩阵 |
+| WU1 | 完成 | 监督者已验收；工厂枚举/按稳定 ID 打开、direct-v4l errno 分类、单会话 Actor、资源释放与竞争测试通过 |
 | WU2 | 待执行 | 见覆盖矩阵 |
 | Reviewer 检查点 A | 待执行 | WU1/WU2 累计 diff 与资源释放证据 |
 | WU3 | 待执行 | 见覆盖矩阵 |
@@ -33,10 +33,10 @@
 | ID | 正式要求 | 实现位置 / WU | 自动化证据 | 用户手工证据 |
 | --- | --- | --- | --- | --- |
 | C01 | 启动不创建/打开摄像头，Home + Running 不等首帧 | `src/lifecycle.rs::{start_application_with_camera_factory, StartedApplication}`；WU2 | `src/app_controller/actor_tests/`：启动无 Camera Actor、无设备仍 Home | 门禁 A-1、A-2 |
-| C02 | 工厂阻塞枚举稳定 ID/名称，枚举不打开或占用 | `src/camera/adapter.rs::CameraDeviceFactory`、`nokhwa_adapter.rs`、`fake.rs`；WU1 | camera factory fake：枚举顺序、零 open、可重复枚举 | 门禁 A-3 |
-| C03 | 打开错误封闭分类且不解析 diagnostic | `src/camera/adapter.rs`、`nokhwa_adapter.rs`；WU1 | adapter 分类测试覆盖四变体并断言 diagnostic 文本变化不影响分类 | 门禁 A-5、A-7 |
-| C04 | 打开失败清理，单会话 Actor 不重启，新会话新 Actor | `src/camera/actor.rs`、`actor_tests.rs`；WU1 | 无 sleep 的部分初始化失败释放、Stopped 后新 Actor 重开、双实例竞争测试 | 门禁 A-5、A-6 |
-| C05 | 枚举和打开均在独立阻塞执行环境，无重试 | camera factory 调用边界（WU1）及 App Controller driver（WU2） | 同步点测试证明 driver/运行时可推进；fake 断言每命令一次调用 | 连接失败后手动重试（A-8） |
+| C02 | 工厂阻塞枚举稳定 ID/名称，枚举不打开或占用 | `src/camera/adapter.rs::CameraDeviceFactory`、`nokhwa_adapter.rs`、`fake.rs`；WU1 | `session_model::repeated_enumeration_is_stable_and_performs_zero_open_or_occupancy` 断言两次稳定枚举、open=0、occupied=0；生产枚举仅使用 v4l context/sysfs | 门禁 A-3 |
+| C03 | 打开错误封闭分类且不解析 diagnostic | `src/camera/adapter.rs`、`nokhwa_adapter.rs`；WU1 | `camera::nokhwa_adapter::tests::errno_mapping_is_structural_and_covers_stable_open_errors` 覆盖 errno 与 diagnostic 文本不影响分类；`camera::actor::tests::failures::typed_open_failures_respond_and_exit_without_frame_or_resource` 覆盖四变体 | 门禁 A-5、A-7 |
+| C04 | 打开失败清理，单会话 Actor 不重启，新会话新 Actor | `src/camera/actor.rs`、`actor_tests.rs`；WU1 | `typed_open_failures_respond_and_exit_without_frame_or_resource`；`same_device_competes_then_new_actor_reopens_after_confirmed_close`；`different_devices_open_independently_and_release_both_leases`；`partial_initialization_failure_releases_lease_before_response_and_retry` | 门禁 A-5、A-6 |
+| C05 | 枚举和打开均在独立阻塞执行环境，无重试 | camera factory 调用边界（WU1）及 App Controller driver（WU2） | `start::succeeds_without_waiting_for_first_frame_and_runs_off_tokio`；按 ID 打开由 Camera Actor 专用采集线程执行一次；App Controller 枚举边界留 WU2 | 连接失败后手动重试（A-8） |
 | C06 | 枚举为可靠 App Controller 命令及明确 operation | `src/app_controller/message.rs`、`actor/driver.rs`；WU2 | App Controller 命令响应与 `EnumeratingCameraDevices`/Idle 顺序测试 | Home 刷新设备（A-1） |
 | C07 | 进入模式携带路径和设备 ID，按配置→Plan→打开→原子提交 | `message.rs`、`actor/driver.rs`、`state.rs`；WU2 | 配置失败零 open、打开失败保持 Home、成功前无半状态的编辑/生产测试 | A-3、A-4、A-7 |
 | C08 | 模式最多一个活动会话；首帧前 NoFrame | `state.rs`、`snapshot.rs` 及检查/提取守卫；WU2 | 编辑/生产首帧前预览为空且检查/提取 `NoFrame` | A-4 |
@@ -65,3 +65,6 @@
 - WU0 已由监督者验收；无单独 Reviewer 门禁，本计划 Reviewer 检查点 A 在 WU2 完成后执行。
 - 用户手工测试：尚未开始；不得据此宣称摄像头或 GUI 实机流程通过。
 - 遗留问题：无 WU0 规约层未决产品或架构问题；实现风险由各 WU 按矩阵验证。
+- WU1 自动化验证：`cargo test camera` 通过；direct-v4l 在 Device、格式、MmapStream 分配及 STREAMON 边界保留 raw errno，未解析 diagnostic。
+- WU1 过渡项：`CameraDeviceFactory::start()` 仅为现有生命周期调用兼容保留，WU2 迁移为按 `device_id` 创建新 Actor 并调用 `open(device_id)` 后必须删除；不得作为新协议使用。
+- WU1 已由监督者验收；真实设备行为仍等待计划中的用户手工测试。

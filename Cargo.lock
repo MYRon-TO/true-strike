@@ -4180,6 +4180,8 @@ dependencies = [
  "base64",
  "crc32fast",
  "iced",
+ "image",
+ "libc",
  "nokhwa",
  "rfd",
  "serde",
@@ -4189,6 +4191,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "v4l",
 ]
 
 [[package]]

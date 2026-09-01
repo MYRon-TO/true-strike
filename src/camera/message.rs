@@ -20,6 +20,12 @@ pub enum StartCameraResponse {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OpenCameraResponse {
+    CameraCapturing,
+    CameraOpenFailed(super::adapter::CameraOpenError),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum StopCameraResponse {
     CameraWasNotStarted,
     CameraStopped,

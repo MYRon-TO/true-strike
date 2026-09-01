@@ -5,6 +5,27 @@ use crate::{
     domain::time::{UtcClock, UtcClockError, UtcTimestamp},
 };
 
+/// Immutable camera identity returned by enumeration.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CameraDeviceSummary {
+    pub device_id: String,
+    pub display_name: String,
+}
+
+/// Stable failures produced while enumerating camera devices.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CameraEnumerationError {
+    BackendInitializationFailed,
+}
+
+/// Stable business classification for opening a camera session.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CameraOpenError {
+    DeviceNotFound,
+    DeviceBusy,
+    UnsupportedMode,
+    BackendInitializationFailed,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CapturedImage {
     pub captured_at: UtcTimestamp,
@@ -24,8 +45,23 @@ pub enum CameraAdapterError {
 }
 
 pub trait CameraDeviceFactory: Send + Sync {
-    /// Creates the device and starts its capture stream on the calling thread.
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError>;
+    /// Enumerates immutable summaries without opening a capture stream.
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        Ok(Vec::new())
+    }
+
+    /// Opens the selected device and starts its capture stream on the calling thread.
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
+        self.start()
+            .map_err(|_| CameraOpenError::BackendInitializationFailed)
+    }
+
+    /// Transitional entry point for callers migrated in WU2.
+    #[doc(hidden)]
+    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+        self.open("camera-0")
+            .map_err(|_| CameraAdapterError::InitializationFailed)
+    }
 }
 
 pub trait CameraDevice {

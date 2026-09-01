@@ -8,7 +8,7 @@ use std::{
 use crate::{
     camera::fake::{
         FakeBarrier, FakeCameraFactory, FakeCaptureStep, FakePixelFormat, FakeReceipt,
-        FakeSourceImage,
+        FakeSourceImage, MultiDeviceFakeFactory,
     },
     domain::time::{UtcClockError, UtcTimestamp},
     frame_store::latest_frame_store,
@@ -71,6 +71,219 @@ fn spawn_test_actor(
         FrameIdGenerator::new(),
     );
     (actor, reader, receipts, clock)
+}
+
+fn spawn_actor_with_factory(factory: Arc<dyn CameraDeviceFactory>) -> CameraActor {
+    let (writer, _) = latest_frame_store();
+    spawn_camera_actor(
+        writer,
+        factory,
+        Arc::new(ScriptClock::new(vec![UtcTimestamp::new(1, 0).unwrap(); 8])),
+        FrameIdGenerator::new(),
+    )
+}
+
+mod session_model {
+    use super::*;
+
+    #[test]
+    fn repeated_enumeration_is_stable_and_performs_zero_open_or_occupancy() {
+        let (factory, _receipts) =
+            MultiDeviceFakeFactory::new([("camera-a", "Camera A"), ("camera-b", "Camera B")]);
+        let first = factory.enumerate().unwrap();
+        let second = factory.enumerate().unwrap();
+        assert_eq!(first, second);
+        assert_eq!(first.len(), 2);
+        assert_eq!(factory.counters(), (2, 0, 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn same_device_competes_then_new_actor_reopens_after_confirmed_close() {
+        let (factory, receipts) = MultiDeviceFakeFactory::new([("camera-a", "Camera A")]);
+        let first_barrier = FakeBarrier::new();
+        let second_barrier = FakeBarrier::new();
+        factory.push_script(
+            "camera-a",
+            [
+                FakeCaptureStep::Block(first_barrier.clone()),
+                image(vec![1, 2, 3]),
+            ],
+        );
+        factory.push_script(
+            "camera-a",
+            [
+                FakeCaptureStep::Block(second_barrier.clone()),
+                image(vec![1, 2, 3]),
+            ],
+        );
+
+        let first = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            first.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraCapturing
+        );
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
+
+        let competing = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            competing.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraOpenFailed(CameraOpenError::DeviceBusy)
+        );
+        competing.completion.await.unwrap();
+        assert_eq!(factory.counters().2, 1);
+
+        let stopping = tokio::spawn({
+            let client = first.client.clone();
+            async move { client.stop().await }
+        });
+        first_barrier.release();
+        for expected in [
+            FakeReceipt::Released,
+            FakeReceipt::ImageAcquired,
+            FakeReceipt::ClockRead,
+            FakeReceipt::Converted,
+            FakeReceipt::Closed,
+        ] {
+            assert_eq!(receipts.recv().unwrap(), expected);
+        }
+        assert_eq!(stopping.await.unwrap(), StopCameraResponse::CameraStopped);
+        assert_eq!(factory.counters().2, 0);
+        first.shutdown.finish(first.completion).await;
+
+        let reopened = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            reopened.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraCapturing
+        );
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
+        let stopping = tokio::spawn({
+            let client = reopened.client.clone();
+            async move { client.stop().await }
+        });
+        second_barrier.release();
+        for expected in [
+            FakeReceipt::Released,
+            FakeReceipt::ImageAcquired,
+            FakeReceipt::ClockRead,
+            FakeReceipt::Converted,
+            FakeReceipt::Closed,
+        ] {
+            assert_eq!(receipts.recv().unwrap(), expected);
+        }
+        assert_eq!(stopping.await.unwrap(), StopCameraResponse::CameraStopped);
+        reopened.shutdown.finish(reopened.completion).await;
+        assert_eq!(factory.counters(), (0, 3, 0));
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn different_devices_open_independently_and_release_both_leases() {
+        let (factory, receipts) =
+            MultiDeviceFakeFactory::new([("camera-a", "Camera A"), ("camera-b", "Camera B")]);
+        let barrier_a = FakeBarrier::new();
+        let barrier_b = FakeBarrier::new();
+        factory.push_script(
+            "camera-a",
+            [
+                FakeCaptureStep::Block(barrier_a.clone()),
+                image(vec![1, 2, 3]),
+            ],
+        );
+        factory.push_script(
+            "camera-b",
+            [
+                FakeCaptureStep::Block(barrier_b.clone()),
+                image(vec![1, 2, 3]),
+            ],
+        );
+        let actor_a = spawn_actor_with_factory(Arc::new(factory.clone()));
+        let actor_b = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            actor_a.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraCapturing
+        );
+        assert_eq!(
+            actor_b.client.open("camera-b".into()).await,
+            OpenCameraResponse::CameraCapturing
+        );
+        assert_eq!(factory.counters(), (0, 2, 2));
+
+        let stop_a = tokio::spawn({
+            let client = actor_a.client.clone();
+            async move { client.stop().await }
+        });
+        let stop_b = tokio::spawn({
+            let client = actor_b.client.clone();
+            async move { client.stop().await }
+        });
+        barrier_a.release();
+        barrier_b.release();
+        assert_eq!(stop_a.await.unwrap(), StopCameraResponse::CameraStopped);
+        assert_eq!(stop_b.await.unwrap(), StopCameraResponse::CameraStopped);
+        actor_a.shutdown.finish(actor_a.completion).await;
+        actor_b.shutdown.finish(actor_b.completion).await;
+        assert_eq!(factory.counters(), (0, 2, 0));
+        let receipts: Vec<_> = receipts.try_iter().collect();
+        assert_eq!(
+            receipts
+                .iter()
+                .filter(|receipt| **receipt == FakeReceipt::Closed)
+                .count(),
+            2
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn partial_initialization_failure_releases_lease_before_response_and_retry() {
+        let (factory, receipts) = MultiDeviceFakeFactory::new([("camera-a", "Camera A")]);
+        factory.fail_after_acquire_once("camera-a");
+        let barrier = FakeBarrier::new();
+        factory.push_script(
+            "camera-a",
+            [
+                FakeCaptureStep::Block(barrier.clone()),
+                image(vec![1, 2, 3]),
+            ],
+        );
+
+        let failed = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            failed.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraOpenFailed(CameraOpenError::BackendInitializationFailed)
+        );
+        failed.completion.await.unwrap();
+        assert_eq!(
+            receipts.recv().unwrap(),
+            FakeReceipt::PartialInitializationReleased
+        );
+        assert_eq!(factory.counters().2, 0);
+
+        let retry = spawn_actor_with_factory(Arc::new(factory.clone()));
+        assert_eq!(
+            retry.client.open("camera-a".into()).await,
+            OpenCameraResponse::CameraCapturing
+        );
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
+        let stopping = tokio::spawn({
+            let client = retry.client.clone();
+            async move { client.stop().await }
+        });
+        barrier.release();
+        for expected in [
+            FakeReceipt::Released,
+            FakeReceipt::ImageAcquired,
+            FakeReceipt::ClockRead,
+            FakeReceipt::Converted,
+            FakeReceipt::Closed,
+        ] {
+            assert_eq!(receipts.recv().unwrap(), expected);
+        }
+        assert_eq!(stopping.await.unwrap(), StopCameraResponse::CameraStopped);
+        retry.shutdown.finish(retry.completion).await;
+        assert_eq!(factory.counters(), (0, 2, 0));
+    }
 }
 
 mod start {
@@ -200,6 +413,41 @@ mod stop {
 
 mod failures {
     use super::*;
+
+    struct OpenFailure(CameraOpenError);
+
+    impl CameraDeviceFactory for OpenFailure {
+        fn open(
+            &self,
+            _device_id: &str,
+        ) -> Result<Box<dyn crate::camera::adapter::CameraDevice>, CameraOpenError> {
+            Err(self.0)
+        }
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn typed_open_failures_respond_and_exit_without_frame_or_resource() {
+        for error in [
+            CameraOpenError::DeviceNotFound,
+            CameraOpenError::DeviceBusy,
+            CameraOpenError::UnsupportedMode,
+            CameraOpenError::BackendInitializationFailed,
+        ] {
+            let (writer, reader) = latest_frame_store();
+            let actor = spawn_camera_actor(
+                writer,
+                Arc::new(OpenFailure(error)),
+                Arc::new(ScriptClock::new(vec![])),
+                FrameIdGenerator::new(),
+            );
+            assert_eq!(
+                actor.client.open("selected-id".into()).await,
+                OpenCameraResponse::CameraOpenFailed(error)
+            );
+            actor.completion.await.unwrap();
+            assert!(reader.latest().is_none());
+        }
+    }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn capture_failure_is_fatal_and_does_not_publish() {

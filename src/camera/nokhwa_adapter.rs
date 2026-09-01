@@ -1,22 +1,31 @@
-//! Fixed production adapter for `/dev/video0` using nokhwa's Video4Linux backend.
+//! Production Video4Linux adapter. The public type name is retained for compatibility.
 
-use nokhwa::Camera;
-use nokhwa::pixel_format::RgbFormat;
-use nokhwa::utils::{
-    ApiBackend, CameraFormat, CameraIndex, FrameFormat, RequestedFormat, RequestedFormatType,
-    Resolution,
+use std::io;
+
+use image::ImageFormat;
+use v4l::{
+    Device, FourCC,
+    buffer::Type,
+    context,
+    io::{
+        mmap::Stream,
+        traits::{CaptureStream, Stream as StreamTrait},
+    },
+    video::Capture,
 };
 
 use super::adapter::{
-    CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage, PixelConversionError,
+    CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
+    CameraEnumerationError, CameraOpenError, CapturedImage, PixelConversionError,
 };
 use crate::domain::time::UtcClock;
 
-const DEVICE_INDEX: u32 = 0;
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
 const FRAME_RATE: u32 = 30;
-const SOURCE_FORMAT: FrameFormat = FrameFormat::MJPEG;
+fn mjpeg() -> FourCC {
+    FourCC::new(b"MJPG")
+}
 
 #[derive(Debug, Default)]
 pub struct NokhwaCameraFactory;
@@ -29,130 +38,111 @@ impl NokhwaCameraFactory {
 }
 
 impl CameraDeviceFactory for NokhwaCameraFactory {
-    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
-        let expected = fixed_camera_format();
-        let request =
-            RequestedFormat::with_formats(RequestedFormatType::Exact(expected), &[SOURCE_FORMAT]);
-        let mut camera = Camera::with_backend(
-            CameraIndex::Index(DEVICE_INDEX),
-            request,
-            ApiBackend::Video4Linux,
-        )
-        .map_err(|_| CameraAdapterError::InitializationFailed)?;
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        let mut devices: Vec<_> = context::enum_devices()
+            .into_iter()
+            .map(|node| CameraDeviceSummary {
+                device_id: node.path().to_string_lossy().into_owned(),
+                display_name: node
+                    .name()
+                    .unwrap_or_else(|| node.path().display().to_string()),
+            })
+            .collect();
+        devices.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+        Ok(devices)
+    }
 
-        validate_applied_format(camera.camera_format(), expected)?;
-        camera
-            .open_stream()
-            .map_err(|_| CameraAdapterError::InitializationFailed)?;
+    fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
+        let device = Device::with_path(device_id).map_err(classify_initialization_error)?;
+        let mut format = device.format().map_err(classify_initialization_error)?;
+        format.width = WIDTH;
+        format.height = HEIGHT;
+        format.fourcc = mjpeg();
+        let applied = device.set_format(&format).map_err(classify_format_error)?;
+        if applied.width != WIDTH || applied.height != HEIGHT || applied.fourcc != mjpeg() {
+            return Err(CameraOpenError::UnsupportedMode);
+        }
+        let mut parameters = device.params().map_err(classify_initialization_error)?;
+        parameters.interval.numerator = 1;
+        parameters.interval.denominator = FRAME_RATE;
+        let applied_parameters = device
+            .set_params(&parameters)
+            .map_err(classify_format_error)?;
+        if applied_parameters.interval.numerator != 1
+            || applied_parameters.interval.denominator != FRAME_RATE
+        {
+            return Err(CameraOpenError::UnsupportedMode);
+        }
 
-        Ok(Box::new(NokhwaCamera {
-            camera: Some(camera),
+        let mut stream: Stream<'static> = Stream::with_buffers(&device, Type::VideoCapture, 4)
+            .map_err(classify_initialization_error)?;
+        stream.start().map_err(classify_initialization_error)?;
+        drop(device);
+        Ok(Box::new(V4lCamera {
+            stream: Some(stream),
         }))
+    }
+
+    fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
+        self.open("/dev/video0")
+            .map_err(|_| CameraAdapterError::InitializationFailed)
     }
 }
 
-struct NokhwaCamera {
-    camera: Option<Camera>,
+struct V4lCamera {
+    stream: Option<Stream<'static>>,
 }
 
-impl CameraDevice for NokhwaCamera {
+impl CameraDevice for V4lCamera {
     fn capture(&mut self, clock: &dyn UtcClock) -> Result<CapturedImage, CameraAdapterError> {
-        let camera = self
-            .camera
+        let stream = self
+            .stream
             .as_mut()
             .ok_or(CameraAdapterError::CaptureFailed)?;
-        let buffer = camera
-            .frame()
+        let (bytes, _) = stream
+            .next()
             .map_err(|_| CameraAdapterError::CaptureFailed)?;
-
-        // The timestamp is deliberately read after the complete SDK buffer is returned and
-        // before decoding or copying any pixels into application-owned memory.
         let captured_at = clock.now().map_err(CameraAdapterError::ClockFailed)?;
-
-        validate_source(&buffer, fixed_camera_format())?;
-        let decoded = buffer.decode_image::<RgbFormat>().map_err(|_| {
-            CameraAdapterError::ConversionFailed(PixelConversionError::InvalidBufferLength)
-        })?;
-        validate_decoded_dimensions(decoded.width(), decoded.height())?;
-        let pixels = decoded.into_raw();
-        validate_rgb_length(WIDTH, HEIGHT, pixels.len())?;
-
+        let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg)
+            .map_err(|_| {
+                CameraAdapterError::ConversionFailed(PixelConversionError::InvalidBufferLength)
+            })?
+            .to_rgb8();
+        if decoded.width() != WIDTH || decoded.height() != HEIGHT {
+            return Err(CameraAdapterError::ConversionFailed(
+                PixelConversionError::InvalidBufferLength,
+            ));
+        }
         Ok(CapturedImage {
             captured_at,
             width: WIDTH,
             height: HEIGHT,
-            pixels,
+            pixels: decoded.into_raw(),
         })
     }
 
     fn close(&mut self) -> Result<(), CameraAdapterError> {
-        let Some(mut camera) = self.camera.take() else {
-            return Ok(());
-        };
-        if camera.is_stream_open() {
-            camera
-                .stop_stream()
-                .map_err(|_| CameraAdapterError::CloseFailed)?;
+        if let Some(mut stream) = self.stream.take() {
+            stream.stop().map_err(|_| CameraAdapterError::CloseFailed)?;
         }
-        drop(camera);
         Ok(())
     }
 }
 
-fn fixed_camera_format() -> CameraFormat {
-    CameraFormat::new(Resolution::new(WIDTH, HEIGHT), SOURCE_FORMAT, FRAME_RATE)
-}
-
-fn validate_applied_format(
-    actual: CameraFormat,
-    expected: CameraFormat,
-) -> Result<(), CameraAdapterError> {
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(CameraAdapterError::InitializationFailed)
+fn classify_errno(error: &io::Error, fallback: CameraOpenError) -> CameraOpenError {
+    match error.raw_os_error() {
+        Some(libc::EBUSY) => CameraOpenError::DeviceBusy,
+        Some(libc::ENOENT | libc::ENODEV) => CameraOpenError::DeviceNotFound,
+        _ => fallback,
     }
 }
 
-fn validate_source(
-    buffer: &nokhwa::Buffer,
-    expected: CameraFormat,
-) -> Result<(), CameraAdapterError> {
-    if buffer.source_frame_format() != expected.format()
-        || buffer.resolution() != expected.resolution()
-        || buffer.buffer().is_empty()
-    {
-        return Err(CameraAdapterError::CaptureFailed);
-    }
-    Ok(())
+fn classify_initialization_error(error: io::Error) -> CameraOpenError {
+    classify_errno(&error, CameraOpenError::BackendInitializationFailed)
 }
 
-fn validate_decoded_dimensions(width: u32, height: u32) -> Result<(), CameraAdapterError> {
-    if width == WIDTH && height == HEIGHT {
-        Ok(())
-    } else {
-        Err(CameraAdapterError::ConversionFailed(
-            PixelConversionError::InvalidBufferLength,
-        ))
-    }
-}
-
-fn validate_rgb_length(width: u32, height: u32, actual: usize) -> Result<(), CameraAdapterError> {
-    let expected = usize::try_from(width)
-        .ok()
-        .zip(usize::try_from(height).ok())
-        .and_then(|(width, height)| width.checked_mul(height))
-        .and_then(|pixels| pixels.checked_mul(3))
-        .ok_or(CameraAdapterError::ConversionFailed(
-            PixelConversionError::ArithmeticOverflow,
-        ))?;
-    if actual == expected {
-        Ok(())
-    } else {
-        Err(CameraAdapterError::ConversionFailed(
-            PixelConversionError::InvalidBufferLength,
-        ))
-    }
+fn classify_format_error(error: io::Error) -> CameraOpenError {
+    classify_errno(&error, CameraOpenError::UnsupportedMode)
 }
 
 #[cfg(test)]
@@ -160,61 +150,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn fixed_selection_is_device_zero_v4l2_mjpeg_1280x720_at_30_fps() {
-        assert_eq!(DEVICE_INDEX, 0);
-        assert_eq!(ApiBackend::Video4Linux, ApiBackend::Video4Linux);
+    fn errno_mapping_is_structural_and_covers_stable_open_errors() {
         assert_eq!(
-            fixed_camera_format(),
-            CameraFormat::new(Resolution::new(1280, 720), FrameFormat::MJPEG, 30)
-        );
-    }
-
-    #[test]
-    fn exact_format_validation_rejects_every_mismatch() {
-        let expected = fixed_camera_format();
-        assert_eq!(validate_applied_format(expected, expected), Ok(()));
-        for actual in [
-            CameraFormat::new(Resolution::new(640, 720), SOURCE_FORMAT, FRAME_RATE),
-            CameraFormat::new(Resolution::new(WIDTH, 480), SOURCE_FORMAT, FRAME_RATE),
-            CameraFormat::new(
-                Resolution::new(WIDTH, HEIGHT),
-                FrameFormat::YUYV,
-                FRAME_RATE,
-            ),
-            CameraFormat::new(Resolution::new(WIDTH, HEIGHT), SOURCE_FORMAT, 25),
-        ] {
-            assert_eq!(
-                validate_applied_format(actual, expected),
-                Err(CameraAdapterError::InitializationFailed)
-            );
-        }
-    }
-
-    #[test]
-    fn checked_rgb_length_accepts_only_exact_packed_size() {
-        assert_eq!(validate_rgb_length(WIDTH, HEIGHT, 2_764_800), Ok(()));
-        assert_eq!(
-            validate_rgb_length(WIDTH, HEIGHT, 2_764_799),
-            Err(CameraAdapterError::ConversionFailed(
-                PixelConversionError::InvalidBufferLength
-            ))
+            classify_initialization_error(io::Error::from_raw_os_error(libc::EBUSY)),
+            CameraOpenError::DeviceBusy
         );
         assert_eq!(
-            validate_rgb_length(u32::MAX, u32::MAX, 0),
-            Err(CameraAdapterError::ConversionFailed(
-                PixelConversionError::ArithmeticOverflow
-            ))
+            classify_initialization_error(io::Error::from_raw_os_error(libc::ENOENT)),
+            CameraOpenError::DeviceNotFound
         );
-    }
-
-    #[test]
-    fn decoded_dimension_mismatch_maps_to_conversion_failure() {
-        assert_eq!(validate_decoded_dimensions(WIDTH, HEIGHT), Ok(()));
         assert_eq!(
-            validate_decoded_dimensions(WIDTH - 1, HEIGHT),
-            Err(CameraAdapterError::ConversionFailed(
-                PixelConversionError::InvalidBufferLength
-            ))
+            classify_initialization_error(io::Error::from_raw_os_error(libc::ENODEV)),
+            CameraOpenError::DeviceNotFound
+        );
+        assert_eq!(
+            classify_format_error(io::Error::from_raw_os_error(libc::EINVAL)),
+            CameraOpenError::UnsupportedMode
+        );
+        assert_eq!(
+            classify_initialization_error(io::Error::other("any diagnostic text")),
+            CameraOpenError::BackendInitializationFailed
+        );
+        assert_eq!(
+            classify_initialization_error(io::Error::other("device busy")),
+            CameraOpenError::BackendInitializationFailed
         );
     }
 }

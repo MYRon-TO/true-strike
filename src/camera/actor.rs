@@ -16,9 +16,10 @@ use tokio::{
 
 use crate::{
     camera::{
-        adapter::{CameraDeviceFactory, CapturedImage},
+        adapter::{CameraDeviceFactory, CameraOpenError, CapturedImage},
         message::{
-            CameraActorProjection, CameraStartRejectReason, StartCameraResponse, StopCameraResponse,
+            CameraActorProjection, CameraStartRejectReason, OpenCameraResponse,
+            StartCameraResponse, StopCameraResponse,
         },
     },
     domain::{
@@ -34,6 +35,7 @@ const CAPTURE_THREAD_NAME: &str = "camera-capture";
 
 enum ActorMessage {
     Start(oneshot::Sender<StartCameraResponse>),
+    Open(String, oneshot::Sender<OpenCameraResponse>),
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
     CaptureThreadFinished(bool),
@@ -56,6 +58,16 @@ impl CameraActorClient {
             .await
             .expect("camera actor mailbox closed unexpectedly");
         response.await.expect("camera actor dropped Start response")
+    }
+
+    /// Opens the selected stable device ID for this one-shot session.
+    pub async fn open(&self, device_id: String) -> OpenCameraResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(ActorMessage::Open(device_id, respond))
+            .await
+            .expect("camera actor mailbox closed unexpectedly");
+        response.await.expect("camera actor dropped Open response")
     }
 
     /// Stops capture and waits until the device is closed and its thread is joined.
@@ -190,6 +202,50 @@ async fn run_actor(
                     panic!("StartCamera received while camera active")
                 }
             },
+            ActorMessage::Open(device_id, respond) => match state {
+                CameraActorProjection::NotStarted => {
+                    let (started, started_receiver) = oneshot::channel();
+                    let signal = Arc::new(AtomicBool::new(false));
+                    capture_thread = Some(spawn_capture_thread_for_device(
+                        factory.clone(),
+                        Some(device_id),
+                        clock.clone(),
+                        mailbox.clone(),
+                        signal.clone(),
+                        started,
+                    ));
+                    match started_receiver
+                        .await
+                        .expect("camera capture thread exited during initialization")
+                    {
+                        Ok(()) => {
+                            stop_signal = Some(signal);
+                            state = CameraActorProjection::Capturing;
+                            projection
+                                .send(state)
+                                .expect("camera projection receivers closed unexpectedly");
+                            respond
+                                .send(OpenCameraResponse::CameraCapturing)
+                                .expect("OpenCamera requester dropped response");
+                        }
+                        Err(error) => {
+                            let thread = capture_thread.take().expect("missing capture thread");
+                            tokio::task::spawn_blocking(move || thread.join())
+                                .await
+                                .expect("camera capture join task failed")
+                                .expect("camera capture thread panicked");
+                            respond
+                                .send(OpenCameraResponse::CameraOpenFailed(error))
+                                .expect("OpenCamera requester dropped response");
+                            return;
+                        }
+                    }
+                }
+                CameraActorProjection::Capturing | CameraActorProjection::Stopping => {
+                    panic!("OpenCamera received while camera active")
+                }
+                CameraActorProjection::Stopped => panic!("stopped camera actor cannot be reopened"),
+            },
             ActorMessage::Stop(respond) => match state {
                 CameraActorProjection::NotStarted => respond
                     .send(StopCameraResponse::CameraWasNotStarted)
@@ -270,21 +326,38 @@ fn spawn_capture_thread(
     clock: Arc<dyn UtcClock>,
     mailbox: mpsc::Sender<ActorMessage>,
     stop: Arc<AtomicBool>,
-    started: oneshot::Sender<Result<(), ()>>,
+    started: oneshot::Sender<Result<(), CameraOpenError>>,
+) -> ThreadJoinHandle<()> {
+    spawn_capture_thread_for_device(factory, None, clock, mailbox, stop, started)
+}
+
+fn spawn_capture_thread_for_device(
+    factory: Arc<dyn CameraDeviceFactory>,
+    device_id: Option<String>,
+    clock: Arc<dyn UtcClock>,
+    mailbox: mpsc::Sender<ActorMessage>,
+    stop: Arc<AtomicBool>,
+    started: oneshot::Sender<Result<(), CameraOpenError>>,
 ) -> ThreadJoinHandle<()> {
     std::thread::Builder::new()
         .name(CAPTURE_THREAD_NAME.into())
         .spawn(move || {
             let mut initialization_failed = false;
             let result = catch_unwind(AssertUnwindSafe(|| {
-                let mut device = match factory.start() {
+                let opened = match device_id {
+                    Some(device_id) => factory.open(&device_id),
+                    None => factory
+                        .start()
+                        .map_err(|_| CameraOpenError::BackendInitializationFailed),
+                };
+                let mut device = match opened {
                     Ok(device) => device,
-                    Err(_) => {
+                    Err(error) => {
                         initialization_failed = true;
                         started
-                            .send(Err(()))
+                            .send(Err(error))
                             .expect("camera actor dropped start boundary");
-                        panic!("camera initialization failed");
+                        return;
                     }
                 };
                 started

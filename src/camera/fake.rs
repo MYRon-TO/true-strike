@@ -1,14 +1,15 @@
 //! Deterministic scripted camera used only by automated tests.
 
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, HashSet, VecDeque},
     sync::{Arc, Condvar, Mutex, mpsc},
 };
 
 use crate::domain::time::UtcClock;
 
 use super::adapter::{
-    CameraAdapterError, CameraDevice, CameraDeviceFactory, CapturedImage, SourcePixelFormat,
+    CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
+    CameraEnumerationError, CameraOpenError, CapturedImage, SourcePixelFormat,
     captured_image_from_source,
 };
 
@@ -46,6 +47,7 @@ pub(crate) enum FakeReceipt {
     CaptureFailed,
     Closed,
     CloseFailed,
+    PartialInitializationReleased,
 }
 
 #[derive(Clone, Debug)]
@@ -105,6 +107,21 @@ impl FakeCameraFactory {
 }
 
 impl CameraDeviceFactory for FakeCameraFactory {
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        Ok(vec![CameraDeviceSummary {
+            device_id: "camera-0".into(),
+            display_name: "Fake camera".into(),
+        }])
+    }
+
+    fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
+        if device_id != "camera-0" {
+            return Err(CameraOpenError::DeviceNotFound);
+        }
+        self.start()
+            .map_err(|_| CameraOpenError::BackendInitializationFailed)
+    }
+
     fn start(&self) -> Result<Box<dyn CameraDevice>, CameraAdapterError> {
         if self.initialization_fails {
             return Err(CameraAdapterError::InitializationFailed);
@@ -121,6 +138,7 @@ impl CameraDeviceFactory for FakeCameraFactory {
             close_fails: self.close_fails,
             closed: false,
             receipts: self.receipts.clone(),
+            lease: None,
         }))
     }
 }
@@ -130,11 +148,25 @@ struct FakeCameraDevice {
     close_fails: bool,
     closed: bool,
     receipts: mpsc::Sender<FakeReceipt>,
+    lease: Option<(Arc<Mutex<MultiDeviceState>>, String)>,
 }
 
 impl FakeCameraDevice {
     fn receipt(&self, receipt: FakeReceipt) {
         let _ = self.receipts.send(receipt);
+    }
+
+    fn release_lease(&mut self) {
+        if let Some((shared, device_id)) = self.lease.take() {
+            assert!(
+                shared
+                    .lock()
+                    .expect("multi-device fake mutex poisoned")
+                    .occupied
+                    .remove(&device_id),
+                "fake device lease released more than once"
+            );
+        }
     }
 }
 
@@ -187,8 +219,154 @@ impl CameraDevice for FakeCameraDevice {
             Err(CameraAdapterError::CloseFailed)
         } else {
             self.receipt(FakeReceipt::Closed);
+            self.release_lease();
             Ok(())
         }
+    }
+}
+
+impl Drop for FakeCameraDevice {
+    fn drop(&mut self) {
+        self.release_lease();
+    }
+}
+
+/// Shared deterministic multi-device backend for camera session tests.
+#[derive(Clone)]
+pub(crate) struct MultiDeviceFakeFactory {
+    shared: Arc<Mutex<MultiDeviceState>>,
+    receipts: mpsc::Sender<FakeReceipt>,
+}
+
+struct MultiDeviceState {
+    devices: Vec<CameraDeviceSummary>,
+    scripts: HashMap<String, VecDeque<VecDeque<FakeCaptureStep>>>,
+    occupied: HashSet<String>,
+    partial_failures: HashMap<String, usize>,
+    enumerate_calls: usize,
+    open_calls: usize,
+}
+
+impl MultiDeviceFakeFactory {
+    pub fn new(
+        devices: impl IntoIterator<Item = (&'static str, &'static str)>,
+    ) -> (Self, mpsc::Receiver<FakeReceipt>) {
+        let devices: Vec<_> = devices
+            .into_iter()
+            .map(|(device_id, display_name)| CameraDeviceSummary {
+                device_id: device_id.into(),
+                display_name: display_name.into(),
+            })
+            .collect();
+        let scripts = devices
+            .iter()
+            .map(|device| (device.device_id.clone(), VecDeque::new()))
+            .collect();
+        let (receipts, receiver) = mpsc::channel();
+        (
+            Self {
+                shared: Arc::new(Mutex::new(MultiDeviceState {
+                    devices,
+                    scripts,
+                    occupied: HashSet::new(),
+                    partial_failures: HashMap::new(),
+                    enumerate_calls: 0,
+                    open_calls: 0,
+                })),
+                receipts,
+            },
+            receiver,
+        )
+    }
+
+    pub fn push_script(&self, device_id: &str, steps: impl IntoIterator<Item = FakeCaptureStep>) {
+        self.shared
+            .lock()
+            .expect("multi-device fake mutex poisoned")
+            .scripts
+            .get_mut(device_id)
+            .expect("unknown fake device")
+            .push_back(steps.into_iter().collect());
+    }
+
+    pub fn fail_after_acquire_once(&self, device_id: &str) {
+        *self
+            .shared
+            .lock()
+            .expect("multi-device fake mutex poisoned")
+            .partial_failures
+            .entry(device_id.into())
+            .or_default() += 1;
+    }
+
+    pub fn counters(&self) -> (usize, usize, usize) {
+        let state = self
+            .shared
+            .lock()
+            .expect("multi-device fake mutex poisoned");
+        (
+            state.enumerate_calls,
+            state.open_calls,
+            state.occupied.len(),
+        )
+    }
+}
+
+impl CameraDeviceFactory for MultiDeviceFakeFactory {
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        let mut state = self
+            .shared
+            .lock()
+            .expect("multi-device fake mutex poisoned");
+        state.enumerate_calls += 1;
+        Ok(state.devices.clone())
+    }
+
+    fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
+        let mut state = self
+            .shared
+            .lock()
+            .expect("multi-device fake mutex poisoned");
+        state.open_calls += 1;
+        if !state.scripts.contains_key(device_id) {
+            return Err(CameraOpenError::DeviceNotFound);
+        }
+        if !state.occupied.insert(device_id.into()) {
+            return Err(CameraOpenError::DeviceBusy);
+        }
+        let partial_failure = state
+            .partial_failures
+            .get_mut(device_id)
+            .is_some_and(|remaining| {
+                if *remaining == 0 {
+                    false
+                } else {
+                    *remaining -= 1;
+                    true
+                }
+            });
+        if partial_failure {
+            assert!(state.occupied.remove(device_id));
+            let _ = self
+                .receipts
+                .send(FakeReceipt::PartialInitializationReleased);
+            return Err(CameraOpenError::BackendInitializationFailed);
+        }
+        let steps = state
+            .scripts
+            .get_mut(device_id)
+            .expect("device disappeared")
+            .pop_front()
+            .expect("missing fake open script");
+        drop(state);
+        let _ = self.receipts.send(FakeReceipt::Started);
+        Ok(Box::new(FakeCameraDevice {
+            steps,
+            close_fails: false,
+            closed: false,
+            receipts: self.receipts.clone(),
+            lease: Some((self.shared.clone(), device_id.into())),
+        }))
     }
 }
 
