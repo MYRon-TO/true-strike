@@ -21,7 +21,7 @@
 | WU3 | 完成 | 监督者已验收；Home 本地六态、可靠枚举/刷新/选择、双参数连接、错误与迟到响应测试通过 |
 | 用户手工测试门禁 A | 完成（1 项未验证） | 用户在开发机+开发摄像头执行；除后端初始化失败场景无法制造外，其余项目通过 |
 | WU4 | 完成 | 监督者已验收；`gui::tolerance` 确定性映射/识别及两个表单状态与逐字段保持测试通过 |
-| WU5 | 待执行 | 见覆盖矩阵 |
+| WU5 | 完成 | 监督者已验收；两算子简化/详细与整数百分比 GUI、本地零 Task 更新及单 ReplaceStageParameters 保存 |
 | WU6 | 待执行 | 见覆盖矩阵 |
 | Reviewer 检查点 B | 待执行 | WU4～WU6 累计 diff 与协议证据 |
 | WU7 | 待执行 | 逐项回填本矩阵具体测试名和用户结论 |
@@ -49,9 +49,9 @@
 | C14 | GUI 不持有工厂/句柄，候选只来自可靠响应 | `Shell` 与 Home view/update；WU3 | `home_camera_initial_and_scheme_first_guards_have_no_candidates_or_commands`；`enumeration_success_failure_refresh_retention_and_disappearance_are_local`（响应前无候选，候选仅为 `CameraDeviceSummary`） | 门禁 A-2、A-3 |
 | C15 | 真实设备双实例与释放闭环 | WU3 后用户手工门禁 A；WU7 重复 | 不由 GUI 自动化替代；WU1/WU2 fake 竞争只作辅助 | 用户以 `cargo run --bin true-strike` 在开发机+开发摄像头执行：A-1～A-6、A-7 中设备不存在/模式不支持、A-8 通过；后端初始化失败未验证 |
 | C16 | 百分比纯映射：颜色/轮廓公式、整数识别、单调性 | `src/gui/tolerance.rs::{color_tolerance_from_percent,color_tolerance_percent,shape_tolerance_from_percent,shape_tolerance_percent}`；WU4 | `tolerance_fixed_vectors_are_exact`、`tolerance_all_101_integer_percentages_round_trip`、`tolerance_adjacent_percentages_are_monotonically_more_permissive`、`tolerance_each_individually_deviated_field_is_custom` | WU7-4、WU7-5 |
-| C17 | 百分比仅 GUI；默认 50%；自定义加载/切换零修改 | `src/gui/tolerance.rs::{ToleranceEditMode,TolerancePercentState}`、`ColorMeanMatchForm`、`ShapeTemplateMatchForm`；WU4；GUI 视图/update 待 WU5 | `tolerance_default_mapped_load_custom_load_and_local_switch_preserve_fields`、`tolerance_shape_default_mapped_custom_and_mode_switch_preserve_all_parameters` | WU7-2～WU7-5 |
-| C18 | 主动改百分比只替换三字段，详细模式保留全部权威字段 | `ColorMeanMatchForm::set_tolerance_percent`、`ShapeTemplateMatchForm::set_tolerance_percent`；WU4；编辑交互待 WU5 | `setting_color_tolerance_changes_only_three_mapped_fields`、`setting_shape_tolerance_changes_only_three_mapped_fields`（ROI、目标/模板、threshold、translation/rotation 逐字段保持） | WU7-3、WU7-5 |
-| C19 | 提交仍为一次 ReplaceStageParameters 和 draft_version 协议 | GUI update/observation；WU5 | 单 mutation、失败、冲突、快照乱序/重建测试 | WU7-3～WU7-5 |
+| C17 | 百分比仅 GUI；默认 50%；自定义加载/切换零修改 | `edit_views.rs::color_form_view`、`shape_authoring_view.rs::view`、WU4 表单状态、`update_editing`/`update_extraction` 本地消息；WU4～WU5 | `tolerance_default_mapped_load_custom_load_and_local_switch_preserve_fields`、`tolerance_shape_default_mapped_custom_and_mode_switch_preserve_all_parameters`、`custom_tolerance_mode_switch_remains_custom_and_preserves_every_field` | WU7-2～WU7-5 |
+| C18 | 主动改百分比只替换三字段，详细模式保留全部权威字段 | `color_form_view`/`shape_authoring_view::view` 模式分支；`Set*TolerancePercent` → WU4 `set_tolerance_percent`；WU4～WU5 | `setting_color_tolerance_changes_only_three_mapped_fields`、`setting_shape_tolerance_changes_only_three_mapped_fields`、`tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields` | WU7-3、WU7-5 |
+| C19 | 提交仍为一次 ReplaceStageParameters 和 draft_version 协议 | `update_editing::SubmitStageParameters`、`update_extraction::SubmitShapeParameters` → `SubmitMutation`；既有 `ModifyObservation` 响应/快照协议；WU5 | `tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields`（本地零 Task/零在途）；`each_submit_constructs_exactly_one_mutation`；既有 GUI modify response/snapshot 回归 | WU7-3～WU7-5 |
 | C20 | 新增候选完全来自目录，保持顺序/显示名/OperatorId，初始不选 | `edit_views.rs`、`operator_editor.rs`；WU6 | 目录注入顺序、显示名、无选择禁用测试 | WU7-6、WU7-7 |
 | C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | GUI editing/extraction update；WU6 | 两算子可达、旧顶层消息/入口不可达测试 | WU7-2、WU7-6 |
 | C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor.rs` 与 view；WU6 | 注入未知目录项并断言零 mutation/明确提示 | WU7-7 |
@@ -84,3 +84,5 @@
 - 用户手工测试门禁 A：环境按用户要求记录为“开发机+开发摄像头”，不记录具体型号；命令 `cargo run --bin true-strike`。无摄像头启动、双实例 Home、方案选择不打开设备、首实例预览/检查、同设备占用、释放后刷新重连、设备不存在/模式不支持提示、失败后改选重试均通过。后端初始化失败场景当前无法制造，标记未验证并保留为 WU7 残余风险。
 - WU4 实现：新增无 Iced 依赖的 `src/gui/tolerance.rs`，严格按百分比先转 f64、再除以 100 得到 p、再计算三个字段；反向枚举 0..=100 并调用同一正向函数逐字段精确比较。两个表单默认 50%，加载只识别 Mapped/Custom，本地模式切换不改参数，主动设百分比仅改三个映射字段；未接 GUI 控件或 mutation/update。
 - WU4 自动验证：`cargo test tolerance`（11 个匹配测试）、`cargo test gui::form`（14 个匹配测试）通过；计划原过滤器 `cargo test gui::shape_form` 匹配 0 个测试，实际轮廓测试路径由 `cargo test gui::form::shape_form` 覆盖（5 个匹配测试）；fmt/clippy/diff 门禁通过。监督者已验收，C19 仍待 WU5。
+- WU5 实现：颜色与轮廓编辑区增加简化/详细按钮；简化模式使用固定 `0..=100` 整数候选并明确显示 Mapped 百分比或“自定义”，详细模式保留全部原权威字段。模式与百分比消息只改本地表单并返回零 Task；显式更新仍走既有单次 `ReplaceStageParameters`、在途锁与 `ModifyObservation` 响应/快照协议。未实施 WU6。
+- WU5 自动验证：`cargo test gui`（136 个库匹配测试及 1 个匹配集成测试）、`cargo clippy --all-targets --all-features -- -D warnings`、fmt/diff 门禁通过；监督者补跑 `cargo test --test edit_workflow_stage2`（1 项）通过。监督者已验收。

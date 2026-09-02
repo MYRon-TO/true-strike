@@ -64,6 +64,36 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             set_color_field(&mut shell.insert_form, field, value);
             Task::none()
         }
+        Message::SetStageToleranceMode(index, mode) => {
+            if let Some(form) = shell
+                .edit_form
+                .as_mut()
+                .and_then(|form| form.stages.get_mut(index))
+                .and_then(|stage| stage.parameters.as_mut())
+            {
+                form.set_tolerance_edit_mode(mode);
+            }
+            Task::none()
+        }
+        Message::SetStageTolerancePercent(index, percent) => {
+            if let Some(form) = shell
+                .edit_form
+                .as_mut()
+                .and_then(|form| form.stages.get_mut(index))
+                .and_then(|stage| stage.parameters.as_mut())
+            {
+                form.set_tolerance_percent(percent);
+            }
+            Task::none()
+        }
+        Message::SetInsertToleranceMode(mode) => {
+            shell.insert_form.set_tolerance_edit_mode(mode);
+            Task::none()
+        }
+        Message::SetInsertTolerancePercent(percent) => {
+            shell.insert_form.set_tolerance_percent(percent);
+            Task::none()
+        }
         Message::InsertStage => {
             if shell.new_stage_editor != Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
                 return Task::none();

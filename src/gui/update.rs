@@ -33,6 +33,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::SubmitStageDisplayName
                 | Message::EditStageField(..)
                 | Message::EditInsertField(..)
+                | Message::SetStageToleranceMode(..)
+                | Message::SetStageTolerancePercent(..)
+                | Message::SetInsertToleranceMode(_)
+                | Message::SetInsertTolerancePercent(_)
                 | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
@@ -58,12 +62,18 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
             Message::EditShapeField(..)
                 | Message::EditShapeDisplayName(_)
                 | Message::SubmitShapeParameters
+                | Message::SetShapeToleranceMode(_)
+                | Message::SetShapeTolerancePercent(_)
                 | Message::EditName(_)
                 | Message::SubmitName
                 | Message::EditStageDisplayName(_)
                 | Message::SubmitStageDisplayName
                 | Message::EditStageField(..)
                 | Message::EditInsertField(..)
+                | Message::SetStageToleranceMode(..)
+                | Message::SetStageTolerancePercent(..)
+                | Message::SetInsertToleranceMode(_)
+                | Message::SetInsertTolerancePercent(_)
                 | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
@@ -114,6 +124,8 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::CancelNewStage
         | Message::BeginNewShape
         | Message::EditShapeField(..)
+        | Message::SetShapeToleranceMode(_)
+        | Message::SetShapeTolerancePercent(_)
         | Message::EditShapeDisplayName(_)
         | Message::ExtractNewShape
         | Message::ExtractExistingShape
@@ -127,6 +139,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::SubmitName
         | Message::EditStageField(..)
         | Message::EditInsertField(..)
+        | Message::SetStageToleranceMode(..)
+        | Message::SetStageTolerancePercent(..)
+        | Message::SetInsertToleranceMode(_)
+        | Message::SetInsertTolerancePercent(_)
         | Message::EditInsertDisplayName(_)
         | Message::InsertStage
         | Message::RemoveStage(_)

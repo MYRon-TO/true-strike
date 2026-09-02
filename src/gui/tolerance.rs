@@ -1,6 +1,15 @@
 //! Deterministic, toolkit-independent tolerance percentage mapping.
 
 pub const DEFAULT_TOLERANCE_PERCENT: u8 = 50;
+pub const TOLERANCE_PERCENT_OPTIONS: [u8; 101] = {
+    let mut values = [0; 101];
+    let mut index = 0;
+    while index <= 100 {
+        values[index] = index as u8;
+        index += 1;
+    }
+    values
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToleranceEditMode {

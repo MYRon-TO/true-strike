@@ -57,6 +57,57 @@ fn view<'a>(
         )
     };
     let form = &shell.shape_form;
+    use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
+    let selected_percent = match form.tolerance_percent_state {
+        TolerancePercentState::Mapped(percent) => Some(percent),
+        TolerancePercentState::Custom => None,
+    };
+    let tolerance_controls = column![
+        row![
+            button("简化").on_press_maybe((!locked).then_some(Message::SetShapeToleranceMode(
+                ToleranceEditMode::Simplified
+            ))),
+            button("详细").on_press_maybe(
+                (!locked).then_some(Message::SetShapeToleranceMode(ToleranceEditMode::Detailed))
+            ),
+            text(match form.tolerance_percent_state {
+                TolerancePercentState::Mapped(percent) => format!("当前容错度：{percent}%"),
+                TolerancePercentState::Custom => "当前容错度：自定义".into(),
+            })
+        ]
+        .spacing(4)
+        .wrap(),
+        match form.tolerance_edit_mode {
+            ToleranceEditMode::Simplified => column![
+                iced::widget::pick_list(
+                    &crate::gui::tolerance::TOLERANCE_PERCENT_OPTIONS[..],
+                    selected_percent,
+                    Message::SetShapeTolerancePercent
+                )
+                .placeholder("自定义：请选择整数百分比")
+            ]
+            .spacing(4),
+            ToleranceEditMode::Detailed => column![
+                field(
+                    "最大匹配距离（推荐 3）",
+                    &form.maximum_match_distance,
+                    ShapeField::MaximumMatchDistance
+                ),
+                field(
+                    "最小覆盖率（推荐 0.77）",
+                    &form.minimum_edge_coverage,
+                    ShapeField::MinimumCoverage
+                ),
+                field(
+                    "最大缺失率（推荐 0.23）",
+                    &form.maximum_missing_ratio,
+                    ShapeField::MaximumMissingRatio
+                )
+            ]
+            .spacing(4),
+        }
+    ]
+    .spacing(4);
     let mut panel = column![
         text(if existing {
             "轮廓阶段参数与重新提取"
@@ -123,34 +174,12 @@ fn view<'a>(
             ]
             .spacing(4)
             .wrap(),
-            row![
-                field(
-                    "最大旋转（推荐 5°）",
-                    &form.maximum_rotation_deg,
-                    ShapeField::MaximumRotation
-                ),
-                field(
-                    "最大匹配距离（推荐 3）",
-                    &form.maximum_match_distance,
-                    ShapeField::MaximumMatchDistance
-                )
-            ]
-            .spacing(4)
-            .wrap(),
-            row![
-                field(
-                    "最小覆盖率（推荐 0.77）",
-                    &form.minimum_edge_coverage,
-                    ShapeField::MinimumCoverage
-                ),
-                field(
-                    "最大缺失率（推荐 0.23）",
-                    &form.maximum_missing_ratio,
-                    ShapeField::MaximumMissingRatio
-                )
-            ]
-            .spacing(4)
-            .wrap(),
+            field(
+                "最大旋转（推荐 5°）",
+                &form.maximum_rotation_deg,
+                ShapeField::MaximumRotation
+            ),
+            tolerance_controls,
             row![
                 button("提取新阶段候选").on_press_maybe(
                     (!existing

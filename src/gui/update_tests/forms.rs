@@ -111,6 +111,140 @@ fn new_color_roi_updates_only_the_insert_form() {
     assert!(!shell.command_in_flight);
 }
 
+#[test]
+fn tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields() {
+    use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
+    let color = crate::gui::form::ColorMeanMatchForm {
+        roi_x: "0.125".into(),
+        target_h_deg: "123".into(),
+        ..Default::default()
+    };
+    let mut shell = Shell {
+        edit_form: Some(EditFormState {
+            source_version: 9,
+            name: "draft".into(),
+            stages: vec![edit::StageFormState {
+                stage_id: StageId::new("color").unwrap(),
+                display_name: "color".into(),
+                enabled: true,
+                parameters: Some(color),
+            }],
+            decision_rule: DecisionRuleForm::AlwaysPass,
+        }),
+        shape_form: shape_form(),
+        ..Shell::default()
+    };
+    let color_before = shell.edit_form.as_ref().unwrap().stages[0]
+        .parameters
+        .as_ref()
+        .unwrap()
+        .clone();
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetStageToleranceMode(0, ToleranceEditMode::Detailed)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetStageToleranceMode(0, ToleranceEditMode::Simplified)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        update(&mut shell, Message::SetStageTolerancePercent(0, 80)).units(),
+        0
+    );
+    let color_after = shell.edit_form.as_ref().unwrap().stages[0]
+        .parameters
+        .as_ref()
+        .unwrap();
+    assert_eq!(color_after.roi_x, color_before.roi_x);
+    assert_eq!(color_after.target_h_deg, color_before.target_h_deg);
+    assert_eq!(
+        color_after.tolerance_percent_state,
+        TolerancePercentState::Mapped(80)
+    );
+    assert!(!shell.command_in_flight && shell.modify_observation.is_none());
+
+    let shape_before = shell.shape_form.clone();
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetShapeToleranceMode(ToleranceEditMode::Detailed)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetShapeToleranceMode(ToleranceEditMode::Simplified)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        update(&mut shell, Message::SetShapeTolerancePercent(80)).units(),
+        0
+    );
+    assert_eq!(shell.shape_form.search_roi_x, shape_before.search_roi_x);
+    assert_eq!(shell.shape_form.preprocessing, shape_before.preprocessing);
+    assert_eq!(
+        shell.shape_form.maximum_rotation_deg,
+        shape_before.maximum_rotation_deg
+    );
+    assert_eq!(
+        shell.shape_form.tolerance_percent_state,
+        TolerancePercentState::Mapped(80)
+    );
+    assert!(!shell.command_in_flight && shell.modify_observation.is_none());
+}
+
+#[test]
+fn custom_tolerance_mode_switch_remains_custom_and_preserves_every_field() {
+    use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
+    let mut shell = Shell {
+        insert_form: crate::gui::form::ColorMeanMatchForm {
+            tolerance_h_deg: "12.34".into(),
+            tolerance_percent_state: TolerancePercentState::Custom,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+    let color_before = shell.insert_form.parameters().unwrap_err();
+    let snapshot = shell.insert_form.clone();
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetInsertToleranceMode(ToleranceEditMode::Detailed)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::SetInsertToleranceMode(ToleranceEditMode::Simplified)
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        shell.insert_form.tolerance_percent_state,
+        TolerancePercentState::Custom
+    );
+    assert_eq!(shell.insert_form.roi_x, snapshot.roi_x);
+    assert_eq!(shell.insert_form.target_s, snapshot.target_s);
+    assert_eq!(shell.insert_form.tolerance_h_deg, snapshot.tolerance_h_deg);
+    assert_eq!(shell.insert_form.parameters().unwrap_err(), color_before);
+    assert!(!shell.command_in_flight && shell.modify_observation.is_none());
+}
+
 #[tokio::test]
 async fn new_color_candidate_is_applied_only_to_the_insert_form() {
     let (mut shell, _file, barrier) = dispatched_shell().await;

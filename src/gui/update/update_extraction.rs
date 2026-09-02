@@ -121,6 +121,14 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             set_shape_field(&mut shell.shape_form, field, value);
             Task::none()
         }
+        Message::SetShapeToleranceMode(mode) => {
+            shell.shape_form.set_tolerance_edit_mode(mode);
+            Task::none()
+        }
+        Message::SetShapeTolerancePercent(percent) => {
+            shell.shape_form.set_tolerance_percent(percent);
+            Task::none()
+        }
         Message::EditShapeDisplayName(value) => {
             shell.shape_display_name = value;
             Task::none()

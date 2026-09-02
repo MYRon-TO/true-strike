@@ -91,6 +91,8 @@ fn edit_content<'a>(
                 .push(color_form_view(
                     &shell.insert_form,
                     Message::EditInsertField,
+                    Message::SetInsertToleranceMode,
+                    Message::SetInsertTolerancePercent,
                     locked,
                 ))
                 .push(color_extraction_view::new_stage_view(shell, screen))
@@ -166,6 +168,8 @@ fn edit_content<'a>(
                     .push(color_form_view(
                         parameters,
                         move |field, value| Message::EditStageField(index, field, value),
+                        move |mode| Message::SetStageToleranceMode(index, mode),
+                        move |value| Message::SetStageTolerancePercent(index, value),
                         locked,
                     ))
                     .push(button("更新参数").on_press_maybe(
@@ -312,16 +316,25 @@ where
     operator_editor::labeled_input(label, value, on_input, disabled)
 }
 
-fn color_form_view<'a, F>(
+fn color_form_view<'a, F, M, P>(
     form: &'a ColorMeanMatchForm,
     message: F,
+    mode_message: M,
+    percent_message: P,
     disabled: bool,
 ) -> iced::widget::Column<'a, Message>
 where
     F: Fn(ColorField, String) -> Message + Copy + 'a,
+    M: Fn(crate::gui::tolerance::ToleranceEditMode) -> Message + Copy + 'a,
+    P: Fn(u8) -> Message + Copy + 'a,
 {
+    use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
     let field = |label: &'a str, value: &'a str, kind| {
         operator_editor::labeled_input(label, value, move |value| message(kind, value), disabled)
+    };
+    let selected_percent = match form.tolerance_percent_state {
+        TolerancePercentState::Mapped(percent) => Some(percent),
+        TolerancePercentState::Custom => None,
     };
     column![
         row![
@@ -352,24 +365,50 @@ where
         .spacing(4)
         .wrap(),
         row![
-            field(
-                "容差色相 tolerance.h_deg",
-                &form.tolerance_h_deg,
-                ColorField::ToleranceHDeg
-            ),
-            field(
-                "容差饱和度 tolerance.s",
-                &form.tolerance_s,
-                ColorField::ToleranceS
-            ),
-            field(
-                "容差明度 tolerance.v",
-                &form.tolerance_v,
-                ColorField::ToleranceV
-            )
+            button("简化")
+                .on_press_maybe((!disabled).then_some(mode_message(ToleranceEditMode::Simplified))),
+            button("详细")
+                .on_press_maybe((!disabled).then_some(mode_message(ToleranceEditMode::Detailed))),
+            text(match form.tolerance_percent_state {
+                TolerancePercentState::Mapped(percent) => format!("当前容错度：{percent}%"),
+                TolerancePercentState::Custom => "当前容错度：自定义".into(),
+            })
         ]
         .spacing(4)
         .wrap(),
+        match form.tolerance_edit_mode {
+            ToleranceEditMode::Simplified => column![
+                iced::widget::pick_list(
+                    &crate::gui::tolerance::TOLERANCE_PERCENT_OPTIONS[..],
+                    selected_percent,
+                    percent_message
+                )
+                .placeholder("自定义：请选择整数百分比")
+            ]
+            .spacing(4),
+            ToleranceEditMode::Detailed => column![
+                row![
+                    field(
+                        "容差色相 tolerance.h_deg",
+                        &form.tolerance_h_deg,
+                        ColorField::ToleranceHDeg
+                    ),
+                    field(
+                        "容差饱和度 tolerance.s",
+                        &form.tolerance_s,
+                        ColorField::ToleranceS
+                    ),
+                    field(
+                        "容差明度 tolerance.v",
+                        &form.tolerance_v,
+                        ColorField::ToleranceV
+                    )
+                ]
+                .spacing(4)
+                .wrap()
+            ]
+            .spacing(4),
+        },
     ]
     .spacing(4)
 }
