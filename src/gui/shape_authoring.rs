@@ -37,6 +37,7 @@ pub(super) enum ShapeAuthoringState {
     ApplyingInsert {
         generation: u64,
         candidate: ShapeTemplateCandidate,
+        source: ShapeExtractionSource,
         inserted_stage_id: StageId,
         observation: ModifyObservation,
     },
@@ -184,7 +185,25 @@ impl ShapeAuthoringState {
     }
 
     pub(super) fn extraction_failed(&mut self, generation: u64) {
-        if matches!(self, Self::Extracting { generation: current, .. } if *current == generation) {
+        let Self::Extracting {
+            generation: current,
+            mode_session_id,
+            source_draft_version,
+            source,
+        } = self
+        else {
+            return;
+        };
+        if *current != generation {
+            return;
+        }
+        if matches!(source, ShapeExtractionSource::NewStage { .. }) {
+            *self = Self::SelectingNewStageRoi {
+                generation: generation.wrapping_add(1),
+                mode_session_id: *mode_session_id,
+                source_draft_version: *source_draft_version,
+            };
+        } else {
             self.invalidate();
         }
     }
@@ -212,8 +231,8 @@ impl ShapeAuthoringState {
     pub(super) fn begin_apply_insert(&mut self, stage_id: StageId) -> bool {
         let Self::CandidatePreview {
             generation,
+            source,
             candidate,
-            ..
         } = self
         else {
             return false;
@@ -222,9 +241,11 @@ impl ShapeAuthoringState {
             return false;
         }
         let generation = *generation;
+        let source = source.clone();
         let candidate = candidate.clone();
         *self = Self::ApplyingInsert {
             generation,
+            source,
             candidate,
             inserted_stage_id: stage_id,
             observation: ModifyObservation::start(),
@@ -264,7 +285,21 @@ impl ShapeAuthoringState {
         };
         let outcome = observation.observe_response(response);
         if matches!(outcome, ModifyOutcome::Failed(_)) {
-            self.invalidate();
+            match self {
+                Self::ApplyingInsert {
+                    generation,
+                    source,
+                    candidate,
+                    ..
+                } => {
+                    *self = Self::CandidatePreview {
+                        generation: *generation,
+                        source: source.clone(),
+                        candidate: candidate.clone(),
+                    };
+                }
+                _ => self.invalidate(),
+            }
         }
         outcome
     }

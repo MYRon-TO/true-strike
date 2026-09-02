@@ -36,6 +36,117 @@ async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_task() 
 }
 
 #[tokio::test]
+async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything() {
+    let (mut shell, _file, barrier) = dispatched_shell().await;
+    let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
+        panic!()
+    };
+    let (session, version) = (screen.mode_session_id, screen.draft.draft_version);
+    let mut candidate = shape_candidate(None);
+    candidate.mode_session_id = session;
+    candidate.source_draft_version = version;
+    assert!(shell.shape_authoring.begin_new_roi(session, version, false));
+    let generation = shell
+        .shape_authoring
+        .begin_extraction(
+            session,
+            version,
+            ShapeExtractionSource::NewStage {
+                search_roi: candidate.search_roi,
+                preprocessing: candidate.preprocessing,
+            },
+            false,
+        )
+        .unwrap();
+    assert!(shell.shape_authoring.receive(generation, candidate));
+    shell.shape_form = shape_form();
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
+    shell.selected_new_operator = Some(
+        crate::domain::id::OperatorId::new(shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID)
+            .unwrap(),
+    );
+    assert_eq!(
+        update(&mut shell, Message::ConfirmShapeCandidate).units(),
+        1
+    );
+    let pending = shell.pending_insert_stage_id.clone().unwrap();
+    let failure = ModifyDraftResponse::DraftVersionConflict {
+        expected: version,
+        actual: version + 1,
+    };
+    assert_eq!(
+        update(&mut shell, Message::Modified(failure.clone())).units(),
+        0
+    );
+    assert!(matches!(
+        shell.shape_authoring,
+        ShapeAuthoringState::CandidatePreview { .. }
+    ));
+    assert_eq!(shell.pending_insert_stage_id.as_ref(), Some(&pending));
+    assert_eq!(
+        update(&mut shell, Message::ConfirmShapeCandidate).units(),
+        1
+    );
+    assert!(matches!(
+        shell.shape_authoring,
+        ShapeAuthoringState::ApplyingInsert { .. }
+    ));
+    assert_eq!(update(&mut shell, Message::Modified(failure)).units(), 0);
+    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 0);
+    assert!(!shell.shape_authoring.is_active());
+    assert!(shell.new_stage_editor.is_none());
+    assert!(shell.selected_new_operator.is_none());
+    assert!(shell.pending_insert_stage_id.is_none());
+    assert!(matches!(shell.roi_selection, RoiSelection::Idle));
+    assert!(shell.modify_observation.is_none());
+    cleanup_shell(shell, barrier).await;
+}
+
+#[tokio::test]
+async fn color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id() {
+    for response_first in [true, false] {
+        let (mut shell, _file, barrier) = dispatched_shell().await;
+        shell.insert_form.roi_x = "0.1".into();
+        shell.insert_form.roi_y = "0.1".into();
+        shell.insert_form.roi_width = "0.5".into();
+        shell.insert_form.roi_height = "0.5".into();
+        shell.insert_form.target_h_deg = "120".into();
+        shell.insert_form.target_s = "0.5".into();
+        shell.insert_form.target_v = "0.5".into();
+        let inserted = StageId::new("actual_color_insert").unwrap();
+        let mutation = DraftMutation::InsertStage {
+            before_stage_id: None,
+            stage: crate::scheme::StageConfig {
+                stage_id: inserted.clone(),
+                display_name: "Actual Color".into(),
+                operator_id: crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
+                enabled: true,
+                parameters: shell.insert_form.parameters().unwrap(),
+            },
+        };
+        let expected = shell.edit_form.as_ref().unwrap().source_version;
+        let client = shell.started.as_ref().unwrap().client.clone();
+        let response = client.modify_draft(expected, mutation).await;
+        shell.command_in_flight = true;
+        shell.modify_observation = Some(ModifyObservation::start());
+        shell.pending_insert_stage_id = Some(inserted.clone());
+        shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+        if response_first {
+            let _ = update(&mut shell, Message::Modified(response));
+            assert_ne!(shell.stage_selection.selected(), Some(&inserted));
+            let _ = refresh::latest_values(&mut shell);
+        } else {
+            let _ = refresh::latest_values(&mut shell);
+            assert_ne!(shell.stage_selection.selected(), Some(&inserted));
+            let _ = update(&mut shell, Message::Modified(response));
+        }
+        assert_eq!(shell.stage_selection.selected(), Some(&inserted));
+        assert!(shell.pending_insert_stage_id.is_none());
+        cleanup_shell(shell, barrier).await;
+    }
+}
+
+#[tokio::test]
 async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
     let (mut shell, _file, barrier) = dispatched_shell().await;
     shell.preview = Some(frames::preview_frame_image(

@@ -316,4 +316,10 @@ fn set_color_field(form: &mut ColorMeanMatchForm, field: ColorField, value: Stri
         ColorField::ToleranceS => &mut form.tolerance_s,
         ColorField::ToleranceV => &mut form.tolerance_v,
     } = value;
+    if matches!(
+        field,
+        ColorField::ToleranceHDeg | ColorField::ToleranceS | ColorField::ToleranceV
+    ) {
+        form.refresh_tolerance_percent_state();
+    }
 }

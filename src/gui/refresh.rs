@@ -9,6 +9,14 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if runtime.snapshots.has_changed().unwrap_or(false) {
         runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
         shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        if shell.pending_insert_stage_id.as_ref() == shell.stage_selection.selected()
+            && shell
+                .modify_observation
+                .as_ref()
+                .is_some_and(|observation| !observation.is_complete())
+        {
+            shell.stage_selection.clear_selected();
+        }
         if !matches!(runtime.snapshot.screen, Screen::Home) {
             shell.camera_devices.clear();
             shell.camera_device_id = None;
@@ -44,6 +52,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     shell.color_extraction = ColorExtractionState::Idle;
                     shell.shape_authoring.clear();
                     shell.new_stage_editor = None;
+                    shell.shape_form_provenance = None;
                     shell.edit_session_id = Some(screen.mode_session_id);
                     shell.unsaved_changes = false;
                     shell.leave_state = None;
@@ -66,6 +75,11 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 shell.leave_state = None;
                 shell.roi_selection.cancel();
                 shell.shape_authoring.clear();
+                shell.shape_form = ShapeTemplateMatchForm::default();
+                shell.shape_display_name = operator_editor::OperatorEditorKind::ShapeTemplateMatch
+                    .default_display_name()
+                    .into();
+                shell.shape_form_provenance = None;
             }
         }
         if runtime.snapshot.lifecycle != ApplicationLifecycle::Running {
@@ -135,6 +149,16 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             shell.edit_form = None;
             shell.edit_error = None;
             shell.selected_expression_path.clear();
+        }
+        if let Screen::Edit(screen) = &runtime.snapshot.screen {
+            sync_shape_form_from_snapshot(
+                &mut shell.shape_form,
+                &mut shell.shape_display_name,
+                &mut shell.shape_form_provenance,
+                shell.new_stage_editor,
+                shell.stage_selection.selected(),
+                screen,
+            );
         }
     }
     match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
@@ -214,5 +238,42 @@ pub(super) fn roi_selection_stale(
                 || source_size.is_some_and(|source_size| preview_size != Some(source_size))
         }
         RoiSelection::Idle => false,
+    }
+}
+
+pub(super) fn sync_shape_form_from_snapshot(
+    shape_form: &mut ShapeTemplateMatchForm,
+    shape_display_name: &mut String,
+    provenance: &mut Option<ShapeFormProvenance>,
+    new_stage_editor: Option<operator_editor::OperatorEditorKind>,
+    selected: Option<&StageId>,
+    screen: &EditScreenSnapshot,
+) {
+    if new_stage_editor == Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) {
+        return;
+    }
+    let Some(selected) = selected else {
+        *provenance = None;
+        return;
+    };
+    let Some(stage) = screen.draft.stages.iter().find(|stage| {
+        &stage.stage_id == selected
+            && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+    }) else {
+        *provenance = None;
+        return;
+    };
+    let next = ShapeFormProvenance {
+        mode_session_id: screen.mode_session_id,
+        stage_id: stage.stage_id.clone(),
+        draft_version: screen.draft.draft_version,
+    };
+    if provenance.as_ref() == Some(&next) {
+        return;
+    }
+    if let Ok(form) = ShapeTemplateMatchForm::from_parameters(&stage.parameters) {
+        *shape_form = form;
+        *shape_display_name = stage.display_name.clone();
+        *provenance = Some(next);
     }
 }

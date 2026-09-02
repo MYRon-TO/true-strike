@@ -116,6 +116,7 @@ struct Shell {
     pending_insert_stage_id: Option<StageId>,
     shape_form: ShapeTemplateMatchForm,
     shape_display_name: String,
+    shape_form_provenance: Option<ShapeFormProvenance>,
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
     preview_slot: PreviewFrameSlot,
@@ -131,6 +132,13 @@ struct Shell {
     color_extraction: ColorExtractionState,
     shape_authoring: ShapeAuthoringState,
     shutdown_waiter_started: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct ShapeFormProvenance {
+    mode_session_id: crate::domain::id::ModeSessionId,
+    stage_id: StageId,
+    draft_version: u64,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -190,6 +198,7 @@ impl Default for Shell {
             pending_insert_stage_id: None,
             shape_form: ShapeTemplateMatchForm::default(),
             shape_display_name: "轮廓阶段".into(),
+            shape_form_provenance: None,
             selected_expression_path: vec![],
             notice: None,
             preview_slot: PreviewFrameSlot::new(),

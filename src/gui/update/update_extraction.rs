@@ -121,6 +121,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                             operator_editor::OperatorEditorKind::ShapeTemplateMatch
                                 .default_display_name()
                                 .into();
+                        shell.shape_form_provenance = None;
                         shell.roi_selection.cancel();
                         shell.notice = Some("请填写轮廓参数和搜索区域，再明确点击提取".into());
                     }
@@ -132,12 +133,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::CancelNewStage => {
-            shell.new_stage_editor = None;
-            shell.color_extraction.cancel();
-            shell.shape_authoring.cancel();
-            shell.roi_selection.cancel();
-            shell.selected_new_operator = None;
-            shell.pending_insert_stage_id = None;
+            cancel_new_stage(shell);
             Task::none()
         }
         Message::EditShapeField(field, value) => {
@@ -176,12 +172,13 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::CancelShapeAuthoring => {
-            shell.shape_authoring.cancel();
-            shell.roi_selection.cancel();
             if shell.new_stage_editor
                 == Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch)
             {
-                shell.new_stage_editor = None;
+                cancel_new_stage(shell);
+            } else {
+                shell.shape_authoring.cancel();
+                shell.roi_selection.cancel();
             }
             Task::none()
         }
@@ -191,6 +188,33 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
     }
 }
 
+fn cancel_new_stage(shell: &mut Shell) {
+    shell.new_stage_editor = None;
+    shell.color_extraction.cancel();
+    shell.shape_authoring.cancel();
+    shell.roi_selection.cancel();
+    shell.selected_new_operator = None;
+    shell.pending_insert_stage_id = None;
+    let screen = shell.started.as_ref().and_then(|runtime| {
+        if let Screen::Edit(screen) = &runtime.snapshot.screen {
+            Some(screen.clone())
+        } else {
+            None
+        }
+    });
+    if let Some(screen) = screen.as_ref() {
+        refresh::sync_shape_form_from_snapshot(
+            &mut shell.shape_form,
+            &mut shell.shape_display_name,
+            &mut shell.shape_form_provenance,
+            shell.new_stage_editor,
+            shell.stage_selection.selected(),
+            screen,
+        );
+    } else {
+        shell.shape_form_provenance = None;
+    }
+}
 fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
     let Some(runtime) = shell.started.as_ref() else {
         return Task::none();
@@ -271,6 +295,14 @@ fn set_shape_field(form: &mut ShapeTemplateMatchForm, field: ShapeField, value: 
         ShapeField::MaximumMissingRatio => &mut form.maximum_missing_ratio,
         ShapeField::SearchRoi => return,
     } = value;
+    if matches!(
+        field,
+        ShapeField::MaximumMatchDistance
+            | ShapeField::MinimumCoverage
+            | ShapeField::MaximumMissingRatio
+    ) {
+        form.refresh_tolerance_percent_state();
+    }
 }
 
 fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> {

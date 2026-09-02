@@ -23,7 +23,8 @@
 | WU4 | 完成 | 监督者已验收；`gui::tolerance` 确定性映射/识别及两个表单状态与逐字段保持测试通过 |
 | WU5 | 完成 | 监督者已验收；两算子简化/详细与整数百分比 GUI、本地零 Task 更新及单 ReplaceStageParameters 保存 |
 | WU6 | 完成 | 监督者已验收；目录驱动统一入口、已知/未知分派、失败保留与 StageId 快照观察协议 |
-| Reviewer 检查点 B | 待执行 | WU4～WU6 累计 diff 与协议证据 |
+| WU6-R | 完成 | 监督者已验收；两条新 Shape 取消消息统一清理/权威恢复，151 项 GUI 测试通过 |
+| Reviewer 检查点 B | 通过 | 最终复审无 blocker/major；所有 material findings 已解决 |
 | WU7 | 待执行 | 逐项回填本矩阵具体测试名和用户结论 |
 | 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
 
@@ -55,7 +56,7 @@
 | C20 | 新增候选完全来自目录，保持顺序/显示名/OperatorId，初始不选 | `edit_views::edit_content`、`operator_editor::{choices,OperatorChoice}`；WU6 | `catalog_choices_preserve_injected_order_display_names_and_typed_ids`、`only_specialized_new_stage_operators_are_enabled` | WU7-6、WU7-7 |
 | C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | `Message::{SelectNewOperator,AddSelectedOperator}`、`update_extraction::update_extraction`；WU6 | `begin_new_shape_resets_stale_existing_values_once_to_production_defaults`、`only_specialized_new_stage_operators_are_enabled`；结构断言：`BeginNewColor`/`BeginNewShape` 消息已删除 | WU7-2、WU7-6 |
 | C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor::supports_new_stage`、`edit_views::edit_content`；WU6 | `catalog_choices_preserve_injected_order_display_names_and_typed_ids`、`only_specialized_new_stage_operators_are_enabled` | WU7-7 |
-| C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | `Shell::pending_insert_stage_id`、`update::complete_pending_insert`、`refresh::latest_values`、`ModifyObservation`；WU6 | `modify_response_waits_for_authoritative_snapshot`、`shape_insert_response_and_snapshot_order_selects_inserted_stage_id`、`modify_failure_rebuilds_form_from_authoritative_snapshot` | WU7-6、WU7-7 |
+| C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | `Shell::{pending_insert_stage_id,shape_form_provenance}`、`update::complete_pending_insert`、`refresh::latest_values`、`ShapeAuthoringState`；WU6 | `color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id`、`modify_failure_keeps_pending_new_stage_state_for_explicit_retry`、`new_stage_legal_path_rejects_every_duplicate_and_selects_only_after_observation`、`new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything` | WU7-6、WU7-7 |
 | C24 | 集成回归和配置保存重载保持具体参数 | WU7；受影响集成测试 | `production_workflow`、`edit_workflow_stage2` 中具名场景及 WU7 完整质量门禁 | WU7-5、WU7-6、WU7-8 |
 | C25 | 最终规约、实现、证据一致且无废弃入口/无关改动 | 本矩阵、正式规约、累计 diff；WU7 | WU7 按 C01～C24 回填具体函数名并执行 lint/test/diff 门禁 | 用户全部结果与最终 Reviewer 结论 |
 
@@ -87,3 +88,12 @@
 - WU5 实现：颜色与轮廓编辑区增加简化/详细按钮；简化模式使用固定 `0..=100` 整数候选并明确显示 Mapped 百分比或“自定义”，详细模式保留全部原权威字段。模式与百分比消息只改本地表单并返回零 Task；显式更新仍走既有单次 `ReplaceStageParameters`、在途锁与 `ModifyObservation` 响应/快照协议。未实施 WU6。
 - WU5 自动验证：`cargo test gui`（136 个库匹配测试及 1 个匹配集成测试）、`cargo clippy --all-targets --all-features -- -D warnings`、fmt/diff 门禁通过；监督者补跑 `cargo test --test edit_workflow_stage2`（1 项）通过。监督者已验收。
 - WU6 实现：`OperatorEditorCatalog.entries` 通过 `operator_editor::choices` 保序映射为显示名和类型化 `OperatorId`；统一选择/添加消息按已知 ID 进入颜色或轮廓专用流程，未知项显示但禁用；原 `BeginNewColor`/`BeginNewShape` 顶层消息和按钮删除。Insert 在响应与目标 `draft_version` 快照均观察后，以记录的 `StageId` 选择并打开对应面板；失败保留选择和新增状态，取消/离开/关机清理且不提交 mutation。`cargo test gui`（138 个匹配测试）、`cargo test gui::operator_editor`（3 项）、`cargo test --test edit_workflow_stage2`（1 项）、Clippy/fmt/diff 门禁通过；监督者已验收。
+- Reviewer 检查点 B 初审：FAIL。监督者核实两项 material finding：新 Edit 会话自动选中 Shape 阶段时未从权威参数重建 `shape_form`；新 Shape 提取或 Insert/Modify 失败后落入不可重试、不可取消的 Idle 面板。聚焦返工同时修正详细字段编辑后百分比状态陈旧，并补齐 C23 真实测试名/覆盖；未进入 WU7。
+- Reviewer B 聚焦返工实现证据：`authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_non_shape` 覆盖 reconcile 自动首选、跨会话权威重建及非 Shape 防提交；`new_extraction_failure_restores_retry_context_and_rejects_late_generation`、`new_insert_failure_restores_candidate_for_explicit_retry_or_cancel` 覆盖失败恢复、显式重试/取消和 generation 守卫；`detailed_tolerance_field_edits_recompute_only_mapped_percent_state_locally` 覆盖颜色/轮廓详细字段百分比即时识别。状态保持“聚焦返工中”，等待 Reviewer 复审。
+- Reviewer B 第二次聚焦修正：新增 `ShapeFormProvenance(mode_session_id, stage_id, draft_version)`，仅在会话、选择或权威版本变化时重建 Shape 表单；同版本 presentation 快照保留未提交本地值。新 Shape CandidatePreview 的视图取消改走 `CancelNewStage`。C23 组合证据改为真实 `Message::Modified` + `refresh::latest_values` 路径。状态仍为“聚焦返工中”，等待最终复审。
+- Reviewer B 最终复审：FAIL。Findings B/C 与 C23 实质覆盖已解决，但发现取消新 Shape 流程时 `shape_form_provenance` 未失效：若已有 Shape 阶段仍被选中，取消后同步因 provenance 相等而跳过，面板保留新增默认表单，后续“更新参数”可能覆盖权威参数。因同一检查点已完成两次聚焦返工，按执行政策停止自动重试并联系用户决策；WU7 未开始。
+- 用户决策：选择 A。新增 WU6-R，由 fresh Worker 在保留已验证返工的前提下，仅修复取消新 Shape 后既有 Shape 权威表单恢复；完成后重新执行 Reviewer B。
+- WU6-R 实现：新 Shape 默认表单替换时立即清空 `ShapeFormProvenance`；`CancelNewStage` 清理新增 editor、选择、pending StageId、颜色/Shape authoring、ROI/candidate 后，立即复用 `refresh::sync_shape_form_from_snapshot` 按当前 Edit snapshot 与选中 StageId 恢复完整权威 Shape 表单、display name 与 provenance，非 Shape/无选择保持默认且 provenance 为空。真实 GUI update 路径测试 `cancel_new_shape_immediately_restores_selected_authoritative_form_and_provenance`、`cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritative_restore` 通过；`cargo fmt --check`、`cargo test gui`（149 项）、`cargo test --test edit_workflow_stage2`（1 项）、Clippy、diff-check 和无 staged 文件门禁通过。状态待监督者验收；Reviewer B 仍等待复审，不标 PASS。
+- WU6-R Reviewer 复审：BLOCK。监督者核实 `CancelShapeAuthoring` 在新 Shape `Extracting` 上下文只清 authoring/ROI/editor，未清 picker/pending 且未从权威 snapshot 恢复已有 Shape 表单；安排 WU6-R 第一次聚焦返工。
+- WU6-R 第一次聚焦返工：抽取 `cancel_new_stage` 统一清理与即时权威同步接缝，`CancelNewStage` 与新 Shape 上下文的 `CancelShapeAuthoring` 共用；已有阶段 `CancelShapeAuthoring` 保持局部取消语义。真实 update 回归 `cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure` 覆盖在途取消、完整清理、即时恢复及迟到 Candidate/失败仅解锁丢弃；`cancel_existing_shape_authoring_does_not_clear_new_stage_picker_state` 覆盖已有阶段不走全清。指定验证通过，WU6-R 状态仍为“待监督者验收”；Reviewer B 继续等待复审，不标 PASS。
+- WU6-R 最终复审：PASS，无 blocker/major。监督者独立复跑 `cargo fmt --check`、`cargo test gui`（151 项）、`cargo test --test edit_workflow_stage2`（1 项）、`cargo clippy --all-targets --all-features -- -D warnings`、`git diff --check`，且无 staged 文件；WU6-R 与 Reviewer B 验收完成。保留 P2：在途取消短暂保持命令锁直到迟到响应完成；精确 generation 拒绝由既有状态单测覆盖。

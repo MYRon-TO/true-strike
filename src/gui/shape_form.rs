@@ -139,6 +139,24 @@ impl ShapeTemplateMatchForm {
         true
     }
 
+    pub(crate) fn refresh_tolerance_percent_state(&mut self) {
+        self.tolerance_percent_state = match (
+            self.maximum_match_distance.parse::<f64>(),
+            self.minimum_edge_coverage.parse::<f64>(),
+            self.maximum_missing_ratio.parse::<f64>(),
+        ) {
+            (Ok(maximum_match_distance), Ok(minimum_edge_coverage), Ok(maximum_missing_ratio)) => {
+                shape_tolerance_percent(ShapeTolerance {
+                    maximum_match_distance,
+                    minimum_edge_coverage,
+                    maximum_missing_ratio,
+                })
+                .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped)
+            }
+            _ => TolerancePercentState::Custom,
+        };
+    }
+
     pub(crate) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
         self.search_roi_x = roi.x.to_string();
         self.search_roi_y = roi.y.to_string();

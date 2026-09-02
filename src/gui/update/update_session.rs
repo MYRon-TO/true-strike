@@ -179,20 +179,22 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             shell.color_extraction = ColorExtractionState::Idle;
             shell.shape_authoring.clear();
             shell.new_stage_editor = None;
-            if let Some(Screen::Edit(screen)) = shell
-                .started
-                .as_ref()
-                .map(|runtime| &runtime.snapshot.screen)
-                && let Some(stage) = screen.draft.stages.iter().find(|stage| {
-                    stage.stage_id == stage_id
-                        && stage.operator_id.as_str()
-                            == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
-                })
-                && let Ok(form) = ShapeTemplateMatchForm::from_parameters(&stage.parameters)
-            {
-                shell.shape_form = form;
-                shell.new_stage_editor = None;
-                shell.shape_display_name = stage.display_name.clone();
+            let screen = shell.started.as_ref().and_then(|runtime| {
+                if let Screen::Edit(screen) = &runtime.snapshot.screen {
+                    Some(screen.clone())
+                } else {
+                    None
+                }
+            });
+            if let Some(screen) = screen.as_ref() {
+                refresh::sync_shape_form_from_snapshot(
+                    &mut shell.shape_form,
+                    &mut shell.shape_display_name,
+                    &mut shell.shape_form_provenance,
+                    shell.new_stage_editor,
+                    shell.stage_selection.selected(),
+                    screen,
+                );
             }
             Task::none()
         }

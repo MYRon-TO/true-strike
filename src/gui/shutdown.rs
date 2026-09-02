@@ -70,6 +70,11 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.stage_selection.clear();
     shell.color_extraction = ColorExtractionState::Idle;
     shell.shape_authoring.clear();
+    shell.shape_form = ShapeTemplateMatchForm::default();
+    shell.shape_display_name = operator_editor::OperatorEditorKind::ShapeTemplateMatch
+        .default_display_name()
+        .into();
+    shell.shape_form_provenance = None;
     shell.roi_selection.cancel();
     shell.unsaved_changes = false;
     shell.edit_session_id = None;

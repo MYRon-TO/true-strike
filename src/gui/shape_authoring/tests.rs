@@ -180,6 +180,56 @@ fn replacement_requires_matching_stage_and_modify_failure_does_not_retry() {
 }
 
 #[test]
+fn new_extraction_failure_restores_retry_context_and_rejects_late_generation() {
+    let session = ModeSessionIdGenerator::new().next();
+    let mut state = ShapeAuthoringState::default();
+    assert!(state.begin_new_roi(session, 7, false));
+    let failed = state
+        .begin_extraction(session, 7, source(None), false)
+        .unwrap();
+    state.extraction_failed(failed);
+    assert!(matches!(
+        state,
+        ShapeAuthoringState::SelectingNewStageRoi { .. }
+    ));
+    assert!(!state.receive(failed, candidate(session, 7, None)));
+    assert!(
+        state
+            .begin_extraction(session, 7, source(None), false)
+            .is_some()
+    );
+}
+
+#[test]
+fn new_insert_failure_restores_candidate_for_explicit_retry_or_cancel() {
+    let session = ModeSessionIdGenerator::new().next();
+    let mut state = ShapeAuthoringState::default();
+    assert!(state.begin_new_roi(session, 7, false));
+    let generation = state
+        .begin_extraction(session, 7, source(None), false)
+        .unwrap();
+    assert!(state.receive(generation, candidate(session, 7, None)));
+    assert!(state.begin_apply_insert(StageId::new("shape_new").unwrap()));
+    let failure = ModifyDraftResponse::DraftVersionConflict {
+        expected: 7,
+        actual: 8,
+    };
+    assert!(matches!(
+        state.observe_modify_response(&failure),
+        ModifyOutcome::Failed(_)
+    ));
+    assert!(matches!(
+        state,
+        ShapeAuthoringState::CandidatePreview { .. }
+    ));
+    assert!(state.candidate().is_some());
+    assert!(state.begin_apply_insert(StageId::new("shape_retry").unwrap()));
+    let _ = state.observe_modify_response(&failure);
+    assert!(state.cancel());
+    assert!(!state.is_active());
+}
+
+#[test]
 fn reconcile_clears_all_authority_and_preview_mismatches_but_latest_frame_is_irrelevant() {
     let sessions = ModeSessionIdGenerator::new();
     let session = sessions.next();

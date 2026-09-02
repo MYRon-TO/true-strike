@@ -135,6 +135,18 @@ impl ColorMeanMatchForm {
         true
     }
 
+    pub(crate) fn refresh_tolerance_percent_state(&mut self) {
+        self.tolerance_percent_state = match (
+            self.tolerance_h_deg.parse::<f64>(),
+            self.tolerance_s.parse::<f64>(),
+            self.tolerance_v.parse::<f64>(),
+        ) {
+            (Ok(h_deg), Ok(s), Ok(v)) => color_tolerance_percent(ColorTolerance { h_deg, s, v })
+                .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped),
+            _ => TolerancePercentState::Custom,
+        };
+    }
+
     pub(super) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
         self.roi_x = roi.x.to_string();
         self.roi_y = roi.y.to_string();

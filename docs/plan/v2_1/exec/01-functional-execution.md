@@ -168,7 +168,8 @@ WU1 与 WU4 在 WU0 后技术上可独立，但本计划默认顺序执行，避
 | WU4 | 完成 | `gui::tolerance` 纯映射/识别与两个表单本地状态；监督者验收 |
 | WU5 | 完成 | 两算子简化/详细 GUI、百分比本地更新与单 mutation 保存；监督者验收 |
 | WU6 | 完成 | 目录驱动统一入口、专用分派与 StageId 快照观察；监督者验收 |
-| Reviewer 检查点 B | 待执行 | — |
+| WU6-R | 完成 | 所有新 Shape 取消路径统一清理并即时恢复权威表单；监督者验收 |
+| Reviewer 检查点 B | 通过 | 无 blocker/major；WU4～WU6-R 编辑交互与状态清理复审通过 |
 | WU7 | 待执行 | — |
 | 最终 Reviewer | 待执行 | — |
 
@@ -508,6 +509,27 @@ git diff --check
 ```
 
 **验收标准**：候选与目录完全同源；没有硬编码顶层算子按钮；两个现有算子新增流程可达；未选择与未知表单不能产生 mutation；成功后按 StageId 选中；失败不丢本地输入或草稿。
+
+---
+
+### WU6-R：取消新 Shape 后恢复既有 Shape 权威表单
+
+**依赖**：WU6 已完成；Reviewer B 两次聚焦返工的已验证改动保留；用户选择由 fresh Worker 独立修复。
+
+**目标**：消除取消新 Shape 流程后旧 provenance 阻止权威表单重建的问题，不改变新增、映射或 mutation 协议。
+
+**范围**：`src/gui/update/update_extraction.rs` 的 Shape 新增开始/取消分支、`refresh::sync_shape_form_from_snapshot` 及直接 GUI 状态测试；必要时调整 `ShapeFormProvenance` 失效接缝。排除 WU7、视觉整理和其他重构。
+
+**批准设计**：
+1. 启动新 Shape 新增并用默认表单替换 `shape_form` 时，必须使既有 Shape provenance 失效；
+2. `CancelNewStage` 及新 Shape 上下文的取消完成后，立即按当前权威 Edit snapshot 与仍选中的 StageId 重建既有 Shape 表单/显示名/provenance；若当前未选中 Shape，则保持默认且 provenance 为空；
+3. 取消只清新增本地状态，不产生 Task、mutation 或自动重试；
+4. 同 session/stage/version 的普通 snapshot 仍不得覆盖未提交的既有 Shape 本地编辑；
+5. extraction/insert failure 的重试与取消、generation 守卫、StageId 观察协议保持不变。
+
+**验证**：`cargo fmt --check`；`cargo test gui`；`cargo test --test edit_workflow_stage2`；`cargo clippy --all-targets --all-features -- -D warnings`；`git diff --check`；无 staged 文件。
+
+**验收标准**：测试复现“选择非默认既有 Shape→启动新增 Shape→取消→权威逐字段恢复”；再次同版本刷新不覆盖恢复后的本地编辑；取消零 Task/零 mutation；Reviewer B 复审无 material finding。
 
 ---
 

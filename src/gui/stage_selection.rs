@@ -38,6 +38,12 @@ impl StageSelection {
         }
     }
 
+    pub(super) fn clear_selected(&mut self) {
+        if let Some(context) = self.context.as_mut() {
+            context.selected = None;
+        }
+    }
+
     pub fn clear(&mut self) {
         self.context = None;
     }

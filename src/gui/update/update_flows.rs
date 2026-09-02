@@ -170,6 +170,12 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.new_stage_editor = None;
             shell.selected_new_operator = None;
             shell.pending_insert_stage_id = None;
+            shell.shape_authoring.clear();
+            shell.shape_form = ShapeTemplateMatchForm::default();
+            shell.shape_display_name = operator_editor::OperatorEditorKind::ShapeTemplateMatch
+                .default_display_name()
+                .into();
+            shell.shape_form_provenance = None;
             update_session::clear_home_camera(shell);
             shell.notice = None;
             shell.presentation = None;

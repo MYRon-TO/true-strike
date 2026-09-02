@@ -256,7 +256,11 @@ fn view<'a>(
                 roi::shape_candidate_preview(candidate),
                 operator_editor::candidate_actions(
                     Message::ConfirmShapeCandidate,
-                    Message::CancelShapeAuthoring,
+                    if existing {
+                        Message::CancelShapeAuthoring
+                    } else {
+                        Message::CancelNewStage
+                    },
                     !shell.command_in_flight && shell.modify_observation.is_none(),
                 ),
             ]

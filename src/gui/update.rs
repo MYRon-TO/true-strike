@@ -196,10 +196,10 @@ where
 fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
-    shell.color_extraction.finish_apply();
     shell.edit_error = None;
-    shell.roi_selection.cancel();
     if succeeded {
+        shell.color_extraction.finish_apply();
+        shell.roi_selection.cancel();
         shell.unsaved_changes = true;
     }
     shell.notice = notice;
