@@ -25,7 +25,7 @@
 | WU6 | 完成 | 监督者已验收；目录驱动统一入口、已知/未知分派、失败保留与 StageId 快照观察协议 |
 | WU6-R | 完成 | 监督者已验收；两条新 Shape 取消消息统一清理/权威恢复，151 项 GUI 测试通过 |
 | Reviewer 检查点 B | 通过 | 最终复审无 blocker/major；所有 material findings 已解决 |
-| WU7 | 待执行 | 逐项回填本矩阵具体测试名和用户结论 |
+| WU7 | 等待用户手工验收 | 自动门禁、专项回归、覆盖矩阵及规约/残留/范围审计通过；8 项用户清单待执行 |
 | 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
 
 ## 3. 逐项覆盖矩阵
@@ -57,8 +57,8 @@
 | C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | `Message::{SelectNewOperator,AddSelectedOperator}`、`update_extraction::update_extraction`；WU6 | `begin_new_shape_resets_stale_existing_values_once_to_production_defaults`、`only_specialized_new_stage_operators_are_enabled`；结构断言：`BeginNewColor`/`BeginNewShape` 消息已删除 | WU7-2、WU7-6 |
 | C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor::supports_new_stage`、`edit_views::edit_content`；WU6 | `catalog_choices_preserve_injected_order_display_names_and_typed_ids`、`only_specialized_new_stage_operators_are_enabled` | WU7-7 |
 | C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | `Shell::{pending_insert_stage_id,shape_form_provenance}`、`update::complete_pending_insert`、`refresh::latest_values`、`ShapeAuthoringState`；WU6 | `color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id`、`modify_failure_keeps_pending_new_stage_state_for_explicit_retry`、`new_stage_legal_path_rejects_every_duplicate_and_selects_only_after_observation`、`new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything` | WU7-6、WU7-7 |
-| C24 | 集成回归和配置保存重载保持具体参数 | WU7；受影响集成测试 | `production_workflow`、`edit_workflow_stage2` 中具名场景及 WU7 完整质量门禁 | WU7-5、WU7-6、WU7-8 |
-| C25 | 最终规约、实现、证据一致且无废弃入口/无关改动 | 本矩阵、正式规约、累计 diff；WU7 | WU7 按 C01～C24 回填具体函数名并执行 lint/test/diff 门禁 | 用户全部结果与最终 Reviewer 结论 |
+| C24 | 集成回归和配置保存重载保持具体参数 | WU7；受影响集成测试 | `production_workflow::{production_graph_completes_the_no_gui_workflow,accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives}`；`edit_workflow::{typed_reference_and_stage_identity_survive_name_save_reload_cycle,formal_graph_completes_edit_validate_test_save_and_return_home,real_shape_loop::real_shape_extraction_commits_only_complete_insert_and_identity_preserving_reextract,shape_save::shape_save_reload_test_and_production_preserve_template_and_plan_gate}`；`edit_workflow_stage2::invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_test` | WU7-5、WU7-6、WU7-8 |
+| C25 | 最终规约、实现、证据一致且无废弃入口/无关改动 | 本矩阵、正式规约、累计 diff；WU7 | `cargo fmt --check`、Clippy `-D warnings`、全目标全特性 565 项、专项回归、`git diff --check` 均通过；生产代码无旧 Camera start 协议、`BeginNewColor`/`BeginNewShape`、默认 `/dev/video0` 或 GUI camera factory/handle | 用户 8 项结果与最终 Reviewer 结论待取得 |
 
 ## 4. 验证、Reviewer 与偏差记录
 
@@ -97,3 +97,31 @@
 - WU6-R Reviewer 复审：BLOCK。监督者核实 `CancelShapeAuthoring` 在新 Shape `Extracting` 上下文只清 authoring/ROI/editor，未清 picker/pending 且未从权威 snapshot 恢复已有 Shape 表单；安排 WU6-R 第一次聚焦返工。
 - WU6-R 第一次聚焦返工：抽取 `cancel_new_stage` 统一清理与即时权威同步接缝，`CancelNewStage` 与新 Shape 上下文的 `CancelShapeAuthoring` 共用；已有阶段 `CancelShapeAuthoring` 保持局部取消语义。真实 update 回归 `cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure` 覆盖在途取消、完整清理、即时恢复及迟到 Candidate/失败仅解锁丢弃；`cancel_existing_shape_authoring_does_not_clear_new_stage_picker_state` 覆盖已有阶段不走全清。指定验证通过，WU6-R 状态仍为“待监督者验收”；Reviewer B 继续等待复审，不标 PASS。
 - WU6-R 最终复审：PASS，无 blocker/major。监督者独立复跑 `cargo fmt --check`、`cargo test gui`（151 项）、`cargo test --test edit_workflow_stage2`（1 项）、`cargo clippy --all-targets --all-features -- -D warnings`、`git diff --check`，且无 staged 文件；WU6-R 与 Reviewer B 验收完成。保留 P2：在途取消短暂保持命令锁直到迟到响应完成；精确 generation 拒绝由既有状态单测覆盖。
+
+- WU7 前置：累计修复提交 `4eebd54`；Reviewer B 最终结论 PASS、无 blocker/major。WU7 未执行 GUI 或真实设备操作。
+- WU7 完整质量门禁：`cargo fmt --check` 通过；`cargo clippy --all-targets --all-features -- -D warnings` 通过；`cargo test --all-targets --all-features` 通过，共 21 个测试目标、565 项通过、0 失败（其中 3 个 example 目标无测试，另有 1 个 bin 目标无测试）；`git diff --check` 通过；`git diff --cached --name-only` 无输出。
+- WU7 专项回归（均实际匹配至少一个测试）：`cargo test camera` 42 项/3 个有匹配测试的目标；`cargo test app_controller` 76 项/1 个目标；`cargo test --test production_workflow` 2 项；`cargo test --test edit_workflow_stage2` 1 项；`cargo test --test shutdown_workflow` 2 项；`cargo test operator` 59 项/2 个有匹配测试的目标；`cargo test tolerance` 14 项/1 个目标；`cargo test gui` 152 项/2 个有匹配测试的目标。全部 0 失败。
+- WU7 覆盖矩阵审计：C01～C23 所列函数均在当前源码中真实存在；抽查其断言覆盖稳定枚举零 open/占用、结构化错误、模式原子提交、Store/释放顺序、GUI 本地状态、百分比逐字段保持、单 mutation、目录保序/未知项禁用及 StageId 版本观察/失败恢复。C24 已由泛称目标修正为当前真实集成测试函数；C25 已回填实际门禁与结构审计。C15 继续引用用户门禁 A 既有结果，其他手工栏仅引用门禁 A 或下列 WU7 待用户项，未用自动化替代 GUI 手工验收。
+- WU7 规约一致性审计：`Architecture.md`、`UseCases.md`、`Messages.md`、`Resources.md`、`StateMachines.md`、`OperatorEditorCatalog.md`、`OperatorDescriptor.md` 与当前实现一致；百分比保持 GUI-only、默认 50%、映射/自定义零修改、目录只读注入、可靠摄像头命令及资源顺序均无明确文档遗漏，因此未修改正式规约。
+- WU7 残留/范围审计：生产 `src/` 无 `BeginNewColor`/`BeginNewShape`、旧 `StartCamera`/`RestartNotSupported` 协议、默认 `/dev/video0` 硬编码、TODO/FIXME/todo!/unimplemented!/dbg!，GUI 无 camera factory/handle。`nokhwa_adapter` 的 `tracing::debug!` 是有意的后端诊断，不是遗留调试输出。历史 v1 计划仍记载旧协议，仅为历史文档。`examples/camera_probe.rs` 仍直接使用 nokhwa 并固定 `/dev/video0`，`examples/camera_stage5_verify.rs` 也含开发设备路径；均为 report-only example，按范围不修改。无重复新增入口或范围外功能。
+
+## 5. WU7 用户手工验收清单（待用户执行）
+
+准备：在开发机连接可用摄像头，以 `cargo run --bin true-strike` 启动；准备一份可正常加载且含颜色、轮廓阶段的 JSON，另复制为可写临时文件用于保存/重载。自定义场景可直接编辑副本：令颜色三个映射字段或轮廓三个映射字段偏离任一整数百分比组合，同时保持其余字段合法。添加失败可使用只读目录/文件、不可写保存路径或故意制造版本冲突；若环境无法稳定制造，记录“未验证”及原因，不得宣称通过。
+
+1. **重复摄像头门禁 A**：启动两个实例；两者均先到 Home、选择方案但不连接；实例 1 连接同一真实设备并预览/检查，实例 2 再连接应显示占用且实例 1 不受影响；实例 1 ReturnHome 或退出后，实例 2 刷新并应成功连接。另验证不存在设备/不支持模式/失败后改选重试；后端初始化失败若无法制造则明确记未验证。预期：失败不退出、不残留“正在打开”，释放后可重连。
+2. **两算子新建默认 50%**：在编辑模式分别选择 `color_mean_match`、`shape_template_match` 并进入新增表单。预期：两者简化模式均显示 50%，且详细字段分别等于颜色 15/0.10/0.10、轮廓 3.0/0.77/0.23。
+3. **简化/详细切换零修改**：记录两算子的全部详细字段和未保存状态，往返切换简化/详细但不改百分比、不保存。预期：字段、草稿版本和未保存内容均不变化，不自动发送修改。
+4. **自定义参数**：加载准备好的合法自定义 JSON，打开两个编辑器并往返切换。预期：简化模式显示“自定义”；进入/退出和切换不改任何字段，未主动保存时磁盘内容不变。
+5. **0/50/100 保存重载**：两算子分别选择 0%、50%、100%，每次保存、返回 Home、重新加载。预期：颜色映射依次为 `(0,0,0)`、`(15,0.10,0.10)`、`(30,0.20,0.20)`；轮廓为 `(0,1,0)`、`(3,0.77,0.23)`、`(6,0.54,0.46)`；重载值不漂移，非映射字段不变。
+6. **统一下拉新增颜色/轮廓**：仅通过统一算子下拉和添加按钮各新增一个阶段，完成表单、保存并重载。预期：无旧独立新增入口；显示名/算子类型正确，新 StageId 被选中，参数和阶段顺序重载后保持。
+7. **无选择禁用与失败保留**：清空算子选择，确认添加按钮禁用；再选择算子、填写可辨识输入并制造一次添加/保存失败。预期：无选择时不能提交；失败后算子选择、输入和当前草稿保留，可修复原因后显式重试或取消。无法稳定制造失败时记录未验证及尝试方法。
+8. **既有工作流**：在有效会话依次执行预览、测试检查、生产检查；在颜色/轮廓新增的预览或抽取阶段取消；执行 ReturnHome 后重新选方案/设备；最后分别从 Home 和活动模式退出。预期：预览/检查结果可见，取消不新增/覆盖阶段，ReturnHome 后设备释放且需重新枚举，退出不挂起；在途取消可能短暂保持 GUI 命令锁，可靠响应到达后应解除。
+
+## 6. WU7 已知残余风险
+
+- 真实后端初始化失败仍未验证；这不是自动化失败。
+- 采集中途故障采用致命策略，真实设备上的故障与诊断尚未验证。
+- ReturnHome 相机停止没有独立 deadline，异常后端可能导致等待无界。
+- `examples/camera_probe.rs` 仍为 nokhwa + 固定 `/dev/video0` 的 report-only 工具；未纳入生产路径，也未按本 WU 修改。
+- 在途取消需等待可靠响应，期间 GUI 会短暂保持命令锁；迟到响应的 generation 丢弃已有自动化覆盖。
