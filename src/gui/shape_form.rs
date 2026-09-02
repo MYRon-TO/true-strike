@@ -5,16 +5,18 @@ use crate::scheme::operators::color_mean_match::NormalizedRoi;
 use crate::scheme::operators::shape_template_match::{
     MAX_COVERAGE_RATIO, MAX_GRADIENT_THRESHOLD, MAX_MATCH_DISTANCE_PX, MAX_ROTATION_DEG,
     MAX_TRANSLATION_PX, RECOMMENDED_HIGH_THRESHOLD, RECOMMENDED_LOW_THRESHOLD,
-    RECOMMENDED_MAXIMUM_MATCH_DISTANCE, RECOMMENDED_MAXIMUM_MISSING_RATIO,
     RECOMMENDED_MAXIMUM_ROTATION_DEG, RECOMMENDED_MAXIMUM_TRANSLATION_X_PX,
-    RECOMMENDED_MAXIMUM_TRANSLATION_Y_PX, RECOMMENDED_MINIMUM_EDGE_COVERAGE,
-    ShapeTemplateMatchParameters,
+    RECOMMENDED_MAXIMUM_TRANSLATION_Y_PX, ShapeTemplateMatchParameters,
     authoring::{AuthoringError, AuthoringValues, parse_authoring_parameters},
 };
 use crate::shape::matching::MatchParameters;
 use crate::shape::preprocess::EdgeThresholds;
 use crate::shape::template::ShapeTemplate;
 
+use crate::gui::tolerance::{
+    DEFAULT_TOLERANCE_PERCENT, ShapeTolerance, ToleranceEditMode, TolerancePercentState,
+    shape_tolerance_from_percent, shape_tolerance_percent,
+};
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShapePreprocessingForm {
     pub low_threshold: String,
@@ -43,6 +45,8 @@ pub struct ShapeTemplateMatchForm {
     pub maximum_match_distance: String,
     pub minimum_edge_coverage: String,
     pub maximum_missing_ratio: String,
+    pub tolerance_edit_mode: ToleranceEditMode,
+    pub tolerance_percent_state: TolerancePercentState,
 }
 
 impl Default for ShapeTemplateMatchForm {
@@ -56,9 +60,20 @@ impl Default for ShapeTemplateMatchForm {
             maximum_translation_x_px: RECOMMENDED_MAXIMUM_TRANSLATION_X_PX.to_string(),
             maximum_translation_y_px: RECOMMENDED_MAXIMUM_TRANSLATION_Y_PX.to_string(),
             maximum_rotation_deg: RECOMMENDED_MAXIMUM_ROTATION_DEG.to_string(),
-            maximum_match_distance: RECOMMENDED_MAXIMUM_MATCH_DISTANCE.to_string(),
-            minimum_edge_coverage: RECOMMENDED_MINIMUM_EDGE_COVERAGE.to_string(),
-            maximum_missing_ratio: RECOMMENDED_MAXIMUM_MISSING_RATIO.to_string(),
+            maximum_match_distance: shape_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .maximum_match_distance
+                .to_string(),
+            minimum_edge_coverage: shape_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .minimum_edge_coverage
+                .to_string(),
+            maximum_missing_ratio: shape_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .maximum_missing_ratio
+                .to_string(),
+            tolerance_edit_mode: ToleranceEditMode::Simplified,
+            tolerance_percent_state: TolerancePercentState::Mapped(DEFAULT_TOLERANCE_PERCENT),
         }
     }
 }
@@ -107,6 +122,21 @@ impl ShapeTemplateMatchForm {
     pub fn from_parameters(parameters: &ParameterValue) -> Result<Self, AuthoringError> {
         let parsed = parse_authoring_parameters(parameters)?;
         Ok(Self::from_parsed(&parsed))
+    }
+
+    pub fn set_tolerance_edit_mode(&mut self, mode: ToleranceEditMode) {
+        self.tolerance_edit_mode = mode;
+    }
+
+    pub fn set_tolerance_percent(&mut self, percent: u8) -> bool {
+        let Some(mapped) = shape_tolerance_from_percent(percent) else {
+            return false;
+        };
+        self.maximum_match_distance = mapped.maximum_match_distance.to_string();
+        self.minimum_edge_coverage = mapped.minimum_edge_coverage.to_string();
+        self.maximum_missing_ratio = mapped.maximum_missing_ratio.to_string();
+        self.tolerance_percent_state = TolerancePercentState::Mapped(percent);
+        true
     }
 
     pub(crate) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
@@ -195,6 +225,12 @@ impl ShapeTemplateMatchForm {
     fn from_parsed(parsed: &ShapeTemplateMatchParameters) -> Self {
         let roi = parsed.search_roi;
         let matches = parsed.match_parameters;
+        let tolerance_percent_state = shape_tolerance_percent(ShapeTolerance {
+            maximum_match_distance: matches.maximum_match_distance,
+            minimum_edge_coverage: matches.minimum_edge_coverage,
+            maximum_missing_ratio: matches.maximum_missing_ratio,
+        })
+        .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped);
         Self {
             search_roi_x: roi.x.to_string(),
             search_roi_y: roi.y.to_string(),
@@ -210,6 +246,8 @@ impl ShapeTemplateMatchForm {
             maximum_match_distance: matches.maximum_match_distance.to_string(),
             minimum_edge_coverage: matches.minimum_edge_coverage.to_string(),
             maximum_missing_ratio: matches.maximum_missing_ratio.to_string(),
+            tolerance_edit_mode: ToleranceEditMode::Simplified,
+            tolerance_percent_state,
         }
     }
 }
@@ -337,5 +375,90 @@ mod tests {
             ),
             (1280, 720, 32)
         );
+    }
+
+    #[test]
+    fn tolerance_shape_default_mapped_custom_and_mode_switch_preserve_all_parameters() {
+        assert_eq!(
+            ShapeTemplateMatchForm::default().tolerance_percent_state,
+            TolerancePercentState::Mapped(50)
+        );
+        let template =
+            ShapeTemplate::new(1280, 720, (0..32).map(|x| EdgePoint { x, y: 1 }).collect())
+                .unwrap();
+        let mut mapped = complete();
+        mapped.preprocessing.low_threshold = "113".into();
+        mapped.preprocessing.high_threshold = "225".into();
+        mapped.maximum_translation_x_px = "14".into();
+        mapped.maximum_translation_y_px = "13".into();
+        mapped.maximum_rotation_deg = "4.5".into();
+        assert!(mapped.set_tolerance_percent(73));
+        let original = build_new_parameters(&template, mapped.authoring_values().unwrap()).unwrap();
+        let mut loaded = ShapeTemplateMatchForm::from_parameters(&original).unwrap();
+        assert_eq!(
+            loaded.tolerance_percent_state,
+            TolerancePercentState::Mapped(73)
+        );
+        loaded.set_tolerance_edit_mode(ToleranceEditMode::Detailed);
+        loaded.set_tolerance_edit_mode(ToleranceEditMode::Simplified);
+        assert_eq!(
+            build_new_parameters(&template, loaded.authoring_values().unwrap()).unwrap(),
+            original
+        );
+
+        loaded.maximum_missing_ratio = "0.333".into();
+        let custom = build_new_parameters(&template, loaded.authoring_values().unwrap()).unwrap();
+        let custom_loaded = ShapeTemplateMatchForm::from_parameters(&custom).unwrap();
+        assert_eq!(
+            custom_loaded.tolerance_percent_state,
+            TolerancePercentState::Custom
+        );
+        assert_eq!(
+            build_new_parameters(&template, custom_loaded.authoring_values().unwrap()).unwrap(),
+            custom
+        );
+    }
+
+    #[test]
+    fn setting_shape_tolerance_changes_only_three_mapped_fields() {
+        let mut form = complete();
+        form.search_roi_x = "0.125".into();
+        form.preprocessing.low_threshold = "113".into();
+        form.preprocessing.high_threshold = "225".into();
+        form.maximum_translation_x_px = "14".into();
+        form.maximum_translation_y_px = "13".into();
+        form.maximum_rotation_deg = "4.5".into();
+        let before = form.clone();
+        assert!(form.set_tolerance_percent(80));
+        assert_eq!(
+            (
+                &form.search_roi_x,
+                &form.search_roi_y,
+                &form.search_roi_width,
+                &form.search_roi_height
+            ),
+            (
+                &before.search_roi_x,
+                &before.search_roi_y,
+                &before.search_roi_width,
+                &before.search_roi_height
+            )
+        );
+        assert_eq!(form.preprocessing, before.preprocessing);
+        assert_eq!(
+            form.maximum_translation_x_px,
+            before.maximum_translation_x_px
+        );
+        assert_eq!(
+            form.maximum_translation_y_px,
+            before.maximum_translation_y_px
+        );
+        assert_eq!(form.maximum_rotation_deg, before.maximum_rotation_deg);
+        assert_eq!(form.maximum_match_distance, "4.800000000000001");
+        assert_eq!(form.minimum_edge_coverage, "0.6319999999999999");
+        assert_eq!(form.maximum_missing_ratio, "0.36800000000000005");
+        let after_valid = form.clone();
+        assert!(!form.set_tolerance_percent(101));
+        assert_eq!(form, after_valid);
     }
 }

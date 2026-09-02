@@ -135,6 +135,8 @@ mod tests {
             tolerance_h_deg: "0".into(),
             tolerance_s: "0".into(),
             tolerance_v: "0".into(),
+            tolerance_edit_mode: crate::gui::tolerance::ToleranceEditMode::Detailed,
+            tolerance_percent_state: crate::gui::tolerance::TolerancePercentState::Mapped(0),
         }
         .parameters()
         .unwrap()

@@ -22,6 +22,7 @@ mod shape_authoring_view;
 mod shutdown;
 mod stage_selection;
 mod texts;
+pub mod tolerance;
 mod update;
 #[cfg(test)]
 mod update_tests;

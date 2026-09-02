@@ -7,6 +7,10 @@ pub use shape_form::{
     ShapeTemplateSummary,
 };
 
+use crate::gui::tolerance::{
+    ColorTolerance, DEFAULT_TOLERANCE_PERCENT, ToleranceEditMode, TolerancePercentState,
+    color_tolerance_from_percent, color_tolerance_percent,
+};
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
     domain::id::{OperatorId, StageId},
@@ -27,6 +31,8 @@ pub struct ColorMeanMatchForm {
     pub tolerance_h_deg: String,
     pub tolerance_s: String,
     pub tolerance_v: String,
+    pub tolerance_edit_mode: ToleranceEditMode,
+    pub tolerance_percent_state: TolerancePercentState,
 }
 
 impl Default for ColorMeanMatchForm {
@@ -39,12 +45,20 @@ impl Default for ColorMeanMatchForm {
             target_h_deg: String::new(),
             target_s: String::new(),
             target_v: String::new(),
-            tolerance_h_deg:
-                crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_H_DEG.to_string(),
-            tolerance_s: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_S
+            tolerance_h_deg: color_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .h_deg
                 .to_string(),
-            tolerance_v: crate::scheme::operators::color_mean_match::RECOMMENDED_TOLERANCE_V
+            tolerance_s: color_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .s
                 .to_string(),
+            tolerance_v: color_tolerance_from_percent(DEFAULT_TOLERANCE_PERCENT)
+                .expect("the default percentage is in range")
+                .v
+                .to_string(),
+            tolerance_edit_mode: ToleranceEditMode::Simplified,
+            tolerance_percent_state: TolerancePercentState::Mapped(DEFAULT_TOLERANCE_PERCENT),
         }
     }
 }
@@ -75,6 +89,21 @@ impl ColorMeanMatchForm {
         let roi = object(field(root, "roi")?)?;
         let target = object(field(root, "target")?)?;
         let tolerance = object(field(root, "tolerance")?)?;
+        let tolerance_h_deg = float_text(field(tolerance, "h_deg")?)?;
+        let tolerance_s = float_text(field(tolerance, "s")?)?;
+        let tolerance_v = float_text(field(tolerance, "v")?)?;
+        let tolerance_percent_state = [
+            tolerance_h_deg.parse().ok(),
+            tolerance_s.parse().ok(),
+            tolerance_v.parse().ok(),
+        ];
+        let tolerance_percent_state = match tolerance_percent_state {
+            [Some(h_deg), Some(s), Some(v)] => {
+                color_tolerance_percent(ColorTolerance { h_deg, s, v })
+                    .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped)
+            }
+            _ => TolerancePercentState::Custom,
+        };
         Some(Self {
             roi_x: float_text(field(roi, "x")?)?,
             roi_y: float_text(field(roi, "y")?)?,
@@ -83,10 +112,27 @@ impl ColorMeanMatchForm {
             target_h_deg: float_text(field(target, "h_deg")?)?,
             target_s: float_text(field(target, "s")?)?,
             target_v: float_text(field(target, "v")?)?,
-            tolerance_h_deg: float_text(field(tolerance, "h_deg")?)?,
-            tolerance_s: float_text(field(tolerance, "s")?)?,
-            tolerance_v: float_text(field(tolerance, "v")?)?,
+            tolerance_h_deg,
+            tolerance_s,
+            tolerance_v,
+            tolerance_edit_mode: ToleranceEditMode::Simplified,
+            tolerance_percent_state,
         })
+    }
+
+    pub fn set_tolerance_edit_mode(&mut self, mode: ToleranceEditMode) {
+        self.tolerance_edit_mode = mode;
+    }
+
+    pub fn set_tolerance_percent(&mut self, percent: u8) -> bool {
+        let Some(mapped) = color_tolerance_from_percent(percent) else {
+            return false;
+        };
+        self.tolerance_h_deg = mapped.h_deg.to_string();
+        self.tolerance_s = mapped.s.to_string();
+        self.tolerance_v = mapped.v.to_string();
+        self.tolerance_percent_state = TolerancePercentState::Mapped(percent);
+        true
     }
 
     pub(super) fn set_roi(&mut self, roi: crate::gui::preview_geometry::NormalizedRect) {
@@ -267,6 +313,8 @@ mod tests {
             tolerance_h_deg: "10.0".into(),
             tolerance_s: "0.1".into(),
             tolerance_v: "0.2".into(),
+            tolerance_edit_mode: ToleranceEditMode::Detailed,
+            tolerance_percent_state: TolerancePercentState::Custom,
         }
     }
 
@@ -293,6 +341,67 @@ mod tests {
         assert_eq!(rebuilt.tolerance_h_deg, "10");
         assert_eq!(rebuilt.tolerance_s, "0.1");
         assert_eq!(rebuilt.tolerance_v, "0.2");
+    }
+
+    #[test]
+    fn tolerance_default_mapped_load_custom_load_and_local_switch_preserve_fields() {
+        let default = ColorMeanMatchForm::default();
+        assert_eq!(
+            default.tolerance_percent_state,
+            TolerancePercentState::Mapped(50)
+        );
+        assert_eq!(default.tolerance_edit_mode, ToleranceEditMode::Simplified);
+        let mut mapped = complete_form();
+        assert!(mapped.set_tolerance_percent(73));
+        let mapped_parameters = mapped.parameters().unwrap();
+        let mut loaded = ColorMeanMatchForm::from_parameters(&mapped_parameters).unwrap();
+        assert_eq!(
+            loaded.tolerance_percent_state,
+            TolerancePercentState::Mapped(73)
+        );
+        assert_eq!(loaded.parameters().unwrap(), mapped_parameters);
+        let custom_parameters = complete_form().parameters().unwrap();
+        loaded = ColorMeanMatchForm::from_parameters(&custom_parameters).unwrap();
+        assert_eq!(
+            loaded.tolerance_percent_state,
+            TolerancePercentState::Custom
+        );
+        let before = loaded.parameters().unwrap();
+        loaded.set_tolerance_edit_mode(ToleranceEditMode::Detailed);
+        loaded.set_tolerance_edit_mode(ToleranceEditMode::Simplified);
+        assert_eq!(loaded.parameters().unwrap(), before);
+        assert_eq!(before, custom_parameters);
+    }
+
+    #[test]
+    fn setting_color_tolerance_changes_only_three_mapped_fields() {
+        let mut form = complete_form();
+        let before = form.clone();
+        assert!(form.set_tolerance_percent(80));
+        assert_eq!(
+            (&form.roi_x, &form.roi_y, &form.roi_width, &form.roi_height),
+            (
+                &before.roi_x,
+                &before.roi_y,
+                &before.roi_width,
+                &before.roi_height
+            )
+        );
+        assert_eq!(
+            (&form.target_h_deg, &form.target_s, &form.target_v),
+            (&before.target_h_deg, &before.target_s, &before.target_v)
+        );
+        assert_eq!(
+            (&form.tolerance_h_deg, &form.tolerance_s, &form.tolerance_v),
+            (
+                &"24".into(),
+                &"0.16000000000000003".into(),
+                &"0.16000000000000003".into()
+            )
+        );
+        let after_valid = form.clone();
+        assert!(!form.set_tolerance_percent(101));
+        assert_eq!(form, after_valid);
     }
 
     #[test]
