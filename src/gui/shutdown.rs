@@ -64,6 +64,8 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.edit_error = None;
     shell.insert_form = ColorMeanMatchForm::default();
     shell.new_stage_editor = None;
+    shell.selected_new_operator = None;
+    shell.pending_insert_stage_id = None;
     shell.selected_expression_path.clear();
     shell.stage_selection.clear();
     shell.color_extraction = ColorExtractionState::Idle;

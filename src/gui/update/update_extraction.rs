@@ -73,20 +73,62 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 }
             }
         }
-        Message::BeginNewColor => {
+        Message::SelectNewOperator(operator_id) => {
+            if shell.new_stage_editor.is_none() && !operator_editor::editor_locked(shell) {
+                shell.selected_new_operator = Some(operator_id);
+                shell.notice = None;
+            }
+            Task::none()
+        }
+        Message::AddSelectedOperator => {
             if operator_editor::editor_locked(shell)
                 || shell.new_stage_editor.is_some()
                 || shell.shape_authoring.is_active()
             {
                 return Task::none();
             }
-            shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
-            shell.insert_form = ColorMeanMatchForm::default();
-            shell.insert_display_name = operator_editor::OperatorEditorKind::ColorMeanMatch
-                .default_display_name()
-                .into();
-            shell.roi_selection.cancel();
-            shell.notice = Some("请填写颜色参数，可在预览中框选 ROI".into());
+            let Some(operator_id) = shell.selected_new_operator.as_ref() else {
+                return Task::none();
+            };
+            match operator_editor::OperatorEditorKind::from_operator_id(operator_id.as_str()) {
+                Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
+                    shell.new_stage_editor =
+                        Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+                    shell.insert_form = ColorMeanMatchForm::default();
+                    shell.insert_display_name = operator_editor::OperatorEditorKind::ColorMeanMatch
+                        .default_display_name()
+                        .into();
+                    shell.roi_selection.cancel();
+                    shell.notice = Some("请填写颜色参数，可在预览中框选 ROI".into());
+                }
+                Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) => {
+                    let Some(Screen::Edit(screen)) = shell
+                        .started
+                        .as_ref()
+                        .map(|runtime| &runtime.snapshot.screen)
+                    else {
+                        return Task::none();
+                    };
+                    if shell.shape_authoring.begin_new_roi(
+                        screen.mode_session_id,
+                        screen.draft.draft_version,
+                        !matches!(shell.color_extraction, ColorExtractionState::Idle),
+                    ) {
+                        shell.new_stage_editor =
+                            Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
+                        shell.shape_form = ShapeTemplateMatchForm::default();
+                        shell.shape_display_name =
+                            operator_editor::OperatorEditorKind::ShapeTemplateMatch
+                                .default_display_name()
+                                .into();
+                        shell.roi_selection.cancel();
+                        shell.notice = Some("请填写轮廓参数和搜索区域，再明确点击提取".into());
+                    }
+                }
+                None => {
+                    shell.notice = Some("当前版本不支持该算子的新增表单".into());
+                }
+            }
             Task::none()
         }
         Message::CancelNewStage => {
@@ -94,27 +136,8 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             shell.color_extraction.cancel();
             shell.shape_authoring.cancel();
             shell.roi_selection.cancel();
-            Task::none()
-        }
-        Message::BeginNewShape => {
-            let Some(Screen::Edit(screen)) = shell.started.as_ref().map(|r| &r.snapshot.screen)
-            else {
-                return Task::none();
-            };
-            if shell.shape_authoring.begin_new_roi(
-                screen.mode_session_id,
-                screen.draft.draft_version,
-                !matches!(shell.color_extraction, ColorExtractionState::Idle),
-            ) {
-                shell.new_stage_editor =
-                    Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
-                shell.shape_form = ShapeTemplateMatchForm::default();
-                shell.shape_display_name = operator_editor::OperatorEditorKind::ShapeTemplateMatch
-                    .default_display_name()
-                    .into();
-                shell.roi_selection.cancel();
-                shell.notice = Some("请填写轮廓参数和搜索区域，再明确点击提取".into());
-            }
+            shell.selected_new_operator = None;
+            shell.pending_insert_stage_id = None;
             Task::none()
         }
         Message::EditShapeField(field, value) => {
@@ -340,9 +363,10 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
     if !began {
         return Task::none();
     }
-    if candidate.optional_source_stage_id.is_none() {
-        shell.new_stage_editor = None;
-        shell.roi_selection.cancel();
+    if candidate.optional_source_stage_id.is_none()
+        && let DraftMutation::InsertStage { stage, .. } = &mutation
+    {
+        shell.pending_insert_stage_id = Some(stage.stage_id.clone());
     }
     update(shell, Message::SubmitMutation(mutation))
 }

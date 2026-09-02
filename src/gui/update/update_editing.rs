@@ -119,8 +119,9 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             };
             match operator_editor::insert_stage_mutation(&screen.draft, request) {
                 Ok(mutation) => {
-                    shell.new_stage_editor = None;
-                    shell.roi_selection.cancel();
+                    if let DraftMutation::InsertStage { stage, .. } = &mutation {
+                        shell.pending_insert_stage_id = Some(stage.stage_id.clone());
+                    }
                     update(shell, Message::SubmitMutation(mutation))
                 }
                 Err(error) => {

@@ -22,7 +22,7 @@
 | 用户手工测试门禁 A | 完成（1 项未验证） | 用户在开发机+开发摄像头执行；除后端初始化失败场景无法制造外，其余项目通过 |
 | WU4 | 完成 | 监督者已验收；`gui::tolerance` 确定性映射/识别及两个表单状态与逐字段保持测试通过 |
 | WU5 | 完成 | 监督者已验收；两算子简化/详细与整数百分比 GUI、本地零 Task 更新及单 ReplaceStageParameters 保存 |
-| WU6 | 待执行 | 见覆盖矩阵 |
+| WU6 | 完成 | 监督者已验收；目录驱动统一入口、已知/未知分派、失败保留与 StageId 快照观察协议 |
 | Reviewer 检查点 B | 待执行 | WU4～WU6 累计 diff 与协议证据 |
 | WU7 | 待执行 | 逐项回填本矩阵具体测试名和用户结论 |
 | 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
@@ -52,10 +52,10 @@
 | C17 | 百分比仅 GUI；默认 50%；自定义加载/切换零修改 | `edit_views.rs::color_form_view`、`shape_authoring_view.rs::view`、WU4 表单状态、`update_editing`/`update_extraction` 本地消息；WU4～WU5 | `tolerance_default_mapped_load_custom_load_and_local_switch_preserve_fields`、`tolerance_shape_default_mapped_custom_and_mode_switch_preserve_all_parameters`、`custom_tolerance_mode_switch_remains_custom_and_preserves_every_field` | WU7-2～WU7-5 |
 | C18 | 主动改百分比只替换三字段，详细模式保留全部权威字段 | `color_form_view`/`shape_authoring_view::view` 模式分支；`Set*TolerancePercent` → WU4 `set_tolerance_percent`；WU4～WU5 | `setting_color_tolerance_changes_only_three_mapped_fields`、`setting_shape_tolerance_changes_only_three_mapped_fields`、`tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields` | WU7-3、WU7-5 |
 | C19 | 提交仍为一次 ReplaceStageParameters 和 draft_version 协议 | `update_editing::SubmitStageParameters`、`update_extraction::SubmitShapeParameters` → `SubmitMutation`；既有 `ModifyObservation` 响应/快照协议；WU5 | `tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields`（本地零 Task/零在途）；`each_submit_constructs_exactly_one_mutation`；既有 GUI modify response/snapshot 回归 | WU7-3～WU7-5 |
-| C20 | 新增候选完全来自目录，保持顺序/显示名/OperatorId，初始不选 | `edit_views.rs`、`operator_editor.rs`；WU6 | 目录注入顺序、显示名、无选择禁用测试 | WU7-6、WU7-7 |
-| C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | GUI editing/extraction update；WU6 | 两算子可达、旧顶层消息/入口不可达测试 | WU7-2、WU7-6 |
-| C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor.rs` 与 view；WU6 | 注入未知目录项并断言零 mutation/明确提示 | WU7-7 |
-| C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | GUI ModifyObservation/update；WU6 | 成功快照先后、版本冲突、失败保留表单/ROI/候选/草稿测试 | WU7-6、WU7-7 |
+| C20 | 新增候选完全来自目录，保持顺序/显示名/OperatorId，初始不选 | `edit_views::edit_content`、`operator_editor::{choices,OperatorChoice}`；WU6 | `catalog_choices_preserve_injected_order_display_names_and_typed_ids`、`only_specialized_new_stage_operators_are_enabled` | WU7-6、WU7-7 |
+| C21 | 两已知算子进入专用流程且默认 50%，无重复旧入口 | `Message::{SelectNewOperator,AddSelectedOperator}`、`update_extraction::update_extraction`；WU6 | `begin_new_shape_resets_stale_existing_values_once_to_production_defaults`、`only_specialized_new_stage_operators_are_enabled`；结构断言：`BeginNewColor`/`BeginNewShape` 消息已删除 | WU7-2、WU7-6 |
+| C22 | 未知专用表单项显示但禁用，不伪造参数 | `operator_editor::supports_new_stage`、`edit_views::edit_content`；WU6 | `catalog_choices_preserve_injected_order_display_names_and_typed_ids`、`only_specialized_new_stage_operators_are_enabled` | WU7-7 |
+| C23 | 新增成功观察目标版本后按新 StageId 选择；失败完整保留 | `Shell::pending_insert_stage_id`、`update::complete_pending_insert`、`refresh::latest_values`、`ModifyObservation`；WU6 | `modify_response_waits_for_authoritative_snapshot`、`shape_insert_response_and_snapshot_order_selects_inserted_stage_id`、`modify_failure_rebuilds_form_from_authoritative_snapshot` | WU7-6、WU7-7 |
 | C24 | 集成回归和配置保存重载保持具体参数 | WU7；受影响集成测试 | `production_workflow`、`edit_workflow_stage2` 中具名场景及 WU7 完整质量门禁 | WU7-5、WU7-6、WU7-8 |
 | C25 | 最终规约、实现、证据一致且无废弃入口/无关改动 | 本矩阵、正式规约、累计 diff；WU7 | WU7 按 C01～C24 回填具体函数名并执行 lint/test/diff 门禁 | 用户全部结果与最终 Reviewer 结论 |
 
@@ -86,3 +86,4 @@
 - WU4 自动验证：`cargo test tolerance`（11 个匹配测试）、`cargo test gui::form`（14 个匹配测试）通过；计划原过滤器 `cargo test gui::shape_form` 匹配 0 个测试，实际轮廓测试路径由 `cargo test gui::form::shape_form` 覆盖（5 个匹配测试）；fmt/clippy/diff 门禁通过。监督者已验收，C19 仍待 WU5。
 - WU5 实现：颜色与轮廓编辑区增加简化/详细按钮；简化模式使用固定 `0..=100` 整数候选并明确显示 Mapped 百分比或“自定义”，详细模式保留全部原权威字段。模式与百分比消息只改本地表单并返回零 Task；显式更新仍走既有单次 `ReplaceStageParameters`、在途锁与 `ModifyObservation` 响应/快照协议。未实施 WU6。
 - WU5 自动验证：`cargo test gui`（136 个库匹配测试及 1 个匹配集成测试）、`cargo clippy --all-targets --all-features -- -D warnings`、fmt/diff 门禁通过；监督者补跑 `cargo test --test edit_workflow_stage2`（1 项）通过。监督者已验收。
+- WU6 实现：`OperatorEditorCatalog.entries` 通过 `operator_editor::choices` 保序映射为显示名和类型化 `OperatorId`；统一选择/添加消息按已知 ID 进入颜色或轮廓专用流程，未知项显示但禁用；原 `BeginNewColor`/`BeginNewShape` 顶层消息和按钮删除。Insert 在响应与目标 `draft_version` 快照均观察后，以记录的 `StageId` 选择并打开对应面板；失败保留选择和新增状态，取消/离开/关机清理且不提交 mutation。`cargo test gui`（138 个匹配测试）、`cargo test gui::operator_editor`（3 项）、`cargo test --test edit_workflow_stage2`（1 项）、Clippy/fmt/diff 门禁通过；监督者已验收。

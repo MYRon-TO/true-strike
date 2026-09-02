@@ -14,6 +14,10 @@ fn edit_content<'a>(
     available_width: f32,
 ) -> Element<'a, Message> {
     let locked = operator_editor::editor_locked(shell);
+    let catalog = shell
+        .started
+        .as_ref()
+        .map(|runtime| runtime._editor_catalog.as_ref());
     let Some(form) = shell.edit_form.as_ref() else {
         return container(text("正在等待完整草稿信息…"))
             .center(Length::Fill)
@@ -68,16 +72,32 @@ fn edit_content<'a>(
     stage_list = stage_list.push(text("新增检测阶段").size(18));
     match shell.new_stage_editor {
         None => {
-            stage_list = stage_list.push(
-                row![
-                    button("开始新增颜色")
-                        .on_press_maybe((!locked).then_some(Message::BeginNewColor)),
-                    button("开始新增轮廓")
-                        .on_press_maybe((!locked).then_some(Message::BeginNewShape)),
-                ]
-                .spacing(6)
-                .wrap(),
-            );
+            if let Some(catalog) = catalog {
+                let choices = operator_editor::choices(catalog);
+                let selected = shell.selected_new_operator.as_ref().and_then(|selected| {
+                    choices
+                        .iter()
+                        .find(|choice| &choice.operator_id == selected)
+                        .cloned()
+                });
+                let supported = shell
+                    .selected_new_operator
+                    .as_ref()
+                    .is_some_and(operator_editor::supports_new_stage);
+                stage_list = stage_list
+                    .push(
+                        iced::widget::pick_list(choices, selected, |choice| {
+                            Message::SelectNewOperator(choice.operator_id)
+                        })
+                        .placeholder("请选择算子"),
+                    )
+                    .push(button("添加").on_press_maybe(
+                        (!locked && supported).then_some(Message::AddSelectedOperator),
+                    ));
+                if shell.selected_new_operator.is_some() && !supported {
+                    stage_list = stage_list.push(text("当前版本不支持该算子的新增表单"));
+                }
+            }
         }
         Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
             stage_list = stage_list
@@ -183,10 +203,6 @@ fn edit_content<'a>(
         },
     );
 
-    let catalog = shell
-        .started
-        .as_ref()
-        .map(|runtime| runtime._editor_catalog.as_ref());
     let scheme_editor = column![
         text("方案与判定规则").size(20),
         row![

@@ -120,9 +120,9 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::ColorTargetExtracted(_)
         | Message::CancelColorTarget
         | Message::ConfirmColorTarget
-        | Message::BeginNewColor
+        | Message::SelectNewOperator(_)
+        | Message::AddSelectedOperator
         | Message::CancelNewStage
-        | Message::BeginNewShape
         | Message::EditShapeField(..)
         | Message::SetShapeToleranceMode(_)
         | Message::SetShapeTolerancePercent(_)
@@ -208,6 +208,28 @@ fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     {
         shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
         shell.selected_expression_path.clear();
+    }
+    if succeeded {
+        complete_pending_insert(shell);
+    }
+}
+
+pub(super) fn complete_pending_insert(shell: &mut Shell) {
+    let Some(stage_id) = shell.pending_insert_stage_id.clone() else {
+        return;
+    };
+    let exists = shell
+        .edit_form
+        .as_ref()
+        .is_some_and(|form| form.stages.iter().any(|stage| stage.stage_id == stage_id));
+    if exists {
+        shell.stage_selection.select(stage_id);
+        shell.pending_insert_stage_id = None;
+        shell.selected_new_operator = None;
+        shell.new_stage_editor = None;
+        shell.color_extraction.cancel();
+        shell.shape_authoring.cancel();
+        shell.roi_selection.cancel();
     }
 }
 

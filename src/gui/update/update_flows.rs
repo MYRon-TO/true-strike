@@ -168,6 +168,8 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.color_extraction = ColorExtractionState::Idle;
             shell.insert_form = ColorMeanMatchForm::default();
             shell.new_stage_editor = None;
+            shell.selected_new_operator = None;
+            shell.pending_insert_stage_id = None;
             update_session::clear_home_camera(shell);
             shell.notice = None;
             shell.presentation = None;

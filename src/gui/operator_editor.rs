@@ -1,6 +1,33 @@
 //! Shared GUI contracts for operator-specific stage editors.
 
 use super::*;
+use crate::domain::id::OperatorId;
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct OperatorChoice {
+    pub(super) operator_id: OperatorId,
+    pub(super) display_name: String,
+}
+
+impl std::fmt::Display for OperatorChoice {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.display_name)
+    }
+}
+
+pub(super) fn choices(catalog: &crate::scheme::OperatorEditorCatalog) -> Vec<OperatorChoice> {
+    catalog
+        .entries()
+        .map(|entry| OperatorChoice {
+            operator_id: entry.operator_id.clone(),
+            display_name: entry.display_name.clone(),
+        })
+        .collect()
+}
+
+pub(super) fn supports_new_stage(operator_id: &OperatorId) -> bool {
+    OperatorEditorKind::from_operator_id(operator_id.as_str()).is_some()
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum OperatorEditorKind {
@@ -122,4 +149,79 @@ where
         .spacing(4)
         .wrap()
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scheme::{OperatorEditorCatalog, OperatorEditorEntry};
+
+    fn operator_id(value: &str) -> OperatorId {
+        OperatorId::new(value).unwrap()
+    }
+
+    #[test]
+    fn catalog_choices_preserve_injected_order_display_names_and_typed_ids() {
+        let catalog = OperatorEditorCatalog::from_entries_for_test(vec![
+            OperatorEditorEntry {
+                operator_id: operator_id("shape_template_match"),
+                display_name: "先显示轮廓".into(),
+                decision_fields: vec![],
+            },
+            OperatorEditorEntry {
+                operator_id: operator_id("future_operator"),
+                display_name: "未来算子".into(),
+                decision_fields: vec![],
+            },
+        ]);
+        let values = choices(&catalog);
+        assert_eq!(values[0].display_name, "先显示轮廓");
+        assert_eq!(values[0].operator_id, operator_id("shape_template_match"));
+        assert_eq!(values[1].display_name, "未来算子");
+        assert_eq!(values[1].operator_id, operator_id("future_operator"));
+    }
+
+    #[test]
+    fn only_specialized_new_stage_operators_are_enabled() {
+        assert!(supports_new_stage(&operator_id("color_mean_match")));
+        assert!(supports_new_stage(&operator_id("shape_template_match")));
+        assert!(!supports_new_stage(&operator_id("future_operator")));
+        assert!(Shell::default().selected_new_operator.is_none());
+    }
+
+    #[test]
+    fn unified_color_dispatch_uses_fifty_percent_and_unknown_dispatch_is_inert() {
+        let mut color = Shell {
+            selected_new_operator: Some(operator_id("color_mean_match")),
+            ..Shell::default()
+        };
+        assert_eq!(
+            update::update(&mut color, Message::AddSelectedOperator).units(),
+            0
+        );
+        assert_eq!(
+            color.insert_form.tolerance_percent_state,
+            crate::gui::tolerance::TolerancePercentState::Mapped(50)
+        );
+        assert_eq!(
+            color.new_stage_editor,
+            Some(OperatorEditorKind::ColorMeanMatch)
+        );
+        assert!(color.modify_observation.is_none());
+
+        let mut unknown = Shell {
+            selected_new_operator: Some(operator_id("future_operator")),
+            ..Shell::default()
+        };
+        assert_eq!(
+            update::update(&mut unknown, Message::AddSelectedOperator).units(),
+            0
+        );
+        assert_eq!(
+            unknown.notice.as_deref(),
+            Some("当前版本不支持该算子的新增表单")
+        );
+        assert!(unknown.new_stage_editor.is_none());
+        assert!(unknown.modify_observation.is_none());
+    }
 }

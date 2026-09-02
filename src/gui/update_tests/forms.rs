@@ -65,7 +65,11 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
     shell.shape_form.maximum_rotation_deg = "99".into();
     shell.shape_display_name = "stale existing name".into();
 
-    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    shell.selected_new_operator = Some(
+        crate::domain::id::OperatorId::new(shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID)
+            .unwrap(),
+    );
+    assert_eq!(update(&mut shell, Message::AddSelectedOperator).units(), 0);
     assert!(matches!(
         shell.shape_authoring,
         ShapeAuthoringState::SelectingNewStageRoi { .. }
@@ -78,7 +82,7 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
         Message::EditShapeField(ShapeField::MaximumRotation, "7".into()),
     );
     assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
-    assert_eq!(update(&mut shell, Message::BeginNewShape).units(), 0);
+    assert_eq!(update(&mut shell, Message::AddSelectedOperator).units(), 0);
     assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
     cleanup_shell(shell, barrier).await;
 }

@@ -100,7 +100,11 @@ async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
     );
     let _ = update(&mut shell, Message::CancelShapeAuthoring);
     assert!(matches!(shell.roi_selection, RoiSelection::Idle));
-    let _ = update(&mut shell, Message::BeginNewShape);
+    shell.selected_new_operator = Some(
+        crate::domain::id::OperatorId::new(shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID)
+            .unwrap(),
+    );
+    let _ = update(&mut shell, Message::AddSelectedOperator);
     let _ =
         interaction::handle(&mut shell, Message::RoiPressed(iced::Point::new(0.2, 0.2))).unwrap();
     assert!(matches!(

@@ -107,6 +107,20 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
                     shell.edit_error = None;
                     shell.selected_expression_path.clear();
+                    if let Some(stage_id) = shell.pending_insert_stage_id.clone()
+                        && screen
+                            .draft
+                            .stages
+                            .iter()
+                            .any(|stage| stage.stage_id == stage_id)
+                    {
+                        shell.stage_selection.select(stage_id);
+                        shell.pending_insert_stage_id = None;
+                        shell.selected_new_operator = None;
+                        shell.new_stage_editor = None;
+                        shell.color_extraction.cancel();
+                        shell.shape_authoring.cancel();
+                    }
                 }
             } else if shell
                 .edit_form
