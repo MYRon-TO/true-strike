@@ -4,15 +4,15 @@ use std::collections::HashSet;
 
 use crate::domain::id::{DecisionFieldId, StageId};
 
+use super::descriptor::{
+    OperatorConfigDescriptor, OperatorConfigRegistry, ParameterSchema, validate_parameters,
+};
 use super::error::{
     AppCommandError, ConfigLocation, DecisionRuleLocation, ParameterPath, ParameterPathSegment,
     StageLocation,
 };
 use super::expression::{ExpressionTypeEnvironment, ReferenceTypeError, check_expression};
 use super::model::{DecisionRule, InspectionSchemeConfig, ParameterValue};
-use super::registry::{
-    OperatorConfigDescriptor, OperatorConfigRegistry, ParameterSchema, validate_parameters,
-};
 
 pub fn validate_config(
     config: &InspectionSchemeConfig,

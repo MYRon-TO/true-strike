@@ -14,6 +14,10 @@ impl OperatorConfigRegistry for Registry {
             .iter()
             .find(|descriptor| &descriptor.operator_id == id)
     }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(self.0.iter())
+    }
 }
 
 fn field(name: &str, schema: ParameterSchema) -> ParameterField {
@@ -44,6 +48,7 @@ fn float_object(names: &[&str]) -> ParameterSchema {
 fn registry() -> Registry {
     let empty = |operator_id: &str| OperatorConfigDescriptor {
         operator_id: OperatorId::new(operator_id).unwrap(),
+        editor_display_name: operator_id.into(),
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object { fields: vec![] },
             schema_error_mapper: None,
@@ -56,6 +61,7 @@ fn registry() -> Registry {
     Registry(vec![
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("color_mean_match").unwrap(),
+            editor_display_name: "Color".into(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![
@@ -81,6 +87,7 @@ fn registry() -> Registry {
         empty("noop"),
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("source").unwrap(),
+            editor_display_name: "Source".into(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object { fields: vec![] },
                 schema_error_mapper: None,
@@ -95,6 +102,7 @@ fn registry() -> Registry {
         },
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("consumer").unwrap(),
+            editor_display_name: "Consumer".into(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![field(

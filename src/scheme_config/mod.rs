@@ -1,0 +1,23 @@
+//! Declarative scheme configuration domain.
+
+pub mod codec;
+pub mod descriptor;
+pub mod error;
+pub mod expression;
+pub mod model;
+pub mod mutation;
+pub(crate) mod storage;
+pub mod validation;
+
+pub use codec::{ConfigDecodeError, decode, encode};
+pub use descriptor::{
+    OperatorConfigDescriptor, OperatorConfigRegistry, OperatorDescriptorCatalog, ParameterContract,
+    ParameterValidationError, ParameterValidationRule,
+};
+pub use error::*;
+pub use expression::*;
+pub use model::*;
+pub use mutation::apply_draft_mutation;
+pub use validation::validate_config;
+
+pub use crate::execution_contracts::descriptor::{FloatBound, ParameterField, ParameterSchema};

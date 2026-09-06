@@ -3,10 +3,10 @@
 use crate::domain::id::StageId;
 
 use super::ExpressionType;
+use super::descriptor::{OperatorConfigRegistry, validate_parameters};
 use super::error::{AppCommandError, ConfigLocation, DecisionRuleLocation, StageLocation};
 use super::expression::{FieldCheck, check_expression_fields};
 use super::model::{DecisionRule, DraftMutation, InspectionSchemeConfig, StageConfig};
-use super::registry::{OperatorConfigRegistry, validate_parameters};
 use super::validation::validate_stage_display_name;
 
 /// Applies one mutation to a cloned configuration and returns the complete candidate.
@@ -217,7 +217,7 @@ fn validate_stage_definition(
 
 fn validate_parameter_value(
     index: usize,
-    descriptor: &super::registry::OperatorConfigDescriptor,
+    descriptor: &super::descriptor::OperatorConfigDescriptor,
     parameters: &super::model::ParameterValue,
 ) -> Result<(), AppCommandError> {
     validate_parameters(

@@ -279,6 +279,7 @@ pub fn descriptor() -> OperatorDescriptor {
     OperatorDescriptor {
         config: OperatorConfigDescriptor {
             operator_id: operator_id(),
+            editor_display_name: "ROI 颜色均值匹配".into(),
             parameter_contract,
             stage_output_type: output_contract.stage_output_type.clone(),
             stage_output_fields: output_contract.stage_output_fields.clone(),
@@ -317,7 +318,6 @@ pub fn descriptor() -> OperatorDescriptor {
         },
         parameter_error_codes: parameter_error_descriptors(),
         artifact_error_codes: vec![],
-        editor_display_name: "ROI 颜色均值匹配".into(),
     }
 }
 

@@ -8,13 +8,13 @@ use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId};
 
+use super::descriptor::{OperatorConfigRegistry, ParameterSchema};
 use super::error::AppCommandError;
 use super::error::ConfigLoadPhase;
 use super::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64,
     InspectionSchemeConfig, ParameterValue, StageConfig,
 };
-use super::registry::{OperatorConfigRegistry, ParameterSchema};
 use super::validation::validate_config;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -121,7 +121,12 @@ fn nl(out: &mut String, indent: usize) {
     out.push_str(&"  ".repeat(indent));
 }
 
-fn parameter(out: &mut String, value: &ParameterValue, schema: &ParameterSchema, indent: usize) {
+pub(crate) fn parameter(
+    out: &mut String,
+    value: &ParameterValue,
+    schema: &ParameterSchema,
+    indent: usize,
+) {
     match (value, schema) {
         (ParameterValue::Null, _) => out.push_str("null"),
         (ParameterValue::Bool(v), _) => out.push_str(if *v { "true" } else { "false" }),
@@ -550,7 +555,3 @@ fn parameter_number(lexeme: &str) -> Result<ParameterValue, String> {
         .map(ParameterValue::Int64)
         .map_err(|_| "integer is outside i64 range".into())
 }
-
-#[cfg(test)]
-#[path = "codec_tests.rs"]
-mod tests;

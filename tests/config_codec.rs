@@ -104,6 +104,10 @@ impl OperatorConfigRegistry for Registry {
     fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
         (&self.0.operator_id == id).then_some(&self.0)
     }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(std::iter::once(&self.0))
+    }
 }
 
 fn registry() -> Registry {
@@ -114,6 +118,7 @@ fn registry() -> Registry {
     };
     Registry(OperatorConfigDescriptor {
         operator_id: OperatorId::new("codec_operator").unwrap(),
+        editor_display_name: "Codec".into(),
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object {
                 fields: vec![

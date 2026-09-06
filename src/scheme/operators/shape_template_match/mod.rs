@@ -386,7 +386,8 @@ pub fn descriptor() -> OperatorDescriptor {
     OperatorDescriptor {
         config: OperatorConfigDescriptor {
             operator_id: OperatorId::new(OPERATOR_ID).unwrap(),
-            parameter_contract,
+            editor_display_name: "轮廓模板匹配".into(),
+                parameter_contract,
             stage_output_type: output_contract.stage_output_type.clone(),
             stage_output_fields: output_contract.stage_output_fields.clone(),
             decision_fields: output_contract.decision_fields.clone(),
@@ -428,7 +429,6 @@ pub fn descriptor() -> OperatorDescriptor {
         },
         parameter_error_codes: contracts::parameter_error_descriptors(),
         artifact_error_codes: vec![],
-        editor_display_name: "轮廓模板匹配".into(),
     }
 }
 

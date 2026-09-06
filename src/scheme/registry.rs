@@ -1,11 +1,16 @@
 //! Read-only operator contracts used by configuration validation.
 
-use crate::domain::id::{OperatorId, ParameterFieldId, StageId, StageOutputFieldId};
+use crate::domain::id::OperatorId;
+#[cfg(test)]
+use crate::domain::id::{ParameterFieldId, StageOutputFieldId};
 use crate::execution_contracts::{ArtifactKind, DerivedArtifactDescriptor};
 
-use super::error::{ParameterPath, ParameterPathSegment};
-use super::model::{FiniteF64, ParameterValue};
+use super::error::ParameterPath;
+#[cfg(test)]
+use super::error::ParameterPathSegment;
+use super::model::ParameterValue;
 
+pub use crate::execution_contracts::descriptor::{FloatBound, ParameterField, ParameterSchema};
 pub use crate::execution_contracts::{
     ArtifactType, CancellationContract, CancellationObservationMode, DecisionFieldDescriptor,
     DefectDescriptor, DerivedArtifactRequirement, ExecutionContract, ExecutionErrorDescriptor,
@@ -14,94 +19,11 @@ pub use crate::execution_contracts::{
     VisualizationCoordinateSystem, VisualizationDescriptor, VisualizationGeometryKind,
     VisualizationSemantic,
 };
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FloatBound {
-    pub value: FiniteF64,
-    pub inclusive: bool,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ParameterSchema {
-    Bool,
-    Int64 {
-        minimum: Option<i64>,
-        maximum: Option<i64>,
-    },
-    Float64 {
-        minimum: Option<FloatBound>,
-        maximum: Option<FloatBound>,
-    },
-    String {
-        min_length: usize,
-        max_length: usize,
-    },
-    Enum {
-        variants: Vec<String>,
-    },
-    Object {
-        fields: Vec<ParameterField>,
-    },
-    Array {
-        item_schema: Box<ParameterSchema>,
-        min_items: usize,
-        max_items: usize,
-    },
-    StageOutputReference {
-        expected_stage_output_type: StageOutputType,
-        expected_field_type: ExpressionType,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ParameterField {
-    pub field_id: ParameterFieldId,
-    pub required: bool,
-    pub schema: ParameterSchema,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ParameterValidationError {
-    pub path: ParameterPath,
-    pub code: String,
-    pub diagnostic: String,
-}
-
-pub type ParameterValidationRule = fn(&ParameterValue) -> Result<(), ParameterValidationError>;
-pub type SchemaErrorMapper = fn(ParameterValidationError) -> ParameterValidationError;
-
-#[derive(Clone, Debug)]
-pub struct ParameterContract {
-    pub schema: ParameterSchema,
-    pub schema_error_mapper: Option<SchemaErrorMapper>,
-    pub validation_rules: Vec<ParameterValidationRule>,
-}
-
-impl PartialEq for ParameterContract {
-    fn eq(&self, other: &Self) -> bool {
-        self.schema == other.schema
-            && match (self.schema_error_mapper, other.schema_error_mapper) {
-                (Some(left), Some(right)) => std::ptr::fn_addr_eq(left, right),
-                (None, None) => true,
-                _ => false,
-            }
-            && self.validation_rules.len() == other.validation_rules.len()
-            && self
-                .validation_rules
-                .iter()
-                .zip(&other.validation_rules)
-                .all(|(left, right)| std::ptr::fn_addr_eq(*left, *right))
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct OperatorConfigDescriptor {
-    pub operator_id: OperatorId,
-    pub parameter_contract: ParameterContract,
-    pub stage_output_type: StageOutputType,
-    pub stage_output_fields: Vec<StageOutputFieldDescriptor>,
-    pub decision_fields: Vec<DecisionFieldDescriptor>,
-}
+pub(crate) use crate::scheme_config::descriptor::validate_parameters;
+pub use crate::scheme_config::descriptor::{
+    OperatorConfigDescriptor, OperatorConfigRegistry, OperatorDescriptorCatalog, ParameterContract,
+    ParameterValidationError, ParameterValidationRule, SchemaErrorMapper,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ParameterErrorDescriptor {
@@ -141,7 +63,6 @@ pub struct OperatorDescriptor {
     pub cancellation_contract: CancellationContract,
     pub parameter_error_codes: Vec<ParameterErrorDescriptor>,
     pub artifact_error_codes: Vec<String>,
-    pub editor_display_name: String,
 }
 
 /// Immutable after construction; intentionally has no mutation API.
@@ -221,15 +142,13 @@ impl OperatorConfigRegistry for OperatorRegistry {
         self.descriptor(operator_id)
             .map(|descriptor| &descriptor.config)
     }
-}
 
-pub trait OperatorConfigRegistry {
-    fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor>;
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(self.descriptors.iter().map(|descriptor| &descriptor.config))
+    }
 }
 
 mod validation;
-
-pub(crate) use validation::validate_parameters;
 
 #[cfg(test)]
 #[path = "registry_tests/mod.rs"]

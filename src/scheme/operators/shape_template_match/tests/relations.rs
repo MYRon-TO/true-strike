@@ -376,6 +376,10 @@ impl OperatorConfigRegistry for Registry {
     fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
         (&self.0.operator_id == id).then_some(&self.0)
     }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(std::iter::once(&self.0))
+    }
 }
 
 #[test]
@@ -383,6 +387,7 @@ fn mutation_and_complete_config_validation_use_the_same_parameter_contract() {
     let operator_id = OperatorId::new(OPERATOR_ID).unwrap();
     let registry = Registry(OperatorConfigDescriptor {
         operator_id: operator_id.clone(),
+        editor_display_name: "Shape".into(),
         parameter_contract: parameter_contract(),
         stage_output_type: StageOutputType(STAGE_OUTPUT_TYPE.into()),
         stage_output_fields: vec![],

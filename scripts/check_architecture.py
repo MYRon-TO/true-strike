@@ -26,6 +26,7 @@ MODULE_GROUP = {
     "execution_contracts": "domain",
     "shape": "vision",
     "scheme": "inspection",
+    "scheme_config": "inspection",
     "inspection": "inspection",
     "app_controller": "application",
     "camera": "application",

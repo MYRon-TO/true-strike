@@ -27,9 +27,7 @@ fn valid_editor_display_name(value: &str) -> bool {
     (1..=128).contains(&scalar_count) && !value.chars().any(char::is_control)
 }
 
-mod schema;
-
-pub(crate) use schema::validate_parameters;
+use crate::scheme_config::descriptor::{collect_schema_error_probes, schema_at_path};
 
 pub(super) fn validate_descriptors(
     descriptors: &[OperatorDescriptor],
@@ -38,7 +36,7 @@ pub(super) fn validate_descriptors(
 ) {
     for (index, descriptor) in descriptors.iter().enumerate() {
         assert!(
-            valid_editor_display_name(&descriptor.editor_display_name),
+            valid_editor_display_name(&descriptor.config.editor_display_name),
             "invalid editor display name"
         );
         assert!(
@@ -172,7 +170,7 @@ pub(super) fn validate_descriptors(
         }
         if let Some(mapper) = descriptor.config.parameter_contract.schema_error_mapper {
             let mut probes = Vec::new();
-            schema::collect_schema_error_probes(
+            collect_schema_error_probes(
                 &descriptor.config.operator_id,
                 &descriptor.config.parameter_contract.schema,
                 ParameterPath::root(),
@@ -242,7 +240,7 @@ pub(super) fn validate_descriptors(
                 "invalid prior output type"
             );
             assert!(
-                schema::schema_at_path(
+                schema_at_path(
                     &descriptor.config.parameter_contract.schema,
                     &input.binding_parameter_path
                 )
@@ -265,8 +263,7 @@ pub(super) fn validate_descriptors(
             );
             for path in &artifact.parameter_bindings {
                 assert!(
-                    schema::schema_at_path(&descriptor.config.parameter_contract.schema, path)
-                        .is_some(),
+                    schema_at_path(&descriptor.config.parameter_contract.schema, path).is_some(),
                     "artifact parameter binding is not resolvable"
                 );
             }

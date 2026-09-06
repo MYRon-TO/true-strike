@@ -3,7 +3,8 @@
 use crate::domain::id::{DecisionFieldId, OperatorId};
 
 use super::ExpressionType;
-use super::registry::{OperatorDescriptor, OperatorRegistry};
+use super::registry::OperatorRegistry;
+use crate::scheme_config::{OperatorConfigDescriptor, OperatorDescriptorCatalog};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperatorEditorDecisionField {
@@ -26,16 +27,19 @@ pub struct OperatorEditorCatalog {
 impl OperatorEditorCatalog {
     #[must_use]
     pub fn from_registry(registry: &OperatorRegistry) -> Self {
-        let entries = registry
+        Self::from_catalog(registry)
+    }
+
+    pub fn from_catalog(catalog: &impl OperatorDescriptorCatalog) -> Self {
+        let entries = catalog
             .descriptors()
             .map(Self::entry_from_descriptor)
             .collect();
         Self { entries }
     }
 
-    fn entry_from_descriptor(descriptor: &OperatorDescriptor) -> OperatorEditorEntry {
+    fn entry_from_descriptor(descriptor: &OperatorConfigDescriptor) -> OperatorEditorEntry {
         let decision_fields = descriptor
-            .output_contract
             .decision_fields
             .iter()
             .map(|field| OperatorEditorDecisionField {
@@ -45,7 +49,7 @@ impl OperatorEditorCatalog {
             .collect();
 
         OperatorEditorEntry {
-            operator_id: descriptor.config.operator_id.clone(),
+            operator_id: descriptor.operator_id.clone(),
             display_name: descriptor.editor_display_name.clone(),
             decision_fields,
         }
@@ -102,6 +106,7 @@ mod tests {
         OperatorDescriptor {
             config: OperatorConfigDescriptor {
                 operator_id,
+                editor_display_name: display_name.into(),
                 parameter_contract: ParameterContract {
                     schema: ParameterSchema::Bool,
                     schema_error_mapper: None,
@@ -149,7 +154,6 @@ mod tests {
                 path: ParameterPath::root(),
             }],
             artifact_error_codes: vec!["artifact.test.execution.failed".into()],
-            editor_display_name: display_name.into(),
         }
     }
 
@@ -292,7 +296,7 @@ mod tests {
             );
             assert_eq!(
                 catalog_entry.display_name,
-                registry_descriptor.editor_display_name
+                registry_descriptor.config.editor_display_name
             );
             assert_eq!(
                 catalog_entry.decision_fields.len(),
@@ -307,5 +311,41 @@ mod tests {
                 assert_eq!(catalog_field.value_type, registry_field.value_type);
             }
         }
+    }
+
+    #[test]
+    fn catalog_trait_fake_uses_the_same_ordered_descriptors_for_lookup_and_enumeration() {
+        struct FakeCatalog(Vec<OperatorConfigDescriptor>);
+
+        impl OperatorDescriptorCatalog for FakeCatalog {
+            fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
+                self.0
+                    .iter()
+                    .find(|descriptor| &descriptor.operator_id == id)
+            }
+
+            fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+                Box::new(self.0.iter())
+            }
+        }
+
+        let catalog = FakeCatalog(vec![
+            descriptor("second", "Second", vec![]).config,
+            descriptor("first", "First", vec![]).config,
+        ]);
+        assert_eq!(
+            catalog
+                .get(&OperatorId::new("first").unwrap())
+                .unwrap()
+                .editor_display_name,
+            "First"
+        );
+
+        let editor = OperatorEditorCatalog::from_catalog(&catalog);
+        let ids: Vec<_> = editor
+            .entries()
+            .map(|entry| entry.operator_id.as_str())
+            .collect();
+        assert_eq!(ids, ["second", "first"]);
     }
 }

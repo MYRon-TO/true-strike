@@ -2,7 +2,7 @@
 
 use super::*;
 
-pub(super) fn collect_schema_error_probes(
+pub(crate) fn collect_schema_error_probes(
     operator_id: &OperatorId,
     schema: &ParameterSchema,
     path: ParameterPath,
@@ -70,7 +70,7 @@ pub(super) fn collect_schema_error_probes(
     }
 }
 
-pub(super) fn schema_at_path<'a>(
+pub(crate) fn schema_at_path<'a>(
     mut schema: &'a ParameterSchema,
     path: &ParameterPath,
 ) -> Option<&'a ParameterSchema> {

@@ -42,7 +42,7 @@ fn duplicate_fields_invalid_types_and_incomplete_contracts_are_rejected() {
 #[should_panic(expected = "invalid editor display name")]
 fn empty_editor_display_names_are_rejected() {
     let mut descriptor = full_descriptor("bad_display_empty");
-    descriptor.editor_display_name = String::new();
+    descriptor.config.editor_display_name = String::new();
     OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
 
@@ -50,7 +50,7 @@ fn empty_editor_display_names_are_rejected() {
 #[should_panic(expected = "invalid editor display name")]
 fn oversized_editor_display_names_are_rejected() {
     let mut descriptor = full_descriptor("bad_display_oversized");
-    descriptor.editor_display_name = "x".repeat(129);
+    descriptor.config.editor_display_name = "x".repeat(129);
     OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
 
@@ -58,7 +58,7 @@ fn oversized_editor_display_names_are_rejected() {
 #[should_panic(expected = "invalid editor display name")]
 fn control_character_editor_display_names_are_rejected() {
     let mut descriptor = full_descriptor("bad_display_control");
-    descriptor.editor_display_name = "bad\nname".into();
+    descriptor.config.editor_display_name = "bad\nname".into();
     OperatorRegistry::new(vec![descriptor], std::time::Duration::from_secs(1));
 }
 

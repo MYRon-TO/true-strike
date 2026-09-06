@@ -116,7 +116,7 @@ fn descriptor_is_complete_and_self_validating() {
         descriptor.cancellation_contract.max_cancel_latency,
         std::time::Duration::from_millis(250)
     );
-    assert_eq!(descriptor.editor_display_name, "轮廓模板匹配");
+    assert_eq!(descriptor.config.editor_display_name, "轮廓模板匹配");
     assert_eq!(
         descriptor
             .execution_contract

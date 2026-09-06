@@ -12,8 +12,15 @@ mod decode_tests {
         fn get(
             &self,
             _: &OperatorId,
-        ) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
+        ) -> Option<&crate::scheme::registry::OperatorConfigDescriptor> {
             None
+        }
+
+        fn descriptors(
+            &self,
+        ) -> Box<dyn Iterator<Item = &crate::scheme::registry::OperatorConfigDescriptor> + '_>
+        {
+            Box::new(std::iter::empty())
         }
     }
 
@@ -62,8 +69,15 @@ mod encode_tests {
         fn get(
             &self,
             _: &OperatorId,
-        ) -> Option<&super::super::super::registry::OperatorConfigDescriptor> {
+        ) -> Option<&crate::scheme::registry::OperatorConfigDescriptor> {
             None
+        }
+
+        fn descriptors(
+            &self,
+        ) -> Box<dyn Iterator<Item = &crate::scheme::registry::OperatorConfigDescriptor> + '_>
+        {
+            Box::new(std::iter::empty())
         }
     }
 
@@ -75,8 +89,8 @@ mod encode_tests {
 
     #[test]
     fn shape_template_uses_v2_json_schema_field_order() {
-        use super::super::super::registry::{ParameterField, ParameterSchema};
         use crate::domain::id::ParameterFieldId;
+        use crate::scheme::registry::{ParameterField, ParameterSchema};
         use crate::shape::{
             codec as shape_codec,
             template::{EdgePoint, ShapeTemplate},

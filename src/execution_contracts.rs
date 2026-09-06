@@ -1,5 +1,8 @@
 //! Neutral values shared by scheme configuration and inspection execution.
 
+pub mod descriptor;
+pub use descriptor::{FloatBound, ParameterField, ParameterSchema};
+
 use crate::domain::{
     frame::Frame,
     id::{StageId, StageOutputFieldId},

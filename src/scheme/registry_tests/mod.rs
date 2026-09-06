@@ -68,6 +68,7 @@ pub(crate) fn full_descriptor(id_value: &str) -> OperatorDescriptor {
     let output_type = StageOutputType("test.output.v1".into());
     let config = OperatorConfigDescriptor {
         operator_id,
+        editor_display_name: format!("Display {id_value}"),
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Bool,
             schema_error_mapper: None,
@@ -117,7 +118,6 @@ pub(crate) fn full_descriptor(id_value: &str) -> OperatorDescriptor {
             path: ParameterPath::root(),
         }],
         artifact_error_codes: vec!["artifact.test.execution.failed".into()],
-        editor_display_name: format!("Display {id_value}"),
     }
 }
 

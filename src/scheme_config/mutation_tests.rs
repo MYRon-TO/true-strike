@@ -14,6 +14,10 @@ impl OperatorConfigRegistry for Registry {
     fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
         self.0.iter().find(|item| &item.operator_id == id)
     }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(self.0.iter())
+    }
 }
 
 fn sid(value: &str) -> StageId {
@@ -26,6 +30,7 @@ fn registry() -> Registry {
     Registry(vec![
         OperatorConfigDescriptor {
             operator_id: oid("bool_op"),
+            editor_display_name: "Bool".into(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Bool,
                 schema_error_mapper: None,
@@ -44,6 +49,7 @@ fn registry() -> Registry {
         },
         OperatorConfigDescriptor {
             operator_id: oid("ref_op"),
+            editor_display_name: "Reference".into(),
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![ParameterField {

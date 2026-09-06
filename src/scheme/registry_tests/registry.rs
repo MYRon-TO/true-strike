@@ -17,7 +17,12 @@ fn valid_registry_has_deterministic_read_only_queries() {
     );
     assert!(registry.get(&OperatorId::new("missing").unwrap()).is_none());
     assert_eq!(
-        registry.descriptors().next().unwrap().editor_display_name,
+        registry
+            .descriptors()
+            .next()
+            .unwrap()
+            .config
+            .editor_display_name,
         "Display first"
     );
 }

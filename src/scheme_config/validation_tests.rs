@@ -12,10 +12,15 @@ impl OperatorConfigRegistry for Registry {
     fn get(&self, id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
         self.0.iter().find(|item| &item.operator_id == id)
     }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        Box::new(self.0.iter())
+    }
 }
 fn descriptor() -> OperatorConfigDescriptor {
     OperatorConfigDescriptor {
         operator_id: OperatorId::new("consumer").unwrap(),
+        editor_display_name: "Consumer".into(),
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object {
                 fields: vec![ParameterField {
