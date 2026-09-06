@@ -197,7 +197,7 @@ mod tests {
     }
 
     #[test]
-    fn neutral_payload_round_trips_and_preserves_golden_data() {
+    fn golden_vector_reencoding_and_maximum_bound_are_stable() {
         let encoded = encode(&template(32)).unwrap();
         assert_eq!(
             encoded.point_data_base64,
