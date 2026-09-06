@@ -119,3 +119,10 @@ WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features 
 首次第二轮回归暴露 `starting_then_running_home_without_waiting_for_a_frame` 的测试调度竞争：multi-thread Tokio runtime 可在构造返回后抢先发布 `Running`。仅将该测试改为 current-thread Tokio test，保留 `Starting`/`Unavailable` 与 `Running`/`Home` 断言；目标测试确认实际执行 `1 test`，随后连续 `100/100` 次通过，重跑第二轮完整非 GUI 回归亦通过，未改生产行为。
 
 用户已基于提交 `fc854f0` 连续两轮执行无排除的 `cargo test --all-targets --all-features`，两轮全部通过；执行期间未打开窗口、文件选择器或真实摄像头。
+
+
+### 阶段 3 自动门禁证据
+
+基于 `9478e17` 的实施者自动门禁通过：`cargo fmt --check`、全 targets/features 的 Clippy 与构建、架构检查及 `--self-test`、验收索引正向校验（17 项）及 `--self-test` 全部通过；阶段 3 全部窄测试实际执行 `93 tests` 并通过，两个 qualification example 均检查通过。静态依赖核验通过：Shape 核心 codec/template/preprocess/matching/distance/netpbm 及其单元测试无 scheme/inspection 引用，qualification 无 scheme/inspection/application/gui 路径，qualification examples 无旧 scheme ROI 路径，WU3.1 的七字段配置转换仍集中在 Shape 算子 adapter。
+
+非 GUI 回归连续两轮结果一致：每轮 `14 targets / 411 tests`（lib 排除 `gui::` 的 154 项后执行 363 项，13 个顶层非 GUI integration targets 执行 48 项）。未运行 GUI、窗口、文件选择器或真实摄像头；用户无排除全目标回执仍待，不宣称阶段 4 完成。
