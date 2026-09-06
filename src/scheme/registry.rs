@@ -1,18 +1,19 @@
 //! Read-only operator contracts used by configuration validation.
 
-use crate::domain::id::{
-    DecisionFieldId, OperatorId, ParameterFieldId, StageId, StageOutputFieldId,
-};
-use crate::execution_contracts::{
-    MAX_PIXEL_POINT_SET_ELEMENTS, VisualizationCoordinateSystem, VisualizationGeometryKind,
-    VisualizationSemantic,
-};
+use crate::domain::id::{OperatorId, ParameterFieldId, StageId, StageOutputFieldId};
 use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
 
 use super::error::{ParameterPath, ParameterPathSegment};
-use super::model::{ExpressionType, FiniteF64, ParameterValue};
+use super::model::{FiniteF64, ParameterValue};
 
-pub use crate::execution_contracts::StageOutputType;
+pub use crate::execution_contracts::{
+    ArtifactType, CancellationContract, CancellationObservationMode, DecisionFieldDescriptor,
+    DefectDescriptor, DerivedArtifactRequirement, ExecutionContract, ExecutionErrorDescriptor,
+    ExpressionType, FrameAccess, InputContract, MeasurementDescriptor, OutputContract,
+    PriorOutputInputDescriptor, StageOutputFieldDescriptor, StageOutputType,
+    VisualizationCoordinateSystem, VisualizationDescriptor, VisualizationGeometryKind,
+    VisualizationSemantic,
+};
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatBound {
@@ -93,19 +94,6 @@ impl PartialEq for ParameterContract {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DecisionFieldDescriptor {
-    pub field_id: DecisionFieldId,
-    pub output_field_id: StageOutputFieldId,
-    pub value_type: ExpressionType,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StageOutputFieldDescriptor {
-    pub field_id: StageOutputFieldId,
-    pub value_type: ExpressionType,
-}
-
 #[derive(Clone, Debug, PartialEq)]
 pub struct OperatorConfigDescriptor {
     pub operator_id: OperatorId,
@@ -121,79 +109,8 @@ pub struct ParameterErrorDescriptor {
     pub path: ParameterPath,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum FrameAccess {
-    None,
-    Required,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct PriorOutputInputDescriptor {
-    pub input_id: String,
-    pub expected_stage_output_type: StageOutputType,
-    pub binding_parameter_path: ParameterPath,
-    pub required: bool,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-pub enum ArtifactType {
-    Bool,
-    Int64,
-    Float64,
-    String,
-    Bytes,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DerivedArtifactRequirement {
-    pub artifact_kind: String,
-    pub parameter_bindings: Vec<ParameterPath>,
-    pub expected_type: ArtifactType,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct InputContract {
-    pub frame_access: FrameAccess,
-    pub prior_outputs: Vec<PriorOutputInputDescriptor>,
-    pub derived_artifacts: Vec<DerivedArtifactRequirement>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct MeasurementDescriptor {
-    pub field_id: StageOutputFieldId,
-    pub value_type: ExpressionType,
-    pub unit: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DefectDescriptor {
-    pub defect_type: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct VisualizationDescriptor {
-    pub semantic: VisualizationSemantic,
-    pub geometry_kind: VisualizationGeometryKind,
-    pub coordinate_system: VisualizationCoordinateSystem,
-    pub max_elements: usize,
-}
-
-impl VisualizationDescriptor {
-    pub const MAX_POINT_ELEMENTS: usize = MAX_PIXEL_POINT_SET_ELEMENTS;
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct OutputContract {
-    pub stage_output_type: StageOutputType,
-    pub stage_output_fields: Vec<StageOutputFieldDescriptor>,
-    pub decision_fields: Vec<DecisionFieldDescriptor>,
-    pub measurements: Vec<MeasurementDescriptor>,
-    pub defects: Vec<DefectDescriptor>,
-    pub visualization: Vec<VisualizationDescriptor>,
-}
-
 pub type OperatorBuilder =
-    fn(&ParameterValue) -> std::sync::Arc<dyn crate::inspection::operator::ExecutableOperator>;
+    fn(&ParameterValue) -> std::sync::Arc<dyn crate::execution_contracts::ExecutableOperator>;
 
 #[derive(Clone)]
 pub struct BuildContract {
@@ -212,33 +129,6 @@ impl std::fmt::Debug for BuildContract {
             .field("postconditions", &self.postconditions)
             .finish_non_exhaustive()
     }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExecutionErrorDescriptor {
-    pub code: String,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ExecutionContract {
-    pub error_codes: Vec<ExecutionErrorDescriptor>,
-    pub determinism_contract: String,
-    pub resource_contract: String,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CancellationObservationMode {
-    BoundedByWholeInvocation,
-    Cooperative,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct CancellationContract {
-    pub observation_mode: CancellationObservationMode,
-    pub checkpoints: Vec<String>,
-    pub max_work_between_checkpoints: String,
-    pub max_cancel_latency: std::time::Duration,
-    pub cleanup_contract: String,
 }
 
 #[derive(Clone, Debug)]

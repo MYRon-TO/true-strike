@@ -3,7 +3,7 @@
 use std::cmp::Ordering;
 
 use crate::{
-    domain::frame::Frame, inspection::cancellation::CancellationObserver,
+    domain::frame::Frame, execution_contracts::CancellationObserver,
     scheme::operators::color_mean_match::NormalizedRoi,
 };
 

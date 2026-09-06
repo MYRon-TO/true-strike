@@ -9,7 +9,7 @@ use crate::domain::{
     id::{OperatorId, ParameterFieldId, StageOutputFieldId},
     limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
 };
-use crate::inspection::operator::{
+use crate::execution_contracts::{
     ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
 };
 use crate::inspection::result::{

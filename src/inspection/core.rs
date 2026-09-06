@@ -3,12 +3,11 @@
 use std::sync::Arc;
 
 use crate::domain::frame::Frame;
-use crate::inspection::artifact::TaskArtifactProvider;
-use crate::inspection::cancellation::CancellationObserver;
-use crate::inspection::operator::{
-    BoundPriorOutput, OperatorExecutionContext, OperatorOutcome, assert_output_contract,
-    assert_visualization_contract,
+use crate::execution_contracts::{
+    BoundPriorOutput, CancellationObserver, OperatorExecutionContext, OperatorOutcome,
+    assert_output_contract, assert_visualization_contract,
 };
+use crate::inspection::artifact::TaskArtifactProvider;
 use crate::inspection::result::{
     InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, InspectionError,
     OrderedStageOutput, StageOutput, StageOutputValue, Visualization,

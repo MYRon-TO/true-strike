@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 
 use crate::domain::frame::Frame;
-use crate::inspection::cancellation::CancellationObserver;
+use crate::execution_contracts::CancellationObserver;
 use crate::scheme::operators::color_mean_match::NormalizedRoi;
 
 use super::template::{

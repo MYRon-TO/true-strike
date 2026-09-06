@@ -196,6 +196,7 @@ def check(root: Path) -> list[str]:
                 continue
             if source_module == "execution_contracts" and module in {
                 "scheme",
+                "shape",
                 "inspection",
                 "app_controller",
                 "camera",
@@ -231,6 +232,10 @@ def self_test() -> list[str]:
         ),
         "execution contracts cannot depend on runtime": (
             {"execution_contracts.rs": "use crate::inspection::result::InspectionError;\n"},
+            True,
+        ),
+        "execution contracts cannot depend on shape": (
+            {"execution_contracts.rs": "use crate::shape::Matcher;\n"},
             True,
         ),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),

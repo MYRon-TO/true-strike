@@ -1,7 +1,7 @@
 //! Pure, deterministic ROI color measurement shared by color operators and extraction.
 
 use crate::domain::frame::Frame;
-use crate::inspection::cancellation::CancellationObserver;
+use crate::execution_contracts::CancellationObserver;
 
 use super::color_mean_match::NormalizedRoi;
 

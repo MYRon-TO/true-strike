@@ -107,13 +107,7 @@ pub enum ComparisonOperator {
     Ge,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum ExpressionType {
-    Bool,
-    Int64,
-    Float64,
-    String,
-}
+pub use crate::execution_contracts::ExpressionType;
 
 #[cfg(test)]
 mod tests {

@@ -3,48 +3,19 @@
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::fmt;
-use std::hash::{Hash, Hasher};
-use std::marker::PhantomData;
 use std::sync::Arc;
 
 use crate::domain::frame::Frame;
-use crate::inspection::cancellation::CancellationObserver;
+use crate::execution_contracts::CancellationObserver;
 use crate::scheme::model::ParameterValue;
 use crate::scheme::plan::BoundArtifactKey;
-use crate::scheme::registry::{ArtifactType, CancellationContract};
+use crate::scheme::registry::CancellationContract;
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub struct ArtifactKind(String);
-
-impl ArtifactKind {
-    pub fn new(value: impl Into<String>) -> Self {
-        let value = value.into();
-        assert!(valid_stable_name(&value), "invalid ArtifactKind");
-        Self(value)
-    }
-
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-fn valid_stable_name(value: &str) -> bool {
-    let mut chars = value.chars();
-    matches!(chars.next(), Some('a'..='z'))
-        && value.len() <= 64
-        && chars.all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-}
-
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-pub enum ArtifactParameter {
-    Null,
-    Bool(bool),
-    Int64(i64),
-    Float64(u64),
-    String(String),
-    Array(Vec<Self>),
-    Object(Vec<(String, Self)>),
-}
+use crate::execution_contracts::ErasedKey;
+pub use crate::execution_contracts::{
+    ArtifactKey, ArtifactKind, ArtifactParameter, ArtifactType, DerivedArtifactError,
+    DerivedArtifactOutcome, ErasedArtifactOutcome, ErasedArtifactRequest,
+};
 
 impl From<&ParameterValue> for ArtifactParameter {
     fn from(value: &ParameterValue) -> Self {
@@ -62,77 +33,6 @@ impl From<&ParameterValue> for ArtifactParameter {
             ),
         }
     }
-}
-
-#[derive(Clone, Debug)]
-pub struct ArtifactKey<T> {
-    kind: ArtifactKind,
-    artifact_type: ArtifactType,
-    parameters: Vec<ArtifactParameter>,
-    marker: PhantomData<fn() -> T>,
-}
-
-impl<T> ArtifactKey<T> {
-    pub fn new(
-        kind: ArtifactKind,
-        artifact_type: ArtifactType,
-        parameters: Vec<ArtifactParameter>,
-    ) -> Self {
-        Self {
-            kind,
-            artifact_type,
-            parameters,
-            marker: PhantomData,
-        }
-    }
-
-    pub fn kind(&self) -> &ArtifactKind {
-        &self.kind
-    }
-
-    pub fn artifact_type(&self) -> ArtifactType {
-        self.artifact_type.clone()
-    }
-
-    pub fn parameters(&self) -> &[ArtifactParameter] {
-        &self.parameters
-    }
-}
-
-impl<T> PartialEq for ArtifactKey<T> {
-    fn eq(&self, other: &Self) -> bool {
-        self.kind == other.kind
-            && self.artifact_type == other.artifact_type
-            && self.parameters == other.parameters
-    }
-}
-impl<T> Eq for ArtifactKey<T> {}
-impl<T> Hash for ArtifactKey<T> {
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.kind.hash(state);
-        self.artifact_type.hash(state);
-        self.parameters.hash(state);
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct DerivedArtifactError {
-    pub code: String,
-    pub diagnostic: String,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum DerivedArtifactOutcome<T> {
-    Completed(Arc<T>),
-    Failed(DerivedArtifactError),
-    Cancelled,
-}
-
-#[doc(hidden)]
-pub enum ErasedArtifactOutcome {
-    Completed(Arc<dyn Any + Send + Sync>),
-    Failed(DerivedArtifactError),
-    Cancelled,
 }
 
 trait ErasedProducer: Send + Sync {
@@ -214,32 +114,6 @@ impl DerivedArtifactDescriptor {
     }
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
-struct ErasedKey {
-    kind: ArtifactKind,
-    artifact_type: ArtifactType,
-    parameters: Vec<ArtifactParameter>,
-}
-
-#[doc(hidden)]
-pub struct ErasedArtifactRequest {
-    key: ErasedKey,
-    rust_type_id: TypeId,
-}
-
-impl ErasedArtifactRequest {
-    pub(crate) fn typed<T: Any>(key: &ArtifactKey<T>) -> Self {
-        Self {
-            key: ErasedKey {
-                kind: key.kind.clone(),
-                artifact_type: key.artifact_type.clone(),
-                parameters: key.parameters.clone(),
-            },
-            rust_type_id: TypeId::of::<T>(),
-        }
-    }
-}
-
 /// A capability restricted to one stage's statically bound keys and one Core invocation.
 pub struct TaskArtifactProvider<'a> {
     frame: &'a Frame,
@@ -300,7 +174,7 @@ impl<'a> TaskArtifactProvider<'a> {
         key: &ArtifactKey<T>,
         wrapper_error_code: &str,
     ) -> DerivedArtifactOutcome<T> {
-        (self as &mut dyn crate::inspection::operator::ArtifactProvider)
+        (self as &mut dyn crate::execution_contracts::ArtifactProvider)
             .request(key, wrapper_error_code)
     }
 
@@ -379,7 +253,7 @@ pub struct StageArtifactProvider<'provider, 'task> {
     allowed_wrapper_errors: &'provider [String],
 }
 
-impl crate::inspection::operator::ArtifactProvider for StageArtifactProvider<'_, '_> {
+impl crate::execution_contracts::ArtifactProvider for StageArtifactProvider<'_, '_> {
     fn request_erased(
         &mut self,
         request: ErasedArtifactRequest,
@@ -400,7 +274,7 @@ impl crate::inspection::operator::ArtifactProvider for StageArtifactProvider<'_,
     }
 }
 
-impl crate::inspection::operator::ArtifactProvider for TaskArtifactProvider<'_> {
+impl crate::execution_contracts::ArtifactProvider for TaskArtifactProvider<'_> {
     fn request_erased(
         &mut self,
         request: ErasedArtifactRequest,

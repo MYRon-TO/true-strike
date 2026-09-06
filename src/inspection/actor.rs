@@ -20,8 +20,8 @@ use crate::{
         id::InspectionIdGenerator,
         time::{DeadlineTimer, MonotonicClock, UtcClock},
     },
+    execution_contracts::CancellationTrigger,
     inspection::{
-        cancellation::CancellationTrigger,
         message::{
             CancelCurrentForShutdown, CancelCurrentForShutdownResponse, CancelInspectionForSession,
             CancellationDeadlineElapsed, CancellationReason, ExecuteInspection,

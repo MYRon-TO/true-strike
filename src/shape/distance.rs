@@ -1,6 +1,6 @@
 //! Deterministic bounded 3-4 Chamfer distance transform.
 
-use crate::inspection::cancellation::CancellationObserver;
+use crate::execution_contracts::CancellationObserver;
 
 pub const CHAMFER_AXIS_COST: u8 = 3;
 pub const CHAMFER_DIAGONAL_COST: u8 = 4;

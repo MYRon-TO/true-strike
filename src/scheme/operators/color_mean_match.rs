@@ -7,7 +7,7 @@ use super::color_measurement::{
     ColorMeasurementOutcome, MeasurementCheckpoint, measure_roi_color_with_hook,
 };
 use crate::domain::id::{DecisionFieldId, OperatorId, ParameterFieldId, StageOutputFieldId};
-use crate::inspection::operator::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
+use crate::execution_contracts::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
 use crate::inspection::result::{
     Measurement, MeasurementUnit, MeasurementValue, StageOutput, StageOutputField,
     StageOutputValue, Visualization,

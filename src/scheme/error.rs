@@ -2,8 +2,6 @@
 
 use std::path::PathBuf;
 
-use crate::domain::id::ParameterFieldId;
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConfigLoadPhase {
     Open,
@@ -47,33 +45,7 @@ pub enum StageLocation {
     Parameters(ParameterPath),
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ParameterPath {
-    pub segments: Vec<ParameterPathSegment>,
-}
-
-impl ParameterPath {
-    pub fn root() -> Self {
-        Self::default()
-    }
-
-    pub fn with(mut self, segment: ParameterPathSegment) -> Self {
-        self.segments.push(segment);
-        self
-    }
-
-    pub fn with_index(self, index: usize) -> Option<Self> {
-        Some(self.with(ParameterPathSegment::Index(u64::try_from(index).ok()?)))
-    }
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum ParameterPathSegment {
-    Field(ParameterFieldId),
-    Index(u64),
-    ReferenceStageId,
-    ReferenceFieldId,
-}
+pub use crate::execution_contracts::{ParameterPath, ParameterPathSegment};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum DecisionRuleLocation {
@@ -177,6 +149,7 @@ pub enum AppCommandError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::id::ParameterFieldId;
 
     #[test]
     fn paths_compose_as_closed_structural_segments() {
