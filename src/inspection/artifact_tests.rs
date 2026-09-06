@@ -64,7 +64,7 @@ fn bound(value: i64) -> BoundArtifactKey {
     BoundArtifactKey {
         artifact_kind: "scaled".into(),
         artifact_type: ArtifactType::Int64,
-        parameters: vec![ParameterValue::Int64(value)],
+        parameters: vec![ArtifactParameter::Int64(value)],
     }
 }
 fn key(value: i64) -> ArtifactKey<i64> {
@@ -243,7 +243,7 @@ fn undeclared_and_type_mismatches_panic() {
     let allowed = BoundArtifactKey {
         artifact_kind: "scaled".into(),
         artifact_type: ArtifactType::String,
-        parameters: vec![ParameterValue::Int64(3)],
+        parameters: vec![ArtifactParameter::Int64(3)],
     };
     assert!(
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| TaskArtifactProvider::new(

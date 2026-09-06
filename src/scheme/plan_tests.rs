@@ -2,7 +2,8 @@ use super::*;
 
 use crate::domain::frame::Frame;
 use crate::inspection::artifact::{
-    ArtifactKind, ArtifactParameter, DerivedArtifactDescriptor, DerivedArtifactOutcome,
+    ArtifactKind, ArtifactParameter, ArtifactType, DerivedArtifactDescriptor,
+    DerivedArtifactOutcome,
 };
 use crate::inspection::cancellation::CancellationObserver;
 use crate::inspection::operator::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
@@ -12,6 +13,15 @@ use crate::scheme::registry::{
     ParameterContract, ParameterField, ParameterSchema, PriorOutputInputDescriptor,
 };
 use crate::scheme::{FiniteF64, StageConfig};
+
+#[test]
+fn artifact_parameter_binding_preserves_float_bits() {
+    let negative_zero = FiniteF64::new(-0.0).unwrap();
+    assert_eq!(
+        artifact_parameter_from_value(&ParameterValue::Float64(negative_zero)),
+        ArtifactParameter::Float64((-0.0f64).to_bits())
+    );
+}
 
 struct SyntheticExecutable;
 
@@ -430,7 +440,7 @@ fn prior_output_and_artifact_parameters_are_statically_bound() {
     };
     assert_eq!(artifact.artifact_kind, "scaled_value");
     assert_eq!(artifact.artifact_type, ArtifactType::Int64);
-    assert_eq!(artifact.parameters, [ParameterValue::Int64(37)]);
+    assert_eq!(artifact.parameters, [ArtifactParameter::Int64(37)]);
     // The executable-stage API exposes only its declared bindings, never an arbitrary StageId lookup.
     assert_eq!(consumer.prior_outputs().len(), 1);
 }

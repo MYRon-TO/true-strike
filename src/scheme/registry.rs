@@ -1,7 +1,7 @@
 //! Read-only operator contracts used by configuration validation.
 
 use crate::domain::id::{OperatorId, ParameterFieldId, StageId, StageOutputFieldId};
-use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
+use crate::execution_contracts::{ArtifactKind, DerivedArtifactDescriptor};
 
 use super::error::{ParameterPath, ParameterPathSegment};
 use super::model::{FiniteF64, ParameterValue};

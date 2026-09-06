@@ -479,6 +479,105 @@ pub enum ErasedArtifactOutcome {
     Failed(DerivedArtifactError),
     Cancelled,
 }
+
+trait ErasedProducer: Send + Sync {
+    fn produce(
+        &self,
+        frame: &Frame,
+        parameters: &[ArtifactParameter],
+        cancellation: &CancellationObserver,
+    ) -> ErasedArtifactOutcome;
+    fn rust_type_id(&self) -> TypeId;
+}
+
+struct TypedProducer<T> {
+    producer: fn(&Frame, &[ArtifactParameter], &CancellationObserver) -> DerivedArtifactOutcome<T>,
+}
+
+impl<T: Any + Send + Sync> ErasedProducer for TypedProducer<T> {
+    fn produce(
+        &self,
+        frame: &Frame,
+        parameters: &[ArtifactParameter],
+        cancellation: &CancellationObserver,
+    ) -> ErasedArtifactOutcome {
+        match (self.producer)(frame, parameters, cancellation) {
+            DerivedArtifactOutcome::Completed(value) => ErasedArtifactOutcome::Completed(value),
+            DerivedArtifactOutcome::Failed(error) => ErasedArtifactOutcome::Failed(error),
+            DerivedArtifactOutcome::Cancelled => ErasedArtifactOutcome::Cancelled,
+        }
+    }
+
+    fn rust_type_id(&self) -> TypeId {
+        TypeId::of::<T>()
+    }
+}
+
+#[derive(Clone)]
+pub struct DerivedArtifactDescriptor {
+    pub artifact_kind: ArtifactKind,
+    pub output_type: ArtifactType,
+    pub parameter_contract: String,
+    pub execution_error_codes: Vec<String>,
+    pub cancellation_contract: CancellationContract,
+    producer: Arc<dyn ErasedProducer>,
+}
+
+impl std::fmt::Debug for DerivedArtifactDescriptor {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DerivedArtifactDescriptor")
+            .field("artifact_kind", &self.artifact_kind)
+            .field("output_type", &self.output_type)
+            .field("parameter_contract", &self.parameter_contract)
+            .field("execution_error_codes", &self.execution_error_codes)
+            .field("cancellation_contract", &self.cancellation_contract)
+            .finish_non_exhaustive()
+    }
+}
+
+impl DerivedArtifactDescriptor {
+    pub fn new<T: Any + Send + Sync>(
+        artifact_kind: ArtifactKind,
+        output_type: ArtifactType,
+        parameter_contract: impl Into<String>,
+        execution_error_codes: Vec<String>,
+        cancellation_contract: CancellationContract,
+        producer: fn(
+            &Frame,
+            &[ArtifactParameter],
+            &CancellationObserver,
+        ) -> DerivedArtifactOutcome<T>,
+    ) -> Self {
+        Self {
+            artifact_kind,
+            output_type,
+            parameter_contract: parameter_contract.into(),
+            execution_error_codes,
+            cancellation_contract,
+            producer: Arc::new(TypedProducer { producer }),
+        }
+    }
+
+    pub(crate) fn produce(
+        &self,
+        frame: &Frame,
+        parameters: &[ArtifactParameter],
+        cancellation: &CancellationObserver,
+    ) -> ErasedArtifactOutcome {
+        self.producer.produce(frame, parameters, cancellation)
+    }
+
+    pub(crate) fn rust_type_id(&self) -> TypeId {
+        self.producer.rust_type_id()
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BoundArtifactKey {
+    pub artifact_kind: String,
+    pub artifact_type: ArtifactType,
+    pub parameters: Vec<ArtifactParameter>,
+}
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) struct ErasedKey {
     pub(crate) kind: ArtifactKind,

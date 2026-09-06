@@ -3,16 +3,17 @@
 use std::sync::Arc;
 
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId, StageOutputFieldId};
-use crate::inspection::{artifact::DerivedArtifactDescriptor, operator::ExecutableOperator};
+pub use crate::execution_contracts::BoundArtifactKey;
+use crate::execution_contracts::{
+    ArtifactParameter, DerivedArtifactDescriptor, ExecutableOperator,
+};
 
 use super::error::AppCommandError;
 use super::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
     InspectionSchemeConfig, ParameterValue,
 };
-use super::registry::{
-    ArtifactType, FrameAccess, OperatorRegistry, OutputContract, StageOutputType,
-};
+use super::registry::{FrameAccess, OperatorRegistry, OutputContract, StageOutputType};
 use super::validation::validate_config;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,13 +24,6 @@ pub struct BoundPriorOutput {
     pub output_type: StageOutputType,
     pub field_id: StageOutputFieldId,
     pub field_type: ExpressionType,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct BoundArtifactKey {
-    pub artifact_kind: String,
-    pub artifact_type: ArtifactType,
-    pub parameters: Vec<ParameterValue>,
 }
 
 #[derive(Clone)]
@@ -254,9 +248,10 @@ pub fn build_inspection_plan(
                     .parameter_bindings
                     .iter()
                     .map(|path| {
-                        value_at_path(&stage.parameters, path)
-                            .expect("validated artifact binding path must resolve")
-                            .clone()
+                        artifact_parameter_from_value(
+                            value_at_path(&stage.parameters, path)
+                                .expect("validated artifact binding path must resolve"),
+                        )
                     })
                     .collect(),
             })
@@ -305,6 +300,25 @@ pub fn build_inspection_plan(
         decision_rule,
         artifact_descriptors,
     })
+}
+
+fn artifact_parameter_from_value(value: &ParameterValue) -> ArtifactParameter {
+    match value {
+        ParameterValue::Null => ArtifactParameter::Null,
+        ParameterValue::Bool(value) => ArtifactParameter::Bool(*value),
+        ParameterValue::Int64(value) => ArtifactParameter::Int64(*value),
+        ParameterValue::Float64(value) => ArtifactParameter::Float64(value.get().to_bits()),
+        ParameterValue::String(value) => ArtifactParameter::String(value.clone()),
+        ParameterValue::Array(values) => {
+            ArtifactParameter::Array(values.iter().map(artifact_parameter_from_value).collect())
+        }
+        ParameterValue::Object(values) => ArtifactParameter::Object(
+            values
+                .iter()
+                .map(|(name, value)| (name.clone(), artifact_parameter_from_value(value)))
+                .collect(),
+        ),
+    }
 }
 
 fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> ExecutableExpression {
