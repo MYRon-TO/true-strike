@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import re
 import sys
+import tempfile
 from pathlib import Path
 
 # This is the module form of the Cargo dependency table approved for phase 7.
@@ -148,7 +149,7 @@ def referenced_modules(text: str) -> set[str]:
 
 
 def source_group(relative: Path) -> str | None:
-    if relative.name == "main.rs":
+    if relative.name in {"lib.rs", "main.rs"}:
         return "bin"
     top = relative.parts[0]
     if top == "camera" and relative.name == "nokhwa_adapter.rs":
@@ -176,6 +177,10 @@ def check(root: Path) -> list[str]:
     for path, relative in production_files(src):
         owner = source_group(relative)
         if owner is None:
+            top = relative.parts[0] if len(relative.parts) > 1 else relative.stem
+            errors.append(
+                f"{relative}: unknown production module '{top}'; add it to MODULE_GROUP"
+            )
             continue
         for module in sorted(referenced_modules(path.read_text(encoding="utf-8"))):
             target = MODULE_GROUP.get(module)
@@ -187,17 +192,49 @@ def check(root: Path) -> list[str]:
     return errors
 
 
+def self_test() -> list[str]:
+    """Exercise positive and negative checks in isolated temporary repositories."""
+    cases = {
+        "allowed dependency": ({"gui.rs": "use crate::domain::Frame;\n"}, False),
+        "forbidden dependency": ({"domain.rs": "use crate::gui::View;\n"}, True),
+        "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
+        "comments and strings ignored": (
+            {"domain.rs": '// crate::gui::View\nconst TEXT: &str = "crate::gui::View";\n'},
+            False,
+        ),
+    }
+    failures: list[str] = []
+    with tempfile.TemporaryDirectory(prefix="check-architecture-") as directory:
+        base = Path(directory)
+        for index, (name, (files, should_fail)) in enumerate(cases.items()):
+            root = base / str(index)
+            src = root / "src"
+            src.mkdir(parents=True)
+            for relative, contents in files.items():
+                (src / relative).write_text(contents, encoding="utf-8")
+            errors = check(root)
+            if bool(errors) != should_fail:
+                outcome = "failed" if errors else "passed"
+                failures.append(f"{name}: unexpectedly {outcome}: {errors}")
+    return failures
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--self-test", action="store_true")
     args = parser.parse_args()
-    errors = check(args.root.resolve())
+    errors = self_test() if args.self_test else check(args.root.resolve())
     if errors:
-        print("architecture dependency check failed:", file=sys.stderr)
+        label = "self-test" if args.self_test else "architecture dependency check"
+        print(f"{label} failed:", file=sys.stderr)
         for error in errors:
             print(f"  {error}", file=sys.stderr)
         return 1
-    print("architecture dependency check passed")
+    if args.self_test:
+        print("architecture dependency self-test passed")
+    else:
+        print("architecture dependency check passed")
     return 0
 
 
