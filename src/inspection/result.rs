@@ -1,7 +1,14 @@
 //! Pure values returned by inspection execution.
 
-use crate::domain::id::{OperatorId, StageId, StageOutputFieldId};
-use crate::scheme::{model::FiniteF64, registry::StageOutputType};
+use crate::domain::id::{OperatorId, StageId};
+
+pub use crate::execution_contracts::{
+    Defect, FiniteF64, MAX_PIXEL_POINT_SET_ELEMENTS, Measurement, MeasurementUnit,
+    MeasurementValue, OrderedStageOutput, PixelPoint, PixelPointSet, PixelRect, StageOutput,
+    StageOutputField, StageOutputType, StageOutputValue, Visualization,
+    VisualizationCoordinateSystem, VisualizationGeometry, VisualizationGeometryKind,
+    VisualizationPrimitive, VisualizationSemantic,
+};
 
 /// The terminal outcome of one synchronous Inspection Core invocation.
 #[derive(Clone, Debug, PartialEq)]
@@ -51,210 +58,10 @@ pub enum InspectionError {
     },
 }
 
-/// A closed value that can occur in a stage output field.
-#[derive(Clone, Debug, PartialEq)]
-pub enum StageOutputValue {
-    Bool(bool),
-    Int64(i64),
-    Float64(FiniteF64),
-    String(String),
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct StageOutputField {
-    pub field_id: StageOutputFieldId,
-    pub value: StageOutputValue,
-}
-
-/// An immutable nominal output whose field order is descriptor order.
-#[derive(Clone, Debug, PartialEq)]
-pub struct StageOutput {
-    pub output_type: StageOutputType,
-    pub fields: Vec<StageOutputField>,
-}
-
-/// Numeric measurement values remain closed and do not implicitly convert.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum MeasurementValue {
-    Int64(i64),
-    Float64(FiniteF64),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum MeasurementUnit {
-    Unitless,
-    Degrees,
-    Pixels,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Measurement {
-    pub stage_id: StageId,
-    pub field_id: StageOutputFieldId,
-    pub value: MeasurementValue,
-    pub unit: MeasurementUnit,
-}
-
-/// v1 reserves only the source boundary; formal operators do not invent defects.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct Defect {
-    pub stage_id: StageId,
-}
-
-/// A completed stage output paired with its stable plan identity.
-#[derive(Clone, Debug, PartialEq)]
-pub struct OrderedStageOutput {
-    pub stage_id: StageId,
-    pub output: StageOutput,
-}
-
-pub const MAX_PIXEL_POINT_SET_ELEMENTS: usize = 8192;
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VisualizationSemantic {
-    SearchRegion,
-    ExpectedTemplate,
-    BestMatch,
-    MissingTemplate,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VisualizationGeometryKind {
-    PixelRect,
-    PixelPointSet,
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum VisualizationCoordinateSystem {
-    FramePixelTopLeftV1,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PixelPoint {
-    x: FiniteF64,
-    y: FiniteF64,
-}
-
-impl PixelPoint {
-    #[must_use]
-    pub fn new(x: FiniteF64, y: FiniteF64, frame: &crate::domain::frame::Frame) -> Option<Self> {
-        let width = f64::from(frame.image().width().get());
-        let height = f64::from(frame.image().height().get());
-        (x.get() >= 0.0 && y.get() >= 0.0 && x.get() < width && y.get() < height)
-            .then_some(Self { x, y })
-    }
-
-    #[must_use]
-    pub const fn x(self) -> FiniteF64 {
-        self.x
-    }
-    #[must_use]
-    pub const fn y(self) -> FiniteF64 {
-        self.y
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct PixelRect {
-    x: FiniteF64,
-    y: FiniteF64,
-    width: FiniteF64,
-    height: FiniteF64,
-}
-
-impl PixelRect {
-    #[must_use]
-    pub fn new(
-        x: FiniteF64,
-        y: FiniteF64,
-        width: FiniteF64,
-        height: FiniteF64,
-        frame: &crate::domain::frame::Frame,
-    ) -> Option<Self> {
-        let right = x.get() + width.get();
-        let bottom = y.get() + height.get();
-        (x.get() >= 0.0
-            && y.get() >= 0.0
-            && width.get() > 0.0
-            && height.get() > 0.0
-            && right.is_finite()
-            && bottom.is_finite()
-            && right <= f64::from(frame.image().width().get())
-            && bottom <= f64::from(frame.image().height().get()))
-        .then_some(Self {
-            x,
-            y,
-            width,
-            height,
-        })
-    }
-
-    #[must_use]
-    pub const fn x(self) -> FiniteF64 {
-        self.x
-    }
-    #[must_use]
-    pub const fn y(self) -> FiniteF64 {
-        self.y
-    }
-    #[must_use]
-    pub const fn width(self) -> FiniteF64 {
-        self.width
-    }
-    #[must_use]
-    pub const fn height(self) -> FiniteF64 {
-        self.height
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct PixelPointSet(Vec<PixelPoint>);
-
-impl PixelPointSet {
-    #[must_use]
-    pub fn new(points: Vec<PixelPoint>) -> Option<Self> {
-        (points.len() <= MAX_PIXEL_POINT_SET_ELEMENTS).then_some(Self(points))
-    }
-
-    #[must_use]
-    pub fn points(&self) -> &[PixelPoint] {
-        &self.0
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum VisualizationGeometry {
-    PixelRect(PixelRect),
-    PixelPointSet(PixelPointSet),
-}
-
-impl VisualizationGeometry {
-    #[must_use]
-    pub const fn kind(&self) -> VisualizationGeometryKind {
-        match self {
-            Self::PixelRect(_) => VisualizationGeometryKind::PixelRect,
-            Self::PixelPointSet(_) => VisualizationGeometryKind::PixelPointSet,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct VisualizationPrimitive {
-    pub source_stage_id: StageId,
-    pub semantic: VisualizationSemantic,
-    pub geometry: VisualizationGeometry,
-}
-
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Visualization {
-    #[default]
-    None,
-    Primitives(Vec<VisualizationPrimitive>),
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::id::StageOutputFieldId;
 
     fn stage_id(value: &str) -> StageId {
         StageId::new(value).unwrap()

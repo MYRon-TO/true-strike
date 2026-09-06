@@ -23,6 +23,7 @@ ALLOWED = {
 
 MODULE_GROUP = {
     "domain": "domain",
+    "execution_contracts": "domain",
     "shape": "vision",
     "scheme": "inspection",
     "inspection": "inspection",
@@ -182,7 +183,34 @@ def check(root: Path) -> list[str]:
                 f"{relative}: unknown production module '{top}'; add it to MODULE_GROUP"
             )
             continue
+        source_module = relative.parts[0] if len(relative.parts) > 1 else relative.stem
         for module in sorted(referenced_modules(path.read_text(encoding="utf-8"))):
+            # These are distinct logical boundaries even though both map to the
+            # phase-7 domain crate group. Do not let same-group mapping hide a
+            # reverse dependency from domain into execution contracts.
+            if source_module == "domain" and module == "execution_contracts":
+                errors.append(
+                    f"{relative}: domain must not depend on execution_contracts "
+                    "(crate::execution_contracts)"
+                )
+                continue
+            if source_module == "execution_contracts" and module in {
+                "scheme",
+                "inspection",
+                "app_controller",
+                "camera",
+                "config",
+                "frame_store",
+                "gui",
+                "lifecycle",
+                "logging",
+                "runtime",
+            }:
+                errors.append(
+                    f"{relative}: execution_contracts must not depend on {module} "
+                    f"(crate::{module})"
+                )
+                continue
             target = MODULE_GROUP.get(module)
             if target is None or target == owner or target in ALLOWED[owner]:
                 continue
@@ -197,6 +225,14 @@ def self_test() -> list[str]:
     cases = {
         "allowed dependency": ({"gui.rs": "use crate::domain::Frame;\n"}, False),
         "forbidden dependency": ({"domain.rs": "use crate::gui::View;\n"}, True),
+        "domain cannot depend on execution contracts": (
+            {"domain.rs": "use crate::execution_contracts::FiniteF64;\n"},
+            True,
+        ),
+        "execution contracts cannot depend on runtime": (
+            {"execution_contracts.rs": "use crate::inspection::result::InspectionError;\n"},
+            True,
+        ),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
         "comments and strings ignored": (
             {"domain.rs": '// crate::gui::View\nconst TEXT: &str = "crate::gui::View";\n'},

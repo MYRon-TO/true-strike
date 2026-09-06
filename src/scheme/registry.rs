@@ -3,17 +3,16 @@
 use crate::domain::id::{
     DecisionFieldId, OperatorId, ParameterFieldId, StageId, StageOutputFieldId,
 };
-use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
-use crate::inspection::result::{
+use crate::execution_contracts::{
     MAX_PIXEL_POINT_SET_ELEMENTS, VisualizationCoordinateSystem, VisualizationGeometryKind,
     VisualizationSemantic,
 };
+use crate::inspection::artifact::{ArtifactKind, DerivedArtifactDescriptor};
 
 use super::error::{ParameterPath, ParameterPathSegment};
 use super::model::{ExpressionType, FiniteF64, ParameterValue};
 
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct StageOutputType(pub String);
+pub use crate::execution_contracts::StageOutputType;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FloatBound {

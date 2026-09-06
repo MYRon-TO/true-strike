@@ -4,6 +4,7 @@ pub mod app_controller;
 pub mod camera;
 pub mod config;
 pub mod domain;
+pub mod execution_contracts;
 pub mod frame_store;
 pub mod gui;
 pub mod inspection;

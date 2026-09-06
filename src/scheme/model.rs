@@ -52,18 +52,7 @@ pub enum DraftMutation {
     SetDecisionRule(DecisionRule),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FiniteF64(f64);
-
-impl FiniteF64 {
-    pub fn new(value: f64) -> Option<Self> {
-        value.is_finite().then_some(Self(value))
-    }
-
-    pub const fn get(self) -> f64 {
-        self.0
-    }
-}
+pub use crate::execution_contracts::FiniteF64;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ParameterValue {
