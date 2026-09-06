@@ -25,9 +25,9 @@
 | WU6 | 完成 | 监督者已验收；目录驱动统一入口、已知/未知分派、失败保留与 StageId 快照观察协议 |
 | WU6-R | 完成 | 监督者已验收；两条新 Shape 取消消息统一清理/权威恢复，151 项 GUI 测试通过 |
 | Reviewer 检查点 B | 通过 | 最终复审无 blocker/major；所有 material findings 已解决 |
-| WU7 | 手工验收返工 | 用户确认其余项目通过；容错度控件与新增阶段 ROI 隔离待修复 |
+| WU7 | 完成 | 用户确认原清单其余项及 WU7-R 两项复测全部通过；最终自动门禁通过 |
 | WU7-R | 完成 | 监督者已验收；slider+ASCII 整数输入、非法输入保护及新增阶段 ROI 隔离，155 项 GUI 测试通过 |
-| 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
+| 最终 Reviewer | 通过 | PASS；无 blocker/major，2 项文档 P2 已修正 |
 
 ## 3. 逐项覆盖矩阵
 
@@ -106,7 +106,7 @@
 - WU7 规约一致性审计：`Architecture.md`、`UseCases.md`、`Messages.md`、`Resources.md`、`StateMachines.md`、`OperatorEditorCatalog.md`、`OperatorDescriptor.md` 与当前实现一致；百分比保持 GUI-only、默认 50%、映射/自定义零修改、目录只读注入、可靠摄像头命令及资源顺序均无明确文档遗漏，因此未修改正式规约。
 - WU7 残留/范围审计：生产 `src/` 无 `BeginNewColor`/`BeginNewShape`、旧 `StartCamera`/`RestartNotSupported` 协议、默认 `/dev/video0` 硬编码、TODO/FIXME/todo!/unimplemented!/dbg!，GUI 无 camera factory/handle。`nokhwa_adapter` 的 `tracing::debug!` 是有意的后端诊断，不是遗留调试输出。历史 v1 计划仍记载旧协议，仅为历史文档。`examples/camera_probe.rs` 仍直接使用 nokhwa 并固定 `/dev/video0`，`examples/camera_stage5_verify.rs` 也含开发设备路径；均为 report-only example，按范围不修改。无重复新增入口或范围外功能。
 
-## 5. WU7 用户手工验收清单（待用户执行）
+## 5. WU7 用户手工验收清单（已完成）
 
 准备：在开发机连接可用摄像头，以 `cargo run --bin true-strike` 启动；准备一份可正常加载且含颜色、轮廓阶段的 JSON，另复制为可写临时文件用于保存/重载。自定义场景可直接编辑副本：令颜色三个映射字段或轮廓三个映射字段偏离任一整数百分比组合，同时保持其余字段合法。添加失败可使用只读目录/文件、不可写保存路径或故意制造版本冲突；若环境无法稳定制造，记录“未验证”及原因，不得宣称通过。
 
@@ -122,6 +122,9 @@
 - WU7 用户手工结果：用户确认除以下两项外其余验收通过：简化容错度当前为枚举下拉，要求改为可精确编辑的滑动条；新增阶段框选期间仍显示此前阶段 ROI，要求新增开始即隐藏、取消恢复、提交后显示新阶段 ROI。
 - WU7-R 组件决策：查阅 Iced 0.14 API，内建 `slider` 和 `text_input`，无组合式可编辑数值滑条；按用户选择 1A 使用两个内建组件组合，不引入 `iced_aw`/`iced_ui` 等新依赖，范围保持整数 0..=100。
 - WU7-R 自动证据：新增/更新 `color_tolerance_integer_input_maps_and_invalid_input_preserves_authority`、`shape_tolerance_integer_input_maps_and_invalid_input_preserves_authority`、`locked_tolerance_slider_and_input_messages_are_inert`、`new_stage_selecting_dragging_and_candidate_hide_authoritative_roi_until_cancel`，GUI 共 155 项通过。`cargo fmt --check`、`cargo test gui`、`cargo test tolerance`、`cargo test --test edit_workflow_stage2`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets --all-features`、`git diff --check` 通过且无 staged 文件；监督者复跑 GUI 测试并验收。用户仍需复测滑条/输入与新增阶段 ROI 两项。
+- WU7-R 用户复测：容错度 0～100 滑条+整数输入及新增阶段 ROI 隔离均通过；用户此前已确认 WU7 其余验收通过。WU7 用户手工验收完成。
+- 最终自动门禁：监督者在提交 `9621dff` 后运行 `cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets --all-features`、`git diff --check`，全部通过；测试后工作区恢复为 clean。
+- 最终 Reviewer：PASS，无 blocker/major、无 unresolved material finding。两项 report-only P2 已收尾：计划中的目录路径修正为 `src/scheme/editor_catalog.rs`；WU7-R 状态同步为用户复测通过。本轮功能实现、自动门禁和用户手工验收完成。
 
 ## 6. WU7 已知残余风险
 

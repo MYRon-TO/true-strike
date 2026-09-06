@@ -170,9 +170,9 @@ WU1 与 WU4 在 WU0 后技术上可独立，但本计划默认顺序执行，避
 | WU6 | 完成 | 目录驱动统一入口、专用分派与 StageId 快照观察；监督者验收 |
 | WU6-R | 完成 | 所有新 Shape 取消路径统一清理并即时恢复权威表单；监督者验收 |
 | Reviewer 检查点 B | 通过 | 无 blocker/major；WU4～WU6-R 编辑交互与状态清理复审通过 |
-| WU7 | 手工验收返工 | 用户确认其余项目通过；需将容错度下拉改为滑条+整数输入，并修复新增阶段旧 ROI 残留 |
-| WU7-R | 完成 | 0～100 滑条+整数输入与新增阶段 ROI 隔离；监督者验收，等待用户复测两项 |
-| 最终 Reviewer | 待执行 | — |
+| WU7 | 完成 | 用户确认原清单其余项及 WU7-R 滑条/整数输入、ROI 隔离复测全部通过 |
+| WU7-R | 完成 | 0～100 滑条+整数输入与新增阶段 ROI 隔离；监督者验收，用户复测通过 |
+| 最终 Reviewer | 通过 | PASS；无 blocker/major，2 项文档 P2 已收尾 |
 
 ## 7. 分步实施
 
@@ -482,7 +482,7 @@ git diff --check
 - `src/gui/update/update_editing.rs`；
 - `src/gui/update/update_extraction.rs`；
 - `src/gui/update_tests/`、`src/gui_tests/`；
-- `src/scheme/operator_editor_catalog.rs` 的只读使用边界，原则上不修改目录结构。
+- `src/scheme/editor_catalog.rs` 的只读使用边界，原则上不修改目录结构。
 
 **实施内容**：
 
