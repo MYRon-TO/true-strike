@@ -41,13 +41,7 @@ fn target_ignores_hue(target: HsvTarget) -> bool {
     target.v <= BLACK_V_THRESHOLD || target.s <= ACHROMATIC_S_THRESHOLD
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct NormalizedRoi {
-    pub x: f64,
-    pub y: f64,
-    pub width: f64,
-    pub height: f64,
-}
+pub use crate::domain::geometry::NormalizedRoi;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct HsvTarget {

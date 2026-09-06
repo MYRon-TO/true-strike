@@ -1,10 +1,12 @@
 //! Immutable, validated shape-template logical values.
 
+use crate::domain::limits::{MAX_FRAME_HEIGHT, MAX_FRAME_PIXELS, MAX_FRAME_WIDTH};
+
 pub const TEMPLATE_FORMAT_VERSION: u16 = 1;
 pub const COORDINATE_SYSTEM: &str = "roi_pixel_top_left_v1";
-pub const MAX_CANONICAL_WIDTH: u16 = 1280;
-pub const MAX_CANONICAL_HEIGHT: u16 = 720;
-pub const MAX_TEMPLATE_PIXELS: usize = 921_600;
+pub const MAX_CANONICAL_WIDTH: u16 = MAX_FRAME_WIDTH as u16;
+pub const MAX_CANONICAL_HEIGHT: u16 = MAX_FRAME_HEIGHT as u16;
+pub const MAX_TEMPLATE_PIXELS: usize = MAX_FRAME_PIXELS as usize;
 pub const MIN_EDGE_POINTS: usize = 32;
 pub const MAX_EDGE_POINTS: usize = 8192;
 

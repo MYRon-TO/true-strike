@@ -1,8 +1,8 @@
 //! SDK-independent camera device and pixel conversion boundary.
 
-use crate::{
-    config::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
-    domain::time::{UtcClock, UtcClockError, UtcTimestamp},
+use crate::domain::{
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
+    time::{UtcClock, UtcClockError, UtcTimestamp},
 };
 
 /// Immutable camera identity returned by enumeration.

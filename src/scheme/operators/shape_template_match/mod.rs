@@ -5,8 +5,10 @@ mod contracts;
 
 use std::{sync::Arc, time::Duration};
 
-use crate::config::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
-use crate::domain::id::{OperatorId, ParameterFieldId, StageOutputFieldId};
+use crate::domain::{
+    id::{OperatorId, ParameterFieldId, StageOutputFieldId},
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
+};
 use crate::inspection::operator::{
     ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
 };

@@ -6,6 +6,7 @@ use crate::{
     domain::{
         frame::{Frame, Rgb8Image},
         id::FrameIdGenerator,
+        limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
         time::UtcTimestamp,
     },
     inspection::cancellation::CancellationTrigger,
@@ -24,8 +25,8 @@ use super::{
     template::{EdgePoint, MAX_EDGE_POINTS, ShapeTemplate},
 };
 
-pub const MAX_WORKLOAD_WIDTH: usize = 1280;
-pub const MAX_WORKLOAD_HEIGHT: usize = 720;
+pub const MAX_WORKLOAD_WIDTH: usize = MAX_FRAME_WIDTH as usize;
+pub const MAX_WORKLOAD_HEIGHT: usize = MAX_FRAME_HEIGHT as usize;
 pub const MAX_TRANSLATION: u8 = 16;
 pub const MAX_ROTATION_DEG: f64 = 8.0;
 

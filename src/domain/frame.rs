@@ -2,7 +2,7 @@
 
 use std::{num::NonZeroU32, sync::Arc};
 
-use crate::config::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
+use super::limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
 
 use super::{id::FrameId, time::UtcTimestamp};
 

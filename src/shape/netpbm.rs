@@ -1,14 +1,17 @@
 //! Strict, bounded Netpbm input used only by qualification tooling.
 
-use crate::domain::frame::Rgb8Image;
+use crate::domain::{
+    frame::Rgb8Image,
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_PIXELS, MAX_FRAME_WIDTH, MAX_RGB_FRAME_BYTES},
+};
 use std::{fs, io::Read, path::Path};
 
-pub const MAX_IMAGE_WIDTH: u32 = 1280;
-pub const MAX_IMAGE_HEIGHT: u32 = 720;
-pub const MAX_PIXEL_COUNT: usize = MAX_IMAGE_WIDTH as usize * MAX_IMAGE_HEIGHT as usize;
-pub const MAX_RGB_PAYLOAD_BYTES: usize = MAX_PIXEL_COUNT * 3;
+pub const MAX_IMAGE_WIDTH: u32 = MAX_FRAME_WIDTH as u32;
+pub const MAX_IMAGE_HEIGHT: u32 = MAX_FRAME_HEIGHT as u32;
+pub const MAX_PIXEL_COUNT: usize = MAX_FRAME_PIXELS as usize;
+pub const MAX_RGB_PAYLOAD_BYTES: usize = MAX_RGB_FRAME_BYTES as usize;
 pub const MAX_HEADER_BYTES: usize = 64;
-pub const MAX_NETPBM_FILE_BYTES: u64 = (MAX_RGB_PAYLOAD_BYTES + MAX_HEADER_BYTES) as u64;
+pub const MAX_NETPBM_FILE_BYTES: u64 = MAX_RGB_FRAME_BYTES + MAX_HEADER_BYTES as u64;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum NetpbmError {
