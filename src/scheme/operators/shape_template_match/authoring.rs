@@ -95,7 +95,7 @@ fn serialize(
         ),
         (
             "template".into(),
-            crate::shape::codec::encode(template).map_err(AuthoringError::Template)?,
+            super::encode_template_parameter(template).map_err(AuthoringError::Template)?,
         ),
         (
             "low_threshold".into(),

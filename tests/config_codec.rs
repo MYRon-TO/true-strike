@@ -272,8 +272,10 @@ fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
             y: (index / 1280) as u16,
         })
         .collect();
-    let template =
-        true_strike::shape::codec::encode(&ShapeTemplate::new(1280, 720, points).unwrap()).unwrap();
+    let template = true_strike::scheme::operators::shape_template_match::encode_template_parameter(
+        &ShapeTemplate::new(1280, 720, points).unwrap(),
+    )
+    .unwrap();
     let registry = OperatorRegistry::formal();
     let config = shape_config(template);
     let bytes = encode(&config, &registry).unwrap();
@@ -294,7 +296,7 @@ fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
 #[test]
 fn malformed_shape_template_decodes_but_is_config_invalid() {
     let registry = OperatorRegistry::formal();
-    let template = true_strike::shape::codec::encode(
+    let template = true_strike::scheme::operators::shape_template_match::encode_template_parameter(
         &true_strike::shape::template::ShapeTemplate::new(
             1280,
             720,

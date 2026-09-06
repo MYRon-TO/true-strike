@@ -21,7 +21,8 @@ fn object(values: &[(&str, ParameterValue)]) -> ParameterValue {
 
 fn valid_template() -> ParameterValue {
     let points = (0..32).map(|x| EdgePoint { x, y: 0 }).collect::<Vec<_>>();
-    crate::shape::codec::encode(&ShapeTemplate::new(1280, 720, points).unwrap()).unwrap()
+    super::super::encode_template_parameter(&ShapeTemplate::new(1280, 720, points).unwrap())
+        .unwrap()
 }
 
 fn valid() -> ParameterValue {

@@ -25,8 +25,10 @@ fn points(count: usize, width: u16) -> Vec<EdgePoint> {
 }
 
 fn encoded_template(width: u16, height: u16, count: usize) -> ParameterValue {
-    crate::shape::codec::encode(&ShapeTemplate::new(width, height, points(count, width)).unwrap())
-        .unwrap()
+    super::super::encode_template_parameter(
+        &ShapeTemplate::new(width, height, points(count, width)).unwrap(),
+    )
+    .unwrap()
 }
 
 fn valid() -> ParameterValue {
@@ -189,6 +191,56 @@ fn roi_raster_dimensions_must_match_decoded_template() {
     assert_code(&value, "dimension_mismatch");
 }
 
+#[test]
+fn template_parameter_adapter_owns_shape_and_type_errors() {
+    assert_eq!(
+        super::super::decode_template_parameter(&ParameterValue::Null),
+        Err(TemplateCodecError::NotObject)
+    );
+    let template = encoded_template(1280, 720, 32);
+    let mut layout = template.clone();
+    let ParameterValue::Object(fields) = &mut layout else {
+        panic!()
+    };
+    fields.swap(0, 1);
+    assert_eq!(
+        super::super::decode_template_parameter(&layout),
+        Err(TemplateCodecError::WrongFieldLayout)
+    );
+    let mut wrong_type = template;
+    let ParameterValue::Object(fields) = &mut wrong_type else {
+        panic!()
+    };
+    fields[0].1 = ParameterValue::String("1".into());
+    assert_eq!(
+        super::super::decode_template_parameter(&wrong_type),
+        Err(TemplateCodecError::WrongFieldType)
+    );
+}
+
+#[test]
+fn oversized_template_parameter_is_borrowed_until_codec_rejection() {
+    let mut template = encoded_template(1280, 720, 32);
+    let ParameterValue::Object(fields) = &mut template else {
+        panic!()
+    };
+    fields[5].1 =
+        ParameterValue::String("A".repeat(crate::shape::codec::MAX_POINT_DATA_BASE64_LEN + 1));
+    let ParameterValue::String(source) = &fields[5].1 else {
+        panic!()
+    };
+    let source_ptr = source.as_ptr();
+    let borrowed = super::super::borrow_template_parameter(&template).unwrap();
+    assert!(matches!(
+        borrowed.point_data_base64,
+        std::borrow::Cow::Borrowed(_)
+    ));
+    assert_eq!(borrowed.point_data_base64.as_ptr(), source_ptr);
+    assert_eq!(
+        crate::shape::codec::decode(&borrowed),
+        Err(TemplateCodecError::Base64TextTooLong)
+    );
+}
 #[test]
 fn template_codec_failures_share_external_code_and_keep_structured_reason() {
     let mut cases = Vec::new();

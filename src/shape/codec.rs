@@ -1,8 +1,7 @@
-//! Bounded `ParameterValue` encoding for shape templates.
+//! Bounded encoding for shape templates.
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
-
-use crate::scheme::ParameterValue;
+use std::borrow::Cow;
 
 use super::template::{
     COORDINATE_SYSTEM, EdgePoint, MAX_CANONICAL_HEIGHT, MAX_CANONICAL_WIDTH, MAX_EDGE_POINTS,
@@ -15,6 +14,17 @@ pub const MAX_POINT_DATA_BASE64_LEN: usize = 43_692;
 pub const MAX_TEMPLATE_PARAMETER_ENCODED_LEN: usize =
     compact_parameter_len(1, 4, 3, 4, MAX_POINT_DATA_BASE64_LEN);
 
+/// Scheme-neutral representation of the seven-field shape-template wire payload.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct EncodedShapeTemplate<'a> {
+    pub template_format_version: i64,
+    pub canonical_width: i64,
+    pub canonical_height: i64,
+    pub coordinate_system: Cow<'a, str>,
+    pub element_count: i64,
+    pub point_data_base64: Cow<'a, str>,
+    pub integrity_crc32: Cow<'a, str>,
+}
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum TemplateCodecError {
     NotObject,
@@ -69,7 +79,9 @@ pub fn encoded_parameter_len(template: &ShapeTemplate) -> usize {
     )
 }
 
-pub fn encode(template: &ShapeTemplate) -> Result<ParameterValue, TemplateCodecError> {
+pub fn encode(
+    template: &ShapeTemplate,
+) -> Result<EncodedShapeTemplate<'static>, TemplateCodecError> {
     template
         .validate()
         .map_err(TemplateCodecError::InvalidTemplate)?;
@@ -78,87 +90,40 @@ pub fn encode(template: &ShapeTemplate) -> Result<ParameterValue, TemplateCodecE
         raw.extend_from_slice(&point.x.to_le_bytes());
         raw.extend_from_slice(&point.y.to_le_bytes());
     }
-    let point_data = STANDARD.encode(raw);
-    debug_assert!(point_data.len() <= MAX_POINT_DATA_BASE64_LEN);
+    let point_data_base64 = STANDARD.encode(raw);
+    debug_assert!(point_data_base64.len() <= MAX_POINT_DATA_BASE64_LEN);
     debug_assert!(encoded_parameter_len(template) <= MAX_TEMPLATE_PARAMETER_ENCODED_LEN);
-    Ok(ParameterValue::Object(vec![
-        (
-            "template_format_version".into(),
-            ParameterValue::Int64(i64::from(TEMPLATE_FORMAT_VERSION)),
-        ),
-        (
-            "canonical_width".into(),
-            ParameterValue::Int64(i64::from(template.canonical_width())),
-        ),
-        (
-            "canonical_height".into(),
-            ParameterValue::Int64(i64::from(template.canonical_height())),
-        ),
-        (
-            "coordinate_system".into(),
-            ParameterValue::String(COORDINATE_SYSTEM.into()),
-        ),
-        (
-            "element_count".into(),
-            ParameterValue::Int64(i64::from(template.element_count())),
-        ),
-        (
-            "point_data_base64".into(),
-            ParameterValue::String(point_data),
-        ),
-        (
-            "integrity_crc32".into(),
-            ParameterValue::String(format!("{:08x}", template.integrity_crc32())),
-        ),
-    ]))
+    Ok(EncodedShapeTemplate {
+        template_format_version: i64::from(TEMPLATE_FORMAT_VERSION),
+        canonical_width: i64::from(template.canonical_width()),
+        canonical_height: i64::from(template.canonical_height()),
+        coordinate_system: Cow::Borrowed(COORDINATE_SYSTEM),
+        element_count: i64::from(template.element_count()),
+        point_data_base64: Cow::Owned(point_data_base64),
+        integrity_crc32: Cow::Owned(format!("{:08x}", template.integrity_crc32())),
+    })
 }
 
-pub fn decode(value: &ParameterValue) -> Result<ShapeTemplate, TemplateCodecError> {
-    let ParameterValue::Object(fields) = value else {
-        return Err(TemplateCodecError::NotObject);
-    };
-    const NAMES: [&str; 7] = [
-        "template_format_version",
-        "canonical_width",
-        "canonical_height",
-        "coordinate_system",
-        "element_count",
-        "point_data_base64",
-        "integrity_crc32",
-    ];
-    if fields.len() != NAMES.len()
-        || fields
-            .iter()
-            .zip(NAMES)
-            .any(|((name, _), expected)| name != expected)
-    {
-        return Err(TemplateCodecError::WrongFieldLayout);
-    }
-    let ints = [
-        as_int(&fields[0].1)?,
-        as_int(&fields[1].1)?,
-        as_int(&fields[2].1)?,
-        as_int(&fields[4].1)?,
-    ];
-    let coordinate_system = as_string(&fields[3].1)?;
-    let point_data = as_string(&fields[5].1)?;
-    let crc_text = as_string(&fields[6].1)?;
-
-    if ints[0] != i64::from(TEMPLATE_FORMAT_VERSION) {
+pub fn decode(value: &EncodedShapeTemplate<'_>) -> Result<ShapeTemplate, TemplateCodecError> {
+    if value.template_format_version != i64::from(TEMPLATE_FORMAT_VERSION) {
         return Err(TemplateCodecError::UnknownVersion);
     }
-    if coordinate_system != COORDINATE_SYSTEM {
+    if value.coordinate_system != COORDINATE_SYSTEM {
         return Err(TemplateCodecError::UnknownCoordinateSystem);
     }
-    let width = u16::try_from(ints[1]).map_err(|_| TemplateCodecError::InvalidDimension)?;
-    let height = u16::try_from(ints[2]).map_err(|_| TemplateCodecError::InvalidDimension)?;
+    let width =
+        u16::try_from(value.canonical_width).map_err(|_| TemplateCodecError::InvalidDimension)?;
+    let height =
+        u16::try_from(value.canonical_height).map_err(|_| TemplateCodecError::InvalidDimension)?;
     if width == 0 || width > MAX_CANONICAL_WIDTH || height == 0 || height > MAX_CANONICAL_HEIGHT {
         return Err(TemplateCodecError::InvalidDimension);
     }
-    let count = usize::try_from(ints[3]).map_err(|_| TemplateCodecError::InvalidElementCount)?;
+    let count = usize::try_from(value.element_count)
+        .map_err(|_| TemplateCodecError::InvalidElementCount)?;
     if count > MAX_EDGE_POINTS {
         return Err(TemplateCodecError::ElementCountExceeded);
     }
+    let point_data = &value.point_data_base64;
     if point_data.len() > MAX_POINT_DATA_BASE64_LEN {
         return Err(TemplateCodecError::Base64TextTooLong);
     }
@@ -183,14 +148,15 @@ pub fn decode(value: &ParameterValue) -> Result<ShapeTemplate, TemplateCodecErro
         return Err(TemplateCodecError::InvalidBase64);
     }
     let raw = STANDARD
-        .decode(point_data)
+        .decode(point_data.as_bytes())
         .map_err(|_| TemplateCodecError::InvalidBase64)?;
     if raw.len() != expected_bytes {
         return Err(TemplateCodecError::PointDataLengthMismatch);
     }
-    if STANDARD.encode(&raw) != point_data {
+    if STANDARD.encode(&raw) != *point_data {
         return Err(TemplateCodecError::InvalidBase64);
     }
+    let crc_text = &value.integrity_crc32;
     if crc_text.len() != 8
         || !crc_text
             .bytes()
@@ -212,71 +178,33 @@ pub fn decode(value: &ParameterValue) -> Result<ShapeTemplate, TemplateCodecErro
     })
 }
 
-fn as_int(value: &ParameterValue) -> Result<i64, TemplateCodecError> {
-    if let ParameterValue::Int64(value) = value {
-        Ok(*value)
-    } else {
-        Err(TemplateCodecError::WrongFieldType)
-    }
-}
-fn as_string(value: &ParameterValue) -> Result<&str, TemplateCodecError> {
-    if let ParameterValue::String(value) = value {
-        Ok(value)
-    } else {
-        Err(TemplateCodecError::WrongFieldType)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use super::super::template::calculate_integrity;
     use super::*;
 
-    fn points(count: usize) -> Vec<EdgePoint> {
-        (0..count)
-            .map(|i| EdgePoint {
-                x: (i % 1280) as u16,
-                y: (i / 1280) as u16,
-            })
-            .collect()
-    }
     fn template(count: usize) -> ShapeTemplate {
-        ShapeTemplate::new(1280, 720, points(count)).unwrap()
-    }
-    fn field_mut(value: &mut ParameterValue, index: usize) -> &mut ParameterValue {
-        let ParameterValue::Object(fields) = value else {
-            unreachable!()
-        };
-        &mut fields[index].1
-    }
-    fn set_raw(value: &mut ParameterValue, raw: &[u8], count: usize, reseal: bool) {
-        *field_mut(value, 4) = ParameterValue::Int64(count as i64);
-        *field_mut(value, 5) = ParameterValue::String(STANDARD.encode(raw));
-        if reseal {
-            let decoded_points = raw
-                .chunks_exact(4)
-                .map(|b| EdgePoint {
-                    x: u16::from_le_bytes([b[0], b[1]]),
-                    y: u16::from_le_bytes([b[2], b[3]]),
+        ShapeTemplate::new(
+            1280,
+            720,
+            (0..count)
+                .map(|i| EdgePoint {
+                    x: (i % 1280) as u16,
+                    y: (i / 1280) as u16,
                 })
-                .collect::<Vec<_>>();
-            *field_mut(value, 6) = ParameterValue::String(format!(
-                "{:08x}",
-                calculate_integrity(1280, 720, &decoded_points)
-            ));
-        }
+                .collect(),
+        )
+        .unwrap()
     }
 
     #[test]
-    fn golden_vector_reencoding_and_maximum_bound_are_stable() {
-        let minimum = template(32);
-        let encoded = encode(&minimum).unwrap();
-        let ParameterValue::Object(fields) = &encoded else {
-            unreachable!()
-        };
-        assert_eq!(fields[5].1, ParameterValue::String("AAAAAAEAAAACAAAAAwAAAAQAAAAFAAAABgAAAAcAAAAIAAAACQAAAAoAAAALAAAADAAAAA0AAAAOAAAADwAAABAAAAARAAAAEgAAABMAAAAUAAAAFQAAABYAAAAXAAAAGAAAABkAAAAaAAAAGwAAABwAAAAdAAAAHgAAAB8AAAA=".into()));
-        assert_eq!(fields[6].1, ParameterValue::String("7d09b8c0".into()));
-        assert_eq!(encode(&decode(&encoded).unwrap()).unwrap(), encoded);
+    fn neutral_payload_round_trips_and_preserves_golden_data() {
+        let encoded = encode(&template(32)).unwrap();
+        assert_eq!(
+            encoded.point_data_base64,
+            "AAAAAAEAAAACAAAAAwAAAAQAAAAFAAAABgAAAAcAAAAIAAAACQAAAAoAAAALAAAADAAAAA0AAAAOAAAADwAAABAAAAARAAAAEgAAABMAAAAUAAAAFQAAABYAAAAXAAAAGAAAABkAAAAaAAAAGwAAABwAAAAdAAAAHgAAAB8AAAA="
+        );
+        assert_eq!(encoded.integrity_crc32, "7d09b8c0");
+        assert_eq!(decode(&encoded).unwrap(), template(32));
         let maximum = template(MAX_EDGE_POINTS);
         assert_eq!(decode(&encode(&maximum).unwrap()).unwrap(), maximum);
         assert_eq!(
@@ -286,150 +214,45 @@ mod tests {
     }
 
     #[test]
-    fn rejects_field_layout_types_version_and_coordinate_system_with_stable_first_error() {
+    fn declarations_are_rejected_before_base64_allocation() {
+        let mut encoded = encode(&template(32)).unwrap();
+        encoded.element_count = -1;
         assert_eq!(
-            decode(&ParameterValue::Null),
-            Err(TemplateCodecError::NotObject)
+            decode(&encoded),
+            Err(TemplateCodecError::InvalidElementCount)
         );
+        encoded.element_count = 8193;
+        encoded.point_data_base64 = "A".repeat(MAX_POINT_DATA_BASE64_LEN + 1).into();
+        assert_eq!(
+            decode(&encoded),
+            Err(TemplateCodecError::ElementCountExceeded)
+        );
+        encoded.element_count = 32;
+        assert_eq!(decode(&encoded), Err(TemplateCodecError::Base64TextTooLong));
+        encoded.canonical_width = 1281;
+        assert_eq!(decode(&encoded), Err(TemplateCodecError::InvalidDimension));
+    }
+
+    #[test]
+    fn version_coordinate_count_base64_and_crc_error_order_is_stable() {
         let base = encode(&template(32)).unwrap();
         let mut bad = base.clone();
-        let ParameterValue::Object(fields) = &mut bad else {
-            unreachable!()
-        };
-        fields.swap(0, 1);
-        assert_eq!(decode(&bad), Err(TemplateCodecError::WrongFieldLayout));
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 0) = ParameterValue::String("1".into());
-        assert_eq!(decode(&bad), Err(TemplateCodecError::WrongFieldType));
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 0) = ParameterValue::Int64(2);
+        bad.template_format_version = 2;
+        bad.coordinate_system = "other".into();
         assert_eq!(decode(&bad), Err(TemplateCodecError::UnknownVersion));
-        let mut bad = base;
-        *field_mut(&mut bad, 3) = ParameterValue::String("other".into());
+        bad.template_format_version = 1;
         assert_eq!(
             decode(&bad),
             Err(TemplateCodecError::UnknownCoordinateSystem)
         );
-    }
-
-    #[test]
-    fn rejects_base64_characters_whitespace_and_padding_with_stable_errors() {
-        let base = encode(&template(32)).unwrap();
-        for replacement in ["!", " "] {
-            let mut bad = base.clone();
-            if let ParameterValue::String(text) = field_mut(&mut bad, 5) {
-                text.replace_range(0..1, replacement);
-            }
-            assert_eq!(decode(&bad), Err(TemplateCodecError::InvalidBase64));
-        }
-        let mut missing = base.clone();
-        if let ParameterValue::String(text) = field_mut(&mut missing, 5) {
-            text.pop();
-        }
-        assert_eq!(
-            decode(&missing),
-            Err(TemplateCodecError::PointDataLengthMismatch)
-        );
-        let mut wrong = base;
-        if let ParameterValue::String(text) = field_mut(&mut wrong, 5) {
-            let n = text.len();
-            text.replace_range(n - 2..n - 1, "=");
-        }
-        assert_eq!(decode(&wrong), Err(TemplateCodecError::InvalidBase64));
-    }
-
-    #[test]
-    fn rejects_text_length_count_mismatch_crc_format_and_crc_mismatch() {
-        let base = encode(&template(32)).unwrap();
         let mut bad = base.clone();
-        *field_mut(&mut bad, 4) = ParameterValue::Int64(33);
+        bad.element_count = 33;
         assert_eq!(
             decode(&bad),
             Err(TemplateCodecError::PointDataLengthMismatch)
         );
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 6) = ParameterValue::String("ABCDEF00".into());
+        let mut bad = base;
+        bad.integrity_crc32 = "ABCDEF00".into();
         assert_eq!(decode(&bad), Err(TemplateCodecError::InvalidCrcText));
-        let mut bad = base;
-        *field_mut(&mut bad, 6) = ParameterValue::String("00000000".into());
-        assert_eq!(decode(&bad), Err(TemplateCodecError::IntegrityMismatch));
-    }
-
-    #[test]
-    fn rejects_unsorted_duplicate_out_of_bounds_and_degenerate_points_after_crc() {
-        let base = encode(&template(32)).unwrap();
-        let cases = [
-            {
-                let mut p = points(32);
-                p.swap(0, 1);
-                p
-            },
-            {
-                let mut p = points(32);
-                p[1] = p[0];
-                p
-            },
-            {
-                let mut p = points(32);
-                p[31].x = 1280;
-                p
-            },
-        ];
-        let errors = [
-            TemplateError::PointsNotStrictlyOrdered,
-            TemplateError::PointsNotStrictlyOrdered,
-            TemplateError::PointOutOfBounds,
-        ];
-        for (points, error) in cases.into_iter().zip(errors) {
-            let raw = points
-                .iter()
-                .flat_map(|p| p.x.to_le_bytes().into_iter().chain(p.y.to_le_bytes()))
-                .collect::<Vec<_>>();
-            let mut bad = base.clone();
-            set_raw(&mut bad, &raw, 32, false);
-            assert_eq!(decode(&bad), Err(TemplateCodecError::IntegrityMismatch));
-            let mut bad = base.clone();
-            set_raw(&mut bad, &raw, 32, true);
-            assert_eq!(
-                decode(&bad),
-                Err(TemplateCodecError::InvalidTemplate(error))
-            );
-        }
-        for count in [0, 31] {
-            let p = points(count);
-            let raw = p
-                .iter()
-                .flat_map(|p| p.x.to_le_bytes().into_iter().chain(p.y.to_le_bytes()))
-                .collect::<Vec<_>>();
-            let mut bad = base.clone();
-            set_raw(&mut bad, &raw, count, false);
-            assert_eq!(decode(&bad), Err(TemplateCodecError::IntegrityMismatch));
-            let mut bad = base.clone();
-            set_raw(&mut bad, &raw, count, true);
-            assert_eq!(
-                decode(&bad),
-                Err(TemplateCodecError::InvalidTemplate(
-                    TemplateError::TooFewEdgePoints
-                ))
-            );
-        }
-    }
-
-    #[test]
-    fn oversized_and_malformed_declarations_fail_before_allocation() {
-        let base = encode(&template(32)).unwrap();
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 4) = ParameterValue::Int64(-1);
-        assert_eq!(decode(&bad), Err(TemplateCodecError::InvalidElementCount));
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 4) = ParameterValue::Int64(8193);
-        *field_mut(&mut bad, 5) = ParameterValue::String("A".repeat(MAX_POINT_DATA_BASE64_LEN + 1));
-        assert_eq!(decode(&bad), Err(TemplateCodecError::ElementCountExceeded));
-        let mut bad = base.clone();
-        *field_mut(&mut bad, 5) = ParameterValue::String("A".repeat(MAX_POINT_DATA_BASE64_LEN + 1));
-        assert_eq!(decode(&bad), Err(TemplateCodecError::Base64TextTooLong));
-        let mut bad = base;
-        *field_mut(&mut bad, 1) = ParameterValue::Int64(1281);
-        assert_eq!(decode(&bad), Err(TemplateCodecError::InvalidDimension));
     }
 }

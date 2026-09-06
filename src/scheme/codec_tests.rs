@@ -114,7 +114,10 @@ mod encode_tests {
             .collect();
         let schema = ParameterSchema::Object { fields };
         let points = (0..32).map(|x| EdgePoint { x, y: 0 }).collect();
-        let value = shape_codec::encode(&ShapeTemplate::new(32, 1, points).unwrap()).unwrap();
+        let value = crate::scheme::operators::shape_template_match::encode_template_parameter(
+            &ShapeTemplate::new(32, 1, points).unwrap(),
+        )
+        .unwrap();
         let mut json = String::new();
         parameter(&mut json, &value, &schema, 0);
         let positions = names.map(|name| json.find(&format!("\"{name}\"")).unwrap());

@@ -208,7 +208,7 @@ fn shape_stage(id: &str, enabled: bool) -> StageConfig {
     use crate::shape::template::{EdgePoint, ShapeTemplate};
 
     let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
-    let template = crate::shape::codec::encode(
+    let template = crate::scheme::operators::shape_template_match::encode_template_parameter(
         &ShapeTemplate::new(1280, 720, (0..32).map(|x| EdgePoint { x, y: 0 }).collect()).unwrap(),
     )
     .unwrap();

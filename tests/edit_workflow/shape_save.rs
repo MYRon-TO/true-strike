@@ -63,7 +63,7 @@ fn shape_config() -> InspectionSchemeConfig {
                 ),
                 (
                     "template".into(),
-                    true_strike::shape::codec::encode(&template.template).unwrap(),
+                    true_strike::scheme::operators::shape_template_match::encode_template_parameter(&template.template).unwrap(),
                 ),
                 ("low_threshold".into(), ParameterValue::Int64(112)),
                 ("high_threshold".into(), ParameterValue::Int64(224)),

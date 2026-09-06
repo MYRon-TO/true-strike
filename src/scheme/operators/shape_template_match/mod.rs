@@ -3,6 +3,7 @@
 pub mod authoring;
 mod contracts;
 
+use std::borrow::Cow;
 use std::{sync::Arc, time::Duration};
 
 use crate::domain::{
@@ -26,7 +27,7 @@ use crate::scheme::registry::{
     OperatorDescriptor, ParameterValidationError,
 };
 pub use crate::shape::codec::MAX_POINT_DATA_BASE64_LEN;
-use crate::shape::codec::TemplateCodecError;
+use crate::shape::codec::{EncodedShapeTemplate, TemplateCodecError};
 pub use crate::shape::matching::{
     MAX_COVERAGE_RATIO, MAX_MATCH_DISTANCE_PX, MAX_ROTATION_DEG, MAX_TRANSLATION_PX,
 };
@@ -70,6 +71,92 @@ pub(crate) enum StrictParameterError {
 }
 
 pub use contracts::parameter_contract;
+
+const TEMPLATE_FIELD_NAMES: [&str; 7] = [
+    "template_format_version",
+    "canonical_width",
+    "canonical_height",
+    "coordinate_system",
+    "element_count",
+    "point_data_base64",
+    "integrity_crc32",
+];
+
+pub fn encode_template_parameter(
+    template: &ShapeTemplate,
+) -> Result<ParameterValue, TemplateCodecError> {
+    let value = crate::shape::codec::encode(template)?;
+    Ok(ParameterValue::Object(vec![
+        (
+            TEMPLATE_FIELD_NAMES[0].into(),
+            ParameterValue::Int64(value.template_format_version),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[1].into(),
+            ParameterValue::Int64(value.canonical_width),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[2].into(),
+            ParameterValue::Int64(value.canonical_height),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[3].into(),
+            ParameterValue::String(value.coordinate_system.into_owned()),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[4].into(),
+            ParameterValue::Int64(value.element_count),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[5].into(),
+            ParameterValue::String(value.point_data_base64.into_owned()),
+        ),
+        (
+            TEMPLATE_FIELD_NAMES[6].into(),
+            ParameterValue::String(value.integrity_crc32.into_owned()),
+        ),
+    ]))
+}
+
+fn borrow_template_parameter(
+    value: &ParameterValue,
+) -> Result<EncodedShapeTemplate<'_>, TemplateCodecError> {
+    let ParameterValue::Object(fields) = value else {
+        return Err(TemplateCodecError::NotObject);
+    };
+    if fields.len() != TEMPLATE_FIELD_NAMES.len()
+        || fields
+            .iter()
+            .zip(TEMPLATE_FIELD_NAMES)
+            .any(|((name, _), expected)| name != expected)
+    {
+        return Err(TemplateCodecError::WrongFieldLayout);
+    }
+    let int = |index: usize| match &fields[index].1 {
+        ParameterValue::Int64(value) => Ok(*value),
+        _ => Err(TemplateCodecError::WrongFieldType),
+    };
+    let string = |index: usize| match &fields[index].1 {
+        ParameterValue::String(value) => Ok(Cow::Borrowed(value.as_str())),
+        _ => Err(TemplateCodecError::WrongFieldType),
+    };
+    // Preserve the historical type-check order: all integers, then all strings.
+    Ok(EncodedShapeTemplate {
+        template_format_version: int(0)?,
+        canonical_width: int(1)?,
+        canonical_height: int(2)?,
+        element_count: int(4)?,
+        coordinate_system: string(3)?,
+        point_data_base64: string(5)?,
+        integrity_crc32: string(6)?,
+    })
+}
+
+pub fn decode_template_parameter(
+    value: &ParameterValue,
+) -> Result<ShapeTemplate, TemplateCodecError> {
+    crate::shape::codec::decode(&borrow_template_parameter(value)?)
+}
 
 pub fn parse_validated_search_roi(value: &ParameterValue) -> NormalizedRoi {
     let root = object(value);
@@ -380,7 +467,7 @@ pub(crate) fn parse_strict(
         ));
     }
     let template =
-        crate::shape::codec::decode(template_value).map_err(StrictParameterError::Template)?;
+        decode_template_parameter(template_value).map_err(StrictParameterError::Template)?;
 
     Ok(ShapeTemplateMatchParameters {
         search_roi,

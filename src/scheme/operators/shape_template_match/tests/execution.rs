@@ -58,7 +58,7 @@ fn parameters(template: &ShapeTemplate) -> ParameterValue {
         ),
         (
             "template".into(),
-            crate::shape::codec::encode(template).unwrap(),
+            super::super::encode_template_parameter(template).unwrap(),
         ),
         ("low_threshold".into(), ParameterValue::Int64(112)),
         ("high_threshold".into(), ParameterValue::Int64(224)),
