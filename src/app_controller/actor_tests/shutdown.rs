@@ -456,8 +456,10 @@ deadline_race_tests!(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager =
-        SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(Arc::clone(&gate));
+    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    )))
+    .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
     let (enter_respond, entering) = oneshot::channel();

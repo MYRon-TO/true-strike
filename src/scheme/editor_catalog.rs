@@ -217,7 +217,7 @@ mod tests {
 
     #[test]
     fn formal_catalog_exposes_shape_descriptor_without_special_cases() {
-        let registry = OperatorRegistry::formal();
+        let registry = OperatorRegistry::formal(std::time::Duration::MAX);
         let catalog = OperatorEditorCatalog::from_registry(&registry);
         let entries = catalog.entries().collect::<Vec<_>>();
         assert_eq!(

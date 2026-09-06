@@ -29,7 +29,7 @@ fn task() -> ExecuteInspection {
                 stages: vec![],
                 decision_rule: DecisionRule::AlwaysPass,
             },
-            &OperatorRegistry::formal(),
+            &OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
         )
         .unwrap(),
     );

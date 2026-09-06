@@ -47,7 +47,8 @@ fn inspect_config(
 
 #[test]
 fn documented_example_strictly_decodes_builds_and_passes_deterministically() {
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let config = documented_config();
     let image = frame([64, 128, 64]);
 
@@ -98,7 +99,7 @@ fn business_fail_is_completed_and_not_execution_failed() {
     let outcome = inspect_config(
         &documented_config(),
         &frame([255, 0, 0]),
-        &OperatorRegistry::formal(),
+        &OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
     );
     assert!(matches!(
         outcome,
@@ -108,7 +109,8 @@ fn business_fail_is_completed_and_not_execution_failed() {
 
 #[test]
 fn empty_disabled_expression_and_multistage_order_are_end_to_end() {
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let mut empty = documented_config();
     empty.stages.clear();
     empty.decision_rule = DecisionRule::AlwaysPass;
@@ -216,7 +218,8 @@ fn failed_and_cancelled_are_distinct_end_to_end_and_release_inputs() {
 
 #[test]
 fn formal_registry_contains_the_qualified_operators_with_bounded_cancellation() {
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let descriptors = registry.descriptors().collect::<Vec<_>>();
     assert_eq!(
         descriptors
@@ -340,7 +343,8 @@ fn formal_shape_plan_accumulates_complete_output_measurements_and_decides_determ
         float_compare("edge_coverage", ComparisonOperator::Ge, 1.0),
         float_compare("missing_ratio", ComparisonOperator::Le, 0.0),
     ]));
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let plan = build_inspection_plan(&shape_config(rule), &registry).unwrap();
     let image = shape_frame(1280, 720, false);
     let (_, cancellation) = CancellationTrigger::new();
@@ -413,7 +417,7 @@ fn formal_shape_plan_evaluates_matched_false_as_business_fail() {
     let outcome = inspect_config(
         &config,
         &shape_frame(1280, 720, true),
-        &OperatorRegistry::formal(),
+        &OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
     );
     assert!(matches!(
         outcome,
@@ -426,7 +430,7 @@ fn formal_shape_plan_evaluates_matched_false_as_business_fail() {
 fn formal_shape_failure_and_cancellation_short_circuit_without_completed_output() {
     let plan = build_inspection_plan(
         &shape_config(DecisionRule::Expression(shape_ref("matched"))),
-        &OperatorRegistry::formal(),
+        &OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
     )
     .unwrap();
     let (_, observer) = CancellationTrigger::new();

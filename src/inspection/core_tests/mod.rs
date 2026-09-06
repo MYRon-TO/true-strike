@@ -151,7 +151,7 @@ fn empty_plan(rule: DecisionRule) -> InspectionPlan {
             stages: vec![],
             decision_rule: rule,
         },
-        &OperatorRegistry::formal(),
+        &OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
     )
     .unwrap()
 }

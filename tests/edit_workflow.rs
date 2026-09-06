@@ -251,7 +251,11 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     ));
     let bytes = std::fs::read(&path).unwrap();
     let config = decode(&bytes).unwrap();
-    validate_config(&config, &OperatorRegistry::formal()).unwrap();
+    validate_config(
+        &config,
+        &OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
+    )
+    .unwrap();
     assert_eq!(config.revision, 2);
     assert_eq!(config.name, "Unsaved");
     assert_eq!(

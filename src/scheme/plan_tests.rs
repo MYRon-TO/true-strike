@@ -242,7 +242,7 @@ fn shape_stage(id: &str, enabled: bool) -> StageConfig {
 
 #[test]
 fn enabled_shape_builds_and_disabled_shape_is_validated_but_omitted() {
-    let registry = OperatorRegistry::formal();
+    let registry = OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let enabled = build_inspection_plan(
         &config(vec![shape_stage("shape", true)], DecisionRule::AlwaysPass),
         &registry,
@@ -266,7 +266,7 @@ fn enabled_shape_builds_and_disabled_shape_is_validated_but_omitted() {
 
 #[test]
 fn shape_bool_and_float_decision_fields_bind_but_pose_fields_do_not() {
-    let registry = OperatorRegistry::formal();
+    let registry = OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let reference = |field: &str| Expression::StageOutputRef {
         stage_id: StageId::new("shape").unwrap(),
         field_id: DecisionFieldId::new(field).unwrap(),
@@ -315,7 +315,7 @@ fn empty_and_disabled_schemes_build_without_publishing_stages() {
     for stages in [vec![], vec![color_stage("off", false)]] {
         let plan = build_inspection_plan(
             &config(stages, DecisionRule::AlwaysFail),
-            &OperatorRegistry::formal(),
+            &OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
         )
         .unwrap();
         assert!(plan.executable_stages().is_empty());
@@ -337,7 +337,11 @@ fn executable_stage_names_are_snapshotted_and_disabled_stages_are_omitted() {
     second.display_name = "Shared display name".into();
     let mut source = config(vec![first, disabled, second], DecisionRule::AlwaysPass);
 
-    let plan = build_inspection_plan(&source, &OperatorRegistry::formal()).unwrap();
+    let plan = build_inspection_plan(
+        &source,
+        &OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
+    )
+    .unwrap();
     source.stages[0].display_name = "Changed after build".into();
     drop(source);
 
@@ -363,7 +367,7 @@ fn stages_and_expression_references_are_bound_in_stable_order() {
         stage_id: StageId::new("first").unwrap(),
         field_id: field_id.clone(),
     };
-    let registry = OperatorRegistry::formal();
+    let registry = OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let mut first = color_stage("first", true);
     first.display_name = "First display".into();
     let mut second = color_stage("second", true);

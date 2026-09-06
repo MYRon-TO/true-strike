@@ -111,7 +111,8 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     let directory = support::temp_directory();
     let path = directory.path().join("shape.json");
     let original = shape_config();
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     std::fs::write(&path, encode(&original, &registry).unwrap()).unwrap();
 
     assert!(matches!(

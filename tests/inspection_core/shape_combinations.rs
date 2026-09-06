@@ -226,8 +226,10 @@ fn two_shape_stages_contribute_eight_primitives_and_outputs_in_plan_order() {
     let mut second = config.stages[0].clone();
     second.stage_id = StageId::new("shape_second").unwrap();
     config.stages.push(second);
-    let InspectionCoreOutcome::Completed(output) = execute(&config, &OperatorRegistry::formal())
-    else {
+    let InspectionCoreOutcome::Completed(output) = execute(
+        &config,
+        &OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
+    ) else {
         panic!("two-shape plan must complete")
     };
     assert_eq!(
@@ -303,7 +305,8 @@ fn disabled_shape_is_neither_executed_nor_referenceable() {
 #[test]
 fn shape_template_round_trip_builds_identical_test_and_production_plans() {
     let _guard = TEST_LOCK.lock().unwrap();
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let config = mixed_config(true);
     let encoded = true_strike::scheme::encode(&config, &registry).unwrap();
     let reloaded = true_strike::scheme::decode(&encoded).unwrap();

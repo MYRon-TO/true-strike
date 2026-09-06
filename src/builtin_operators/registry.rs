@@ -5,10 +5,10 @@ use crate::domain::id::OperatorId;
 use crate::domain::id::{ParameterFieldId, StageOutputFieldId};
 use crate::execution_contracts::{ArtifactKind, DerivedArtifactDescriptor};
 
-use super::error::ParameterPath;
+use crate::scheme_config::error::ParameterPath;
 #[cfg(test)]
-use super::error::ParameterPathSegment;
-use super::model::ParameterValue;
+use crate::scheme_config::error::ParameterPathSegment;
+use crate::scheme_config::model::ParameterValue;
 
 pub use crate::execution_contracts::descriptor::{FloatBound, ParameterField, ParameterSchema};
 pub use crate::execution_contracts::{
@@ -101,13 +101,13 @@ impl OperatorRegistry {
 
     /// Builds the immutable formal registry containing all qualified operators.
     #[must_use]
-    pub fn formal() -> Self {
+    pub fn formal(cancellation_grace_period: std::time::Duration) -> Self {
         Self::new(
             vec![
-                crate::scheme::operators::color_mean_match::descriptor(),
-                crate::scheme::operators::shape_template_match::descriptor(),
+                crate::builtin_operators::color_mean_match::descriptor(),
+                crate::builtin_operators::shape_template_match::descriptor(),
             ],
-            crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+            cancellation_grace_period,
         )
     }
 

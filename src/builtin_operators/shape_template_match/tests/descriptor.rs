@@ -1,5 +1,5 @@
 use super::super::*;
-use crate::inspection::result::{VisualizationCoordinateSystem, VisualizationGeometryKind};
+use crate::execution_contracts::{VisualizationCoordinateSystem, VisualizationGeometryKind};
 
 use crate::scheme::model::ExpressionType;
 use crate::scheme::registry::{CancellationObservationMode, FrameAccess, OperatorRegistry};
@@ -141,7 +141,7 @@ fn descriptor_is_complete_and_self_validating() {
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     );
     assert_eq!(registry.descriptors().len(), 1);
-    let formal = OperatorRegistry::formal();
+    let formal = OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     assert_eq!(
         formal
             .descriptors()

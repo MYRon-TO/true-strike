@@ -168,7 +168,9 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
     let (extraction, gate, worker_thread) = controlled(None, false);
     let (mut app, camera, barrier, writer, inspection, _projection, events) =
         recording_controller_with(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+                crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+            ))),
             extraction,
         );
     app.wait_until_running().await;
@@ -288,7 +290,9 @@ async fn extraction_failure_is_closed_and_does_not_modify_state_or_file() {
     let (extraction, gate, _) = controlled(Some(ColorMeasurementOutcome::Failed(failure)), false);
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+                crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+            ))),
             extraction,
         );
     app.wait_until_running().await;
@@ -376,7 +380,9 @@ async fn shutdown_stays_fifo_behind_blocked_extraction() {
     let (extraction, gate, _) = controlled(None, false);
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+                crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+            ))),
             extraction,
         );
     app.wait_until_running().await;
@@ -405,7 +411,9 @@ async fn blocking_measurement_panic_is_driver_fatal() {
     let (extraction, gate, _) = controlled(None, true);
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal())),
+            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+                crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+            ))),
             extraction,
         );
     app.wait_until_running().await;

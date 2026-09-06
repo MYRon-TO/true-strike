@@ -237,7 +237,7 @@ mod tests {
     }"#;
 
     fn manager() -> SchemeManager {
-        SchemeManager::new(Arc::new(OperatorRegistry::formal()))
+        SchemeManager::new(Arc::new(OperatorRegistry::formal(std::time::Duration::MAX)))
     }
 
     fn temp_file(bytes: &[u8]) -> NamedTempFile {
@@ -413,7 +413,7 @@ mod tests {
             br#"{"format_version":2,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         )
         .unwrap();
-        let registry = OperatorRegistry::formal();
+        let registry = OperatorRegistry::formal(std::time::Duration::MAX);
 
         let _ = build_validated_plan(&invalid, &registry);
     }

@@ -313,7 +313,8 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
         start_application_with_camera_factory(Arc::new(MixedFactory(gate.clone()))).await;
     let directory = support::temp_directory();
     let config_path = directory.path().join("mixed-plan.json");
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let accepted_config = mixed_config();
     std::fs::write(&config_path, encode(&accepted_config, &registry).unwrap()).unwrap();
     assert!(matches!(

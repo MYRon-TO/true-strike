@@ -4,7 +4,7 @@ use crate::domain::{
     id::FrameIdGenerator,
     time::UtcTimestamp,
 };
-use crate::inspection::cancellation::CancellationTrigger;
+use crate::execution_contracts::CancellationTrigger;
 
 fn frame(width: u32, height: u32, pixels: Vec<u8>) -> Frame {
     Frame::new(

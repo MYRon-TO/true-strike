@@ -281,7 +281,8 @@ fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
         &ShapeTemplate::new(1280, 720, points).unwrap(),
     )
     .unwrap();
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let config = shape_config(template);
     let bytes = encode(&config, &registry).unwrap();
     assert!(bytes.ends_with(b"\n"));
@@ -300,7 +301,8 @@ fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
 
 #[test]
 fn malformed_shape_template_decodes_but_is_config_invalid() {
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let template = true_strike::scheme::operators::shape_template_match::encode_template_parameter(
         &true_strike::shape::template::ShapeTemplate::new(
             1280,

@@ -3,8 +3,10 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn events_are_processed_and_successor_stays_queued_while_loading() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager =
-        SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(Arc::clone(&gate));
+    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    )))
+    .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, projection, events) = controller_with_manager(manager);
     app.wait_until_running().await;
     app.snapshots.borrow_and_update();
@@ -66,7 +68,10 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
 async fn scheme_manager_wait_task_panic_is_driver_fatal() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     gate.close();
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(gate);
+    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    )))
+    .with_load_gate(gate);
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
 

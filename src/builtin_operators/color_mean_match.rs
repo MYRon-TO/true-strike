@@ -6,21 +6,21 @@ use std::time::Duration;
 use super::color_measurement::{
     ColorMeasurementOutcome, MeasurementCheckpoint, measure_roi_color_with_hook,
 };
-use crate::domain::id::{DecisionFieldId, OperatorId, ParameterFieldId, StageOutputFieldId};
-use crate::execution_contracts::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
-use crate::inspection::result::{
-    Measurement, MeasurementUnit, MeasurementValue, StageOutput, StageOutputField,
-    StageOutputValue, Visualization,
-};
-use crate::scheme::error::{ParameterPath, ParameterPathSegment};
-use crate::scheme::model::{ExpressionType, ParameterValue};
-use crate::scheme::registry::{
+use crate::builtin_operators::registry::{
     BuildContract, CancellationContract, CancellationObservationMode, DecisionFieldDescriptor,
     FrameAccess, InputContract, MeasurementDescriptor, OperatorConfigDescriptor,
     OperatorDescriptor, OutputContract, ParameterContract, ParameterErrorDescriptor,
     ParameterField, ParameterSchema, ParameterValidationError, StageOutputFieldDescriptor,
     StageOutputType,
 };
+use crate::domain::id::{DecisionFieldId, OperatorId, ParameterFieldId, StageOutputFieldId};
+use crate::execution_contracts::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
+use crate::execution_contracts::{
+    Measurement, MeasurementUnit, MeasurementValue, StageOutput, StageOutputField,
+    StageOutputValue, Visualization,
+};
+use crate::scheme_config::error::{ParameterPath, ParameterPathSegment};
+use crate::scheme_config::model::{ExpressionType, ParameterValue};
 
 const OPERATOR_ID: &str = "color_mean_match";
 const OUTPUT_TYPE: &str = "color_mean_match.output.v1";
@@ -201,8 +201,9 @@ impl ExecutableOperator for ColorMeanMatchExecutable {
     }
 }
 
-fn finite(value: f64) -> crate::scheme::FiniteF64 {
-    crate::scheme::FiniteF64::new(value).expect("color_mean_match output must be finite")
+fn finite(value: f64) -> crate::execution_contracts::FiniteF64 {
+    crate::execution_contracts::FiniteF64::new(value)
+        .expect("color_mean_match output must be finite")
 }
 
 fn completed_outcome(
@@ -297,7 +298,7 @@ pub fn descriptor() -> OperatorDescriptor {
             builder: build,
             postconditions: "immutable typed parameters; no external state or runtime input retained",
         },
-        execution_contract: crate::scheme::registry::ExecutionContract {
+        execution_contract: crate::builtin_operators::registry::ExecutionContract {
             error_codes: vec![],
             determinism_contract: "fixed ordered RGB accumulation and HSV conversion".into(),
             resource_contract: "constant scalar temporary storage".into(),

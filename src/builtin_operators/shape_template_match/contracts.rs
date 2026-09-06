@@ -1,15 +1,15 @@
-use crate::domain::id::{DecisionFieldId, ParameterFieldId, StageOutputFieldId};
-use crate::inspection::result::{
-    VisualizationCoordinateSystem, VisualizationGeometryKind, VisualizationSemantic,
-};
-use crate::scheme::FiniteF64;
-use crate::scheme::error::{ParameterPath, ParameterPathSegment};
-use crate::scheme::model::ExpressionType;
-use crate::scheme::registry::{
+use crate::builtin_operators::registry::{
     DecisionFieldDescriptor, FloatBound, MeasurementDescriptor, OutputContract, ParameterContract,
     ParameterErrorDescriptor, ParameterField, ParameterSchema, ParameterValidationError,
     StageOutputFieldDescriptor, StageOutputType, VisualizationDescriptor,
 };
+use crate::domain::id::{DecisionFieldId, ParameterFieldId, StageOutputFieldId};
+use crate::execution_contracts::FiniteF64;
+use crate::execution_contracts::{
+    VisualizationCoordinateSystem, VisualizationGeometryKind, VisualizationSemantic,
+};
+use crate::scheme_config::error::{ParameterPath, ParameterPathSegment};
+use crate::scheme_config::model::ExpressionType;
 use crate::shape::{matching, preprocess};
 
 use super::{OPERATOR_ID, StrictParameterError, parse_strict};
@@ -182,15 +182,17 @@ pub(super) fn parameter_error_descriptors() -> Vec<ParameterErrorDescriptor> {
 }
 
 fn validate_relations(
-    value: &crate::scheme::ParameterValue,
+    value: &crate::scheme_config::ParameterValue,
 ) -> Result<(), ParameterValidationError> {
     match parse_strict(value) {
         Ok(_) => Ok(()),
         Err(StrictParameterError::Validation(error)) => Err(error),
         Err(StrictParameterError::Template(reason)) => Err(ParameterValidationError {
-            path: crate::scheme::error::ParameterPath::root().with(ParameterPathSegment::Field(
-                ParameterFieldId::new("template").expect("static parameter field id"),
-            )),
+            path: crate::scheme_config::error::ParameterPath::root().with(
+                ParameterPathSegment::Field(
+                    ParameterFieldId::new("template").expect("static parameter field id"),
+                ),
+            ),
             code: format!("operator.{OPERATOR_ID}.parameter.invalid_template"),
             diagnostic: format!("TemplateCodecError::{reason:?}"),
         }),

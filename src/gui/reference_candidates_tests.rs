@@ -57,7 +57,9 @@ fn catalog_with_fields(fields: Vec<(&'static str, ExpressionType)>) -> OperatorE
 }
 
 fn formal_catalog() -> OperatorEditorCatalog {
-    OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::formal())
+    OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    ))
 }
 
 #[test]

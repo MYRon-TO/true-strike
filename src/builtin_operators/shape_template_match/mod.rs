@@ -6,6 +6,11 @@ mod contracts;
 use std::borrow::Cow;
 use std::{sync::Arc, time::Duration};
 
+use crate::builtin_operators::registry::{
+    BuildContract, CancellationContract, CancellationObservationMode, ExecutionContract,
+    ExecutionErrorDescriptor, FrameAccess, InputContract, OperatorConfigDescriptor,
+    OperatorDescriptor, ParameterValidationError,
+};
 use crate::domain::geometry::NormalizedRoi;
 use crate::domain::{
     id::{OperatorId, ParameterFieldId, StageOutputFieldId},
@@ -14,18 +19,13 @@ use crate::domain::{
 use crate::execution_contracts::{
     ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
 };
-use crate::inspection::result::{
+use crate::execution_contracts::{
     Measurement, MeasurementUnit, MeasurementValue, PixelPoint, PixelPointSet, PixelRect,
     StageOutput, StageOutputField, StageOutputValue, Visualization, VisualizationGeometry,
     VisualizationPrimitive, VisualizationSemantic,
 };
-use crate::scheme::error::{ParameterPath, ParameterPathSegment};
-use crate::scheme::model::ParameterValue;
-use crate::scheme::registry::{
-    BuildContract, CancellationContract, CancellationObservationMode, ExecutionContract,
-    ExecutionErrorDescriptor, FrameAccess, InputContract, OperatorConfigDescriptor,
-    OperatorDescriptor, ParameterValidationError,
-};
+use crate::scheme_config::error::{ParameterPath, ParameterPathSegment};
+use crate::scheme_config::model::ParameterValue;
 pub use crate::shape::codec::MAX_POINT_DATA_BASE64_LEN;
 use crate::shape::codec::{EncodedShapeTemplate, TemplateCodecError};
 pub use crate::shape::matching::{
@@ -225,9 +225,12 @@ fn failed(suffix: &str, diagnostic: &str) -> OperatorOutcome {
     })
 }
 
-fn finite(value: f64, range: std::ops::RangeInclusive<f64>) -> crate::scheme::FiniteF64 {
+fn finite(
+    value: f64,
+    range: std::ops::RangeInclusive<f64>,
+) -> crate::execution_contracts::FiniteF64 {
     assert!(value.is_finite() && range.contains(&value));
-    crate::scheme::FiniteF64::new(value).expect("checked finite shape output")
+    crate::execution_contracts::FiniteF64::new(value).expect("checked finite shape output")
 }
 
 fn completed_outcome(
@@ -239,13 +242,16 @@ fn completed_outcome(
     let (left, top, right, bottom) = rasterized_roi_bounds(frame, parameters.search_roi)
         .expect("validated search ROI must rasterize at execution");
     let finite_pixel = |value: u32| {
-        crate::scheme::FiniteF64::new(f64::from(value)).expect("pixel coordinate is finite")
+        crate::execution_contracts::FiniteF64::new(f64::from(value))
+            .expect("pixel coordinate is finite")
     };
     let point = |x: i32, y: i32| {
         let x = i64::from(left) + i64::from(x);
         let y = i64::from(top) + i64::from(y);
-        let x = crate::scheme::FiniteF64::new(x as f64).expect("pixel coordinate is finite");
-        let y = crate::scheme::FiniteF64::new(y as f64).expect("pixel coordinate is finite");
+        let x = crate::execution_contracts::FiniteF64::new(x as f64)
+            .expect("pixel coordinate is finite");
+        let y = crate::execution_contracts::FiniteF64::new(y as f64)
+            .expect("pixel coordinate is finite");
         PixelPoint::new(x, y, frame)
     };
     let expected = parameters
@@ -369,7 +375,9 @@ fn completed_outcome(
         .collect();
     OperatorOutcome::Completed {
         output: StageOutput {
-            output_type: crate::scheme::registry::StageOutputType(STAGE_OUTPUT_TYPE.into()),
+            output_type: crate::builtin_operators::registry::StageOutputType(
+                STAGE_OUTPUT_TYPE.into(),
+            ),
             fields,
         },
         measurements,

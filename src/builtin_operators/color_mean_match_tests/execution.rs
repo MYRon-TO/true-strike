@@ -4,10 +4,8 @@ use crate::domain::{
     id::{FrameIdGenerator, StageId},
     time::UtcTimestamp,
 };
-use crate::inspection::{
-    cancellation::CancellationTrigger,
-    operator::{ArtifactProvider, OperatorExecutionContext},
-    result::StageOutputValue,
+use crate::execution_contracts::{
+    ArtifactProvider, CancellationTrigger, OperatorExecutionContext, StageOutputValue,
 };
 use crate::scheme::operators::color_measurement::{ColorMeasurementOutcome, measure_roi_color};
 

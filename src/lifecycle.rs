@@ -80,7 +80,9 @@ async fn start_application_with_camera_factory_inner(
     let config = AppConfig::fixed();
     validate_before_resource_creation(config, || ());
 
-    let registry = Arc::new(OperatorRegistry::formal());
+    let registry = Arc::new(OperatorRegistry::formal(
+        config.inspection_cancellation_grace_period,
+    ));
     let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(&registry));
     let scheme_manager = SchemeManager::new(Arc::clone(&registry));
     let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();

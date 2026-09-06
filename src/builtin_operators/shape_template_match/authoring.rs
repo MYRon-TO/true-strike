@@ -2,10 +2,10 @@
 
 use std::borrow::Borrow;
 
+use crate::builtin_operators::registry::{ParameterValidationError, validate_parameters};
 use crate::domain::geometry::NormalizedRoi;
 use crate::domain::id::OperatorId;
-use crate::scheme::registry::{ParameterValidationError, validate_parameters};
-use crate::scheme::{FiniteF64, ParameterValue};
+use crate::scheme_config::{FiniteF64, ParameterValue};
 use crate::shape::codec::TemplateCodecError;
 use crate::shape::matching::MatchParameters;
 use crate::shape::preprocess::EdgeThresholds;

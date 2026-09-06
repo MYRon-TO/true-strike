@@ -35,7 +35,9 @@ pub mod editor_catalog;
 pub mod manager;
 pub mod operators;
 pub mod plan;
-pub mod registry;
+pub mod registry {
+    pub use crate::builtin_operators::registry::*;
+}
 
 pub use crate::execution_contracts::descriptor::{FloatBound, ParameterField, ParameterSchema};
 pub use crate::scheme_config::error::*;

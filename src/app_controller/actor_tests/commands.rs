@@ -2,8 +2,10 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn executing_idle_response_order_and_increasing_sequences() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager =
-        SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(Arc::clone(&gate));
+    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    )))
+    .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
     app.snapshots.borrow_and_update();
@@ -55,8 +57,10 @@ async fn executing_idle_response_order_and_increasing_sequences() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unfinished_command_prevents_fifo_successor_from_starting() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager =
-        SchemeManager::new(Arc::new(OperatorRegistry::formal())).with_load_gate(Arc::clone(&gate));
+    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+    )))
+    .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
     app.snapshots.borrow_and_update();

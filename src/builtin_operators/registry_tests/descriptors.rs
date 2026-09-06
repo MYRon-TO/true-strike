@@ -64,7 +64,7 @@ fn control_character_editor_display_names_are_rejected() {
 
 #[test]
 fn visualization_descriptors_reject_duplicates_order_geometry_and_maxima() {
-    use crate::inspection::result::{
+    use crate::execution_contracts::{
         VisualizationCoordinateSystem as Coordinate, VisualizationGeometryKind as Kind,
         VisualizationSemantic as Semantic,
     };
@@ -111,7 +111,7 @@ fn visualization_descriptors_reject_duplicates_order_geometry_and_maxima() {
 
 #[test]
 fn formal_color_stays_empty_and_shape_declares_four_visualizations() {
-    let registry = OperatorRegistry::formal();
+    let registry = OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let mut descriptors = registry.descriptors();
     assert!(
         descriptors

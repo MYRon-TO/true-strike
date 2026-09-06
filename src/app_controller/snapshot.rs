@@ -311,7 +311,11 @@ mod tests {
             stages,
             decision_rule: DecisionRule::AlwaysPass,
         };
-        let plan = build_inspection_plan(&config, &OperatorRegistry::formal()).unwrap();
+        let plan = build_inspection_plan(
+            &config,
+            &OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
+        )
+        .unwrap();
         AppState::ProductionMode(ProductionMode {
             mode_session_id: ModeSessionIdGenerator::new().next(),
             config_path: PathBuf::from("scheme.json"),

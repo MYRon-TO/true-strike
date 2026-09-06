@@ -50,7 +50,7 @@ fn relation_error(_: &ParameterValue) -> Result<(), ParameterValidationError> {
 
 fn never_build(
     _: &ParameterValue,
-) -> std::sync::Arc<dyn crate::inspection::operator::ExecutableOperator> {
+) -> std::sync::Arc<dyn crate::execution_contracts::ExecutableOperator> {
     panic!("test builder is never invoked")
 }
 

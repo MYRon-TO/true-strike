@@ -23,7 +23,8 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
         start_application_with_camera_factory(Arc::new(FakeFactory(gate.clone()))).await;
     let directory = support::temp_directory();
     let path = directory.path().join("real-shape-loop.json");
-    let registry = OperatorRegistry::formal();
+    let registry =
+        OperatorRegistry::formal(true_strike::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
     let empty = InspectionSchemeConfig {
         scheme_id: true_strike::domain::id::SchemeId::new("real_shape_loop").unwrap(),
         revision: 1,

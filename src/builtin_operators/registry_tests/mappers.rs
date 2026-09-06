@@ -5,7 +5,8 @@ mod formal_registry_tests {
 
     #[test]
     fn formal_registry_contains_qualified_operators_in_stable_order() {
-        let registry = OperatorRegistry::formal();
+        let registry =
+            OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD);
         let descriptors: Vec<_> = registry.descriptors().collect();
         assert_eq!(
             descriptors

@@ -5,13 +5,9 @@ use crate::domain::{
     id::{FrameIdGenerator, StageId},
     time::UtcTimestamp,
 };
-use crate::inspection::{
-    cancellation::CancellationTrigger,
-    operator::{ArtifactProvider, OperatorExecutionContext, OperatorOutcome},
-    result::{
-        MeasurementUnit, StageOutputValue, Visualization, VisualizationGeometry,
-        VisualizationSemantic,
-    },
+use crate::execution_contracts::{
+    ArtifactProvider, CancellationTrigger, MeasurementUnit, OperatorExecutionContext,
+    OperatorOutcome, StageOutputValue, Visualization, VisualizationGeometry, VisualizationSemantic,
 };
 use crate::scheme::FiniteF64;
 use crate::shape::matching::{MatchResult, TransformedPoint};

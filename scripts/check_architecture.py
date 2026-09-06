@@ -27,6 +27,7 @@ MODULE_GROUP = {
     "shape": "vision",
     "scheme": "inspection",
     "scheme_config": "inspection",
+    "builtin_operators": "inspection",
     "inspection": "inspection",
     "app_controller": "application",
     "camera": "application",
