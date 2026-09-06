@@ -12,12 +12,15 @@ use crate::inspection::result::{
     StageOutputField, VisualizationGeometry, VisualizationPrimitive, VisualizationSemantic,
 };
 use crate::inspection_plan::{
-    BoundPriorOutput as PlanPriorOutput, ExecutableStage, build_inspection_plan,
+    BoundPriorOutput as PlanPriorOutput, ExecutableComparisonOperator, ExecutableExpressionValue,
+    ExecutableStage, build_inspection_plan,
 };
-use crate::scheme::model::{DecisionRule, InspectionSchemeConfig};
 use crate::scheme::registry::{
     OperatorRegistry, OutputContract, StageOutputFieldDescriptor, StageOutputType,
     VisualizationDescriptor,
+};
+use crate::scheme_config::{
+    ComparisonOperator, DecisionRule, ExpressionValue, InspectionSchemeConfig,
 };
 use std::sync::Mutex;
 

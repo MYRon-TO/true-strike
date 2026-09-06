@@ -16,3 +16,5 @@ pub mod runtime;
 pub mod scheme;
 pub mod scheme_config;
 pub mod shape;
+
+pub use inspection as inspection_runtime;

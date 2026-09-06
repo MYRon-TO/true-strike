@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use crate::domain::frame::Frame;
 use crate::execution_contracts::{
-    BoundPriorOutput, CancellationObserver, OperatorExecutionContext, OperatorOutcome,
-    assert_output_contract, assert_visualization_contract,
+    BoundPriorOutput, CancellationObserver, ExpressionType, FrameAccess, OperatorExecutionContext,
+    OperatorOutcome, assert_output_contract, assert_visualization_contract,
 };
 use crate::inspection::artifact::TaskArtifactProvider;
 use crate::inspection::result::{
@@ -13,10 +13,9 @@ use crate::inspection::result::{
     OrderedStageOutput, StageOutput, StageOutputValue, Visualization,
 };
 use crate::inspection_plan::{
-    BoundDecisionField, ExecutableDecisionRule, ExecutableExpression, InspectionPlan,
+    BoundDecisionField, ExecutableComparisonOperator, ExecutableDecisionRule, ExecutableExpression,
+    ExecutableExpressionValue, InspectionPlan,
 };
-use crate::scheme::model::{ComparisonOperator, ExpressionType, ExpressionValue};
-use crate::scheme::registry::FrameAccess;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CoreBoundary {
@@ -248,12 +247,12 @@ fn evaluate_with_hook(
     }
 }
 
-fn literal(value: &ExpressionValue) -> RuntimeValue {
+fn literal(value: &ExecutableExpressionValue) -> RuntimeValue {
     match value {
-        ExpressionValue::Bool(value) => RuntimeValue::Bool(*value),
-        ExpressionValue::Int64(value) => RuntimeValue::Int64(*value),
-        ExpressionValue::Float64(value) => RuntimeValue::Float64(value.get()),
-        ExpressionValue::String(value) => RuntimeValue::String(value.clone()),
+        ExecutableExpressionValue::Bool(value) => RuntimeValue::Bool(*value),
+        ExecutableExpressionValue::Int64(value) => RuntimeValue::Int64(*value),
+        ExecutableExpressionValue::Float64(value) => RuntimeValue::Float64(value.get()),
+        ExecutableExpressionValue::String(value) => RuntimeValue::String(value.clone()),
     }
 }
 
@@ -291,8 +290,12 @@ fn expect_bool(value: RuntimeValue) -> bool {
     value
 }
 
-fn compare(operator: ComparisonOperator, left: &RuntimeValue, right: &RuntimeValue) -> bool {
-    use ComparisonOperator::{Eq, Ge, Gt, Le, Lt, Ne};
+fn compare(
+    operator: ExecutableComparisonOperator,
+    left: &RuntimeValue,
+    right: &RuntimeValue,
+) -> bool {
+    use ExecutableComparisonOperator::{Eq, Ge, Gt, Le, Lt, Ne};
     match (operator, left, right) {
         (Eq, left, right) => left == right,
         (Ne, left, right) => left != right,

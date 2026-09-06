@@ -178,12 +178,12 @@ fn every_core_cancellation_boundary_short_circuits() {
 fn boolean_short_circuit_and_compare_order_are_observable() {
     for expression in [
         ExecutableExpression::And(vec![
-            ExecutableExpression::Literal(ExpressionValue::Bool(false)),
-            ExecutableExpression::Literal(ExpressionValue::Bool(true)),
+            ExecutableExpression::Literal(ExecutableExpressionValue::Bool(false)),
+            ExecutableExpression::Literal(ExecutableExpressionValue::Bool(true)),
         ]),
         ExecutableExpression::Or(vec![
-            ExecutableExpression::Literal(ExpressionValue::Bool(true)),
-            ExecutableExpression::Literal(ExpressionValue::Bool(false)),
+            ExecutableExpression::Literal(ExecutableExpressionValue::Bool(true)),
+            ExecutableExpression::Literal(ExecutableExpressionValue::Bool(false)),
         ]),
     ] {
         let mut literals = 0;
@@ -196,13 +196,17 @@ fn boolean_short_circuit_and_compare_order_are_observable() {
         assert_eq!(literals, 1);
     }
     let expression = ExecutableExpression::Compare {
-        operator: ComparisonOperator::Eq,
-        left: Box::new(ExecutableExpression::Literal(ExpressionValue::Int64(1))),
-        right: Box::new(ExecutableExpression::Literal(ExpressionValue::Int64(2))),
+        operator: ExecutableComparisonOperator::Eq,
+        left: Box::new(ExecutableExpression::Literal(
+            ExecutableExpressionValue::Int64(1),
+        )),
+        right: Box::new(ExecutableExpression::Literal(
+            ExecutableExpressionValue::Int64(2),
+        )),
     };
     let mut order = vec![];
     evaluate_with_hook(&expression, &[], &mut |node| {
-        if let ExecutableExpression::Literal(ExpressionValue::Int64(value)) = node {
+        if let ExecutableExpression::Literal(ExecutableExpressionValue::Int64(value)) = node {
             order.push(*value)
         }
     });

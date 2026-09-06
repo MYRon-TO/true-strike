@@ -51,7 +51,6 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
         ("app_controller/actor/driver_responses.rs", "shape"),
         ("app_controller/message.rs", "shape"),
         ("app_controller/snapshot.rs", "gui"),
-        ("domain/frame.rs", "config"),
         ("gui/color_extraction.rs", "scheme"),
         ("gui/color_extraction_view.rs", "scheme"),
         ("gui/edit.rs", "inspection"), ("gui/edit.rs", "scheme"),
@@ -70,14 +69,8 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
         ("gui/update.rs", "scheme"), ("gui/update.rs", "shape"),
         ("gui/update/update_session.rs", "lifecycle"),
         ("gui.rs", "inspection"), ("gui.rs", "lifecycle"), ("gui.rs", "scheme"),
-        ("inspection/actor.rs", "config"),
         ("lifecycle.rs", "domain"),
         ("scheme/manager.rs", "runtime"),
-        ("scheme/operators/shape_template_match/mod.rs", "config"),
-        ("shape/codec.rs", "scheme"),
-        ("shape/distance.rs", "inspection"),
-        ("shape/matching.rs", "inspection"), ("shape/matching.rs", "scheme"),
-        ("shape/preprocess.rs", "inspection"), ("shape/preprocess.rs", "scheme"),
     )
 }
 
@@ -215,6 +208,17 @@ def check(root: Path) -> list[str]:
                     f"(crate::{module})"
                 )
                 continue
+            if source_module == "inspection" and module in {
+                "scheme_config",
+                "builtin_operators",
+                "shape",
+                "config",
+            }:
+                errors.append(
+                    f"{relative}: inspection runtime must not depend on {module} "
+                    f"(crate::{module})"
+                )
+                continue
             target = MODULE_GROUP.get(module)
             if target is None or target == owner or target in ALLOWED[owner]:
                 continue
@@ -239,6 +243,10 @@ def self_test() -> list[str]:
         ),
         "execution contracts cannot depend on shape": (
             {"execution_contracts.rs": "use crate::shape::Matcher;\n"},
+            True,
+        ),
+        "inspection runtime cannot depend on config domain": (
+            {"inspection.rs": "use crate::scheme_config::ExpressionValue;\n"},
             True,
         ),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),

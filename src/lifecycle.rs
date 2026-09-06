@@ -20,7 +20,7 @@ use crate::{
         time::{SystemTimeDriver, SystemUtcClock},
     },
     frame_store::{LatestFrameReader, latest_frame_store_with_shutdown},
-    inspection::actor::spawn as spawn_inspection,
+    inspection_runtime::actor::spawn as spawn_inspection,
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
 
@@ -90,7 +90,13 @@ async fn start_application_with_camera_factory_inner(
     let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
 
     let time = Arc::new(SystemTimeDriver::new());
-    let inspection = spawn_inspection(Arc::new(SystemUtcClock), time.clone(), time);
+    let inspection = spawn_inspection(
+        Arc::new(SystemUtcClock),
+        time.clone(),
+        time,
+        config.inspection_execution_timeout,
+        config.inspection_cancellation_grace_period,
+    );
     let (inspection_handle, inspection_worker) = inspection;
     let inspection_projection = inspection_handle.client.projection();
 

@@ -114,6 +114,8 @@ async fn production_worker_core_outputs_flow_directly_into_actor_mailbox() {
             Arc::new(FixedUtc(UtcTimestamp::new(42, 7).unwrap())),
             time.clone(),
             time,
+            std::time::Duration::from_secs(5),
+            std::time::Duration::from_secs(1),
         );
         let metadata = match handle
             .client

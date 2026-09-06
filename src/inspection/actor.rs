@@ -15,7 +15,6 @@ use tokio::{
 };
 
 use crate::{
-    config::{INSPECTION_CANCELLATION_GRACE_PERIOD, INSPECTION_EXECUTION_TIMEOUT},
     domain::{
         id::InspectionIdGenerator,
         time::{DeadlineTimer, MonotonicClock, UtcClock},
@@ -254,6 +253,8 @@ pub(crate) fn spawn(
     utc_clock: Arc<dyn UtcClock>,
     time: Arc<dyn MonotonicClock>,
     timer: Arc<dyn DeadlineTimer>,
+    execution_timeout: Duration,
+    cancellation_grace_period: Duration,
 ) -> (InspectionActorHandle, InspectionWorker) {
     let (mailbox, receiver) = mpsc::unbounded_channel();
     let worker_mailbox = mailbox.clone();
@@ -267,8 +268,8 @@ pub(crate) fn spawn(
         utc_clock,
         time,
         timer,
-        INSPECTION_EXECUTION_TIMEOUT,
-        INSPECTION_CANCELLATION_GRACE_PERIOD,
+        execution_timeout,
+        cancellation_grace_period,
         mailbox,
         receiver,
     );

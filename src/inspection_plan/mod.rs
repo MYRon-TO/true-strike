@@ -5,12 +5,11 @@ use std::sync::Arc;
 use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId, StageOutputFieldId};
 pub use crate::execution_contracts::BoundArtifactKey;
 use crate::execution_contracts::{
-    ArtifactParameter, DerivedArtifactDescriptor, ExecutableOperator,
+    ArtifactParameter, DerivedArtifactDescriptor, ExecutableOperator, FiniteF64, FrameAccess,
+    OutputContract, StageOutputType,
 };
 
-use crate::builtin_operators::registry::{
-    FrameAccess, OperatorRegistry, OutputContract, StageOutputType,
-};
+use crate::builtin_operators::registry::OperatorRegistry;
 use crate::scheme_config::error::AppCommandError;
 use crate::scheme_config::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
@@ -122,14 +121,32 @@ pub struct BoundDecisionField {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub enum ExecutableExpressionValue {
+    Bool(bool),
+    Int64(i64),
+    Float64(FiniteF64),
+    String(String),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ExecutableComparisonOperator {
+    Eq,
+    Ne,
+    Lt,
+    Le,
+    Gt,
+    Ge,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub enum ExecutableExpression {
-    Literal(ExpressionValue),
+    Literal(ExecutableExpressionValue),
     StageOutputRef(BoundDecisionField),
     Not(Box<Self>),
     And(Vec<Self>),
     Or(Vec<Self>),
     Compare {
-        operator: ComparisonOperator,
+        operator: ExecutableComparisonOperator,
         left: Box<Self>,
         right: Box<Self>,
     },
@@ -368,7 +385,12 @@ fn artifact_parameter_from_value(value: &ParameterValue) -> ArtifactParameter {
 
 fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> ExecutableExpression {
     match expression {
-        Expression::Literal(value) => ExecutableExpression::Literal(value.clone()),
+        Expression::Literal(value) => ExecutableExpression::Literal(match value {
+            ExpressionValue::Bool(value) => ExecutableExpressionValue::Bool(*value),
+            ExpressionValue::Int64(value) => ExecutableExpressionValue::Int64(*value),
+            ExpressionValue::Float64(value) => ExecutableExpressionValue::Float64(*value),
+            ExpressionValue::String(value) => ExecutableExpressionValue::String(value.clone()),
+        }),
         Expression::StageOutputRef { stage_id, field_id } => {
             let (index, stage) = stages
                 .iter()
@@ -409,7 +431,14 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
             left,
             right,
         } => ExecutableExpression::Compare {
-            operator: *operator,
+            operator: match operator {
+                ComparisonOperator::Eq => ExecutableComparisonOperator::Eq,
+                ComparisonOperator::Ne => ExecutableComparisonOperator::Ne,
+                ComparisonOperator::Lt => ExecutableComparisonOperator::Lt,
+                ComparisonOperator::Le => ExecutableComparisonOperator::Le,
+                ComparisonOperator::Gt => ExecutableComparisonOperator::Gt,
+                ComparisonOperator::Ge => ExecutableComparisonOperator::Ge,
+            },
             left: Box::new(bind_expression(left, stages)),
             right: Box::new(bind_expression(right, stages)),
         },
