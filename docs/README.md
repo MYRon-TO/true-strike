@@ -105,3 +105,9 @@ cargo tree --edges normal --locked --depth 1
 环境：Linux `7.2.3-zen1-2-zen` x86_64，`rustc 1.96.1 (31fca3adb 2026-06-26)`，`cargo 1.96.2 (356927216 2026-06-26)`，Python `3.14.7`。实施者仅执行阶段 1 第 5 节允许的非 GUI 检查；未启动 GUI、文件选择器或真实摄像头。
 
 WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo build --all-targets --all-features`、`python3 scripts/check_architecture.py`、隔离临时目录中的人工逆向依赖负向样例及 `git diff --check` 均通过（负向样例按预期返回非零）；关键非 GUI 窄测试按上述名称执行通过。
+
+### WU1.4 门禁证据
+
+实施者自动门禁记录：两轮非 GUI 回归结果一致，每轮共 `14 targets / 410 tests`；Camera 目标测试连续运行 100 次，每次均实际执行 `1 test` 并通过。`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo build --all-targets --all-features`、`python3 scripts/check_architecture.py`、验收索引正向校验及 `--self-test`、`git diff --check` 均通过。
+
+用户已连续两轮执行无排除的 `cargo test --all-targets --all-features`，均正常退出且全部测试通过；执行期间未打开窗口、文件选择器或真实摄像头。
