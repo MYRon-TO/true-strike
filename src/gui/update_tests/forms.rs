@@ -448,6 +448,55 @@ fn tolerance_mode_and_percent_messages_are_local_and_preserve_nonmapped_fields()
         TolerancePercentState::Mapped(80)
     );
     assert!(!shell.command_in_flight && shell.modify_observation.is_none());
+
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::EditStageTolerancePercent(0, "50".into())
+        )
+        .units(),
+        0
+    );
+    assert_eq!(
+        shell.edit_form.as_ref().unwrap().stages[0]
+            .parameters
+            .as_ref()
+            .unwrap()
+            .tolerance_percent_state,
+        TolerancePercentState::Mapped(50)
+    );
+    assert_eq!(
+        update(&mut shell, Message::EditShapeTolerancePercent("0".into())).units(),
+        0
+    );
+    assert_eq!(
+        shell.shape_form.tolerance_percent_state,
+        TolerancePercentState::Mapped(0)
+    );
+    assert!(shell.modify_observation.is_none());
+}
+
+#[test]
+fn locked_tolerance_slider_and_input_messages_are_inert() {
+    let mut shell = Shell {
+        command_in_flight: true,
+        insert_form: crate::gui::form::ColorMeanMatchForm::default(),
+        shape_form: ShapeTemplateMatchForm::default(),
+        ..Shell::default()
+    };
+    let color = shell.insert_form.clone();
+    let shape = shell.shape_form.clone();
+    for message in [
+        Message::SetInsertTolerancePercent(0),
+        Message::EditInsertTolerancePercent("100".into()),
+        Message::SetShapeTolerancePercent(0),
+        Message::EditShapeTolerancePercent("100".into()),
+    ] {
+        assert_eq!(update(&mut shell, message).units(), 0);
+    }
+    assert_eq!(shell.insert_form, color);
+    assert_eq!(shell.shape_form, shape);
+    assert!(shell.modify_observation.is_none());
 }
 
 #[test]

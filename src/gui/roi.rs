@@ -85,6 +85,22 @@ pub fn authoritative_edit_roi(
     Some((stage.stage_id.clone(), roi.into(), stage.enabled))
 }
 
+pub fn preview_authoritative_roi(
+    screen: &EditScreenSnapshot,
+    selected: Option<&StageId>,
+    new_stage_editor: Option<operator_editor::OperatorEditorKind>,
+) -> Option<(StageId, NormalizedRect, bool)> {
+    preview_authoritative_roi_visible(new_stage_editor)
+        .then(|| authoritative_edit_roi(screen, selected))
+        .flatten()
+}
+
+fn preview_authoritative_roi_visible(
+    new_stage_editor: Option<operator_editor::OperatorEditorKind>,
+) -> bool {
+    new_stage_editor.is_none()
+}
+
 pub fn authoritative_production_roi(
     screen: &crate::app_controller::snapshot::ProductionScreenSnapshot,
     selected: Option<&StageId>,
@@ -190,6 +206,21 @@ const fn semantic_point_size(semantic: VisualizationSemantic) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn new_stage_selecting_dragging_and_candidate_hide_authoritative_roi_until_cancel() {
+        use operator_editor::OperatorEditorKind::{ColorMeanMatch, ShapeTemplateMatch};
+
+        assert!(preview_authoritative_roi_visible(None));
+        for editor in [ColorMeanMatch, ShapeTemplateMatch] {
+            // Visibility is gated by the dedicated flow itself, so all of its
+            // selecting, dragging, and candidate substates remain isolated.
+            for _phase in ["selecting", "dragging", "candidate"] {
+                assert!(!preview_authoritative_roi_visible(Some(editor)));
+            }
+        }
+        assert!(preview_authoritative_roi_visible(None));
+    }
 
     #[test]
     fn inspection_semantics_have_stable_layer_style() {

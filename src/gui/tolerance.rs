@@ -1,15 +1,40 @@
 //! Deterministic, toolkit-independent tolerance percentage mapping.
 
 pub const DEFAULT_TOLERANCE_PERCENT: u8 = 50;
-pub const TOLERANCE_PERCENT_OPTIONS: [u8; 101] = {
-    let mut values = [0; 101];
-    let mut index = 0;
-    while index <= 100 {
-        values[index] = index as u8;
-        index += 1;
+pub const TOLERANCE_INPUT_ERROR: &str = "请输入 0 到 100 的整数";
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TolerancePercentInput {
+    pub text: String,
+    pub error: Option<&'static str>,
+}
+
+impl TolerancePercentInput {
+    pub fn mapped(percent: u8) -> Self {
+        Self {
+            text: percent.to_string(),
+            error: None,
+        }
     }
-    values
-};
+
+    pub fn custom() -> Self {
+        Self {
+            text: String::new(),
+            error: None,
+        }
+    }
+
+    pub fn parse(&mut self, text: String) -> Option<u8> {
+        self.text = text;
+        let percent = (!self.text.is_empty()
+            && self.text.bytes().all(|byte| byte.is_ascii_digit()))
+        .then(|| self.text.parse::<u8>().ok())
+        .flatten()
+        .filter(|percent| *percent <= 100);
+        self.error = percent.is_none().then_some(TOLERANCE_INPUT_ERROR);
+        percent
+    }
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ToleranceEditMode {

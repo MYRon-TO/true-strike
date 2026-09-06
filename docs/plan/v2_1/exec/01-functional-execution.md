@@ -170,7 +170,8 @@ WU1 与 WU4 在 WU0 后技术上可独立，但本计划默认顺序执行，避
 | WU6 | 完成 | 目录驱动统一入口、专用分派与 StageId 快照观察；监督者验收 |
 | WU6-R | 完成 | 所有新 Shape 取消路径统一清理并即时恢复权威表单；监督者验收 |
 | Reviewer 检查点 B | 通过 | 无 blocker/major；WU4～WU6-R 编辑交互与状态清理复审通过 |
-| WU7 | 等待用户手工验收 | 自动门禁、覆盖矩阵与规约/残留/范围审计通过；8 项用户清单待执行 |
+| WU7 | 手工验收返工 | 用户确认其余项目通过；需将容错度下拉改为滑条+整数输入，并修复新增阶段旧 ROI 残留 |
+| WU7-R | 完成 | 0～100 滑条+整数输入与新增阶段 ROI 隔离；监督者验收，等待用户复测两项 |
 | 最终 Reviewer | 待执行 | — |
 
 ## 7. 分步实施
@@ -595,6 +596,25 @@ git diff --check
 8. 既有预览、测试检查、生产检查、取消、返回 Home 和退出流程正常。
 
 **验收标准**：全部自动门禁通过；用户手工验收通过或每个失败均已解决并复测；正式规约与实现一致；无 unresolved material finding；执行日志可追溯到具体命令、测试和用户结论。
+
+### WU7-R：容错度滑条输入与新增阶段 ROI 隔离
+
+**依赖**：WU7 自动门禁通过；用户手工验收确认除本 WU 两项外其余项目通过。
+
+**决策**：用户选择 1A/2A。Iced 0.14 内建 `slider` 与 `text_input`，未提供组合式可编辑数值滑条；使用两者组合，不新增第三方组件依赖。百分比保持整数 `0..=100`，步长 1。
+
+**目标与范围**：
+1. 将颜色和轮廓简化模式的 101 项 `pick_list` 替换为同步的 `slider(0..=100)` 与整数 `text_input`；适用于已有颜色、待新增颜色及轮廓表单；
+2. 输入框允许键盘精确编辑；合法完整整数立即复用既有百分比映射，空值/非法/越界输入不修改三个权威映射字段并显示明确校验状态；滑条操作写入合法整数并同步输入框；自定义参数初始仍显示“自定义”，首次滑动或输入合法值后转为 Mapped；
+3. 不自动保存，不产生 Task/mutation；详细模式与 JSON/领域/AppController 协议不变；
+4. 进入任一新增阶段专用流程后立即隐藏此前选中阶段的权威 ROI，只显示新增流程临时框选/候选 ROI；取消新增后恢复原选中阶段 ROI；提交并观察权威快照后显示新阶段 ROI；
+5. 不做其他视觉整理或功能扩展。
+
+**相关文件**：`src/gui/{form.rs,shape_form.rs,tolerance.rs,edit_views.rs,shape_authoring_view.rs,roi.rs}`、GUI Message/update 与直接测试。
+
+**验证**：`cargo fmt --check`；`cargo test gui`；`cargo test tolerance`；`cargo test --test edit_workflow_stage2`；`cargo clippy --all-targets --all-features -- -D warnings`；`cargo test --all-targets --all-features`；`git diff --check`；无 staged 文件。
+
+**验收标准**：两算子所有简化入口均为 0～100 步长 1 的滑条+整数输入且同步；非法输入零参数修改/零 mutation；新增开始即隐藏旧 ROI，取消恢复，提交后显示新 ROI；用户复测两项通过。
 
 ## 8. 提交与 Reviewer 规则
 

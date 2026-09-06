@@ -14,8 +14,8 @@ use crate::shape::preprocess::EdgeThresholds;
 use crate::shape::template::ShapeTemplate;
 
 use crate::gui::tolerance::{
-    DEFAULT_TOLERANCE_PERCENT, ShapeTolerance, ToleranceEditMode, TolerancePercentState,
-    shape_tolerance_from_percent, shape_tolerance_percent,
+    DEFAULT_TOLERANCE_PERCENT, ShapeTolerance, ToleranceEditMode, TolerancePercentInput,
+    TolerancePercentState, shape_tolerance_from_percent, shape_tolerance_percent,
 };
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ShapePreprocessingForm {
@@ -47,6 +47,7 @@ pub struct ShapeTemplateMatchForm {
     pub maximum_missing_ratio: String,
     pub tolerance_edit_mode: ToleranceEditMode,
     pub tolerance_percent_state: TolerancePercentState,
+    pub tolerance_percent_input: TolerancePercentInput,
 }
 
 impl Default for ShapeTemplateMatchForm {
@@ -74,6 +75,7 @@ impl Default for ShapeTemplateMatchForm {
                 .to_string(),
             tolerance_edit_mode: ToleranceEditMode::Simplified,
             tolerance_percent_state: TolerancePercentState::Mapped(DEFAULT_TOLERANCE_PERCENT),
+            tolerance_percent_input: TolerancePercentInput::mapped(DEFAULT_TOLERANCE_PERCENT),
         }
     }
 }
@@ -136,7 +138,15 @@ impl ShapeTemplateMatchForm {
         self.minimum_edge_coverage = mapped.minimum_edge_coverage.to_string();
         self.maximum_missing_ratio = mapped.maximum_missing_ratio.to_string();
         self.tolerance_percent_state = TolerancePercentState::Mapped(percent);
+        self.tolerance_percent_input = TolerancePercentInput::mapped(percent);
         true
+    }
+
+    pub fn edit_tolerance_percent(&mut self, text: String) -> bool {
+        let Some(percent) = self.tolerance_percent_input.parse(text) else {
+            return false;
+        };
+        self.set_tolerance_percent(percent)
     }
 
     pub(crate) fn refresh_tolerance_percent_state(&mut self) {
@@ -154,6 +164,10 @@ impl ShapeTemplateMatchForm {
                 .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped)
             }
             _ => TolerancePercentState::Custom,
+        };
+        self.tolerance_percent_input = match self.tolerance_percent_state {
+            TolerancePercentState::Mapped(percent) => TolerancePercentInput::mapped(percent),
+            TolerancePercentState::Custom => TolerancePercentInput::custom(),
         };
     }
 
@@ -249,6 +263,10 @@ impl ShapeTemplateMatchForm {
             maximum_missing_ratio: matches.maximum_missing_ratio,
         })
         .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped);
+        let tolerance_percent_input = match tolerance_percent_state {
+            TolerancePercentState::Mapped(percent) => TolerancePercentInput::mapped(percent),
+            TolerancePercentState::Custom => TolerancePercentInput::custom(),
+        };
         Self {
             search_roi_x: roi.x.to_string(),
             search_roi_y: roi.y.to_string(),
@@ -266,6 +284,7 @@ impl ShapeTemplateMatchForm {
             maximum_missing_ratio: matches.maximum_missing_ratio.to_string(),
             tolerance_edit_mode: ToleranceEditMode::Simplified,
             tolerance_percent_state,
+            tolerance_percent_input,
         }
     }
 }
@@ -478,5 +497,37 @@ mod tests {
         let after_valid = form.clone();
         assert!(!form.set_tolerance_percent(101));
         assert_eq!(form, after_valid);
+    }
+
+    #[test]
+    fn shape_tolerance_integer_input_maps_and_invalid_input_preserves_authority() {
+        let mut form = ShapeTemplateMatchForm::default();
+        let authority = (
+            form.maximum_match_distance.clone(),
+            form.minimum_edge_coverage.clone(),
+            form.maximum_missing_ratio.clone(),
+            form.tolerance_percent_state,
+        );
+        for invalid in ["", "-1", "+1", "1.5", "abc", "101"] {
+            assert!(!form.edit_tolerance_percent(invalid.into()));
+            assert_eq!(
+                (
+                    &form.maximum_match_distance,
+                    &form.minimum_edge_coverage,
+                    &form.maximum_missing_ratio,
+                    form.tolerance_percent_state
+                ),
+                (&authority.0, &authority.1, &authority.2, authority.3)
+            );
+            assert!(form.tolerance_percent_input.error.is_some());
+        }
+        for percent in [0, 50, 100] {
+            assert!(form.edit_tolerance_percent(percent.to_string()));
+            assert_eq!(
+                form.tolerance_percent_state,
+                TolerancePercentState::Mapped(percent)
+            );
+            assert_eq!(form.tolerance_percent_input.text, percent.to_string());
+        }
     }
 }

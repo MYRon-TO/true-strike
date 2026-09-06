@@ -113,6 +113,7 @@ fn edit_content<'a>(
                     Message::EditInsertField,
                     Message::SetInsertToleranceMode,
                     Message::SetInsertTolerancePercent,
+                    Message::EditInsertTolerancePercent,
                     locked,
                 ))
                 .push(color_extraction_view::new_stage_view(shell, screen))
@@ -190,6 +191,7 @@ fn edit_content<'a>(
                         move |field, value| Message::EditStageField(index, field, value),
                         move |mode| Message::SetStageToleranceMode(index, mode),
                         move |value| Message::SetStageTolerancePercent(index, value),
+                        move |text| Message::EditStageTolerancePercent(index, text),
                         locked,
                     ))
                     .push(button("更新参数").on_press_maybe(
@@ -266,7 +268,11 @@ fn edit_content<'a>(
                         text("实时预览").size(20),
                         roi::preview(
                             shell.preview.clone(),
-                            roi::authoritative_edit_roi(screen, shell.stage_selection.selected()),
+                            roi::preview_authoritative_roi(
+                                screen,
+                                shell.stage_selection.selected(),
+                                shell.new_stage_editor,
+                            ),
                             shell.roi_selection.temporary_rect(),
                             !locked && shell.leave_state.is_none(),
                             shell.roi_selection.is_dragging(),
@@ -332,25 +338,27 @@ where
     operator_editor::labeled_input(label, value, on_input, disabled)
 }
 
-fn color_form_view<'a, F, M, P>(
+fn color_form_view<'a, F, M, P, I>(
     form: &'a ColorMeanMatchForm,
     message: F,
     mode_message: M,
     percent_message: P,
+    input_message: I,
     disabled: bool,
 ) -> iced::widget::Column<'a, Message>
 where
     F: Fn(ColorField, String) -> Message + Copy + 'a,
     M: Fn(crate::gui::tolerance::ToleranceEditMode) -> Message + Copy + 'a,
     P: Fn(u8) -> Message + Copy + 'a,
+    I: Fn(String) -> Message + Copy + 'a,
 {
     use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
     let field = |label: &'a str, value: &'a str, kind| {
         operator_editor::labeled_input(label, value, move |value| message(kind, value), disabled)
     };
-    let selected_percent = match form.tolerance_percent_state {
-        TolerancePercentState::Mapped(percent) => Some(percent),
-        TolerancePercentState::Custom => None,
+    let slider_percent = match form.tolerance_percent_state {
+        TolerancePercentState::Mapped(percent) => percent,
+        TolerancePercentState::Custom => crate::gui::tolerance::DEFAULT_TOLERANCE_PERCENT,
     };
     column![
         row![
@@ -393,15 +401,17 @@ where
         .spacing(4)
         .wrap(),
         match form.tolerance_edit_mode {
-            ToleranceEditMode::Simplified => column![
-                iced::widget::pick_list(
-                    &crate::gui::tolerance::TOLERANCE_PERCENT_OPTIONS[..],
-                    selected_percent,
-                    percent_message
-                )
-                .placeholder("自定义：请选择整数百分比")
-            ]
-            .spacing(4),
+            ToleranceEditMode::Simplified => {
+                let slider: Element<'a, Message> =
+                    iced::widget::slider(0..=100, slider_percent, percent_message).into();
+                column![
+                    slider,
+                    iced::widget::text_input("整数 0..100", &form.tolerance_percent_input.text)
+                        .on_input_maybe((!disabled).then_some(input_message)),
+                    text(form.tolerance_percent_input.error.unwrap_or("")),
+                ]
+                .spacing(4)
+            }
             ToleranceEditMode::Detailed => column![
                 row![
                     field(

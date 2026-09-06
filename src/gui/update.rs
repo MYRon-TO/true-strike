@@ -35,8 +35,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::EditInsertField(..)
                 | Message::SetStageToleranceMode(..)
                 | Message::SetStageTolerancePercent(..)
+                | Message::EditStageTolerancePercent(..)
                 | Message::SetInsertToleranceMode(_)
                 | Message::SetInsertTolerancePercent(_)
+                | Message::EditInsertTolerancePercent(_)
                 | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
@@ -64,6 +66,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::SubmitShapeParameters
                 | Message::SetShapeToleranceMode(_)
                 | Message::SetShapeTolerancePercent(_)
+                | Message::EditShapeTolerancePercent(_)
                 | Message::EditName(_)
                 | Message::SubmitName
                 | Message::EditStageDisplayName(_)
@@ -72,8 +75,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::EditInsertField(..)
                 | Message::SetStageToleranceMode(..)
                 | Message::SetStageTolerancePercent(..)
+                | Message::EditStageTolerancePercent(..)
                 | Message::SetInsertToleranceMode(_)
                 | Message::SetInsertTolerancePercent(_)
+                | Message::EditInsertTolerancePercent(_)
                 | Message::EditInsertDisplayName(_)
                 | Message::InsertStage
                 | Message::RemoveStage(_)
@@ -126,6 +131,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::EditShapeField(..)
         | Message::SetShapeToleranceMode(_)
         | Message::SetShapeTolerancePercent(_)
+        | Message::EditShapeTolerancePercent(_)
         | Message::EditShapeDisplayName(_)
         | Message::ExtractNewShape
         | Message::ExtractExistingShape
@@ -141,8 +147,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::EditInsertField(..)
         | Message::SetStageToleranceMode(..)
         | Message::SetStageTolerancePercent(..)
+        | Message::EditStageTolerancePercent(..)
         | Message::SetInsertToleranceMode(_)
         | Message::SetInsertTolerancePercent(_)
+        | Message::EditInsertTolerancePercent(_)
         | Message::EditInsertDisplayName(_)
         | Message::InsertStage
         | Message::RemoveStage(_)

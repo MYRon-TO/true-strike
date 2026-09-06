@@ -8,8 +8,8 @@ pub use shape_form::{
 };
 
 use crate::gui::tolerance::{
-    ColorTolerance, DEFAULT_TOLERANCE_PERCENT, ToleranceEditMode, TolerancePercentState,
-    color_tolerance_from_percent, color_tolerance_percent,
+    ColorTolerance, DEFAULT_TOLERANCE_PERCENT, ToleranceEditMode, TolerancePercentInput,
+    TolerancePercentState, color_tolerance_from_percent, color_tolerance_percent,
 };
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
@@ -33,6 +33,7 @@ pub struct ColorMeanMatchForm {
     pub tolerance_v: String,
     pub tolerance_edit_mode: ToleranceEditMode,
     pub tolerance_percent_state: TolerancePercentState,
+    pub tolerance_percent_input: TolerancePercentInput,
 }
 
 impl Default for ColorMeanMatchForm {
@@ -59,6 +60,7 @@ impl Default for ColorMeanMatchForm {
                 .to_string(),
             tolerance_edit_mode: ToleranceEditMode::Simplified,
             tolerance_percent_state: TolerancePercentState::Mapped(DEFAULT_TOLERANCE_PERCENT),
+            tolerance_percent_input: TolerancePercentInput::mapped(DEFAULT_TOLERANCE_PERCENT),
         }
     }
 }
@@ -104,6 +106,10 @@ impl ColorMeanMatchForm {
             }
             _ => TolerancePercentState::Custom,
         };
+        let tolerance_percent_input = match tolerance_percent_state {
+            TolerancePercentState::Mapped(percent) => TolerancePercentInput::mapped(percent),
+            TolerancePercentState::Custom => TolerancePercentInput::custom(),
+        };
         Some(Self {
             roi_x: float_text(field(roi, "x")?)?,
             roi_y: float_text(field(roi, "y")?)?,
@@ -117,6 +123,7 @@ impl ColorMeanMatchForm {
             tolerance_v,
             tolerance_edit_mode: ToleranceEditMode::Simplified,
             tolerance_percent_state,
+            tolerance_percent_input,
         })
     }
 
@@ -132,7 +139,15 @@ impl ColorMeanMatchForm {
         self.tolerance_s = mapped.s.to_string();
         self.tolerance_v = mapped.v.to_string();
         self.tolerance_percent_state = TolerancePercentState::Mapped(percent);
+        self.tolerance_percent_input = TolerancePercentInput::mapped(percent);
         true
+    }
+
+    pub fn edit_tolerance_percent(&mut self, text: String) -> bool {
+        let Some(percent) = self.tolerance_percent_input.parse(text) else {
+            return false;
+        };
+        self.set_tolerance_percent(percent)
     }
 
     pub(crate) fn refresh_tolerance_percent_state(&mut self) {
@@ -144,6 +159,10 @@ impl ColorMeanMatchForm {
             (Ok(h_deg), Ok(s), Ok(v)) => color_tolerance_percent(ColorTolerance { h_deg, s, v })
                 .map_or(TolerancePercentState::Custom, TolerancePercentState::Mapped),
             _ => TolerancePercentState::Custom,
+        };
+        self.tolerance_percent_input = match self.tolerance_percent_state {
+            TolerancePercentState::Mapped(percent) => TolerancePercentInput::mapped(percent),
+            TolerancePercentState::Custom => TolerancePercentInput::custom(),
         };
     }
 
@@ -327,6 +346,7 @@ mod tests {
             tolerance_v: "0.2".into(),
             tolerance_edit_mode: ToleranceEditMode::Detailed,
             tolerance_percent_state: TolerancePercentState::Custom,
+            tolerance_percent_input: TolerancePercentInput::custom(),
         }
     }
 
@@ -414,6 +434,39 @@ mod tests {
         let after_valid = form.clone();
         assert!(!form.set_tolerance_percent(101));
         assert_eq!(form, after_valid);
+    }
+
+    #[test]
+    fn color_tolerance_integer_input_maps_and_invalid_input_preserves_authority() {
+        let mut form = complete_form();
+        let authority = (
+            form.tolerance_h_deg.clone(),
+            form.tolerance_s.clone(),
+            form.tolerance_v.clone(),
+            form.tolerance_percent_state,
+        );
+        for invalid in ["", "-1", "+1", "1.5", "abc", "101"] {
+            assert!(!form.edit_tolerance_percent(invalid.into()));
+            assert_eq!(
+                (
+                    &form.tolerance_h_deg,
+                    &form.tolerance_s,
+                    &form.tolerance_v,
+                    form.tolerance_percent_state
+                ),
+                (&authority.0, &authority.1, &authority.2, authority.3)
+            );
+            assert!(form.tolerance_percent_input.error.is_some());
+        }
+        for percent in [0, 50, 100] {
+            assert!(form.edit_tolerance_percent(percent.to_string()));
+            assert_eq!(
+                form.tolerance_percent_state,
+                TolerancePercentState::Mapped(percent)
+            );
+            assert_eq!(form.tolerance_percent_input.text, percent.to_string());
+            assert!(form.tolerance_percent_input.error.is_none());
+        }
     }
 
     #[test]

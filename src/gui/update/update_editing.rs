@@ -86,12 +86,27 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             }
             Task::none()
         }
+        Message::EditStageTolerancePercent(index, text) => {
+            if let Some(form) = shell
+                .edit_form
+                .as_mut()
+                .and_then(|form| form.stages.get_mut(index))
+                .and_then(|stage| stage.parameters.as_mut())
+            {
+                form.edit_tolerance_percent(text);
+            }
+            Task::none()
+        }
         Message::SetInsertToleranceMode(mode) => {
             shell.insert_form.set_tolerance_edit_mode(mode);
             Task::none()
         }
         Message::SetInsertTolerancePercent(percent) => {
             shell.insert_form.set_tolerance_percent(percent);
+            Task::none()
+        }
+        Message::EditInsertTolerancePercent(text) => {
+            shell.insert_form.edit_tolerance_percent(text);
             Task::none()
         }
         Message::InsertStage => {

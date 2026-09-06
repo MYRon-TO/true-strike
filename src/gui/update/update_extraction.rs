@@ -148,6 +148,10 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             shell.shape_form.set_tolerance_percent(percent);
             Task::none()
         }
+        Message::EditShapeTolerancePercent(text) => {
+            shell.shape_form.edit_tolerance_percent(text);
+            Task::none()
+        }
         Message::EditShapeDisplayName(value) => {
             shell.shape_display_name = value;
             Task::none()

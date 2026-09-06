@@ -58,9 +58,9 @@ fn view<'a>(
     };
     let form = &shell.shape_form;
     use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
-    let selected_percent = match form.tolerance_percent_state {
-        TolerancePercentState::Mapped(percent) => Some(percent),
-        TolerancePercentState::Custom => None,
+    let slider_percent = match form.tolerance_percent_state {
+        TolerancePercentState::Mapped(percent) => percent,
+        TolerancePercentState::Custom => crate::gui::tolerance::DEFAULT_TOLERANCE_PERCENT,
     };
     let tolerance_controls = column![
         row![
@@ -78,15 +78,21 @@ fn view<'a>(
         .spacing(4)
         .wrap(),
         match form.tolerance_edit_mode {
-            ToleranceEditMode::Simplified => column![
-                iced::widget::pick_list(
-                    &crate::gui::tolerance::TOLERANCE_PERCENT_OPTIONS[..],
-                    selected_percent,
-                    Message::SetShapeTolerancePercent
+            ToleranceEditMode::Simplified => {
+                let slider: Element<'_, Message> = iced::widget::slider(
+                    0..=100,
+                    slider_percent,
+                    Message::SetShapeTolerancePercent,
                 )
-                .placeholder("自定义：请选择整数百分比")
-            ]
-            .spacing(4),
+                .into();
+                column![
+                    slider,
+                    iced::widget::text_input("整数 0..100", &form.tolerance_percent_input.text)
+                        .on_input_maybe((!locked).then_some(Message::EditShapeTolerancePercent)),
+                    text(form.tolerance_percent_input.error.unwrap_or("")),
+                ]
+                .spacing(4)
+            }
             ToleranceEditMode::Detailed => column![
                 field(
                     "最大匹配距离（推荐 3）",

@@ -25,7 +25,8 @@
 | WU6 | 完成 | 监督者已验收；目录驱动统一入口、已知/未知分派、失败保留与 StageId 快照观察协议 |
 | WU6-R | 完成 | 监督者已验收；两条新 Shape 取消消息统一清理/权威恢复，151 项 GUI 测试通过 |
 | Reviewer 检查点 B | 通过 | 最终复审无 blocker/major；所有 material findings 已解决 |
-| WU7 | 等待用户手工验收 | 自动门禁、专项回归、覆盖矩阵及规约/残留/范围审计通过；8 项用户清单待执行 |
+| WU7 | 手工验收返工 | 用户确认其余项目通过；容错度控件与新增阶段 ROI 隔离待修复 |
+| WU7-R | 完成 | 监督者已验收；slider+ASCII 整数输入、非法输入保护及新增阶段 ROI 隔离，155 项 GUI 测试通过 |
 | 最终 Reviewer | 待执行 | 完整门禁、用户结果、规约/实现一致性 |
 
 ## 3. 逐项覆盖矩阵
@@ -117,6 +118,10 @@
 6. **统一下拉新增颜色/轮廓**：仅通过统一算子下拉和添加按钮各新增一个阶段，完成表单、保存并重载。预期：无旧独立新增入口；显示名/算子类型正确，新 StageId 被选中，参数和阶段顺序重载后保持。
 7. **无选择禁用与失败保留**：清空算子选择，确认添加按钮禁用；再选择算子、填写可辨识输入并制造一次添加/保存失败。预期：无选择时不能提交；失败后算子选择、输入和当前草稿保留，可修复原因后显式重试或取消。无法稳定制造失败时记录未验证及尝试方法。
 8. **既有工作流**：在有效会话依次执行预览、测试检查、生产检查；在颜色/轮廓新增的预览或抽取阶段取消；执行 ReturnHome 后重新选方案/设备；最后分别从 Home 和活动模式退出。预期：预览/检查结果可见，取消不新增/覆盖阶段，ReturnHome 后设备释放且需重新枚举，退出不挂起；在途取消可能短暂保持 GUI 命令锁，可靠响应到达后应解除。
+
+- WU7 用户手工结果：用户确认除以下两项外其余验收通过：简化容错度当前为枚举下拉，要求改为可精确编辑的滑动条；新增阶段框选期间仍显示此前阶段 ROI，要求新增开始即隐藏、取消恢复、提交后显示新阶段 ROI。
+- WU7-R 组件决策：查阅 Iced 0.14 API，内建 `slider` 和 `text_input`，无组合式可编辑数值滑条；按用户选择 1A 使用两个内建组件组合，不引入 `iced_aw`/`iced_ui` 等新依赖，范围保持整数 0..=100。
+- WU7-R 自动证据：新增/更新 `color_tolerance_integer_input_maps_and_invalid_input_preserves_authority`、`shape_tolerance_integer_input_maps_and_invalid_input_preserves_authority`、`locked_tolerance_slider_and_input_messages_are_inert`、`new_stage_selecting_dragging_and_candidate_hide_authoritative_roi_until_cancel`，GUI 共 155 项通过。`cargo fmt --check`、`cargo test gui`、`cargo test tolerance`、`cargo test --test edit_workflow_stage2`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo test --all-targets --all-features`、`git diff --check` 通过且无 staged 文件；监督者复跑 GUI 测试并验收。用户仍需复测滑条/输入与新增阶段 ROI 两项。
 
 ## 6. WU7 已知残余风险
 

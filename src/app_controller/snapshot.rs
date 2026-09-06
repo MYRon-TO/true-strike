@@ -335,6 +335,7 @@ mod tests {
             tolerance_v: "0".into(),
             tolerance_edit_mode: crate::gui::tolerance::ToleranceEditMode::Detailed,
             tolerance_percent_state: crate::gui::tolerance::TolerancePercentState::Mapped(0),
+            tolerance_percent_input: crate::gui::tolerance::TolerancePercentInput::mapped(0),
         };
         StageConfig {
             stage_id: StageId::new(value).unwrap(),
