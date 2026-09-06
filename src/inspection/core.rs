@@ -12,10 +12,10 @@ use crate::inspection::result::{
     InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, InspectionError,
     OrderedStageOutput, StageOutput, StageOutputValue, Visualization,
 };
-use crate::scheme::model::{ComparisonOperator, ExpressionType, ExpressionValue};
-use crate::scheme::plan::{
+use crate::inspection_plan::{
     BoundDecisionField, ExecutableDecisionRule, ExecutableExpression, InspectionPlan,
 };
+use crate::scheme::model::{ComparisonOperator, ExpressionType, ExpressionValue};
 use crate::scheme::registry::FrameAccess;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -3,7 +3,7 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn events_are_processed_and_successor_stays_queued_while_loading() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )))
     .with_load_gate(Arc::clone(&gate));
@@ -68,7 +68,7 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
 async fn scheme_manager_wait_task_panic_is_driver_fatal() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
     gate.close();
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )))
     .with_load_gate(gate);

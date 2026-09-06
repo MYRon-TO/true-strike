@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use tokio::{sync::watch, task::JoinHandle};
 
+use crate::inspection_plan::InspectionPlanBuilder;
 use crate::{
     app_controller::{
         actor::{
@@ -84,7 +85,8 @@ async fn start_application_with_camera_factory_inner(
         config.inspection_cancellation_grace_period,
     ));
     let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(&registry));
-    let scheme_manager = SchemeManager::new(Arc::clone(&registry));
+    let plan_builder = Arc::new(InspectionPlanBuilder::new(Arc::clone(&registry)));
+    let scheme_manager = SchemeManager::new(plan_builder);
     let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
 
     let time = Arc::new(SystemTimeDriver::new());

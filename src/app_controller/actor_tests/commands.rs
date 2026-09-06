@@ -2,7 +2,7 @@ use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn executing_idle_response_order_and_increasing_sequences() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )))
     .with_load_gate(Arc::clone(&gate));
@@ -57,7 +57,7 @@ async fn executing_idle_response_order_and_increasing_sequences() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unfinished_command_prevents_fifo_successor_from_starting() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )))
     .with_load_gate(Arc::clone(&gate));

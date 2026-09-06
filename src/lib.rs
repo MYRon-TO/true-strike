@@ -9,6 +9,7 @@ pub mod execution_contracts;
 pub mod frame_store;
 pub mod gui;
 pub mod inspection;
+pub mod inspection_plan;
 pub mod lifecycle;
 pub mod logging;
 pub mod runtime;

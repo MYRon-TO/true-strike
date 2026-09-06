@@ -7,10 +7,9 @@ use std::sync::Arc;
 
 use super::error::{AppCommandError, ConfigLoadPhase, ConfigSavePhase};
 use super::model::{DraftMutation, InspectionSchemeConfig};
-use super::plan::{InspectionPlan, build_inspection_plan};
-use super::registry::OperatorRegistry;
 use super::storage::replace_atomically;
 use super::{apply_draft_mutation, decode, encode, validate_config};
+use crate::inspection_plan::{InspectionPlan, InspectionPlanBuilder};
 
 /// A complete, owned production-scheme load result.
 #[derive(Debug)]
@@ -30,19 +29,24 @@ pub struct LoadedEditScheme {
 /// Stateless access to scheme files using one immutable operator registry.
 #[derive(Clone)]
 pub struct SchemeManager {
-    registry: Arc<OperatorRegistry>,
+    plan_builder: Arc<InspectionPlanBuilder>,
     #[cfg(test)]
     load_gate: Option<Arc<tokio::sync::Semaphore>>,
 }
 
 impl SchemeManager {
     #[must_use]
-    pub fn new(registry: Arc<OperatorRegistry>) -> Self {
+    pub fn new(plan_builder: Arc<InspectionPlanBuilder>) -> Self {
         Self {
-            registry,
+            plan_builder,
             #[cfg(test)]
             load_gate: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn from_registry(registry: Arc<crate::scheme::OperatorRegistry>) -> Self {
+        Self::new(Arc::new(InspectionPlanBuilder::new(registry)))
     }
 
     #[cfg(test)]
@@ -63,8 +67,8 @@ impl SchemeManager {
                 .expect("Scheme Manager test load gate closed")
                 .forget();
         }
-        let registry = Arc::clone(&self.registry);
-        crate::runtime::run_blocking(move || load(config_path, &registry))
+        let plan_builder = Arc::clone(&self.plan_builder);
+        crate::runtime::run_blocking(move || load(config_path, &plan_builder))
             .await
             .unwrap_or_else(|error| {
                 panic!("Scheme Manager blocking infrastructure failed: {error:?}")
@@ -77,8 +81,8 @@ impl SchemeManager {
         &self,
         config_path: PathBuf,
     ) -> Result<LoadedEditScheme, AppCommandError> {
-        let registry = Arc::clone(&self.registry);
-        self.run_blocking(move || load_edit(config_path, &registry))
+        let plan_builder = Arc::clone(&self.plan_builder);
+        self.run_blocking(move || load_edit(config_path, &plan_builder))
             .await
     }
 
@@ -88,7 +92,7 @@ impl SchemeManager {
         config: &InspectionSchemeConfig,
         mutation: DraftMutation,
     ) -> Result<InspectionSchemeConfig, AppCommandError> {
-        apply_draft_mutation(config, mutation, self.registry.as_ref())
+        apply_draft_mutation(config, mutation, self.plan_builder.as_ref())
     }
 
     /// Performs complete static validation and does not build a plan.
@@ -96,8 +100,8 @@ impl SchemeManager {
         &self,
         config: InspectionSchemeConfig,
     ) -> Result<(), AppCommandError> {
-        let registry = Arc::clone(&self.registry);
-        self.run_blocking(move || validate_config(&config, registry.as_ref()))
+        let plan_builder = Arc::clone(&self.plan_builder);
+        self.run_blocking(move || validate_config(&config, plan_builder.as_ref()))
             .await
     }
 
@@ -106,10 +110,10 @@ impl SchemeManager {
         &self,
         config: InspectionSchemeConfig,
     ) -> Result<Arc<InspectionPlan>, AppCommandError> {
-        let registry = Arc::clone(&self.registry);
+        let plan_builder = Arc::clone(&self.plan_builder);
         self.run_blocking(move || {
-            validate_config(&config, registry.as_ref())?;
-            Ok(Arc::new(build_validated_plan(&config, registry.as_ref())))
+            validate_config(&config, plan_builder.as_ref())?;
+            Ok(Arc::new(build_validated_plan(&config, &plan_builder)))
         })
         .await
     }
@@ -120,8 +124,8 @@ impl SchemeManager {
         config_path: PathBuf,
         config: InspectionSchemeConfig,
     ) -> Result<(), AppCommandError> {
-        let registry = Arc::clone(&self.registry);
-        self.run_blocking(move || save(config_path, config, registry.as_ref()))
+        let plan_builder = Arc::clone(&self.plan_builder);
+        self.run_blocking(move || save(config_path, config, &plan_builder))
             .await
     }
 
@@ -140,11 +144,11 @@ impl SchemeManager {
 
 fn load(
     config_path: PathBuf,
-    registry: &OperatorRegistry,
+    plan_builder: &InspectionPlanBuilder,
 ) -> Result<LoadedProductionScheme, AppCommandError> {
     let config = read_config(&config_path)?;
-    validate_config(&config, registry)?;
-    let plan = build_validated_plan(&config, registry);
+    validate_config(&config, plan_builder)?;
+    let plan = build_validated_plan(&config, plan_builder);
 
     Ok(LoadedProductionScheme {
         config_path,
@@ -155,10 +159,10 @@ fn load(
 
 fn load_edit(
     config_path: PathBuf,
-    registry: &OperatorRegistry,
+    plan_builder: &InspectionPlanBuilder,
 ) -> Result<LoadedEditScheme, AppCommandError> {
     let config = read_config(&config_path)?;
-    validate_config(&config, registry)?;
+    validate_config(&config, plan_builder)?;
     Ok(LoadedEditScheme {
         config_path,
         config,
@@ -183,11 +187,11 @@ fn read_config(config_path: &std::path::Path) -> Result<InspectionSchemeConfig, 
 fn save(
     config_path: PathBuf,
     config: InspectionSchemeConfig,
-    registry: &OperatorRegistry,
+    plan_builder: &InspectionPlanBuilder,
 ) -> Result<(), AppCommandError> {
-    validate_config(&config, registry)?;
-    let _save_plan = build_validated_plan(&config, registry);
-    let bytes = encode(&config, registry).map_err(|error| match error {
+    validate_config(&config, plan_builder)?;
+    let _save_plan = build_validated_plan(&config, plan_builder);
+    let bytes = encode(&config, plan_builder).map_err(|error| match error {
         AppCommandError::ConfigInvalid { diagnostic, .. } => AppCommandError::ConfigSaveFailed {
             config_path: config_path.clone(),
             phase: ConfigSavePhase::Serialize,
@@ -200,9 +204,10 @@ fn save(
 
 fn build_validated_plan(
     config: &InspectionSchemeConfig,
-    registry: &OperatorRegistry,
+    plan_builder: &InspectionPlanBuilder,
 ) -> InspectionPlan {
-    build_inspection_plan(config, registry)
+    plan_builder
+        .build(config)
         .unwrap_or_else(|error| panic!("validated scheme failed plan construction: {error:?}"))
 }
 
@@ -225,6 +230,7 @@ mod tests {
     use tempfile::{NamedTempFile, tempdir};
 
     use super::*;
+    use crate::builtin_operators::registry::OperatorRegistry;
     use crate::scheme::error::ConfigLocation;
 
     const VALID_EMPTY: &[u8] = br#"{
@@ -237,7 +243,9 @@ mod tests {
     }"#;
 
     fn manager() -> SchemeManager {
-        SchemeManager::new(Arc::new(OperatorRegistry::formal(std::time::Duration::MAX)))
+        SchemeManager::new(Arc::new(InspectionPlanBuilder::new(Arc::new(
+            OperatorRegistry::formal(std::time::Duration::MAX),
+        ))))
     }
 
     fn temp_file(bytes: &[u8]) -> NamedTempFile {
@@ -413,9 +421,11 @@ mod tests {
             br#"{"format_version":2,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
         )
         .unwrap();
-        let registry = OperatorRegistry::formal(std::time::Duration::MAX);
+        let builder = InspectionPlanBuilder::new(Arc::new(OperatorRegistry::formal(
+            std::time::Duration::MAX,
+        )));
 
-        let _ = build_validated_plan(&invalid, &registry);
+        let _ = build_validated_plan(&invalid, &builder);
     }
 
     #[tokio::test]

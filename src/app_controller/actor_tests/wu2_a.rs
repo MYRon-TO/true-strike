@@ -32,7 +32,7 @@ fn harness(factory: Arc<dyn CameraDeviceFactory>) -> Harness {
     let (events, events_rx) = mpsc::unbounded_channel();
     let app = spawn_app_controller_with_commands(
         camera,
-        SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
             crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
         ))),
         reader.clone(),

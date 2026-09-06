@@ -1,18 +1,16 @@
 use super::*;
 
-use crate::domain::frame::Frame;
-use crate::inspection::artifact::{
-    ArtifactKind, ArtifactParameter, ArtifactType, DerivedArtifactDescriptor,
-    DerivedArtifactOutcome,
-};
-use crate::inspection::cancellation::CancellationObserver;
-use crate::inspection::operator::{ExecutableOperator, OperatorExecutionContext, OperatorOutcome};
-use crate::scheme::error::{ParameterPath, ParameterPathSegment};
-use crate::scheme::registry::{
+use crate::builtin_operators::registry::{
     BuildContract, DerivedArtifactRequirement, InputContract, OperatorDescriptor,
     ParameterContract, ParameterField, ParameterSchema, PriorOutputInputDescriptor,
 };
-use crate::scheme::{FiniteF64, StageConfig};
+use crate::domain::frame::Frame;
+use crate::execution_contracts::{
+    ArtifactKind, ArtifactParameter, ArtifactType, CancellationObserver, DerivedArtifactDescriptor,
+    DerivedArtifactOutcome, ExecutableOperator, OperatorExecutionContext, OperatorOutcome,
+};
+use crate::scheme_config::error::{ParameterPath, ParameterPathSegment};
+use crate::scheme_config::{FiniteF64, StageConfig};
 
 #[test]
 fn artifact_parameter_binding_preserves_float_bits() {

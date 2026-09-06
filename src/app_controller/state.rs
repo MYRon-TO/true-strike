@@ -3,9 +3,8 @@
 use std::{path::PathBuf, sync::Arc};
 
 use crate::{
-    domain::id::ModeSessionId,
-    inspection::presentation::InspectionPresentation,
-    scheme::{InspectionPlan, InspectionSchemeConfig},
+    domain::id::ModeSessionId, inspection::presentation::InspectionPresentation,
+    inspection_plan::InspectionPlan, scheme_config::InspectionSchemeConfig,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

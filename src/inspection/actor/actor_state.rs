@@ -21,7 +21,7 @@ pub(super) struct ActorState {
 }
 
 fn presentation_stage_identities(
-    plan: &crate::scheme::plan::InspectionPlan,
+    plan: &crate::inspection_plan::InspectionPlan,
 ) -> Vec<PresentationStageIdentity> {
     plan.executable_stages()
         .iter()

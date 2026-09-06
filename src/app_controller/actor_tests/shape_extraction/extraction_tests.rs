@@ -5,7 +5,7 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
     let expected = extraction();
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with_shape(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+            SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
                 crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
             ))),
             Arc::new(SharedColorExtraction),
@@ -118,7 +118,7 @@ async fn existing_stage_success_uses_explicit_roi_and_thresholds() {
             "operator.shape_template_match.",
         );
     }
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::new(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::new(
         vec![descriptor],
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )));
@@ -171,7 +171,7 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
     let (shape, gate) = controlled(false);
     let (mut app, camera, barrier, writer, _inspection, projection, events) =
         recording_controller_with_shape(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+            SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
                 crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
             ))),
             Arc::new(SharedColorExtraction),
@@ -275,7 +275,7 @@ async fn shutdown_queues_behind_blocked_shape_extraction() {
     let (shape, gate) = controlled(false);
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with_shape(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+            SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
                 crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
             ))),
             Arc::new(SharedColorExtraction),
@@ -319,7 +319,7 @@ async fn blocking_shape_extraction_panic_is_driver_fatal() {
     let (shape, gate) = controlled(true);
     let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
         recording_controller_with_shape(
-            SchemeManager::new(Arc::new(OperatorRegistry::formal(
+            SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
                 crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
             ))),
             Arc::new(SharedColorExtraction),

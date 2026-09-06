@@ -11,10 +11,10 @@ use crate::inspection::result::{
     Measurement, MeasurementUnit, MeasurementValue, PixelPoint, PixelPointSet, PixelRect,
     StageOutputField, VisualizationGeometry, VisualizationPrimitive, VisualizationSemantic,
 };
-use crate::scheme::model::{DecisionRule, InspectionSchemeConfig};
-use crate::scheme::plan::{
+use crate::inspection_plan::{
     BoundPriorOutput as PlanPriorOutput, ExecutableStage, build_inspection_plan,
 };
+use crate::scheme::model::{DecisionRule, InspectionSchemeConfig};
 use crate::scheme::registry::{
     OperatorRegistry, OutputContract, StageOutputFieldDescriptor, StageOutputType,
     VisualizationDescriptor,

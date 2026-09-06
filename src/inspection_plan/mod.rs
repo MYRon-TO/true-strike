@@ -8,13 +8,16 @@ use crate::execution_contracts::{
     ArtifactParameter, DerivedArtifactDescriptor, ExecutableOperator,
 };
 
-use super::error::AppCommandError;
-use super::model::{
+use crate::builtin_operators::registry::{
+    FrameAccess, OperatorRegistry, OutputContract, StageOutputType,
+};
+use crate::scheme_config::error::AppCommandError;
+use crate::scheme_config::model::{
     ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
     InspectionSchemeConfig, ParameterValue,
 };
-use super::registry::{FrameAccess, OperatorRegistry, OutputContract, StageOutputType};
-use super::validation::validate_config;
+use crate::scheme_config::validation::validate_config;
+use crate::scheme_config::{OperatorConfigDescriptor, OperatorDescriptorCatalog};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundPriorOutput {
@@ -185,11 +188,53 @@ impl InspectionPlan {
     }
 }
 
+#[derive(Debug)]
+pub struct InspectionPlanBuilder {
+    registry: Arc<OperatorRegistry>,
+}
+
+impl InspectionPlanBuilder {
+    #[must_use]
+    pub fn new(registry: Arc<OperatorRegistry>) -> Self {
+        Self { registry }
+    }
+
+    #[must_use]
+    pub fn catalog(&self) -> &dyn OperatorDescriptorCatalog {
+        self
+    }
+
+    pub fn build(
+        &self,
+        config: &InspectionSchemeConfig,
+    ) -> Result<InspectionPlan, AppCommandError> {
+        validate_config(config, self)?;
+        Ok(build_validated_inspection_plan(config, &self.registry))
+    }
+}
+
+impl OperatorDescriptorCatalog for InspectionPlanBuilder {
+    fn get(&self, operator_id: &OperatorId) -> Option<&OperatorConfigDescriptor> {
+        OperatorDescriptorCatalog::get(self.registry.as_ref(), operator_id)
+    }
+
+    fn descriptors(&self) -> Box<dyn Iterator<Item = &OperatorConfigDescriptor> + '_> {
+        OperatorDescriptorCatalog::descriptors(self.registry.as_ref())
+    }
+}
+
 pub fn build_inspection_plan(
     config: &InspectionSchemeConfig,
     registry: &OperatorRegistry,
 ) -> Result<InspectionPlan, AppCommandError> {
     validate_config(config, registry)?;
+    Ok(build_validated_inspection_plan(config, registry))
+}
+
+fn build_validated_inspection_plan(
+    config: &InspectionSchemeConfig,
+    registry: &OperatorRegistry,
+) -> InspectionPlan {
     let mut stages = Vec::with_capacity(config.stages.iter().filter(|stage| stage.enabled).count());
     for stage in config.stages.iter().filter(|stage| stage.enabled) {
         let descriptor = registry
@@ -293,13 +338,13 @@ pub fn build_inspection_plan(
         .filter(|descriptor| required_artifact_kinds.contains(&descriptor.artifact_kind.as_str()))
         .cloned()
         .collect();
-    Ok(InspectionPlan {
+    InspectionPlan {
         scheme_id: config.scheme_id.clone(),
         revision: config.revision,
         executable_stages: stages,
         decision_rule,
         artifact_descriptors,
-    })
+    }
 }
 
 fn artifact_parameter_from_value(value: &ParameterValue) -> ArtifactParameter {
@@ -373,9 +418,9 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
 
 fn value_at_path<'a>(
     mut value: &'a ParameterValue,
-    path: &super::error::ParameterPath,
+    path: &crate::scheme_config::error::ParameterPath,
 ) -> Option<&'a ParameterValue> {
-    use super::error::ParameterPathSegment;
+    use crate::scheme_config::error::ParameterPathSegment;
     for segment in &path.segments {
         value = match (segment, value) {
             (ParameterPathSegment::Field(id), ParameterValue::Object(fields)) => fields
@@ -416,5 +461,5 @@ fn reference_parts(value: &ParameterValue) -> (&str, &str) {
 }
 
 #[cfg(test)]
-#[path = "plan_tests.rs"]
+#[path = "tests.rs"]
 mod tests;

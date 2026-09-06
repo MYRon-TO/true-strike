@@ -10,8 +10,8 @@ use crate::domain::time::UtcTimestamp;
 use crate::inspection::cancellation::CancellationTrigger;
 use crate::inspection::message::{InspectionKind, InspectionMetadata};
 use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
+use crate::inspection_plan::build_inspection_plan;
 use crate::scheme::model::{DecisionRule, InspectionSchemeConfig};
-use crate::scheme::plan::build_inspection_plan;
 use crate::scheme::registry::OperatorRegistry;
 
 fn task() -> ExecuteInspection {

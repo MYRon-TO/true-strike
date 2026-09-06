@@ -456,7 +456,7 @@ deadline_race_tests!(
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
     let gate = Arc::new(tokio::sync::Semaphore::new(0));
-    let manager = SchemeManager::new(Arc::new(OperatorRegistry::formal(
+    let manager = SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
         crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
     )))
     .with_load_gate(Arc::clone(&gate));

@@ -34,7 +34,9 @@ pub mod validation {
 pub mod editor_catalog;
 pub mod manager;
 pub mod operators;
-pub mod plan;
+pub mod plan {
+    pub use crate::inspection_plan::*;
+}
 pub mod registry {
     pub use crate::builtin_operators::registry::*;
 }

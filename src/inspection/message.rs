@@ -12,7 +12,7 @@ use crate::inspection::{
     presentation::InspectionPresentation,
     result::{InspectionCoreOutput, InspectionError},
 };
-use crate::scheme::plan::InspectionPlan;
+use crate::inspection_plan::InspectionPlan;
 
 /// The application workflow that requested an inspection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

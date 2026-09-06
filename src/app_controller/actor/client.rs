@@ -63,7 +63,7 @@ pub(super) enum InternalMessage {
     },
     TestPlanBuilt {
         command_seq: CommandSeq,
-        result: Result<Arc<crate::scheme::InspectionPlan>, AppCommandError>,
+        result: Result<Arc<crate::inspection_plan::InspectionPlan>, AppCommandError>,
     },
     ColorTargetExtracted {
         command_seq: CommandSeq,

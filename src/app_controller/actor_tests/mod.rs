@@ -135,9 +135,9 @@ fn controller() -> (
     watch::Sender<InspectionActorProjection>,
     mpsc::UnboundedSender<InspectionEvent>,
 ) {
-    controller_with_manager(SchemeManager::new(Arc::new(OperatorRegistry::formal(
-        crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
-    ))))
+    controller_with_manager(SchemeManager::from_registry(Arc::new(
+        OperatorRegistry::formal(crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD),
+    )))
 }
 
 fn controller_with_manager(
@@ -193,7 +193,7 @@ type RecordingController = (
 
 fn recording_controller() -> RecordingController {
     recording_controller_with_shape(
-        SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
             crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
         ))),
         Arc::new(SharedColorExtraction),
@@ -219,7 +219,7 @@ fn recording_controller_with_shape(
 fn recording_controller_with_shared_factory() -> (RecordingController, Arc<MultiDeviceFakeFactory>)
 {
     recording_controller_with_shape_and_factory(
-        SchemeManager::new(Arc::new(OperatorRegistry::formal(
+        SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
             crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
         ))),
         Arc::new(SharedColorExtraction),
