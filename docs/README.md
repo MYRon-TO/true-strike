@@ -68,3 +68,40 @@
 - 现有算子：文档统一位于 `./core/operators/` 目录；
   - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；
   - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（代码注册留待后续阶段）；
+
+
+## v2.5 重构前基线（WU1.1）
+
+记录日期：2026-06-29；分支：`refactor`。
+
+### 公开模块与生产依赖
+
+`src/lib.rs` 当前公开 `app_controller`、`camera`、`config`、`domain`、`frame_store`、`gui`、`inspection`、`lifecycle`、`logging`、`runtime`、`scheme`、`shape`。根 `Cargo.toml` 的 `[dependencies]` 基线为：`arc-swap =1.7.1`、`iced 0.14.0`、`rfd =0.15.4`、`v4l =0.14.0`、`image =0.25.10`、`libc =0.2.189`、`nokhwa 0.10.11`、`serde 1.0`、`serde_json 1.0`、`tokio 1.53.0`、`tracing 0.1.44`、`tracing-subscriber 0.3.23`、`base64 =0.22.1`、`crc32fast =1.5.0`、`sha2 =0.10.9`；feature 与 `default-features` 的权威细节仍以该 manifest 为准。
+
+可复查的直接生产依赖快照命令为：
+
+```bash
+cargo tree --edges normal --locked --depth 1
+```
+
+本次解析结果的直接依赖版本为：`arc-swap 1.7.1`、`base64 0.22.1`、`crc32fast 1.5.0`、`iced 0.14.0`、`image 0.25.10`、`libc 0.2.189`、`nokhwa 0.10.11`、`rfd 0.15.4`、`serde 1.0.229`、`serde_json 1.0.151`、`sha2 0.10.9`、`tokio 1.53.1`、`tracing 0.1.44`、`tracing-subscriber 0.3.23`、`v4l 0.14.0`。
+
+`scripts/check_architecture.py` 扫描 `src/**/*.rs` 的生产 Rust 源码引用，按阶段 7 Cargo 允许方向表映射当前模块；已存在的跨层引用按文件固定为迁移债务，任何未列入基线的新逆向引用均失败。测试源码、qualification 与设备 adapter 按其计划归属分类，不以文档字符串代替源码检查。
+
+### 行为证据名称
+
+以下既有稳定名称固定关键行为，不修改其输出或生产语义：
+
+- 配置 canonical/golden：`config_codec::encode_is_canonical_validated_and_round_trips`、`config_codec::maximum_shape_template_round_trips_canonically_and_builds_a_plan`；
+- Shape codec：`shape::codec::tests::golden_vector_reencoding_and_maximum_bound_are_stable`；
+- descriptor：`scheme::registry_tests::descriptors::formal_color_stays_empty_and_shape_declares_four_visualizations`、`inspection_core::formal_registry_contains_the_qualified_operators_with_bounded_cancellation`；
+- Inspection Plan：`scheme::plan_tests::stages_and_expression_references_are_bound_in_stable_order`、`scheme::plan_tests::builder_panic_does_not_publish_a_partial_plan`；
+- 取消：`inspection_core::failed_and_cancelled_are_distinct_end_to_end_and_release_inputs`、`inspection_actor::projections_and_timeout_events_do_not_extend_frame_lifetime`；
+- 应用状态：`application_workflow::home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle`；
+- 关机：`shutdown_workflow::formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values`、`shutdown_workflow::camera_close_failure_panics_and_never_completes_shutdown`。
+
+### 执行环境与 WU1.1 门禁
+
+环境：Linux `7.2.3-zen1-2-zen` x86_64，`rustc 1.96.1 (31fca3adb 2026-06-26)`，`cargo 1.96.2 (356927216 2026-06-26)`，Python `3.14.7`。实施者仅执行阶段 1 第 5 节允许的非 GUI 检查；未启动 GUI、文件选择器或真实摄像头。
+
+WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo build --all-targets --all-features`、`python3 scripts/check_architecture.py`、隔离临时目录中的人工逆向依赖负向样例及 `git diff --check` 均通过（负向样例按预期返回非零）；关键非 GUI 窄测试按上述名称执行通过。

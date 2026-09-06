@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Check Rust production-module dependencies against the planned workspace graph."""
+
+from __future__ import annotations
+
+import argparse
+import re
+import sys
+from pathlib import Path
+
+# This is the module form of the Cargo dependency table approved for phase 7.
+ALLOWED = {
+    "domain": set(),
+    "vision": {"domain"},
+    "inspection": {"domain", "vision"},
+    "application": {"domain", "inspection"},
+    "adapters": {"domain", "application"},
+    "gui": {"domain", "application"},
+    "bin": {"application", "adapters", "inspection", "gui"},
+    "tools": {"domain", "vision", "inspection", "application", "adapters", "gui", "bin"},
+}
+
+MODULE_GROUP = {
+    "domain": "domain",
+    "shape": "vision",
+    "scheme": "inspection",
+    "inspection": "inspection",
+    "app_controller": "application",
+    "camera": "application",
+    "config": "application",
+    "frame_store": "application",
+    "runtime": "application",
+    "gui": "gui",
+    "lifecycle": "bin",
+    "logging": "bin",
+}
+
+# Existing cycles are migration debt, not permission for new files to add the same
+# dependency. Entries are production files observed at the WU1.1 baseline.
+BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
+    (path, module)
+    for path, module in (
+        ("app_controller/actor.rs", "shape"),
+        ("app_controller/actor/client.rs", "shape"),
+        ("app_controller/actor/driver.rs", "shape"),
+        ("app_controller/actor/driver_responses.rs", "shape"),
+        ("app_controller/message.rs", "shape"),
+        ("app_controller/snapshot.rs", "gui"),
+        ("domain/frame.rs", "config"),
+        ("gui/color_extraction.rs", "scheme"),
+        ("gui/color_extraction_view.rs", "scheme"),
+        ("gui/edit.rs", "inspection"), ("gui/edit.rs", "scheme"),
+        ("gui/edit_views.rs", "scheme"),
+        ("gui/expression.rs", "scheme"),
+        ("gui/expression_reference_view.rs", "scheme"),
+        ("gui/form.rs", "scheme"),
+        ("gui/operator_editor.rs", "scheme"),
+        ("gui/reference_candidates.rs", "scheme"),
+        ("gui/result_views.rs", "inspection"), ("gui/result_views.rs", "scheme"),
+        ("gui/roi.rs", "inspection"), ("gui/roi.rs", "scheme"),
+        ("gui/shape_authoring.rs", "scheme"),
+        ("gui/shape_form.rs", "scheme"), ("gui/shape_form.rs", "shape"),
+        ("gui/stage_selection.rs", "scheme"),
+        ("gui/texts.rs", "scheme"),
+        ("gui/update.rs", "scheme"), ("gui/update.rs", "shape"),
+        ("gui/update/update_session.rs", "lifecycle"),
+        ("gui.rs", "inspection"), ("gui.rs", "lifecycle"), ("gui.rs", "scheme"),
+        ("inspection/actor.rs", "config"),
+        ("lifecycle.rs", "domain"),
+        ("scheme/manager.rs", "runtime"),
+        ("scheme/operators/shape_template_match/mod.rs", "config"),
+        ("shape/codec.rs", "scheme"),
+        ("shape/distance.rs", "inspection"),
+        ("shape/matching.rs", "inspection"), ("shape/matching.rs", "scheme"),
+        ("shape/preprocess.rs", "inspection"), ("shape/preprocess.rs", "scheme"),
+    )
+}
+
+TOKEN = re.compile(r"[A-Za-z_][A-Za-z0-9_]*|::|[{};,]")
+
+
+def without_comments_and_literals(text: str) -> str:
+    """Replace comments and literals while preserving newlines for diagnostics."""
+    out = list(text)
+    i = 0
+    while i < len(text):
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            end = len(text) if end < 0 else end
+            out[i:end] = " " * (end - i)
+            i = end
+        elif text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            end = len(text) - 2 if end < 0 else end
+            for j in range(i, end + 2):
+                if out[j] != "\n":
+                    out[j] = " "
+            i = end + 2
+        elif text[i] in {'"', "'"}:
+            quote = text[i]
+            # A lifetime is not a character literal.
+            if quote == "'" and i + 1 < len(text) and text[i + 1].isalpha() and "'" not in text[i + 1 : i + 8]:
+                i += 1
+                continue
+            j = i + 1
+            while j < len(text):
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] == quote:
+                    j += 1
+                    break
+                j += 1
+            for k in range(i, min(j, len(out))):
+                if out[k] != "\n":
+                    out[k] = " "
+            i = j
+        else:
+            i += 1
+    return "".join(out)
+
+
+def referenced_modules(text: str) -> set[str]:
+    tokens = TOKEN.findall(without_comments_and_literals(text))
+    found: set[str] = set()
+    for i in range(len(tokens) - 2):
+        if tokens[i : i + 2] != ["crate", "::"]:
+            continue
+        if tokens[i + 2] != "{":
+            found.add(tokens[i + 2])
+            continue
+        depth = 1
+        j = i + 3
+        expect_name = True
+        while j < len(tokens) and depth:
+            token = tokens[j]
+            if token == "{":
+                depth += 1
+            elif token == "}":
+                depth -= 1
+            elif depth == 1 and expect_name and re.match(r"[A-Za-z_]", token):
+                found.add(token)
+                expect_name = False
+            elif depth == 1 and token == ",":
+                expect_name = True
+            j += 1
+    return found
+
+
+def source_group(relative: Path) -> str | None:
+    if relative.name == "main.rs":
+        return "bin"
+    top = relative.parts[0]
+    if top == "camera" and relative.name == "nokhwa_adapter.rs":
+        return "adapters"
+    if top == "shape" and relative.name in {"qualification.rs", "qualification_runtime.rs"}:
+        return "tools"
+    return MODULE_GROUP.get(top if len(relative.parts) > 1 else relative.stem)
+
+
+def production_files(src: Path):
+    for path in sorted(src.rglob("*.rs")):
+        relative = path.relative_to(src)
+        if any(part.endswith("_tests") or part in {"gui_tests", "tests"} for part in relative.parts):
+            continue
+        if relative.name.endswith("_tests.rs") or relative.name == "tests.rs":
+            continue
+        yield path, relative
+
+
+def check(root: Path) -> list[str]:
+    src = root / "src"
+    errors: list[str] = []
+    if not src.is_dir():
+        return [f"source directory does not exist: {src}"]
+    for path, relative in production_files(src):
+        owner = source_group(relative)
+        if owner is None:
+            continue
+        for module in sorted(referenced_modules(path.read_text(encoding="utf-8"))):
+            target = MODULE_GROUP.get(module)
+            if target is None or target == owner or target in ALLOWED[owner]:
+                continue
+            key = (relative.as_posix(), module)
+            if key not in BASELINE_EXCEPTIONS:
+                errors.append(f"{relative}: {owner} must not depend on {target} (crate::{module})")
+    return errors
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    args = parser.parse_args()
+    errors = check(args.root.resolve())
+    if errors:
+        print("architecture dependency check failed:", file=sys.stderr)
+        for error in errors:
+            print(f"  {error}", file=sys.stderr)
+        return 1
+    print("architecture dependency check passed")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
