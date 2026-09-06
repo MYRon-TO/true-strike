@@ -2,7 +2,7 @@ use super::*;
 use crate::inspection::cancellation::CancellationTrigger;
 
 use crate::domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp};
-use crate::shape::preprocess::{ExtractionOutcome, extract_shape_template};
+use crate::shape::preprocess::{EDGE_GUARD_PX, ExtractionOutcome, extract_shape_template};
 use std::{fs, path::Path};
 
 fn fixture_frame(name: &str) -> Frame {
@@ -85,10 +85,6 @@ fn synthetic_fixtures_have_stable_production_classifications() {
         ("empty-edges.pgm", ExtractionError::NoEdges),
         ("sparse.pgm", ExtractionError::TooFewEdges),
         ("dense.pgm", ExtractionError::TooManyEdges),
-        (
-            "touching-border.pgm",
-            ExtractionError::EdgesTouchRoiBoundary,
-        ),
     ] {
         let outcome = extract_shape_template(
             &fixture_frame(name),
@@ -99,6 +95,24 @@ fn synthetic_fixtures_have_stable_production_classifications() {
         eprintln!("{name}: {outcome:?}");
         assert_eq!(outcome, ExtractionOutcome::Failed(expected), "{name}");
     }
+
+    let ExtractionOutcome::Completed(touching) = extract_shape_template(
+        &fixture_frame("touching-border.pgm"),
+        fixture_roi(),
+        EdgeThresholds::default(),
+        None,
+    ) else {
+        panic!("touching-border.pgm must extract after boundary filtering");
+    };
+    assert!(touching.border_filtered_edge_count > 0);
+    assert!(touching.template.edge_points().iter().all(|point| {
+        usize::from(point.x) >= EDGE_GUARD_PX
+            && usize::from(point.y) >= EDGE_GUARD_PX
+            && usize::from(point.x)
+                < usize::from(touching.template.canonical_width()) - EDGE_GUARD_PX
+            && usize::from(point.y)
+                < usize::from(touching.template.canonical_height()) - EDGE_GUARD_PX
+    }));
 
     for (name, expected_count) in [("empty-edges.pgm", 0), ("sparse.pgm", 8)] {
         let raster = preprocess_edges(
@@ -155,6 +169,8 @@ fn raster_for(t: &ShapeTemplate, c: Candidate) -> RasterizedEdges {
         width: 32,
         height: 32,
         edges,
+        raw_edge_count: 0,
+        border_filtered_edge_count: 0,
     }
 }
 
@@ -227,6 +243,8 @@ fn fewer_than_minimum_test_edges_return_the_fixed_completed_mismatch() {
             width: 32,
             height: 32,
             edges: vec![false; 32 * 32],
+            raw_edge_count: 0,
+            border_filtered_edge_count: 0,
         };
         for point in template.edge_points().iter().take(edge_count) {
             raster.edges[usize::from(point.y) * raster.width + usize::from(point.x)] = true;
@@ -238,6 +256,8 @@ fn fewer_than_minimum_test_edges_return_the_fixed_completed_mismatch() {
         width: 32,
         height: 32,
         edges: vec![false; 32 * 32],
+        raw_edge_count: 0,
+        border_filtered_edge_count: 0,
     };
     for point in template.edge_points().iter().take(MIN_EDGE_POINTS) {
         raster.edges[usize::from(point.y) * raster.width + usize::from(point.x)] = true;
@@ -431,6 +451,8 @@ fn hand_computed_small_matrix_has_exact_scoring_components() {
         width: 5,
         height: 5,
         edges,
+        raw_edge_count: 0,
+        border_filtered_edge_count: 0,
     };
     measured.extra = reverse_extra(candidate, &points, center, &raster);
     measured.score = (measured.forward + 2.0 * measured.extra).min(8.0);
@@ -485,6 +507,8 @@ fn extra_edges_raise_reverse_penalty_and_wrong_partial_pattern_fails() {
         width: 32,
         height: 32,
         edges: vec![false; 1024],
+        raw_edge_count: 0,
+        border_filtered_edge_count: 0,
     };
     for &point in t.edge_points().iter().take(12) {
         wrong.edges[usize::from(point.y) * 32 + usize::from(point.x)] = true;
@@ -536,6 +560,8 @@ fn fewer_than_minimum_test_edges_are_fixed_non_matches_at_permissive_limits() {
             width: 32,
             height: 32,
             edges: vec![false; 1024],
+            raw_edge_count: 0,
+            border_filtered_edge_count: 0,
         };
         for &point in t.edge_points().iter().take(edge_count) {
             raster.edges[usize::from(point.y) * 32 + usize::from(point.x)] = true;
@@ -582,6 +608,8 @@ fn minimum_test_edges_enter_normal_matching_formula() {
         width: 32,
         height: 32,
         edges: vec![false; 1024],
+        raw_edge_count: 0,
+        border_filtered_edge_count: 0,
     };
     for &point in t.edge_points().iter().take(MIN_EDGE_POINTS) {
         raster.edges[usize::from(point.y) * 32 + usize::from(point.x)] = true;

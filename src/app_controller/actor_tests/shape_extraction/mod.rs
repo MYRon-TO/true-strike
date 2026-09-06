@@ -126,6 +126,9 @@ fn extraction() -> Extraction {
         },
         edge_count: 32,
         edge_density: 1.0,
+        raw_edge_count: 40,
+        border_filtered_edge_count: 8,
+        border_filtered_edge_ratio: 0.2,
     }
 }
 

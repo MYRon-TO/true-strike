@@ -201,11 +201,12 @@ pub(super) fn shape_extraction_response_text(response: &ExtractShapeTemplateResp
         ExtractShapeTemplateResponse::InvalidRoi => "搜索区域无效，请重新框选画面内区域".into(),
         ExtractShapeTemplateResponse::InvalidThresholds => "轮廓阈值无效，请检查高低阈值".into(),
         ExtractShapeTemplateResponse::NoFrame => "没有可用画面，请等待相机帧后重试".into(),
-        ExtractShapeTemplateResponse::NoEdges => "搜索区域内没有检测到轮廓边缘".into(),
-        ExtractShapeTemplateResponse::TooFewEdges => "轮廓边缘过少，至少需要 32 个边缘点".into(),
-        ExtractShapeTemplateResponse::TooManyEdges => "轮廓边缘过多，超过 8192 个边缘点上限".into(),
-        ExtractShapeTemplateResponse::EdgesTouchRoiBoundary => {
-            "轮廓接触搜索区域边界，请扩大或移动搜索区域".into()
+        ExtractShapeTemplateResponse::NoEdges => "搜索区域内没有检测到有效轮廓边缘".into(),
+        ExtractShapeTemplateResponse::TooFewEdges => {
+            "有效轮廓边缘过少，至少需要 32 个边缘点".into()
+        }
+        ExtractShapeTemplateResponse::TooManyEdges => {
+            "有效轮廓边缘过多，超过 8192 个边缘点上限".into()
         }
         ExtractShapeTemplateResponse::ResourceLimitExceeded => "轮廓尺寸或容量超过资源上限".into(),
         ExtractShapeTemplateResponse::ExtractionFailed => "轮廓提取发生内部错误，请重试".into(),
@@ -408,7 +409,6 @@ mod shape_extraction_tests {
             ExtractShapeTemplateResponse::NoEdges,
             ExtractShapeTemplateResponse::TooFewEdges,
             ExtractShapeTemplateResponse::TooManyEdges,
-            ExtractShapeTemplateResponse::EdgesTouchRoiBoundary,
             ExtractShapeTemplateResponse::ResourceLimitExceeded,
             ExtractShapeTemplateResponse::ExtractionFailed,
         ];

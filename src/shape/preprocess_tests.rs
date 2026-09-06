@@ -186,44 +186,77 @@ fn repeated_interior_extraction_is_identical_and_row_major() {
     );
 }
 
-fn rectangle_edges(width: usize, height: usize, inset: usize) -> Vec<bool> {
-    let mut edges = vec![false; width * height];
-    for y in inset..height - inset {
-        for x in inset..width - inset {
-            if x == inset || x == width - inset - 1 || y == inset || y == height - inset - 1 {
-                edges[y * width + x] = true;
-            }
+#[test]
+fn boundary_guard_filters_four_sides_and_preserves_exact_interior_boundary() {
+    let mut edges = vec![true; 12 * 12];
+    let stats = filter_boundary_edges(&mut edges, 12, 12);
+    assert_eq!(stats, (144, 128));
+    assert_eq!(edges.iter().filter(|&&edge| edge).count(), 16);
+    for y in 0..12 {
+        for x in 0..12 {
+            assert_eq!(
+                edges[y * 12 + x],
+                (4..8).contains(&x) && (4..8).contains(&y)
+            );
         }
     }
-    edges
 }
 
 #[test]
-fn touching_edge_fails_but_same_contour_inset_one_pixel_succeeds() {
-    let touching = rectangle_edges(20, 20, 0);
-    assert_eq!(
-        edge_points(&touching, 20, 20),
-        Err(ExtractionError::EdgesTouchRoiBoundary)
-    );
-
-    let inset = rectangle_edges(20, 20, 1);
-    let points = edge_points(&inset, 20, 20).unwrap();
-    assert_eq!(points.len(), 68);
-    assert!(points.iter().all(|point| point.x > 0 && point.y > 0));
+fn contours_crossing_roi_are_accepted_after_boundary_filtering() {
+    let width = 48;
+    let height = 20;
+    let mut edges = vec![false; width * height];
+    for y in [8, 10] {
+        for x in 0..width {
+            edges[y * width + x] = true;
+        }
+    }
+    assert_eq!(filter_boundary_edges(&mut edges, width, height), (96, 16));
+    let points = edge_points(&edges, width, height).unwrap();
+    assert_eq!(points.len(), 80);
+    assert!(points.iter().all(|point| {
+        usize::from(point.x) >= EDGE_GUARD_PX
+            && usize::from(point.x) < width - EDGE_GUARD_PX
+            && usize::from(point.y) >= EDGE_GUARD_PX
+            && usize::from(point.y) < height - EDGE_GUARD_PX
+    }));
 }
 
 #[test]
-fn any_touching_disconnected_contour_fails_and_too_many_has_first_error() {
-    let mut edges = rectangle_edges(30, 30, 5);
-    edges[0] = true;
-    assert_eq!(
-        edge_points(&edges, 30, 30),
-        Err(ExtractionError::EdgesTouchRoiBoundary)
-    );
+fn raw_edge_overflow_is_allowed_when_guard_filter_keeps_a_bounded_template() {
+    let width = 1280;
+    let height = 20;
+    let mut edges = vec![false; width * height];
+    for y in 0..EDGE_GUARD_PX {
+        edges[y * width..(y + 1) * width].fill(true);
+    }
+    for y in height - EDGE_GUARD_PX..height {
+        edges[y * width..(y + 1) * width].fill(true);
+    }
+    edges[10 * width + EDGE_GUARD_PX..10 * width + EDGE_GUARD_PX + MIN_EDGE_POINTS].fill(true);
 
-    let too_many_touching = vec![true; MAX_EDGE_POINTS + 1];
+    let (raw, filtered) = filter_boundary_edges(&mut edges, width, height);
+    assert!(raw > MAX_EDGE_POINTS);
+    assert_eq!(filtered, 2 * EDGE_GUARD_PX * width);
     assert_eq!(
-        edge_points(&too_many_touching, MAX_EDGE_POINTS + 1, 1),
+        edge_points(&edges, width, height).unwrap().len(),
+        MIN_EDGE_POINTS
+    );
+}
+
+#[test]
+fn effective_edge_count_retains_existing_zero_few_and_too_many_order() {
+    assert_eq!(
+        edge_points(&[false; 64], 64, 1),
+        Err(ExtractionError::NoEdges)
+    );
+    let mut few = vec![false; 64];
+    few[..MIN_EDGE_POINTS - 1].fill(true);
+    assert_eq!(edge_points(&few, 64, 1), Err(ExtractionError::TooFewEdges));
+    let too_many = vec![true; MAX_EDGE_POINTS + 1];
+    assert_eq!(
+        edge_points(&too_many, MAX_EDGE_POINTS + 1, 1),
         Err(ExtractionError::TooManyEdges)
     );
 }

@@ -48,13 +48,13 @@ integrity_crc32
 
 ## 3. 固定预处理与模板构造
 
-ROI 原点在左上，X 向右、Y 向下。唯一管线为：规范 RGB8 → 整数 BT.601 `gray=(77R+150G+29B+128)>>8` → 横向及纵向各一次 `[1,4,6,4,1]/16` 5×5 二项式平滑 → clamp-to-edge → Sobel `abs(gx)+abs(gy)` → 四方向 NMS → 双阈值、固定邻接顺序的 8 邻域滞后 → 行优先点枚举。不得自动阈值、抽样、截断、随机化、只保留最大轮廓或形态学补偿。
+ROI 原点在左上，X 向右、Y 向下。唯一管线为：规范 RGB8 → 整数 BT.601 `gray=(77R+150G+29B+128)>>8` → 横向及纵向各一次 `[1,4,6,4,1]/16` 5×5 二项式平滑 → clamp-to-edge → Sobel `abs(gx)+abs(gy)` → 四方向 NMS → 双阈值、固定邻接顺序的 8 邻域滞后 → 清除距 ROI 任一边界小于 4 px 的边缘 → 行优先点枚举。不得自动阈值、抽样、容量截断、随机化、只保留最大轮廓或形态学补偿。模板提取和匹配必须使用相同的过滤后有效边缘栅格。
 
-模板提取时，任意有效边缘触及 ROI 任一边界即结构化失败 `EdgesTouchRoiBoundary`；首于边界失败发现的点数溢出仍为 `TooManyEdges`。无边缘、少于 32、超过 8192 分别为 `NoEdges`、`TooFewEdges`、`TooManyEdges`。未来轮廓提取候选必须复用本节预处理和第 2 节模板构造/验证，不得另建语义。匹配待测边缘触边本身不构成执行错误。
+轮廓接触或穿过 ROI 不构成提取失败。无有效边缘、有效边缘少于 32、有效边缘超过 8192 分别为 `NoEdges`、`TooFewEdges`、`TooManyEdges`。有效边缘数在 4 px 边界保护带过滤后计算；原始边缘超过 8192 但有效边缘未超过上限时允许提取。未来轮廓提取候选必须复用本节预处理和第 2 节模板构造/验证，不得另建语义。
 
 ## 4. 搜索、评分与确定性
 
-待测 ROI 使用同一预处理。距离图采用轴向 3、对角 4 的有界 Chamfer，固定正向、反向各一次扫描。模板点绕像素中心质心旋转再平移；固定 f64 运算顺序，最终 round-half-away-from-zero 到整数像素。粗搜平移步长 2 px、旋转步长 1°；按稳定候选顺序取 Top 8，再在各自邻域以 1 px、0.25°细化并去重，且不得越过配置上限。
+待测 ROI 使用同一预处理和 4 px 边界保护带。距离图采用轴向 3、对角 4 的有界 Chamfer，固定正向、反向各一次扫描。模板点绕像素中心质心旋转再平移；固定 f64 运算顺序，最终 round-half-away-from-zero 到整数像素。粗搜平移步长 2 px、旋转步长 1°；按稳定候选顺序取 Top 8，再在各自邻域以 1 px、0.25°细化并去重，且不得越过配置上限。变换后越出 ROI 的模板点按最大距离和缺失处理，不得从候选评分分母中动态删除。
 
 候选顺序：零变换优先；随后依次按旋转绝对值、旋转值、Y 平移绝对值、Y 值、X 平移绝对值、X 值递增。前向均值按单点 8 px 截断；`edge_coverage` 是前向距离不大于 2 px 等价距离的模板点比例，`missing_ratio=1-edge_coverage`。仅对最终 8 候选计算反向覆盖；变换模板包围盒外扩 2 px 之外的待测边缘不参与，得到 `extra_edge_ratio`。
 
@@ -88,7 +88,7 @@ DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_r
 
 解码后的模板不可变且不保留原文本、Frame、GUI 对象或路径。Scheme Manager 构建的不可变 Plan 持有模板；任务只经固定 Plan 共享引用读取，任务结束释放 Worker/Actor 的 Plan 引用，最后一个 Plan 引用释放时模板销毁。临时图像、距离、候选和反向标记仅属于当前调用，不跨任务缓存。
 
-最终匹配结果必须向 Core 暴露生成上述图元所需的最小、确定、有界生产数据；GUI 不执行旋转、量化、距离判断或缺失判定。图元属于单次调用，不跨任务缓存。取消或执行失败不得返回部分点集。模板提取成功摘要包含 `edge_count` 和 `edge_density = edge_count / rasterized_roi_pixel_count`；不定义主观密度上限或质量警告。NoEdges、TooFewEdges、TooManyEdges、EdgesTouchRoiBoundary、ROI/阈值无效和资源边界均保持结构化提取失败。
+最终匹配结果必须向 Core 暴露生成上述图元所需的最小、确定、有界生产数据；GUI 不执行旋转、量化、距离判断或缺失判定。图元属于单次调用，不跨任务缓存。取消或执行失败不得返回部分点集。模板提取成功摘要包含过滤后 `edge_count`、`edge_density = edge_count / rasterized_roi_pixel_count`、`raw_edge_count`、`border_filtered_edge_count` 和 `border_filtered_edge_ratio`；过滤比例只用于展示和验证，不作为失败门限。NoEdges、TooFewEdges、TooManyEdges、ROI/阈值无效和资源边界保持结构化提取失败。
 
 ## 7. 范围边界
 

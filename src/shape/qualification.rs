@@ -82,6 +82,7 @@ pub enum ExpectedClassification {
     ExtractionNoEdges,
     ExtractionTooFewEdges,
     ExtractionTooManyEdges,
+    /// Legacy classification retained only to read frozen pre-boundary-guard manifests.
     ExtractionTouchesRoiBorder,
 }
 

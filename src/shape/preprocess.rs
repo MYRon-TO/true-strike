@@ -14,6 +14,7 @@ use super::template::{
 pub const RECOMMENDED_LOW_THRESHOLD: u16 = 112;
 pub const RECOMMENDED_HIGH_THRESHOLD: u16 = 224;
 pub const MAX_GRADIENT_THRESHOLD: u16 = 2040;
+pub const EDGE_GUARD_PX: usize = 4;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct EdgeThresholds {
@@ -92,7 +93,6 @@ pub enum ExtractionError {
     NoEdges,
     TooFewEdges,
     TooManyEdges,
-    EdgesTouchRoiBoundary,
     Template(TemplateError),
 }
 
@@ -110,6 +110,9 @@ pub struct ShapeExtraction {
     pub template_bounds: ShapeTemplateBounds,
     pub edge_count: usize,
     pub edge_density: f64,
+    pub raw_edge_count: usize,
+    pub border_filtered_edge_count: usize,
+    pub border_filtered_edge_ratio: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -124,6 +127,8 @@ pub(crate) struct RasterizedEdges {
     pub(crate) width: usize,
     pub(crate) height: usize,
     pub(crate) edges: Vec<bool>,
+    pub(crate) raw_edge_count: usize,
+    pub(crate) border_filtered_edge_count: usize,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -192,6 +197,13 @@ fn extract(
         template_bounds,
         edge_count,
         edge_density: edge_count as f64 / pixel_count as f64,
+        raw_edge_count: raster.raw_edge_count,
+        border_filtered_edge_count: raster.border_filtered_edge_count,
+        border_filtered_edge_ratio: if raster.raw_edge_count == 0 {
+            0.0
+        } else {
+            raster.border_filtered_edge_count as f64 / raster.raw_edge_count as f64
+        },
     }))
 }
 
@@ -244,20 +256,24 @@ pub(crate) fn preprocess_edges(
     let Some(nms) = sobel_nms(&smooth, width, height, cancellation, hook)? else {
         return Ok(None);
     };
-    let Some(edges) = hysteresis(&nms, width, height, thresholds, cancellation, hook)? else {
+    let Some(mut edges) = hysteresis(&nms, width, height, thresholds, cancellation, hook)? else {
         return Ok(None);
     };
+    let (raw_edge_count, border_filtered_edge_count) =
+        filter_boundary_edges(&mut edges, width, height);
     Ok(Some(RasterizedEdges {
         width,
         height,
         edges,
+        raw_edge_count,
+        border_filtered_edge_count,
     }))
 }
 
 fn edge_points(
     edges: &[bool],
     width: usize,
-    height: usize,
+    _height: usize,
 ) -> Result<Vec<EdgePoint>, ExtractionError> {
     let edge_count = edges.iter().filter(|&&edge| edge).count();
     if edge_count == 0 {
@@ -267,25 +283,42 @@ fn edge_points(
         return Err(ExtractionError::TooManyEdges);
     }
     let mut points = Vec::with_capacity(edge_count);
-    let mut touches_boundary = false;
     for (index, &edge) in edges.iter().enumerate() {
         if edge {
             let x = index % width;
             let y = index / width;
-            touches_boundary |= x == 0 || y == 0 || x == width - 1 || y == height - 1;
             points.push(EdgePoint {
                 x: x as u16,
                 y: y as u16,
             });
         }
     }
-    if touches_boundary {
-        return Err(ExtractionError::EdgesTouchRoiBoundary);
-    }
     if points.len() < MIN_EDGE_POINTS {
         return Err(ExtractionError::TooFewEdges);
     }
     Ok(points)
+}
+
+fn filter_boundary_edges(edges: &mut [bool], width: usize, height: usize) -> (usize, usize) {
+    let mut raw_edge_count = 0;
+    let mut border_filtered_edge_count = 0;
+    for (index, edge) in edges.iter_mut().enumerate() {
+        if !*edge {
+            continue;
+        }
+        raw_edge_count += 1;
+        let x = index % width;
+        let y = index / width;
+        if x < EDGE_GUARD_PX
+            || y < EDGE_GUARD_PX
+            || x >= width.saturating_sub(EDGE_GUARD_PX)
+            || y >= height.saturating_sub(EDGE_GUARD_PX)
+        {
+            *edge = false;
+            border_filtered_edge_count += 1;
+        }
+    }
+    (raw_edge_count, border_filtered_edge_count)
 }
 
 fn checked_len(width: usize, height: usize) -> Result<usize, ExtractionError> {

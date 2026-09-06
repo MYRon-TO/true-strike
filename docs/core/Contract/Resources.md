@@ -164,7 +164,7 @@ StageConfig
 
 ### 6.2 轮廓模板候选与固定 Frame
 
-`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、显式来源 ROI/阈值和最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、摘要）转移给 GUI且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
+`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、显式来源 ROI/阈值和最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、有效边缘摘要和边界过滤统计）转移给 GUI 且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
 候选的 `ShapeTemplateBounds` 是模板/栅格化 ROI 左上角为原点的闭区间 u16 min/max 摘要，随候选值持有；它不是固定 Frame 坐标或 inspection Visualization PixelRect，不进入检查图元资源。
 
 GUI 本地取消、迟到响应、模式/会话/版本/来源阶段变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。

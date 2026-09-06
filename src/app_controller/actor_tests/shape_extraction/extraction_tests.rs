@@ -42,6 +42,15 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
     assert_eq!(candidate.template_bounds, expected.template_bounds);
     assert_eq!(candidate.edge_count, expected.edge_count);
     assert_eq!(candidate.edge_density, expected.edge_density);
+    assert_eq!(candidate.raw_edge_count, expected.raw_edge_count);
+    assert_eq!(
+        candidate.border_filtered_edge_count,
+        expected.border_filtered_edge_count
+    );
+    assert_eq!(
+        candidate.border_filtered_edge_ratio,
+        expected.border_filtered_edge_ratio
+    );
     barrier.release();
     app.completion.abort();
     camera.completion.abort();

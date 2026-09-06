@@ -17,6 +17,8 @@ const LOCAL_MANIFEST: &str = "data/git-no-track/shape/manifest.json";
 const TUNING_REPORT: &str = "docs/plan/v2/qualification/shape-tuning-report.md";
 const QUALIFICATION_REPORT: &str = "docs/plan/v2/qualification/shape-qualification-report.md";
 const SAMPLE_REPORT: &str = "docs/plan/v2/qualification/shape-samples.md";
+const LEGACY_SYNTHETIC_MANIFEST_SHA256: &str =
+    "d5150730d7b3e9bed90e4998b8549c1e960968517388bf060d8f2bf8f3efe56b";
 
 // Cargo treats every top-level examples file as a standalone target as well as this file being
 // reused by shape_qualification.
@@ -45,13 +47,10 @@ pub fn check_reports() -> Result<(), String> {
     let tuning = read_text(TUNING_REPORT)?;
     let qualification = read_text(QUALIFICATION_REPORT)?;
     let samples = read_text(SAMPLE_REPORT)?;
-    for (name, text) in [
-        (TUNING_REPORT, tuning.as_str()),
-        (SAMPLE_REPORT, samples.as_str()),
-    ] {
-        require_contains(name, text, &synthetic_hash)?;
-        require_contains(name, text, &local_hash)?;
-    }
+    require_contains(TUNING_REPORT, &tuning, LEGACY_SYNTHETIC_MANIFEST_SHA256)?;
+    require_contains(TUNING_REPORT, &tuning, &local_hash)?;
+    require_contains(SAMPLE_REPORT, &samples, &synthetic_hash)?;
+    require_contains(SAMPLE_REPORT, &samples, &local_hash)?;
     require_contains(QUALIFICATION_REPORT, &qualification, &local_hash)?;
     check_frozen_constants(&tuning, &qualification)?;
     check_qualification_evidence(&qualification, &samples)?;

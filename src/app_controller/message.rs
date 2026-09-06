@@ -272,6 +272,9 @@ pub struct ShapeTemplateCandidate {
     pub template_bounds: ShapeTemplateBounds,
     pub edge_count: usize,
     pub edge_density: f64,
+    pub raw_edge_count: usize,
+    pub border_filtered_edge_count: usize,
+    pub border_filtered_edge_ratio: f64,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -294,7 +297,6 @@ pub enum ExtractShapeTemplateResponse {
     NoEdges,
     TooFewEdges,
     TooManyEdges,
-    EdgesTouchRoiBoundary,
     ResourceLimitExceeded,
     ExtractionFailed,
 }

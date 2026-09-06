@@ -207,9 +207,6 @@ fn classification_for_error(
         ExtractionError::NoEdges => Ok(ExpectedClassification::ExtractionNoEdges),
         ExtractionError::TooFewEdges => Ok(ExpectedClassification::ExtractionTooFewEdges),
         ExtractionError::TooManyEdges => Ok(ExpectedClassification::ExtractionTooManyEdges),
-        ExtractionError::EdgesTouchRoiBoundary => {
-            Ok(ExpectedClassification::ExtractionTouchesRoiBorder)
-        }
         other => Err(format!("unexpected extraction error: {other:?}")),
     }
 }
@@ -242,16 +239,14 @@ fn select_tuning_roi(
             match_shape_template(&micro_frame, roi, &template.template, thresholds, MatchParameters::default(), None),
             MatchingOutcome::Completed(result) if result.matched
         );
-        let square_touches = matches!(
+        let square_is_clipped = matches!(
             extract_shape_template(&square_frame, roi, thresholds, None),
-            ExtractionOutcome::Failed(
-                true_strike::shape::preprocess::ExtractionError::EdgesTouchRoiBoundary
-            )
+            ExtractionOutcome::Completed(extraction) if extraction.border_filtered_edge_count > 0
         );
         println!(
-            "roi-attempt inset={inset} micro_match={micro_matches} square_touches={square_touches}"
+            "roi-attempt inset={inset} micro_match={micro_matches} square_is_clipped={square_is_clipped}"
         );
-        if tuning_roi_candidate_is_valid(micro_matches, square_touches) {
+        if tuning_roi_candidate_is_valid(micro_matches, square_is_clipped) {
             return Ok(roi);
         }
     }

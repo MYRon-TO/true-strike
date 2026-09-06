@@ -278,8 +278,8 @@
         "width": 96,
         "height": 96
       },
-      "expected_classification": "extraction_touches_roi_border",
-      "reason": "filled contour reaches left ROI boundary and produces boundary edges",
+      "expected_classification": "no_match",
+      "reason": "filled contour reaches the ROI boundary but does not match the standard local template",
       "capture": null
     }
   ]

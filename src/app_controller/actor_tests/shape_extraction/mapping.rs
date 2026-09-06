@@ -12,10 +12,6 @@ fn every_extraction_error_has_the_exact_closed_mapping_and_cancelled_is_fatal() 
         (ExtractionError::TooFewEdges, R::TooFewEdges),
         (ExtractionError::TooManyEdges, R::TooManyEdges),
         (
-            ExtractionError::EdgesTouchRoiBoundary,
-            R::EdgesTouchRoiBoundary,
-        ),
-        (
             ExtractionError::DimensionsExceeded,
             R::ResourceLimitExceeded,
         ),

@@ -249,6 +249,12 @@ fn view<'a>(
                     candidate.edge_count, candidate.edge_density
                 )),
                 text(format!(
+                    "原始边缘：{} 点，边界过滤：{} 点（{:.2}%）",
+                    candidate.raw_edge_count,
+                    candidate.border_filtered_edge_count,
+                    candidate.border_filtered_edge_ratio * 100.0
+                )),
+                text(format!(
                     "模板边界：({}, {}) - ({}, {})",
                     candidate.template_bounds.min_x,
                     candidate.template_bounds.min_y,

@@ -75,6 +75,9 @@ fn candidate(
         },
         edge_count: 32,
         edge_density: 0.5,
+        raw_edge_count: 40,
+        border_filtered_edge_count: 8,
+        border_filtered_edge_ratio: 0.2,
     }
 }
 fn screen(

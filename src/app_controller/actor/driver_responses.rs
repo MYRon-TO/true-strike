@@ -97,6 +97,9 @@ pub(crate) fn shape_response(
                     template_bounds: extraction.template_bounds,
                     edge_count: extraction.edge_count,
                     edge_density: extraction.edge_density,
+                    raw_edge_count: extraction.raw_edge_count,
+                    border_filtered_edge_count: extraction.border_filtered_edge_count,
+                    border_filtered_edge_ratio: extraction.border_filtered_edge_ratio,
                 },
             )
         }
@@ -111,9 +114,6 @@ pub(crate) fn shape_response(
             ExtractionError::NoEdges => ExtractShapeTemplateResponse::NoEdges,
             ExtractionError::TooFewEdges => ExtractShapeTemplateResponse::TooFewEdges,
             ExtractionError::TooManyEdges => ExtractShapeTemplateResponse::TooManyEdges,
-            ExtractionError::EdgesTouchRoiBoundary => {
-                ExtractShapeTemplateResponse::EdgesTouchRoiBoundary
-            }
             ExtractionError::DimensionsExceeded
             | ExtractionError::ArithmeticOverflow
             | ExtractionError::CoordinateOutOfBounds

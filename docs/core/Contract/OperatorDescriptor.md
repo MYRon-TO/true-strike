@@ -311,6 +311,6 @@ v1 按阶段线性执行，不要求并发初始化。未来允许并发请求�
 
 ## 10. v2 轮廓算子描述符冻结项
 
-`shape_template_match` 描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测边缘、触边待测边缘、破损及超限均是 `Completed`。
+`shape_template_match` 描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测有效边缘、边界保护带过滤、破损及超限均是 `Completed`。
 
 其 `VisualizationDescriptor` 按稳定顺序恰好声明四项：`SearchRegion / PixelRect / frame_pixel_top_left_v1 / 1`、`ExpectedTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`BestMatch / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`MissingTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`。注册表初始化必须验证 semantic 唯一性、顺序、geometry、坐标系及有界最大元素数；运行期验证 StageId 归属和实际贡献。颜色算子 descriptor 继续为空且贡献 `Visualization::None`。

@@ -2,9 +2,9 @@
 
 ## Asset boundary
 
-`tests/fixtures/shape/manifest.json` is schema version 1. Every entry has a unique ID, one of the closed groups `synthetic`, `tuning`, or `qualification`, a closed expected classification (`match`, `no_match`, `extraction_no_edges`, `extraction_too_few_edges`, `extraction_too_many_edges`, or `extraction_touches_roi_border`), source type, relative path, lowercase SHA-256, pixel dimensions, an in-bounds ROI, and a non-empty reason. Real entries additionally require device, mode, lighting, and allowed-variation metadata.
+`tests/fixtures/shape/manifest.json` is schema version 1. Every entry has a unique ID, one of the closed groups `synthetic`, `tuning`, or `qualification`, a closed expected classification (`match`, `no_match`, `extraction_no_edges`, `extraction_too_few_edges`, or `extraction_too_many_edges`), source type, relative path, lowercase SHA-256, pixel dimensions, an in-bounds ROI, and a non-empty reason. Real entries additionally require device, mode, lighting, and allowed-variation metadata.
 
-Committed PGM files are deterministic synthetic inputs only. Extraction fixtures use dedicated labels for no edges, too few edges, too many edges, and contours touching the ROI border rather than normal match outcomes. Independent over-limit fixtures cover both translation and a deterministic 15-degree rotation. Real tuning and qualification images default to `data/git-no-track/shape/`; they must not be represented as synthetic evidence or added to the repository without explicit approval. The qualification command checks metadata, file presence, and digest, then reports `algorithm-not-run`; it does not claim an algorithm result.
+Committed PGM files are deterministic synthetic inputs only. Extraction fixtures use dedicated labels for no edges, too few edges, and too many edges. `touching-border.pgm` verifies that a contour crossing the ROI can be extracted after the fixed 4 px boundary guard is applied, then remains a normal `no_match` against the standard template. Independent over-limit fixtures cover both translation and a deterministic 15-degree rotation. Real tuning and qualification images default to `data/git-no-track/shape/`; they must not be represented as synthetic evidence or added to the repository without explicit approval.
 
 Reproduce the check with:
 
@@ -14,7 +14,7 @@ cargo run --example shape_qualification -- --check-manifest tests/fixtures/shape
 
 ## Step 5 frozen sample sets
 
-The committed synthetic manifest hash is `d5150730d7b3e9bed90e4998b8549c1e960968517388bf060d8f2bf8f3efe56b`; `synthetic-standard` is its sole `template_reference`. The ignored real manifest hash is `304acdd47705b9ed324724bea8c6483d5895e0a839baa74a657336459b4fccba`; `tuning-base` is its sole reference and qualification entries are forbidden from being references.
+The committed synthetic manifest hash is `2ca04dec11c77f079cef05b2dfd2d87f998a4cfc3801ded6252f02a1ed3dddbf`; `synthetic-standard` is its sole `template_reference`. The ignored real manifest hash is `304acdd47705b9ed324724bea8c6483d5895e0a839baa74a657336459b4fccba`; `tuning-base` is its sole reference and qualification entries are forbidden from references.
 
 The real sample mapping is tuning `base.png`, `micro-move.png`, `violent-rotate.png`, and `square.png`, with held-out qualification counterparts named `base-2.png`, `micro-move-2.png`, `violent-rotate-2.png`, and `square-2.png`. All were converted without scaling to same-name binary P6 PPM. Their manifest records both source and derived SHA-256 values and the reproducible command `ffmpeg -i NAME.png -frames:v 1 -pix_fmt rgb24 -f image2 NAME.ppm`. All real images are local-only under `data/git-no-track/shape/`.
 
