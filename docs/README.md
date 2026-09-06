@@ -111,3 +111,11 @@ WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features 
 实施者自动门禁记录：两轮非 GUI 回归结果一致，每轮共 `14 targets / 410 tests`；Camera 目标测试连续运行 100 次，每次均实际执行 `1 test` 并通过。`cargo fmt --check`、`cargo clippy --all-targets --all-features -- -D warnings`、`cargo build --all-targets --all-features`、`python3 scripts/check_architecture.py`、验收索引正向校验及 `--self-test`、`git diff --check` 均通过。
 
 用户已连续两轮执行无排除的 `cargo test --all-targets --all-features`，均正常退出且全部测试通过；执行期间未打开窗口、文件选择器或真实摄像头。
+
+### 阶段 2 自动门禁证据
+
+实施者自动门禁通过：格式、Clippy、全 targets/features 构建、阶段 2 全部窄测试及 `git diff --check` 均通过；架构检查与 `--self-test`、验收索引（17 项）与 `--self-test` 均通过。非 GUI 回归连续两轮结果一致，每轮 `14 targets / 412 tests`，未运行 GUI、窗口、文件选择器或真实摄像头相关测试。
+
+首次第二轮回归暴露 `starting_then_running_home_without_waiting_for_a_frame` 的测试调度竞争：multi-thread Tokio runtime 可在构造返回后抢先发布 `Running`。仅将该测试改为 current-thread Tokio test，保留 `Starting`/`Unavailable` 与 `Running`/`Home` 断言；目标测试确认实际执行 `1 test`，随后连续 `100/100` 次通过，重跑第二轮完整非 GUI 回归亦通过，未改生产行为。
+
+阶段 2 的 GUI 测试及连续两轮无排除全目标测试仍待用户执行并回传结果；本记录不表示 CP2 或阶段 2 已完成。

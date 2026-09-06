@@ -1,5 +1,5 @@
 use super::*;
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[tokio::test]
 async fn starting_then_running_home_without_waiting_for_a_frame() {
     let (mut app, camera, barrier, _projection, _events) = controller();
     assert_eq!(
