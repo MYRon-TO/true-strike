@@ -3,8 +3,8 @@
 use std::cmp::Ordering;
 
 use crate::{
-    domain::frame::Frame, execution_contracts::CancellationObserver,
-    scheme::operators::color_mean_match::NormalizedRoi,
+    domain::{frame::Frame, geometry::NormalizedRoi},
+    execution_contracts::CancellationObserver,
 };
 
 use super::{

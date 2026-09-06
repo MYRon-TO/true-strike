@@ -121,7 +121,7 @@ fn checkpoint(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::inspection::cancellation::CancellationTrigger;
+    use crate::execution_contracts::CancellationTrigger;
 
     #[test]
     fn hand_computed_single_center_point_uses_three_four_weights() {

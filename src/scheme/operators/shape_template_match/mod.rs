@@ -6,6 +6,7 @@ mod contracts;
 use std::borrow::Cow;
 use std::{sync::Arc, time::Duration};
 
+use crate::domain::geometry::NormalizedRoi;
 use crate::domain::{
     id::{OperatorId, ParameterFieldId, StageOutputFieldId},
     limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
@@ -20,7 +21,6 @@ use crate::inspection::result::{
 };
 use crate::scheme::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme::model::ParameterValue;
-use crate::scheme::operators::color_mean_match::NormalizedRoi;
 use crate::scheme::registry::{
     BuildContract, CancellationContract, CancellationObservationMode, ExecutionContract,
     ExecutionErrorDescriptor, FrameAccess, InputContract, OperatorConfigDescriptor,

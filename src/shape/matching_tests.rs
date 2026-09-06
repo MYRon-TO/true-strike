@@ -1,5 +1,5 @@
 use super::*;
-use crate::inspection::cancellation::CancellationTrigger;
+use crate::execution_contracts::CancellationTrigger;
 
 use crate::domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp};
 use crate::shape::preprocess::{EDGE_GUARD_PX, ExtractionOutcome, extract_shape_template};

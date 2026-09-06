@@ -3,8 +3,8 @@
 use std::collections::VecDeque;
 
 use crate::domain::frame::Frame;
+use crate::domain::geometry::NormalizedRoi;
 use crate::execution_contracts::CancellationObserver;
-use crate::scheme::operators::color_mean_match::NormalizedRoi;
 
 use super::template::{
     EdgePoint, MAX_CANONICAL_HEIGHT, MAX_CANONICAL_WIDTH, MAX_EDGE_POINTS, MAX_TEMPLATE_PIXELS,

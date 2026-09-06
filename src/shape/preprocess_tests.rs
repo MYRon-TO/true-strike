@@ -4,7 +4,7 @@ use crate::domain::{
     id::FrameIdGenerator,
     time::UtcTimestamp,
 };
-use crate::inspection::cancellation::CancellationTrigger;
+use crate::execution_contracts::CancellationTrigger;
 
 fn frame(width: u32, height: u32, gray: impl Fn(u32, u32) -> u8) -> Frame {
     let mut pixels = Vec::with_capacity((width * height * 3) as usize);

@@ -2,8 +2,8 @@
 
 use std::borrow::Borrow;
 
+use crate::domain::geometry::NormalizedRoi;
 use crate::domain::id::OperatorId;
-use crate::scheme::operators::color_mean_match::NormalizedRoi;
 use crate::scheme::registry::{ParameterValidationError, validate_parameters};
 use crate::scheme::{FiniteF64, ParameterValue};
 use crate::shape::codec::TemplateCodecError;
