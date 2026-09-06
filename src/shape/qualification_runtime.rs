@@ -1,16 +1,16 @@
-//! Step 6 workload, cancellation, and resource qualification helpers.
+//! Tool-only Shape qualification runtime support, scheduled to leave the production library in v2.5 stage 7.
 
 use std::time::{Duration, Instant};
 
 use crate::{
     domain::{
         frame::{Frame, Rgb8Image},
+        geometry::NormalizedRoi,
         id::FrameIdGenerator,
         limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
         time::UtcTimestamp,
     },
-    inspection::cancellation::CancellationTrigger,
-    scheme::operators::color_mean_match::NormalizedRoi,
+    execution_contracts::CancellationTrigger,
 };
 
 use super::{

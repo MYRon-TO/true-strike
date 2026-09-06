@@ -7,8 +7,7 @@ use std::{
 use sha2::{Digest, Sha256};
 
 use true_strike::{
-    domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp},
-    scheme::operators::color_mean_match::NormalizedRoi,
+    domain::{frame::Frame, geometry::NormalizedRoi, id::FrameIdGenerator, time::UtcTimestamp},
     shape::{
         matching::{MatchParameters, MatchingOutcome, match_shape_template},
         netpbm::{parse_netpbm, read_netpbm},

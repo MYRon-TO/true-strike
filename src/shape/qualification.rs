@@ -1,4 +1,4 @@
-//! Manifest validation shared by the shape qualification command.
+//! Tool-only Shape qualification support, scheduled to leave the production library in v2.5 stage 7.
 
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
