@@ -217,6 +217,14 @@ mod session_model {
             let client = actor_b.client.clone();
             async move { client.stop().await }
         });
+        let mut projection_a = actor_a.client.projection();
+        while *projection_a.borrow_and_update() != CameraActorProjection::Stopping {
+            projection_a.changed().await.unwrap();
+        }
+        let mut projection_b = actor_b.client.projection();
+        while *projection_b.borrow_and_update() != CameraActorProjection::Stopping {
+            projection_b.changed().await.unwrap();
+        }
         barrier_a.release();
         barrier_b.release();
         assert_eq!(stop_a.await.unwrap(), StopCameraResponse::CameraStopped);
