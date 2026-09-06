@@ -118,4 +118,4 @@ WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features 
 
 首次第二轮回归暴露 `starting_then_running_home_without_waiting_for_a_frame` 的测试调度竞争：multi-thread Tokio runtime 可在构造返回后抢先发布 `Running`。仅将该测试改为 current-thread Tokio test，保留 `Starting`/`Unavailable` 与 `Running`/`Home` 断言；目标测试确认实际执行 `1 test`，随后连续 `100/100` 次通过，重跑第二轮完整非 GUI 回归亦通过，未改生产行为。
 
-阶段 2 的 GUI 测试及连续两轮无排除全目标测试仍待用户执行并回传结果；本记录不表示 CP2 或阶段 2 已完成。
+用户已基于提交 `fc854f0` 连续两轮执行无排除的 `cargo test --all-targets --all-features`，两轮全部通过；执行期间未打开窗口、文件选择器或真实摄像头。
