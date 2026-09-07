@@ -30,6 +30,7 @@ MODULE_GROUP = {
     "builtin_operators": "inspection",
     "inspection_plan": "inspection",
     "inspection": "inspection",
+    "application": "application",
     "app_controller": "application",
     "camera": "application",
     "config": "application",
@@ -49,7 +50,8 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
         ("app_controller/actor/client.rs", "shape"),
         ("app_controller/actor/driver.rs", "shape"),
         ("app_controller/actor/driver_responses.rs", "shape"),
-        ("app_controller/message.rs", "shape"),
+        # WU5.1 migration-only crate-private Shape candidate payload.
+        ("application/authoring.rs", "shape"),
         ("app_controller/snapshot.rs", "gui"),
         ("gui/color_extraction.rs", "scheme"),
         ("gui/color_extraction_view.rs", "scheme"),

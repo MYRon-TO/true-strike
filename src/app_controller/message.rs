@@ -1,19 +1,16 @@
 //! Foreground commands and their reliable one-shot response values.
 
-use std::{path::PathBuf, sync::Arc};
+use std::path::PathBuf;
 
+pub use crate::application::authoring::{
+    ColorExtractionFailure, ColorExtractionSource, ColorTargetCandidate, ShapeExtractionSource,
+    ShapePreprocessing, ShapeTemplateCandidate,
+};
 use crate::{
     camera::adapter::{CameraDeviceSummary, CameraEnumerationError, CameraOpenError},
-    domain::{
-        frame::Frame,
-        id::{FrameId, ModeSessionId, OperatorId, SchemeId, StageId},
-    },
+    domain::id::{ModeSessionId, OperatorId, SchemeId, StageId},
     inspection::message::InspectionMetadata,
-    scheme::{
-        ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation, NormalizedRoi,
-        operators::color_measurement::ColorMeasurementError,
-    },
-    shape::{preprocess::ShapeTemplateBounds, template::ShapeTemplate},
+    scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation},
 };
 
 use super::state::AppMode;
@@ -186,43 +183,6 @@ pub enum SaveDraftResponse {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ColorExtractionSource {
-    NewStage {
-        stage_id: StageId,
-        roi: NormalizedRoi,
-    },
-    ExistingStage {
-        stage_id: StageId,
-    },
-}
-
-impl ColorExtractionSource {
-    #[must_use]
-    pub fn stage_id(&self) -> &StageId {
-        match self {
-            Self::NewStage { stage_id, .. } | Self::ExistingStage { stage_id } => stage_id,
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ColorTargetCandidate {
-    pub mode_session_id: ModeSessionId,
-    pub source_draft_version: u64,
-    pub source_frame_id: FrameId,
-    pub source_frame: Arc<Frame>,
-    pub stage_id: StageId,
-    pub source_roi: NormalizedRoi,
-    pub mean_r: f64,
-    pub mean_g: f64,
-    pub mean_b: f64,
-    pub target_h_deg: f64,
-    pub target_s: f64,
-    pub target_v: f64,
-    pub pixel_count: i64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
 pub enum ExtractColorTargetResponse {
     Candidate(ColorTargetCandidate),
     ShuttingDown,
@@ -237,47 +197,11 @@ pub enum ExtractColorTargetResponse {
         actual_operator_id: OperatorId,
     },
     NoFrame,
-    ExtractionFailed(ColorMeasurementError),
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShapePreprocessing {
-    pub low_threshold: u16,
-    pub high_threshold: u16,
+    ExtractionFailed(ColorExtractionFailure),
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum ShapeExtractionSource {
-    NewStage {
-        search_roi: NormalizedRoi,
-        preprocessing: ShapePreprocessing,
-    },
-    ExistingStage {
-        stage_id: StageId,
-        search_roi: NormalizedRoi,
-        preprocessing: ShapePreprocessing,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct ShapeTemplateCandidate {
-    pub mode_session_id: ModeSessionId,
-    pub source_draft_version: u64,
-    pub source_frame_id: FrameId,
-    pub source_frame: Arc<Frame>,
-    pub optional_source_stage_id: Option<StageId>,
-    pub search_roi: NormalizedRoi,
-    pub preprocessing: ShapePreprocessing,
-    pub template: ShapeTemplate,
-    pub template_bounds: ShapeTemplateBounds,
-    pub edge_count: usize,
-    pub edge_density: f64,
-    pub raw_edge_count: usize,
-    pub border_filtered_edge_count: usize,
-    pub border_filtered_edge_ratio: f64,
-}
-
-#[derive(Clone, Debug, PartialEq)]
+#[allow(clippy::large_enum_variant)]
 pub enum ExtractShapeTemplateResponse {
     Candidate(ShapeTemplateCandidate),
     ShuttingDown,
@@ -336,6 +260,7 @@ pub struct ShutdownCompleted;
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{domain::id::StageId, scheme::NormalizedRoi};
 
     #[test]
     fn command_set_includes_shutdown_without_a_foreground_operation() {

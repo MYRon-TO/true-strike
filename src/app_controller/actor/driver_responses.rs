@@ -2,6 +2,23 @@
 
 use super::*;
 
+pub(crate) fn map_color_failure(
+    error: crate::scheme::operators::color_measurement::ColorMeasurementError,
+) -> crate::application::authoring::ColorExtractionFailure {
+    use crate::application::authoring::ColorExtractionFailure;
+    use crate::scheme::operators::color_measurement::ColorMeasurementError;
+    match error {
+        ColorMeasurementError::InvalidRoiEdge | ColorMeasurementError::RoiEdgeOutOfBounds => {
+            ColorExtractionFailure::InvalidRoi
+        }
+        ColorMeasurementError::EmptyRasterizedRoi => ColorExtractionFailure::EmptyRoi,
+        ColorMeasurementError::ArithmeticOverflow
+        | ColorMeasurementError::CoordinateOutOfBounds
+        | ColorMeasurementError::PixelCountExceedsI64 => ColorExtractionFailure::ArithmeticOverflow,
+        ColorMeasurementError::NonFiniteResult => ColorExtractionFailure::InvalidColor,
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_completion_response(
     lifecycle: ApplicationLifecycle,
@@ -85,22 +102,44 @@ pub(crate) fn shape_response(
     match result {
         crate::shape::preprocess::ExtractionOutcome::Completed(extraction) => {
             ExtractShapeTemplateResponse::Candidate(
-                super::super::super::message::ShapeTemplateCandidate {
-                    mode_session_id,
-                    source_draft_version: draft_version,
-                    source_frame_id: frame.frame_id(),
-                    source_frame: frame,
-                    optional_source_stage_id: source_stage_id,
-                    search_roi: roi,
+                super::super::super::message::ShapeTemplateCandidate::new(
+                    crate::application::authoring::AuthoringToken::new(
+                        mode_session_id,
+                        draft_version,
+                        frame.frame_id(),
+                        crate::domain::id::OperatorId::new("shape_template_match")
+                            .expect("static operator id"),
+                        source_stage_id,
+                    ),
+                    roi,
                     preprocessing,
-                    template: extraction.template,
-                    template_bounds: extraction.template_bounds,
-                    edge_count: extraction.edge_count,
-                    edge_density: extraction.edge_density,
-                    raw_edge_count: extraction.raw_edge_count,
-                    border_filtered_edge_count: extraction.border_filtered_edge_count,
-                    border_filtered_edge_ratio: extraction.border_filtered_edge_ratio,
-                },
+                    crate::application::authoring::ShapeCandidatePreview {
+                        canonical_width: u32::from(extraction.template.canonical_width()),
+                        canonical_height: u32::from(extraction.template.canonical_height()),
+                        edge_points: extraction
+                            .template
+                            .edge_points()
+                            .iter()
+                            .map(|point| crate::application::authoring::PixelPoint {
+                                x: u32::from(point.x),
+                                y: u32::from(point.y),
+                            })
+                            .collect(),
+                        bounds: crate::application::authoring::PixelBounds {
+                            min_x: u32::from(extraction.template_bounds.min_x),
+                            min_y: u32::from(extraction.template_bounds.min_y),
+                            max_x: u32::from(extraction.template_bounds.max_x),
+                            max_y: u32::from(extraction.template_bounds.max_y),
+                        },
+                        edge_count: extraction.edge_count,
+                        edge_density: extraction.edge_density,
+                        raw_edge_count: extraction.raw_edge_count,
+                        border_filtered_edge_count: extraction.border_filtered_edge_count,
+                        border_filtered_edge_ratio: extraction.border_filtered_edge_ratio,
+                    },
+                    frame,
+                    extraction.template,
+                ),
             )
         }
         crate::shape::preprocess::ExtractionOutcome::Cancelled => {

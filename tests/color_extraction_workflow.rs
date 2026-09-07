@@ -149,7 +149,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
     else {
         panic!("candidate expected")
     };
-    assert_eq!(candidate.source_draft_version, 0);
+    assert_eq!(candidate.token().draft_version(), 0);
     assert_eq!(candidate.source_roi.x, 0.25);
 
     let original = match &app.snapshots.borrow().screen {

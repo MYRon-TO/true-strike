@@ -231,9 +231,9 @@ fn view<'a>(
     if let Some(candidate) = shell
         .shape_authoring
         .candidate()
-        .filter(|candidate| candidate.optional_source_stage_id.is_some() == existing)
+        .filter(|candidate| candidate.token().stage_id().is_some() == existing)
     {
-        let summary = form::ShapeTemplateSummary::from_template(&candidate.template);
+        let summary = form::ShapeTemplateSummary::from_template(candidate.template());
         panel = panel.push(
             column![
                 text("候选预览（固定使用提取时 source_frame，尚未应用）"),
@@ -246,20 +246,20 @@ fn view<'a>(
                 )),
                 text(format!(
                     "候选边缘：{} 点，密度 {:.6}",
-                    candidate.edge_count, candidate.edge_density
+                    candidate.preview.edge_count, candidate.preview.edge_density
                 )),
                 text(format!(
                     "原始边缘：{} 点，边界过滤：{} 点（{:.2}%）",
-                    candidate.raw_edge_count,
-                    candidate.border_filtered_edge_count,
-                    candidate.border_filtered_edge_ratio * 100.0
+                    candidate.preview.raw_edge_count,
+                    candidate.preview.border_filtered_edge_count,
+                    candidate.preview.border_filtered_edge_ratio * 100.0
                 )),
                 text(format!(
                     "模板边界：({}, {}) - ({}, {})",
-                    candidate.template_bounds.min_x,
-                    candidate.template_bounds.min_y,
-                    candidate.template_bounds.max_x,
-                    candidate.template_bounds.max_y
+                    candidate.preview.bounds.min_x,
+                    candidate.preview.bounds.min_y,
+                    candidate.preview.bounds.max_x,
+                    candidate.preview.bounds.max_y
                 )),
                 text(format!(
                     "模板摘要：{}×{}，{} 点；模板编码不可手工编辑",

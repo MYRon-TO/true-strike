@@ -9,10 +9,7 @@ use crate::{
         time::UtcTimestamp,
     },
     scheme::{DecisionRule, NormalizedRoi, ParameterValue, StageConfig},
-    shape::{
-        preprocess::ShapeTemplateBounds,
-        template::{EdgePoint, ShapeTemplate},
-    },
+    shape::template::{EdgePoint, ShapeTemplate},
 };
 
 fn roi() -> NormalizedRoi {
@@ -58,27 +55,44 @@ fn candidate(
             y: (i / 8) as u16,
         })
         .collect();
-    ShapeTemplateCandidate {
-        mode_session_id: session,
-        source_draft_version: version,
-        source_frame_id: frame.frame_id(),
-        source_frame: frame,
-        optional_source_stage_id: stage,
-        search_roi: roi(),
-        preprocessing: preprocessing(),
-        template: ShapeTemplate::new(8, 8, points).unwrap(),
-        template_bounds: ShapeTemplateBounds {
-            min_x: 0,
-            min_y: 0,
-            max_x: 7,
-            max_y: 3,
+    let template = ShapeTemplate::new(8, 8, points).unwrap();
+    let bounds = crate::application::authoring::PixelBounds {
+        min_x: 0,
+        min_y: 0,
+        max_x: 7,
+        max_y: 3,
+    };
+    ShapeTemplateCandidate::new(
+        crate::application::authoring::AuthoringToken::new(
+            session,
+            version,
+            frame.frame_id(),
+            crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
+            stage,
+        ),
+        roi(),
+        preprocessing(),
+        crate::application::authoring::ShapeCandidatePreview {
+            canonical_width: 8,
+            canonical_height: 8,
+            edge_points: template
+                .edge_points()
+                .iter()
+                .map(|p| crate::application::authoring::PixelPoint {
+                    x: u32::from(p.x),
+                    y: u32::from(p.y),
+                })
+                .collect(),
+            bounds,
+            edge_count: 32,
+            edge_density: 0.5,
+            raw_edge_count: 40,
+            border_filtered_edge_count: 8,
+            border_filtered_edge_ratio: 0.2,
         },
-        edge_count: 32,
-        edge_density: 0.5,
-        raw_edge_count: 40,
-        border_filtered_edge_count: 8,
-        border_filtered_edge_ratio: 0.2,
-    }
+        frame,
+        template,
+    )
 }
 fn screen(
     session: ModeSessionId,

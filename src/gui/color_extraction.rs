@@ -47,8 +47,8 @@ impl ColorExtractionState {
         else {
             return false;
         };
-        if candidate.stage_id != *stage_id
-            || candidate.source_draft_version != *source_draft_version
+        if candidate.stage_id() != stage_id
+            || candidate.token().draft_version() != *source_draft_version
         {
             return false;
         }
@@ -73,9 +73,9 @@ impl ColorExtractionState {
         let Self::Candidate(candidate) = self else {
             return None;
         };
-        let applicable = candidate.mode_session_id == screen.mode_session_id
-            && candidate.source_draft_version == screen.draft.draft_version
-            && selected == Some(&candidate.stage_id);
+        let applicable = candidate.token().mode_session_id() == screen.mode_session_id
+            && candidate.token().draft_version() == screen.draft.draft_version
+            && selected == Some(candidate.stage_id());
         let mutation = applicable
             .then(|| mutation_for_candidate(screen, candidate))
             .flatten();
@@ -117,8 +117,8 @@ impl ColorExtractionState {
             Self::Candidate(candidate) | Self::Applying(candidate) => stage_is_valid(
                 screen,
                 selected,
-                &candidate.stage_id,
-                Some(candidate.mode_session_id),
+                candidate.stage_id(),
+                Some(candidate.token().mode_session_id()),
                 new_color_stage,
             ),
         };
@@ -135,9 +135,9 @@ impl ColorExtractionState {
         let Self::Candidate(candidate) = self else {
             return None;
         };
-        let valid = candidate.mode_session_id == screen.mode_session_id
-            && candidate.source_draft_version == screen.draft.draft_version
-            && candidate.stage_id == *expected_stage_id;
+        let valid = candidate.token().mode_session_id() == screen.mode_session_id
+            && candidate.token().draft_version() == screen.draft.draft_version
+            && candidate.stage_id() == expected_stage_id;
         if !valid {
             *self = Self::Idle;
             return None;
@@ -159,7 +159,7 @@ impl ColorExtractionState {
     pub(super) fn target_stage_id(&self) -> Option<&StageId> {
         match self {
             Self::Extracting { stage_id, .. } => Some(stage_id),
-            Self::Candidate(candidate) | Self::Applying(candidate) => Some(&candidate.stage_id),
+            Self::Candidate(candidate) | Self::Applying(candidate) => Some(candidate.stage_id()),
             Self::Idle => None,
         }
     }
@@ -194,13 +194,13 @@ fn mutation_for_candidate(
     candidate: &ColorTargetCandidate,
 ) -> Option<DraftMutation> {
     let stage = screen.draft.stages.iter().find(|stage| {
-        stage.stage_id == candidate.stage_id
+        &stage.stage_id == candidate.stage_id()
             && stage.operator_id.as_str() == COLOR_MEAN_MATCH_OPERATOR_ID
     })?;
     let mut parameters = stage.parameters.clone();
     replace_target(&mut parameters, candidate)?;
     Some(DraftMutation::ReplaceStageParameters {
-        stage_id: candidate.stage_id.clone(),
+        stage_id: candidate.stage_id().clone(),
         parameters,
     })
 }
@@ -303,26 +303,29 @@ mod tests {
             UtcTimestamp::new(1, 0).unwrap(),
             Rgb8Image::try_from_packed_bytes(1, 1, vec![1, 2, 3]).unwrap(),
         ));
-        ColorTargetCandidate {
-            mode_session_id: session,
-            source_draft_version: version,
-            source_frame_id: frame.frame_id(),
-            source_frame: frame,
-            stage_id: StageId::new("color").unwrap(),
-            source_roi: NormalizedRoi {
+        ColorTargetCandidate::new(
+            crate::application::authoring::AuthoringToken::new(
+                session,
+                version,
+                frame.frame_id(),
+                crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
+                Some(StageId::new("color").unwrap()),
+            ),
+            NormalizedRoi {
                 x: 0.1,
                 y: 0.2,
                 width: 0.3,
                 height: 0.4,
             },
-            mean_r: 1.0,
-            mean_g: 2.0,
-            mean_b: 3.0,
-            target_h_deg: 220.0,
-            target_s: 0.7,
-            target_v: 0.8,
-            pixel_count: 1,
-        }
+            frame,
+            1.0,
+            2.0,
+            3.0,
+            220.0,
+            0.7,
+            0.8,
+            1,
+        )
     }
 
     #[test]
@@ -455,8 +458,8 @@ mod tests {
         let mut state = ColorExtractionState::Idle;
         state.begin(stage.clone(), 1);
         state.receive(candidate(session, 1));
-        let frame_id = state.candidate().unwrap().source_frame_id;
-        assert_eq!(state.candidate().unwrap().source_frame_id, frame_id);
+        let frame_id = state.candidate().unwrap().token().frame_id();
+        assert_eq!(state.candidate().unwrap().token().frame_id(), frame_id);
         state.reconcile(Some(&screen(session, 1, "other")), Some(&stage), false);
         assert!(matches!(state, ColorExtractionState::Idle));
         for invalid in [None, Some(screen(session, 1, COLOR_MEAN_MATCH_OPERATOR_ID))] {

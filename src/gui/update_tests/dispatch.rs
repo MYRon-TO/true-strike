@@ -8,8 +8,7 @@ async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_task() 
     };
     let (session, version) = (screen.mode_session_id, screen.draft.draft_version);
     let mut candidate = shape_candidate(None);
-    candidate.mode_session_id = session;
-    candidate.source_draft_version = version;
+    candidate = candidate.with_test_context(session, version);
     assert!(shell.shape_authoring.begin_new_roi(session, version, false));
     let generation = shell
         .shape_authoring
@@ -43,8 +42,7 @@ async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_e
     };
     let (session, version) = (screen.mode_session_id, screen.draft.draft_version);
     let mut candidate = shape_candidate(None);
-    candidate.mode_session_id = session;
-    candidate.source_draft_version = version;
+    candidate = candidate.with_test_context(session, version);
     assert!(shell.shape_authoring.begin_new_roi(session, version, false));
     let generation = shell
         .shape_authoring

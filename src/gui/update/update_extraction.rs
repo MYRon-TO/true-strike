@@ -399,7 +399,7 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
     if !began {
         return Task::none();
     }
-    if candidate.optional_source_stage_id.is_none()
+    if candidate.token().stage_id().is_none()
         && let DraftMutation::InsertStage { stage, .. } = &mutation
     {
         shell.pending_insert_stage_id = Some(stage.stage_id.clone());

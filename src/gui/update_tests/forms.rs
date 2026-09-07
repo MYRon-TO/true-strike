@@ -19,8 +19,9 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
     assert_eq!(shell.shape_form.preprocessing.low_threshold, "70");
     assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
     shell.shape_form = shape_form();
-    let mut candidate = shape_candidate(None);
-    candidate.mode_session_id = session;
+    let candidate = shape_candidate(None);
+    let version = candidate.token().draft_version();
+    let candidate = candidate.with_test_context(session, version);
     let generation = shell
         .shape_authoring
         .begin_extraction(
@@ -181,8 +182,7 @@ async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritativ
         panic!()
     };
     let mut candidate = shape_candidate(None);
-    candidate.mode_session_id = screen.mode_session_id;
-    candidate.source_draft_version = screen.draft.draft_version;
+    candidate = candidate.with_test_context(screen.mode_session_id, screen.draft.draft_version);
     let generation = shell
         .shape_authoring
         .begin_extraction(
@@ -234,8 +234,8 @@ async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_success_an
             let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
                 panic!()
             };
-            candidate.mode_session_id = screen.mode_session_id;
-            candidate.source_draft_version = screen.draft.draft_version;
+            candidate =
+                candidate.with_test_context(screen.mode_session_id, screen.draft.draft_version);
             candidate
         }),
         ExtractShapeTemplateResponse::NoFrame,
@@ -548,9 +548,11 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
     let stage_id =
         operator_editor::generate_stage_id_for(&screen.draft, form::COLOR_MEAN_MATCH_OPERATOR_ID);
     let mut extracted = candidate();
-    extracted.mode_session_id = screen.mode_session_id;
-    extracted.source_draft_version = screen.draft.draft_version;
-    extracted.stage_id = stage_id.clone();
+    extracted = extracted.with_test_context(
+        screen.mode_session_id,
+        screen.draft.draft_version,
+        stage_id.clone(),
+    );
     extracted.target_h_deg = 123.0;
     extracted.target_s = 0.45;
     extracted.target_v = 0.67;
@@ -610,8 +612,7 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
 fn cancel_extract_message_invalidates_generation_and_late_candidate_is_dropped() {
     let session = ModeSessionIdGenerator::new().next();
     let mut candidate = shape_candidate(None);
-    candidate.mode_session_id = session;
-    candidate.source_draft_version = 4;
+    candidate = candidate.with_test_context(session, 4);
     let source = ShapeExtractionSource::NewStage {
         search_roi: candidate.search_roi,
         preprocessing: candidate.preprocessing,

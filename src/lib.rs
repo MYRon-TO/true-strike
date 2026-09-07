@@ -1,6 +1,7 @@
 //! Reusable application boundaries for True Strike.
 
 pub mod app_controller;
+pub mod application;
 pub mod builtin_operators;
 pub mod camera;
 pub mod config;

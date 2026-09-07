@@ -17,26 +17,29 @@ fn candidate() -> ColorTargetCandidate {
         UtcTimestamp::new(1, 0).unwrap(),
         Rgb8Image::try_from_packed_bytes(1, 1, vec![1, 2, 3]).unwrap(),
     ));
-    ColorTargetCandidate {
-        mode_session_id: ModeSessionIdGenerator::new().next(),
-        source_draft_version: 1,
-        source_frame_id: frame.frame_id(),
-        source_frame: frame,
-        stage_id: StageId::new("color").unwrap(),
-        source_roi: NormalizedRoi {
+    ColorTargetCandidate::new(
+        crate::application::authoring::AuthoringToken::new(
+            ModeSessionIdGenerator::new().next(),
+            1,
+            frame.frame_id(),
+            crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
+            Some(StageId::new("color").unwrap()),
+        ),
+        NormalizedRoi {
             x: 0.0,
             y: 0.0,
             width: 1.0,
             height: 1.0,
         },
-        mean_r: 1.0,
-        mean_g: 2.0,
-        mean_b: 3.0,
-        target_h_deg: 210.0,
-        target_s: 0.5,
-        target_v: 0.6,
-        pixel_count: 1,
-    }
+        frame,
+        1.0,
+        2.0,
+        3.0,
+        210.0,
+        0.5,
+        0.6,
+        1,
+    )
 }
 
 fn cleared_extracting_shell() -> Shell {
@@ -121,35 +124,52 @@ fn shape_candidate(
         Rgb8Image::try_from_packed_bytes(1280, 720, vec![9; 1280 * 720 * 3]).unwrap(),
     ));
     let thresholds = shape_form().authoring_values().unwrap().thresholds;
-    crate::app_controller::message::ShapeTemplateCandidate {
-        mode_session_id: ModeSessionIdGenerator::new().next(),
-        source_draft_version: 4,
-        source_frame_id: frame.frame_id(),
-        source_frame: frame,
-        optional_source_stage_id: existing,
-        search_roi: NormalizedRoi {
+    let template = shape_template(0);
+    let bounds = crate::application::authoring::PixelBounds {
+        min_x: 0,
+        min_y: 0,
+        max_x: 31,
+        max_y: 0,
+    };
+    crate::app_controller::message::ShapeTemplateCandidate::new(
+        crate::application::authoring::AuthoringToken::new(
+            ModeSessionIdGenerator::new().next(),
+            4,
+            frame.frame_id(),
+            crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
+            existing,
+        ),
+        NormalizedRoi {
             x: 0.1,
             y: 0.2,
             width: 0.5,
             height: 0.6,
         },
-        preprocessing: ShapePreprocessing {
+        ShapePreprocessing {
             low_threshold: thresholds.low,
             high_threshold: thresholds.high,
         },
-        template: shape_template(0),
-        template_bounds: crate::shape::preprocess::ShapeTemplateBounds {
-            min_x: 0,
-            min_y: 0,
-            max_x: 31,
-            max_y: 0,
+        crate::application::authoring::ShapeCandidatePreview {
+            canonical_width: 640,
+            canonical_height: 432,
+            edge_points: template
+                .edge_points()
+                .iter()
+                .map(|p| crate::application::authoring::PixelPoint {
+                    x: u32::from(p.x),
+                    y: u32::from(p.y),
+                })
+                .collect(),
+            bounds,
+            edge_count: 32,
+            edge_density: 0.5,
+            raw_edge_count: 40,
+            border_filtered_edge_count: 8,
+            border_filtered_edge_ratio: 0.2,
         },
-        edge_count: 32,
-        edge_density: 0.5,
-        raw_edge_count: 40,
-        border_filtered_edge_count: 8,
-        border_filtered_edge_ratio: 0.2,
-    }
+        frame,
+        template,
+    )
 }
 
 fn shape_values() -> crate::scheme::operators::shape_template_match::authoring::AuthoringValues {

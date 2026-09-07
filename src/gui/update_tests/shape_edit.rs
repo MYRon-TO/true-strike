@@ -8,12 +8,12 @@ fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits(
     assert!(
         shell
             .shape_authoring
-            .begin_new_roi(candidate.mode_session_id, 4, false)
+            .begin_new_roi(candidate.token().mode_session_id(), 4, false)
     );
     let generation = shell
         .shape_authoring
         .begin_extraction(
-            candidate.mode_session_id,
+            candidate.token().mode_session_id(),
             4,
             ShapeExtractionSource::NewStage {
                 search_roi: candidate.search_roi,

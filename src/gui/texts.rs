@@ -360,11 +360,14 @@ mod color_extraction_tests {
     fn extraction_error_classes_have_distinct_chinese_messages() {
         let responses = [
             ExtractColorTargetResponse::ShuttingDown,
-            ExtractColorTargetResponse::DraftVersionConflict { expected: 1, actual: 2 },
+            ExtractColorTargetResponse::DraftVersionConflict {
+                expected: 1,
+                actual: 2,
+            },
             ExtractColorTargetResponse::StageNotFound(StageId::new("missing").unwrap()),
             ExtractColorTargetResponse::NoFrame,
             ExtractColorTargetResponse::ExtractionFailed(
-                crate::scheme::operators::color_measurement::ColorMeasurementError::EmptyRasterizedRoi,
+                crate::application::authoring::ColorExtractionFailure::EmptyRoi,
             ),
         ];
         let texts: Vec<_> = responses.iter().map(extract_color_response_text).collect();

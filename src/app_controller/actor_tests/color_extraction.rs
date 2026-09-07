@@ -240,7 +240,7 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
     let ExtractColorTargetResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
-    assert_eq!(candidate.source_frame_id, source_id);
+    assert_eq!(candidate.token().frame_id(), source_id);
     assert_eq!(candidate.mean_r, 64.0 / 255.0);
     assert_eq!(candidate.target_h_deg, 0.0);
     let shared = match measure_roi_color(&candidate.source_frame, candidate.source_roi, None) {
@@ -305,7 +305,9 @@ async fn extraction_failure_is_closed_and_does_not_modify_state_or_file() {
     gate.release();
     assert_eq!(
         task.await.unwrap(),
-        ExtractColorTargetResponse::ExtractionFailed(failure)
+        ExtractColorTargetResponse::ExtractionFailed(
+            crate::application::authoring::ColorExtractionFailure::EmptyRoi
+        )
     );
     assert_eq!(before, format!("{:?}", app.snapshots.borrow().screen));
     assert!(matches!(
@@ -368,7 +370,7 @@ async fn new_stage_source_extracts_without_an_existing_draft_stage() {
     let ExtractColorTargetResponse::Candidate(candidate) = response else {
         panic!("expected a new-stage color candidate")
     };
-    assert_eq!(candidate.stage_id, new_stage_id);
+    assert_eq!(candidate.stage_id(), &new_stage_id);
     assert_eq!(candidate.source_roi, roi);
     barrier.release();
     app.completion.abort();

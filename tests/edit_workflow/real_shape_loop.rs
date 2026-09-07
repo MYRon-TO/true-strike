@@ -13,7 +13,10 @@ use true_strike::{
         },
     },
     scheme::{InspectionSchemeConfig, StageConfig, encode},
-    shape::{matching::MatchParameters, preprocess::EdgeThresholds},
+    shape::{
+        matching::MatchParameters,
+        preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
+    },
 };
 
 #[tokio::test]
@@ -96,8 +99,19 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("real extraction did not produce candidate: {response:?}");
     };
-    assert!((32..=8192).contains(&candidate.edge_count));
-    let initial_template = candidate.template.clone();
+    assert!((32..=8192).contains(&candidate.preview.edge_count));
+    let ExtractionOutcome::Completed(initial_extraction) = extract_shape_template(
+        &application.latest_frame.latest().unwrap(),
+        candidate.search_roi,
+        EdgeThresholds {
+            low: candidate.preprocessing.low_threshold,
+            high: candidate.preprocessing.high_threshold,
+        },
+        None,
+    ) else {
+        panic!("candidate template must be reproducible")
+    };
+    let initial_template = initial_extraction.template;
     let stage_id = StageId::new("extracted_shape").unwrap();
     let match_parameters = MatchParameters {
         maximum_translation_x_px: 11,
@@ -108,7 +122,7 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
         maximum_missing_ratio: 0.18,
     };
     let initial_parameters = build_new_parameters(
-        &candidate.template,
+        &initial_template,
         AuthoringValues {
             search_roi: candidate.search_roi,
             thresholds: EdgeThresholds {
@@ -194,7 +208,18 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
     let ExtractShapeTemplateResponse::Candidate(replacement) = response else {
         panic!("real re-extraction did not produce candidate: {response:?}");
     };
-    let replacement_template = replacement.template.clone();
+    let ExtractionOutcome::Completed(replacement_extraction) = extract_shape_template(
+        &application.latest_frame.latest().unwrap(),
+        replacement.search_roi,
+        EdgeThresholds {
+            low: replacement.preprocessing.low_threshold,
+            high: replacement.preprocessing.high_threshold,
+        },
+        None,
+    ) else {
+        panic!("replacement template must be reproducible")
+    };
+    let replacement_template = replacement_extraction.template;
     assert_ne!(replacement_template, initial_template);
     let edited_parameters = replace_extracted_template(
         &initial_parameters,
@@ -203,7 +228,7 @@ async fn real_shape_extraction_commits_only_complete_insert_and_identity_preserv
             low: replacement.preprocessing.low_threshold,
             high: replacement.preprocessing.high_threshold,
         },
-        &replacement.template,
+        &replacement_template,
     )
     .unwrap();
     assert_eq!(

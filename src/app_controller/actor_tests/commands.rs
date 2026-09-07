@@ -127,30 +127,36 @@ async fn extraction_client_sends_one_typed_command_and_receives_one_response() {
 fn color_candidate_keeps_its_frame_alive_independently() {
     let source_frame = frame(23);
     let weak = Arc::downgrade(&source_frame);
-    let candidate = crate::app_controller::message::ColorTargetCandidate {
-        mode_session_id: ModeSessionIdGenerator::new().next(),
-        source_draft_version: 4,
-        source_frame_id: source_frame.frame_id(),
-        source_frame: Arc::clone(&source_frame),
-        stage_id: crate::domain::id::StageId::new("color").unwrap(),
-        source_roi: crate::scheme::NormalizedRoi {
+    let candidate = crate::app_controller::message::ColorTargetCandidate::new(
+        crate::application::authoring::AuthoringToken::new(
+            ModeSessionIdGenerator::new().next(),
+            4,
+            source_frame.frame_id(),
+            crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
+            Some(crate::domain::id::StageId::new("color").unwrap()),
+        ),
+        crate::scheme::NormalizedRoi {
             x: 0.0,
             y: 0.0,
             width: 1.0,
             height: 1.0,
         },
-        mean_r: 23.0,
-        mean_g: 23.0,
-        mean_b: 23.0,
-        target_h_deg: 0.0,
-        target_s: 0.0,
-        target_v: 23.0 / 255.0,
-        pixel_count: 1,
-    };
+        Arc::clone(&source_frame),
+        23.0,
+        23.0,
+        23.0,
+        0.0,
+        0.0,
+        23.0 / 255.0,
+        1,
+    );
 
     drop(source_frame);
     assert!(weak.upgrade().is_some());
-    assert_eq!(candidate.source_frame.frame_id(), candidate.source_frame_id);
+    assert_eq!(
+        candidate.source_frame.frame_id(),
+        candidate.token().frame_id()
+    );
     drop(candidate);
     assert!(weak.upgrade().is_none());
 }

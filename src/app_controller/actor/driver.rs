@@ -508,22 +508,18 @@ pub(super) async fn run_driver(
                                     error
                                 } else {
                                     match result {
-                                        ColorMeasurementOutcome::Completed(measurement) => ExtractColorTargetResponse::Candidate(super::super::message::ColorTargetCandidate {
-                                            mode_session_id,
-                                            source_draft_version: draft_version,
-                                            source_frame_id: frame.frame_id(),
-                                            source_frame: frame,
-                                            stage_id,
-                                            source_roi: roi,
-                                            mean_r: measurement.mean_r,
-                                            mean_g: measurement.mean_g,
-                                            mean_b: measurement.mean_b,
-                                            target_h_deg: measurement.mean_h_deg,
-                                            target_s: measurement.mean_s,
-                                            target_v: measurement.mean_v,
-                                            pixel_count: measurement.pixel_count,
-                                        }),
-                                        ColorMeasurementOutcome::Failed(error) => ExtractColorTargetResponse::ExtractionFailed(error),
+                                        ColorMeasurementOutcome::Completed(measurement) => ExtractColorTargetResponse::Candidate(super::super::message::ColorTargetCandidate::new(
+                                            crate::application::authoring::AuthoringToken::new(
+                                                mode_session_id, draft_version, frame.frame_id(),
+                                                crate::domain::id::OperatorId::new("color_mean_match").expect("static operator id"),
+                                                Some(stage_id),
+                                            ),
+                                            roi, frame,
+                                            measurement.mean_r, measurement.mean_g, measurement.mean_b,
+                                            measurement.mean_h_deg, measurement.mean_s, measurement.mean_v,
+                                            measurement.pixel_count,
+                                        )),
+                                        ColorMeasurementOutcome::Failed(error) => ExtractColorTargetResponse::ExtractionFailed(driver_responses::map_color_failure(error)),
                                         ColorMeasurementOutcome::Cancelled => panic!("uncancellable color extraction was cancelled"),
                                     }
                                 }

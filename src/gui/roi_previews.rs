@@ -10,11 +10,11 @@ use iced::{Color, Event, Font, Pixels, Rectangle, Size, alignment, border};
 pub(crate) fn shape_candidate_preview(
     candidate: &crate::app_controller::message::ShapeTemplateCandidate,
 ) -> Element<'static, Message> {
-    let width = f64::from(candidate.template.canonical_width());
-    let height = f64::from(candidate.template.canonical_height());
+    let width = f64::from(candidate.preview.canonical_width);
+    let height = f64::from(candidate.preview.canonical_height);
     let points = candidate
-        .template
-        .edge_points()
+        .preview
+        .edge_points
         .iter()
         .map(|point| NormalizedRect {
             x: candidate.search_roi.x + candidate.search_roi.width * f64::from(point.x) / width,
@@ -25,22 +25,23 @@ pub(crate) fn shape_candidate_preview(
         .collect();
     let bounds = NormalizedRect {
         x: candidate.search_roi.x
-            + candidate.search_roi.width * f64::from(candidate.template_bounds.min_x) / width,
+            + candidate.search_roi.width * f64::from(candidate.preview.bounds.min_x) / width,
         y: candidate.search_roi.y
-            + candidate.search_roi.height * f64::from(candidate.template_bounds.min_y) / height,
+            + candidate.search_roi.height * f64::from(candidate.preview.bounds.min_y) / height,
         width: candidate.search_roi.width
-            * f64::from(candidate.template_bounds.max_x - candidate.template_bounds.min_x + 1)
+            * f64::from(candidate.preview.bounds.max_x - candidate.preview.bounds.min_x + 1)
             / width,
         height: candidate.search_roi.height
-            * f64::from(candidate.template_bounds.max_y - candidate.template_bounds.min_y + 1)
+            * f64::from(candidate.preview.bounds.max_y - candidate.preview.bounds.min_y + 1)
             / height,
     };
     Element::new(RoiPreview {
-        frame: frames::preview_frame_image(&candidate.source_frame),
+        frame: frames::preview_frame_image(candidate.source_frame()),
         roi: Some((
             candidate
-                .optional_source_stage_id
-                .clone()
+                .token()
+                .stage_id()
+                .cloned()
                 .unwrap_or_else(|| StageId::new("shape_candidate").expect("static id")),
             candidate.search_roi.into(),
             true,

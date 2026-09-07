@@ -69,13 +69,13 @@ fn target_view<'a>(
         {
             content = content.push(button("取消提取").on_press(Message::CancelColorTarget));
         }
-        ColorExtractionState::Candidate(candidate) if candidate.stage_id == *expected_stage_id => {
-            let source_preview = frames::preview_frame_image(&candidate.source_frame);
+        ColorExtractionState::Candidate(candidate) if candidate.stage_id() == expected_stage_id => {
+            let source_preview = frames::preview_frame_image(candidate.source_frame());
             content = content
                 .push(text("候选目标颜色（尚未应用）").size(18))
                 .push(text(format!(
                     "来源 FrameId：{:?}",
-                    candidate.source_frame_id
+                    candidate.token().frame_id()
                 )))
                 .push(text(format!(
                     "RGB 均值：({:.3}, {:.3}, {:.3})",
@@ -90,7 +90,7 @@ fn target_view<'a>(
                     container(roi::preview(
                         Some(source_preview),
                         Some((
-                            candidate.stage_id.clone(),
+                            candidate.stage_id().clone(),
                             candidate.source_roi.into(),
                             true,
                         )),
@@ -107,7 +107,7 @@ fn target_view<'a>(
                     candidate_application_enabled(shell),
                 ));
         }
-        ColorExtractionState::Applying(candidate) if candidate.stage_id == *expected_stage_id => {
+        ColorExtractionState::Applying(candidate) if candidate.stage_id() == expected_stage_id => {
             content = content.push(button("正在应用候选…"));
         }
         _ => {}

@@ -33,24 +33,27 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
-    assert_eq!(candidate.mode_session_id, session);
-    assert_eq!(candidate.source_draft_version, 0);
-    assert_eq!(candidate.source_frame_id, source_id);
+    assert_eq!(candidate.token().mode_session_id(), session);
+    assert_eq!(candidate.token().draft_version(), 0);
+    assert_eq!(candidate.token().frame_id(), source_id);
     assert!(Arc::ptr_eq(&candidate.source_frame, &source));
-    assert_eq!(candidate.optional_source_stage_id, None);
+    assert_eq!(candidate.token().stage_id(), None);
     assert_eq!(candidate.search_roi, roi());
     assert_eq!(candidate.preprocessing, preprocessing());
     assert_eq!(candidate.template, expected.template);
-    assert_eq!(candidate.template_bounds, expected.template_bounds);
-    assert_eq!(candidate.edge_count, expected.edge_count);
-    assert_eq!(candidate.edge_density, expected.edge_density);
-    assert_eq!(candidate.raw_edge_count, expected.raw_edge_count);
     assert_eq!(
-        candidate.border_filtered_edge_count,
+        candidate.preview.bounds.min_x,
+        u32::from(expected.template_bounds.min_x)
+    );
+    assert_eq!(candidate.preview.edge_count, expected.edge_count);
+    assert_eq!(candidate.preview.edge_density, expected.edge_density);
+    assert_eq!(candidate.preview.raw_edge_count, expected.raw_edge_count);
+    assert_eq!(
+        candidate.preview.border_filtered_edge_count,
         expected.border_filtered_edge_count
     );
     assert_eq!(
-        candidate.border_filtered_edge_ratio,
+        candidate.preview.border_filtered_edge_ratio,
         expected.border_filtered_edge_ratio
     );
     barrier.release();
@@ -147,14 +150,7 @@ async fn existing_stage_success_uses_explicit_roi_and_thresholds() {
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
-    assert_eq!(
-        candidate
-            .optional_source_stage_id
-            .as_ref()
-            .unwrap()
-            .as_str(),
-        "shape"
-    );
+    assert_eq!(candidate.token().stage_id().unwrap().as_str(), "shape");
     assert_eq!(candidate.search_roi, roi());
     assert_eq!(candidate.preprocessing, preprocessing());
     assert_eq!(
@@ -253,7 +249,7 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
-    assert_eq!(candidate.source_frame_id, source_id);
+    assert_eq!(candidate.token().frame_id(), source_id);
     assert!(matches!(
         app.snapshots.borrow().command_status,
         CommandStatus::Idle

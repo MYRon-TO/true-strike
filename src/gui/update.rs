@@ -256,7 +256,7 @@ pub(super) fn new_candidate_parameters(
     values.search_roi = candidate.search_roi;
     values.thresholds = candidate_thresholds;
     crate::scheme::operators::shape_template_match::authoring::build_new_parameters(
-        &candidate.template,
+        candidate.template(),
         values,
     )
     .map_err(|_| ())
@@ -268,7 +268,7 @@ pub(super) fn candidate_mutation(
     form: &ShapeTemplateMatchForm,
     display_name: &str,
 ) -> Result<DraftMutation, ()> {
-    if let Some(stage_id) = candidate.optional_source_stage_id.clone() {
+    if let Some(stage_id) = candidate.token().stage_id().cloned() {
         let stage = draft
             .stages
             .iter()
@@ -286,7 +286,7 @@ pub(super) fn candidate_mutation(
                     low: candidate.preprocessing.low_threshold,
                     high: candidate.preprocessing.high_threshold,
                 },
-                &candidate.template,
+                candidate.template(),
             )
             .map_err(|_| ())?;
         Ok(DraftMutation::ReplaceStageParameters {

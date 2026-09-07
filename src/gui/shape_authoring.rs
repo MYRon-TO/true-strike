@@ -169,8 +169,8 @@ impl ShapeAuthoringState {
             return false;
         };
         if generation != *expected_generation
-            || candidate.mode_session_id != *mode_session_id
-            || candidate.source_draft_version != *source_draft_version
+            || candidate.token().mode_session_id() != *mode_session_id
+            || candidate.token().draft_version() != *source_draft_version
             || !candidate_matches_source(&candidate, source)
         {
             return false;
@@ -237,7 +237,7 @@ impl ShapeAuthoringState {
         else {
             return false;
         };
-        if candidate.optional_source_stage_id.is_some() {
+        if candidate.token().stage_id().is_some() {
             return false;
         }
         let generation = *generation;
@@ -262,7 +262,7 @@ impl ShapeAuthoringState {
         else {
             return false;
         };
-        let Some(stage_id) = candidate.optional_source_stage_id.clone() else {
+        let Some(stage_id) = candidate.token().stage_id().cloned() else {
             return false;
         };
         let generation = *generation;
@@ -362,14 +362,14 @@ impl ShapeAuthoringState {
             Self::CandidatePreview {
                 source, candidate, ..
             } => (
-                candidate.mode_session_id,
-                candidate.source_draft_version,
+                candidate.token().mode_session_id(),
+                candidate.token().draft_version(),
                 source.stage_id(),
                 Some(candidate),
             ),
             Self::ApplyingInsert { candidate, .. } => (
-                candidate.mode_session_id,
-                candidate.source_draft_version,
+                candidate.token().mode_session_id(),
+                candidate.token().draft_version(),
                 None,
                 Some(candidate),
             ),
@@ -378,8 +378,8 @@ impl ShapeAuthoringState {
                 stage_id,
                 ..
             } => (
-                candidate.mode_session_id,
-                candidate.source_draft_version,
+                candidate.token().mode_session_id(),
+                candidate.token().draft_version(),
                 Some(stage_id),
                 Some(candidate),
             ),
@@ -407,8 +407,8 @@ impl ShapeAuthoringState {
         candidate.is_none_or(|candidate| {
             preview_size
                 == Some((
-                    candidate.source_frame.image().width().get(),
-                    candidate.source_frame.image().height().get(),
+                    candidate.source_frame().image().width().get(),
+                    candidate.source_frame().image().height().get(),
                 ))
         })
     }
@@ -449,7 +449,7 @@ fn candidate_matches_source(
 ) -> bool {
     candidate.search_roi == *source.search_roi()
         && candidate.preprocessing == *source.preprocessing()
-        && candidate.optional_source_stage_id.as_ref() == source.stage_id()
+        && candidate.token().stage_id() == source.stage_id()
 }
 
 trait SourceFields {
