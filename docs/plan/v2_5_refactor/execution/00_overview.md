@@ -3,7 +3,7 @@
 ## 1. 状态
 
 - 计划状态：已审查，可执行
-- 实施状态：阶段 1～3、CP1 与 CP2 已完成；阶段 4 WU4.1～WU4.4 及自动门禁已完成；等待用户全目标门禁与 CP3
+- 实施状态：阶段 1～3、CP1 与 CP2 已完成；阶段 4 WU4.1～WU4.4 及自动/用户门禁已完成；CP3 审查中
 - 独立审查：CP2 通过；无未解决 material finding
 - 目标依据：[`../README.md`](../README.md)
 - 正式行为依据：`docs/core/Architecture.md`、`docs/core/Contract.md`、`docs/core/Contract/SystemInvariants.md`
