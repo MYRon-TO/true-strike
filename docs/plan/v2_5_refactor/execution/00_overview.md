@@ -3,12 +3,12 @@
 ## 1. 状态
 
 - 计划状态：已审查，可执行
-- 实施状态：阶段 1～3、CP1 与 CP2 已完成；阶段 4 WU4.1～WU4.4 及自动/用户门禁已完成；CP3 审查中
-- 独立审查：CP2 通过；无未解决 material finding
+- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1 进行中
+- 独立审查：CP3 通过；无未解决 material finding
 - 目标依据：[`../README.md`](../README.md)
 - 正式行为依据：`docs/core/Architecture.md`、`docs/core/Contract.md`、`docs/core/Contract/SystemInvariants.md`
 - 本目录只定义实施工作，不包含代码实现。
-- 已接受延期项：`check_architecture.py --self-test` 已可执行，统一门禁文档接入归入 WU8.4；阶段 2 起每次架构门禁同时运行该自测。CP2 确认 erased artifact seam 当前为 crate 内部接口；跨 crate 可见性调整及 runtime 接入归入阶段 7。
+- 已接受延期项：架构门禁统一文档接入归 WU8.4；erased artifact seam 的跨 crate 可见性与 runtime 接入归阶段 7。CP3 的报告性备注（同组纯层序约束、`#[cfg(test)]` 扫描精度、测试内兼容路径）不阻塞，分别由阶段 7 crate 边界或后续清理处理。
 
 ## 2. 已确认约束
 
