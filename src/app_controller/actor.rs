@@ -7,6 +7,12 @@ use tokio::{
     task::JoinHandle,
 };
 
+#[cfg(test)]
+use super::message::ShapePreprocessing;
+use crate::application::authoring::{AuthoringContext, AuthoringService};
+#[cfg(test)]
+use crate::application::authoring::{PreparedColorAuthoring, PreparedShapeAuthoring};
+#[cfg(test)]
 use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
 
 use crate::{
@@ -39,8 +45,8 @@ use super::{
         ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
         EnumerateCameraDevicesResponse, ExtractColorTargetResponse, ExtractShapeTemplateResponse,
         InvalidMode, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
-        ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
-        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
+        ShapeExtractionSource, ShutdownCompleted, StartProductionInspectionResponse,
+        StartTestInspectionResponse, ValidateDraftResponse,
     },
     snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
     state::{AppMode, AppState, ApplicationLifecycle},
@@ -74,6 +80,7 @@ impl InspectionCommands for InspectionActorClient {
     }
 }
 
+#[cfg(test)]
 trait ColorExtraction: Send + Sync {
     fn measure(
         &self,
@@ -82,8 +89,10 @@ trait ColorExtraction: Send + Sync {
     ) -> ColorMeasurementOutcome;
 }
 
+#[cfg(test)]
 struct SharedColorExtraction;
 
+#[cfg(test)]
 impl ColorExtraction for SharedColorExtraction {
     fn measure(
         &self,
@@ -94,6 +103,7 @@ impl ColorExtraction for SharedColorExtraction {
     }
 }
 
+#[cfg(test)]
 trait ShapeExtraction: Send + Sync {
     fn extract(
         &self,
@@ -103,8 +113,10 @@ trait ShapeExtraction: Send + Sync {
     ) -> crate::shape::preprocess::ExtractionOutcome;
 }
 
+#[cfg(test)]
 struct SharedShapeExtraction;
 
+#[cfg(test)]
 impl ShapeExtraction for SharedShapeExtraction {
     fn extract(
         &self,
@@ -250,11 +262,13 @@ impl AppController {
 
 /// Spawns the unique application lifecycle and mode-state owner.
 #[must_use]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn spawn_app_controller(
     camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: InspectionActorClient,
+    authoring: Arc<dyn AuthoringService>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: AppControllerShutdownDependencies,
@@ -264,8 +278,7 @@ pub(crate) fn spawn_app_controller(
         scheme_manager,
         latest_frame,
         Arc::new(inspection),
-        Arc::new(SharedColorExtraction),
-        Arc::new(SharedShapeExtraction),
+        authoring,
         inspection_projection,
         inspection_events,
         Some(shutdown),
@@ -278,8 +291,7 @@ fn spawn_app_controller_with_commands(
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
-    extraction: Arc<dyn ColorExtraction>,
-    shape_extraction: Arc<dyn ShapeExtraction>,
+    authoring: Arc<dyn AuthoringService>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: Option<AppControllerShutdownDependencies>,
@@ -299,8 +311,7 @@ fn spawn_app_controller_with_commands(
         scheme_manager,
         latest_frame,
         inspection,
-        extraction,
-        shape_extraction,
+        authoring,
         commands,
         inspection_projection,
         inspection_events,

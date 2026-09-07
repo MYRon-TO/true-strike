@@ -12,10 +12,68 @@ use tracing::info;
 #[path = "driver_responses.rs"]
 mod driver_responses;
 
+pub(super) use driver_responses::background_completion;
 use driver_responses::increment_version;
 #[cfg(test)]
-pub(super) use driver_responses::shape_response;
-pub(super) use driver_responses::{background_completion, shape_completion_response};
+pub(super) use driver_responses::{shape_completion_response, shape_response};
+
+fn shape_failure_response(
+    error: crate::application::authoring::ShapeExtractionFailure,
+) -> ExtractShapeTemplateResponse {
+    use crate::application::authoring::ShapeExtractionFailure;
+    match error {
+        ShapeExtractionFailure::InvalidRoi => ExtractShapeTemplateResponse::InvalidRoi,
+        ShapeExtractionFailure::InvalidThresholds => {
+            ExtractShapeTemplateResponse::InvalidThresholds
+        }
+        ShapeExtractionFailure::NoEdges => ExtractShapeTemplateResponse::NoEdges,
+        ShapeExtractionFailure::TooFewEdges => ExtractShapeTemplateResponse::TooFewEdges,
+        ShapeExtractionFailure::TooManyEdges => ExtractShapeTemplateResponse::TooManyEdges,
+        ShapeExtractionFailure::ResourceLimitExceeded => {
+            ExtractShapeTemplateResponse::ResourceLimitExceeded
+        }
+        ShapeExtractionFailure::ExtractionFailed => ExtractShapeTemplateResponse::ExtractionFailed,
+    }
+}
+
+#[allow(clippy::result_large_err)]
+fn prepare_shape_request(
+    authoring: &dyn AuthoringService,
+    edit: &EditMode,
+    source: &ShapeExtractionSource,
+    latest_frame: &LatestFrameReader,
+) -> Result<
+    (
+        crate::domain::id::ModeSessionId,
+        u64,
+        crate::application::authoring::PreparedShapeAuthoring,
+        Arc<crate::domain::frame::Frame>,
+    ),
+    ExtractShapeTemplateResponse,
+> {
+    let prepared = match authoring.prepare_shape(&edit.draft_config, source) {
+        Ok(prepared) => prepared,
+        Err(crate::application::authoring::AuthoringPreparationFailure::OperatorMismatch {
+            stage_id,
+            actual_operator_id,
+        }) => {
+            return Err(ExtractShapeTemplateResponse::OperatorMismatch {
+                stage_id,
+                actual_operator_id,
+            });
+        }
+        Err(crate::application::authoring::AuthoringPreparationFailure::InvalidRoi) => {
+            return Err(ExtractShapeTemplateResponse::InvalidRoi);
+        }
+        Err(crate::application::authoring::AuthoringPreparationFailure::InvalidThresholds) => {
+            return Err(ExtractShapeTemplateResponse::InvalidThresholds);
+        }
+    };
+    latest_frame
+        .latest()
+        .map(|frame| (edit.mode_session_id, edit.draft_version, prepared, frame))
+        .ok_or(ExtractShapeTemplateResponse::NoFrame)
+}
 
 async fn open_camera_session(
     camera: CameraSessionDependencies,
@@ -70,8 +128,7 @@ pub(super) async fn run_driver(
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
-    extraction: Arc<dyn ColorExtraction>,
-    shape_extraction: Arc<dyn ShapeExtraction>,
+    authoring: Arc<dyn AuthoringService>,
     mut commands: mpsc::Receiver<Command>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
@@ -196,83 +253,45 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ModifyDraft requester dropped response");
                     }
-                    Command::ExtractColorTarget {
-                        expected_draft_version,
-                        source,
-                        respond,
-                    } => {
+                    Command::ExtractColorTarget { expected_draft_version, source, respond } => {
                         let guarded = if lifecycle != ApplicationLifecycle::Running {
                             Err(ExtractColorTargetResponse::ShuttingDown)
                         } else if let AppState::EditMode(edit) = &app_state {
                             if expected_draft_version != edit.draft_version {
-                                Err(ExtractColorTargetResponse::DraftVersionConflict {
-                                    expected: expected_draft_version,
-                                    actual: edit.draft_version,
-                                })
+                                Err(ExtractColorTargetResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version })
+                            } else if let ColorExtractionSource::ExistingStage { stage_id } = &source {
+                                if !edit.draft_config.stages.iter().any(|stage| stage.stage_id == *stage_id) {
+                                    Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
+                                } else {
+                                    match authoring.prepare_color(&edit.draft_config, &source) {
+                                        Err(crate::application::authoring::AuthoringPreparationFailure::OperatorMismatch { stage_id, actual_operator_id }) => Err(ExtractColorTargetResponse::OperatorMismatch { stage_id, actual_operator_id }),
+                                        Err(error) => panic!("color preparation returned unrelated error: {error:?}"),
+                                        Ok(prepared) => match latest_frame.latest() {
+                                            Some(frame) => Ok((edit.mode_session_id, edit.draft_version, prepared, frame)),
+                                            None => Err(ExtractColorTargetResponse::NoFrame),
+                                        },
+                                    }
+                                }
                             } else {
-                                match &source {
-                                    ColorExtractionSource::ExistingStage { stage_id } => {
-                                        if let Some(stage) = edit
-                                            .draft_config
-                                            .stages
-                                            .iter()
-                                            .find(|stage| stage.stage_id == *stage_id)
-                                        {
-                                            if stage.operator_id.as_str() != "color_mean_match" {
-                                                Err(ExtractColorTargetResponse::OperatorMismatch {
-                                                    stage_id: stage_id.clone(),
-                                                    actual_operator_id: stage.operator_id.clone(),
-                                                })
-                                            } else if let Some(frame) = latest_frame.latest() {
-                                                let roi = crate::scheme::operators::color_mean_match::parse_validated(
-                                                    &stage.parameters,
-                                    ).roi;
-                                                Ok((edit.mode_session_id, edit.draft_version, roi, frame))
-                                            } else {
-                                                Err(ExtractColorTargetResponse::NoFrame)
-                                            }
-                                        } else {
-                                            Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
-                                        }
-                                    }
-                                    ColorExtractionSource::NewStage { roi, .. } => {
-                                        if let Some(frame) = latest_frame.latest() {
-                                            Ok((edit.mode_session_id, edit.draft_version, *roi, frame))
-                                        } else {
-                                            Err(ExtractColorTargetResponse::NoFrame)
-                                        }
-                                    }
+                                match authoring.prepare_color(&edit.draft_config, &source) {
+                                    Err(error) => panic!("new-stage color preparation failed: {error:?}"),
+                                    Ok(prepared) => match latest_frame.latest() {
+                                        Some(frame) => Ok((edit.mode_session_id, edit.draft_version, prepared, frame)),
+                                        None => Err(ExtractColorTargetResponse::NoFrame),
+                                    },
                                 }
                             }
                         } else {
-                            Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(
-                                AppCommandKind::ExtractColorTarget,
-                                app_state.mode(),
-                                AppMode::EditMode,
-                            )))
+                            Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode)))
                         };
                         match guarded {
-                            Err(response) => {
-                                finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                                respond.send(response).expect("ExtractColorTarget requester dropped response");
-                            }
-                            Ok((mode_session_id, draft_version, roi, frame)) => {
-                                pending_command = Some(PendingCommand::ExtractColor {
-                                    command_seq,
-                                    respond,
-                                    mode_session_id,
-                                    draft_version,
-                                    source,
-                                    roi,
-                                    frame: Arc::clone(&frame),
-                                });
-                                let extraction = Arc::clone(&extraction);
-                                scheme_task = Some(tokio::task::spawn_blocking(move || {
-                                    InternalMessage::ColorTargetExtracted {
-                                        command_seq,
-                                        result: extraction.measure(&frame, roi),
-                                    }
-                                }));
+                            Err(response) => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractColorTarget requester dropped response"); }
+                            Ok((mode_session_id, draft_version, prepared, frame)) => {
+                                let existing_stage_id = prepared.existing_stage_id.clone();
+                                let expected_operator_id = prepared.expected_operator_id.clone();
+                                pending_command = Some(PendingCommand::ExtractColor { command_seq, respond, mode_session_id, draft_version, existing_stage_id, expected_operator_id });
+                                let authoring = Arc::clone(&authoring);
+                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ColorTargetExtracted { command_seq, result: authoring.extract_color(AuthoringContext { mode_session_id, draft_version, frame }, prepared) }));
                             }
                         }
                     }
@@ -282,37 +301,26 @@ pub(super) async fn run_driver(
                         } else if let AppState::EditMode(edit) = &app_state {
                             if expected_draft_version != edit.draft_version {
                                 Err(ExtractShapeTemplateResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version })
-                            } else {
-                                let (stage_id, roi, preprocessing) = match &source {
-                                    ShapeExtractionSource::NewStage { search_roi, preprocessing } => (None, *search_roi, *preprocessing),
-                                    ShapeExtractionSource::ExistingStage { stage_id, search_roi, preprocessing } => {
-                                        match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
-                                            None => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(ExtractShapeTemplateResponse::StageNotFound(stage_id.clone())).expect("ExtractShapeTemplate requester dropped response"); continue; }
-                                            Some(stage) if stage.operator_id.as_str() != "shape_template_match" => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(ExtractShapeTemplateResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }).expect("ExtractShapeTemplate requester dropped response"); continue; }
-                                            Some(_) => (Some(stage_id.clone()), *search_roi, *preprocessing),
-                                        }
-                                    }
-                                };
-                                let thresholds = crate::shape::preprocess::EdgeThresholds { low: preprocessing.low_threshold, high: preprocessing.high_threshold };
-                                match crate::shape::preprocess::validate_extraction_inputs(roi, thresholds) {
-                                    Err(crate::shape::preprocess::ExtractionError::InvalidRoiEdge) => Err(ExtractShapeTemplateResponse::InvalidRoi),
-                                    Err(crate::shape::preprocess::ExtractionError::InvalidThresholds) => Err(ExtractShapeTemplateResponse::InvalidThresholds),
-                                    Err(error) => panic!("logical shape validation returned unrelated error: {error:?}"),
-                                    Ok(()) => match latest_frame.latest() {
-                                        Some(frame) => Ok((edit.mode_session_id, edit.draft_version, stage_id, roi, preprocessing, thresholds, frame)),
-                                        None => Err(ExtractShapeTemplateResponse::NoFrame),
-                                    },
+                            } else if let ShapeExtractionSource::ExistingStage { stage_id, .. } = &source {
+                                if !edit.draft_config.stages.iter().any(|stage| stage.stage_id == *stage_id) {
+                                    Err(ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()))
+                                } else {
+                                    prepare_shape_request(&*authoring, edit, &source, &latest_frame)
                                 }
+                            } else {
+                                prepare_shape_request(&*authoring, edit, &source, &latest_frame)
                             }
                         } else {
                             Err(ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)))
                         };
                         match guarded {
                             Err(response) => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractShapeTemplate requester dropped response"); }
-                            Ok((mode_session_id, draft_version, source_stage_id, roi, preprocessing, thresholds, frame)) => {
-                                pending_command = Some(PendingCommand::ExtractShape { command_seq, respond, mode_session_id, draft_version, source_stage_id, roi, preprocessing, frame: Arc::clone(&frame) });
-                                let extraction = Arc::clone(&shape_extraction);
-                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ShapeTemplateExtracted { command_seq, result: extraction.extract(&frame, roi, thresholds) }));
+                            Ok((mode_session_id, draft_version, prepared, frame)) => {
+                                let source_stage_id = prepared.source_stage_id.clone();
+                                let expected_operator_id = prepared.expected_operator_id.clone();
+                                pending_command = Some(PendingCommand::ExtractShape { command_seq, respond, mode_session_id, draft_version, source_stage_id, expected_operator_id });
+                                let authoring = Arc::clone(&authoring);
+                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ShapeTemplateExtracted { command_seq, result: authoring.extract_shape(AuthoringContext { mode_session_id, draft_version, frame }, prepared) }));
                             }
                         }
                     }
@@ -484,8 +492,7 @@ pub(super) async fn run_driver(
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
-                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, source, roi, frame, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
-                        let stage_id = source.stage_id().clone();
+                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, existing_stage_id, expected_operator_id, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
                         let response = if lifecycle != ApplicationLifecycle::Running {
                             ExtractColorTargetResponse::ShuttingDown
                         } else if let AppState::EditMode(edit) = &app_state {
@@ -493,55 +500,32 @@ pub(super) async fn run_driver(
                                 ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                             } else if edit.draft_version != draft_version {
                                 ExtractColorTargetResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version }
-                            } else {
-                                let source_error = match &source {
-                                    ColorExtractionSource::NewStage { .. } => None,
-                                    ColorExtractionSource::ExistingStage { stage_id } => {
-                                        match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
-                                            Some(stage) if stage.operator_id.as_str() == "color_mean_match" => None,
-                                            Some(stage) => Some(ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() }),
-                                            None => Some(ExtractColorTargetResponse::StageNotFound(stage_id.clone())),
-                                        }
-                                    }
-                                };
-                                if let Some(error) = source_error {
-                                    error
-                                } else {
-                                    match result {
-                                        ColorMeasurementOutcome::Completed(measurement) => ExtractColorTargetResponse::Candidate(super::super::message::ColorTargetCandidate::new(
-                                            crate::application::authoring::AuthoringToken::new(
-                                                mode_session_id, draft_version, frame.frame_id(),
-                                                crate::domain::id::OperatorId::new("color_mean_match").expect("static operator id"),
-                                                Some(stage_id),
-                                            ),
-                                            roi, frame,
-                                            measurement.mean_r, measurement.mean_g, measurement.mean_b,
-                                            measurement.mean_h_deg, measurement.mean_s, measurement.mean_v,
-                                            measurement.pixel_count,
-                                        )),
-                                        ColorMeasurementOutcome::Failed(error) => ExtractColorTargetResponse::ExtractionFailed(driver_responses::map_color_failure(error)),
-                                        ColorMeasurementOutcome::Cancelled => panic!("uncancellable color extraction was cancelled"),
-                                    }
+                            } else if let Some(stage_id) = existing_stage_id.as_ref() {
+                                match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
+                                    None => ExtractColorTargetResponse::StageNotFound(stage_id.clone()),
+                                    Some(stage) if stage.operator_id != expected_operator_id => ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() },
+                                    Some(_) => match result { Ok(candidate) => ExtractColorTargetResponse::Candidate(candidate), Err(error) => ExtractColorTargetResponse::ExtractionFailed(error) },
                                 }
-                            }
+                            } else { match result { Ok(candidate) => ExtractColorTargetResponse::Candidate(candidate), Err(error) => ExtractColorTargetResponse::ExtractionFailed(error) } }
                         } else {
                             ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                         };
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractColorTarget requester dropped response");
                     }
-                    (PendingCommand::ExtractShape { respond, mode_session_id, draft_version, source_stage_id, roi, preprocessing, frame, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
-                        let response = shape_completion_response(
-                            lifecycle,
-                            &app_state,
-                            result,
-                            mode_session_id,
-                            draft_version,
-                            source_stage_id,
-                            roi,
-                            preprocessing,
-                            frame,
-                        );
+                    (PendingCommand::ExtractShape { respond, mode_session_id, draft_version, source_stage_id, expected_operator_id, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
+                        let response = if lifecycle != ApplicationLifecycle::Running { ExtractShapeTemplateResponse::ShuttingDown }
+                        else if let AppState::EditMode(edit) = &app_state {
+                            if edit.mode_session_id != mode_session_id { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) }
+                            else if edit.draft_version != draft_version { ExtractShapeTemplateResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version } }
+                            else if let Some(stage_id) = source_stage_id.as_ref() {
+                                match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
+                                    None => ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()),
+                                    Some(stage) if stage.operator_id != expected_operator_id => ExtractShapeTemplateResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() },
+                                    Some(_) => match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) },
+                                }
+                            } else { match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) } }
+                        } else { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) };
                         finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractShapeTemplate requester dropped response");
                     }

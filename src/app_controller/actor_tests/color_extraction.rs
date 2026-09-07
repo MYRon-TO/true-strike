@@ -436,7 +436,7 @@ async fn cancelled_background_join_is_fatal_at_completion_boundary() {
     let task = tokio::spawn(async {
         InternalMessage::ColorTargetExtracted {
             command_seq: crate::domain::id::CommandSeqGenerator::new().next(),
-            result: ColorMeasurementOutcome::Cancelled,
+            result: Err(crate::application::authoring::ColorExtractionFailure::InvalidColor),
         }
     });
     task.abort();

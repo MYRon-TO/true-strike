@@ -16,12 +16,14 @@ ALLOWED = {
     "inspection": {"domain", "vision"},
     "application": {"domain", "inspection"},
     "adapters": {"domain", "application"},
+    "authoring_adapters": {"domain", "application", "inspection", "vision"},
     "gui": {"domain", "application"},
-    "bin": {"application", "adapters", "inspection", "gui"},
+    "bin": {"application", "adapters", "authoring_adapters", "inspection", "gui"},
     "tools": {"domain", "vision", "inspection", "application", "adapters", "gui", "bin"},
 }
 
 MODULE_GROUP = {
+    "adapters": "adapters",
     "domain": "domain",
     "execution_contracts": "domain",
     "shape": "vision",
@@ -47,8 +49,6 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
     (path, module)
     for path, module in (
         ("app_controller/actor.rs", "shape"),
-        ("app_controller/actor/client.rs", "shape"),
-        ("app_controller/actor/driver.rs", "shape"),
         ("app_controller/actor/driver_responses.rs", "shape"),
         # WU5.1 migration-only crate-private Shape candidate payload.
         ("application/authoring.rs", "shape"),
@@ -153,6 +153,8 @@ def source_group(relative: Path) -> str | None:
     top = relative.parts[0]
     if top == "camera" and relative.name == "nokhwa_adapter.rs":
         return "adapters"
+    if top == "adapters" and relative.name == "authoring.rs":
+        return "authoring_adapters"
     if top == "shape" and relative.name in {"qualification.rs", "qualification_runtime.rs"}:
         return "tools"
     return MODULE_GROUP.get(top if len(relative.parts) > 1 else relative.stem)

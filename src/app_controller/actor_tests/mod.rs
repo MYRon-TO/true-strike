@@ -1,5 +1,91 @@
 use super::*;
 
+struct TestAuthoringService {
+    formal: Arc<dyn AuthoringService>,
+    color: Arc<dyn ColorExtraction>,
+    shape: Arc<dyn ShapeExtraction>,
+}
+impl TestAuthoringService {
+    fn new(
+        formal: Arc<dyn AuthoringService>,
+        color: Arc<dyn ColorExtraction>,
+        shape: Arc<dyn ShapeExtraction>,
+    ) -> Self {
+        Self {
+            formal,
+            color,
+            shape,
+        }
+    }
+}
+impl AuthoringService for TestAuthoringService {
+    fn prepare_color(
+        &self,
+        config: &InspectionSchemeConfig,
+        source: &ColorExtractionSource,
+    ) -> Result<PreparedColorAuthoring, crate::application::authoring::AuthoringPreparationFailure>
+    {
+        self.formal.prepare_color(config, source)
+    }
+    fn extract_color(
+        &self,
+        context: AuthoringContext,
+        prepared: PreparedColorAuthoring,
+    ) -> crate::application::authoring::ColorAuthoringResult {
+        match self.color.measure(&context.frame, prepared.roi) {
+            ColorMeasurementOutcome::Completed(v) => {
+                Ok(crate::application::authoring::ColorTargetCandidate::new(
+                    crate::application::authoring::AuthoringToken::new(
+                        context.mode_session_id,
+                        context.draft_version,
+                        context.frame.frame_id(),
+                        crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
+                        Some(prepared.stage_id),
+                    ),
+                    prepared.roi,
+                    context.frame,
+                    v.mean_r,
+                    v.mean_g,
+                    v.mean_b,
+                    v.mean_h_deg,
+                    v.mean_s,
+                    v.mean_v,
+                    v.pixel_count,
+                ))
+            }
+            ColorMeasurementOutcome::Failed(e) => {
+                Err(crate::adapters::authoring::map_color_failure(e))
+            }
+            ColorMeasurementOutcome::Cancelled => {
+                panic!("uncancellable color extraction was cancelled")
+            }
+        }
+    }
+    fn prepare_shape(
+        &self,
+        config: &InspectionSchemeConfig,
+        source: &ShapeExtractionSource,
+    ) -> Result<PreparedShapeAuthoring, crate::application::authoring::AuthoringPreparationFailure>
+    {
+        self.formal.prepare_shape(config, source)
+    }
+    fn extract_shape(
+        &self,
+        context: AuthoringContext,
+        prepared: PreparedShapeAuthoring,
+    ) -> crate::application::authoring::ShapeAuthoringResult {
+        let thresholds = crate::shape::preprocess::EdgeThresholds {
+            low: prepared.preprocessing.low_threshold,
+            high: prepared.preprocessing.high_threshold,
+        };
+        crate::adapters::authoring::map_shape(
+            self.shape.extract(&context.frame, prepared.roi, thresholds),
+            context,
+            prepared,
+        )
+    }
+}
+
 use std::{
     collections::VecDeque,
     sync::{Arc, Mutex},
@@ -166,8 +252,11 @@ fn controller_with_manager(
         scheme_manager,
         reader,
         Arc::new(TestInspection),
-        Arc::new(SharedColorExtraction),
-        Arc::new(SharedShapeExtraction),
+        Arc::new(TestAuthoringService::new(
+            Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
+            Arc::new(SharedColorExtraction),
+            Arc::new(SharedShapeExtraction),
+        )),
         projection_rx,
         events_rx,
         None,
@@ -250,8 +339,11 @@ fn recording_controller_with_shape_and_factory(
         manager,
         store_reader,
         inspection.clone(),
-        extraction,
-        shape_extraction,
+        Arc::new(TestAuthoringService::new(
+            Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
+            extraction,
+            shape_extraction,
+        )),
         projection_rx,
         events_rx,
         None,

@@ -2,23 +2,7 @@
 
 use super::*;
 
-pub(crate) fn map_color_failure(
-    error: crate::scheme::operators::color_measurement::ColorMeasurementError,
-) -> crate::application::authoring::ColorExtractionFailure {
-    use crate::application::authoring::ColorExtractionFailure;
-    use crate::scheme::operators::color_measurement::ColorMeasurementError;
-    match error {
-        ColorMeasurementError::InvalidRoiEdge | ColorMeasurementError::RoiEdgeOutOfBounds => {
-            ColorExtractionFailure::InvalidRoi
-        }
-        ColorMeasurementError::EmptyRasterizedRoi => ColorExtractionFailure::EmptyRoi,
-        ColorMeasurementError::ArithmeticOverflow
-        | ColorMeasurementError::CoordinateOutOfBounds
-        | ColorMeasurementError::PixelCountExceedsI64 => ColorExtractionFailure::ArithmeticOverflow,
-        ColorMeasurementError::NonFiniteResult => ColorExtractionFailure::InvalidColor,
-    }
-}
-
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_completion_response(
     lifecycle: ApplicationLifecycle,
@@ -89,6 +73,7 @@ pub(crate) fn shape_completion_response(
     }
 }
 
+#[cfg(test)]
 pub(crate) fn shape_response(
     result: crate::shape::preprocess::ExtractionOutcome,
     mode_session_id: crate::domain::id::ModeSessionId,

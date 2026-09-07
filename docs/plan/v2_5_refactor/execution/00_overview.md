@@ -3,7 +3,7 @@
 ## 1. 状态
 
 - 计划状态：已审查，可执行
-- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1 已完成，WU5.2 进行中
+- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1～WU5.2 已完成，WU5.3 进行中
 - 独立审查：CP3 通过；无未解决 material finding
 - 目标依据：[`../README.md`](../README.md)
 - 正式行为依据：`docs/core/Architecture.md`、`docs/core/Contract.md`、`docs/core/Contract/SystemInvariants.md`

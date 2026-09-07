@@ -1,6 +1,6 @@
 //! Stable application DTOs and service ports for operator authoring.
 
-use std::{future::Future, pin::Pin, sync::Arc};
+use std::sync::Arc;
 
 use crate::{
     domain::{
@@ -302,23 +302,64 @@ impl CancelAuthoring {
         &self.token
     }
 }
-pub type AuthoringFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
-pub trait AuthoringService: Send + Sync {
+#[derive(Clone)]
+pub(crate) struct AuthoringContext {
+    pub mode_session_id: ModeSessionId,
+    pub draft_version: u64,
+    pub frame: Arc<Frame>,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreparedColorAuthoring {
+    pub stage_id: StageId,
+    pub existing_stage_id: Option<StageId>,
+    pub expected_operator_id: OperatorId,
+    pub roi: NormalizedRoi,
+}
+
+#[derive(Clone)]
+pub(crate) struct PreparedShapeAuthoring {
+    pub source_stage_id: Option<StageId>,
+    pub expected_operator_id: OperatorId,
+    pub roi: NormalizedRoi,
+    pub preprocessing: ShapePreprocessing,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum AuthoringPreparationFailure {
+    OperatorMismatch {
+        stage_id: StageId,
+        actual_operator_id: OperatorId,
+    },
+    InvalidRoi,
+    InvalidThresholds,
+}
+
+/// Synchronous, blocking authoring compute port. Drivers choose the executor.
+pub(crate) trait AuthoringService: Send + Sync {
+    fn prepare_color(
+        &self,
+        config: &crate::scheme::InspectionSchemeConfig,
+        source: &ColorExtractionSource,
+    ) -> Result<PreparedColorAuthoring, AuthoringPreparationFailure>;
+
     fn extract_color(
         &self,
-        expected_draft_version: u64,
-        source: ColorExtractionSource,
-    ) -> AuthoringFuture<'_, ColorAuthoringResult>;
+        context: AuthoringContext,
+        prepared: PreparedColorAuthoring,
+    ) -> ColorAuthoringResult;
+
+    fn prepare_shape(
+        &self,
+        config: &crate::scheme::InspectionSchemeConfig,
+        source: &ShapeExtractionSource,
+    ) -> Result<PreparedShapeAuthoring, AuthoringPreparationFailure>;
+
     fn extract_shape(
         &self,
-        expected_draft_version: u64,
-        source: ShapeExtractionSource,
-    ) -> AuthoringFuture<'_, ShapeAuthoringResult>;
-    fn confirm(
-        &self,
-        request: ConfirmAuthoring,
-    ) -> AuthoringFuture<'_, Result<u64, AuthoringFailure>>;
-    fn cancel(&self, request: CancelAuthoring) -> AuthoringFuture<'_, ()>;
+        context: AuthoringContext,
+        prepared: PreparedShapeAuthoring,
+    ) -> ShapeAuthoringResult;
 }
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AuthoringFailure {

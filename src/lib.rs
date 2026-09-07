@@ -1,5 +1,6 @@
 //! Reusable application boundaries for True Strike.
 
+pub(crate) mod adapters;
 pub mod app_controller;
 pub mod application;
 pub mod builtin_operators;

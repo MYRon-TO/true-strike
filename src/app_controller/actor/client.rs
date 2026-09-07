@@ -67,11 +67,11 @@ pub(super) enum InternalMessage {
     },
     ColorTargetExtracted {
         command_seq: CommandSeq,
-        result: ColorMeasurementOutcome,
+        result: crate::application::authoring::ColorAuthoringResult,
     },
     ShapeTemplateExtracted {
         command_seq: CommandSeq,
-        result: crate::shape::preprocess::ExtractionOutcome,
+        result: crate::application::authoring::ShapeAuthoringResult,
     },
     CameraSessionStopped {
         command_seq: CommandSeq,
@@ -127,9 +127,8 @@ pub(super) enum PendingCommand {
         respond: oneshot::Sender<ExtractColorTargetResponse>,
         mode_session_id: crate::domain::id::ModeSessionId,
         draft_version: u64,
-        source: ColorExtractionSource,
-        roi: crate::scheme::NormalizedRoi,
-        frame: Arc<crate::domain::frame::Frame>,
+        existing_stage_id: Option<crate::domain::id::StageId>,
+        expected_operator_id: crate::domain::id::OperatorId,
     },
     ExtractShape {
         command_seq: CommandSeq,
@@ -137,9 +136,7 @@ pub(super) enum PendingCommand {
         mode_session_id: crate::domain::id::ModeSessionId,
         draft_version: u64,
         source_stage_id: Option<crate::domain::id::StageId>,
-        roi: crate::scheme::NormalizedRoi,
-        preprocessing: ShapePreprocessing,
-        frame: Arc<crate::domain::frame::Frame>,
+        expected_operator_id: crate::domain::id::OperatorId,
     },
     ReturnHome {
         command_seq: CommandSeq,

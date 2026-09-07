@@ -114,6 +114,7 @@ async fn start_application_with_camera_factory_inner(
         scheme_manager,
         latest_frame.clone(),
         inspection_handle.client,
+        Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
         inspection_projection,
         inspection_handle.events,
         {

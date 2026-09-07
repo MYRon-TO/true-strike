@@ -37,8 +37,11 @@ fn harness(factory: Arc<dyn CameraDeviceFactory>) -> Harness {
         ))),
         reader.clone(),
         Arc::new(TestInspection),
-        Arc::new(SharedColorExtraction),
-        Arc::new(SharedShapeExtraction),
+        Arc::new(TestAuthoringService::new(
+            Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
+            Arc::new(SharedColorExtraction),
+            Arc::new(SharedShapeExtraction),
+        )),
         projection_rx,
         events_rx,
         None,
