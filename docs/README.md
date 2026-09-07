@@ -126,3 +126,12 @@ WU1.1 记录：`cargo fmt --check`、`cargo clippy --all-targets --all-features 
 基于 `9478e17` 的实施者自动门禁通过：`cargo fmt --check`、全 targets/features 的 Clippy 与构建、架构检查及 `--self-test`、验收索引正向校验（17 项）及 `--self-test` 全部通过；阶段 3 全部窄测试实际执行 `93 tests` 并通过，两个 qualification example 均检查通过。静态依赖核验通过：Shape 核心 codec/template/preprocess/matching/distance/netpbm 及其单元测试无 scheme/inspection 引用，qualification 无 scheme/inspection/application/gui 路径，qualification examples 无旧 scheme ROI 路径，WU3.1 的七字段配置转换仍集中在 Shape 算子 adapter。
 
 非 GUI 回归连续两轮结果一致：每轮 `14 targets / 411 tests`（lib 排除 `gui::` 的 154 项后执行 363 项，13 个顶层非 GUI integration targets 执行 48 项）。未运行 GUI、窗口、文件选择器或真实摄像头。用户随后基于提交 `06312e2` 连续两轮执行无排除的 `cargo test --all-targets --all-features`，两轮全部通过；执行期间未打开窗口、文件选择器或真实摄像头。
+
+
+### 阶段 4 自动门禁证据
+
+基于 `4c65532` 的实施者自动门禁通过：`cargo fmt --check`、全 targets/features 的 Clippy 与构建、架构检查及 `--self-test`、验收索引正向校验（17 项）及 `--self-test` 全部通过；阶段 4 的 19 条窄测试命令均实际执行非零测试，累计 `186 tests` 并通过。
+
+静态边界核验通过：`scheme_config` 无内置算子、Shape、Inspection、executable/build contract、正式 registry 或 config deadline 依赖，catalog API 不返回 builder/runtime，配置类型与参数 schema 均为单一权威定义；`builtin_operators` 无 Inspection/Application/GUI/Lifecycle 依赖，`formal(Duration)` 不读取 config、无无参 formal，正式 registry 严格按 `color_mean_match`、`shape_template_match` 顺序注册两项，两个生产 `OPERATOR_ID` 各唯一。`InspectionPlan` 定义唯一且 Plan 构建逻辑只在 `inspection_plan`，`SchemeManager` 生产代码持有 `InspectionPlanBuilder` 且无 builtin/`OperatorRegistry`，validation 与 build 共享同一 catalog/registry；Inspection 生产代码无 `scheme_config`、`builtin_operators`、Shape、config 依赖，Core 无 scheme 路径，Actor 无 `INSPECTION_*` 常量。Lifecycle 从同一份已验证 `AppConfig` 注入 registry grace 与 Inspection 的 execution/grace duration；architecture baseline exceptions 不含阶段 2～4 已偿还边界，旧 scheme 路径均为 re-export 而非第二实现，17 项验收索引及固定 Actor/Shape/Plan 测试名均存在。
+
+非 GUI 回归连续两轮结果一致：每轮 `14 targets / 412 tests`（lib 以阶段 3 已验证方式排除 `gui::` 的 154 项后执行 364 项，Cargo metadata 列出的 13 个顶层非 GUI integration targets 执行 48 项）。未运行 GUI test target、窗口、文件选择器或真实摄像头，也未运行无排除全目标测试。用户无排除全目标回执与 Reviewer 检查点 CP3 仍待；本记录不宣称阶段 4 或 CP3 完成。
