@@ -11,6 +11,7 @@ fn shutdown_snapshots(
         camera,
         inspection,
         CommandStatus::Idle,
+        &crate::application::presentation::OperatorPresentationRegistry::default(),
     ))
     .0
 }

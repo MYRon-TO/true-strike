@@ -129,6 +129,7 @@ pub(super) async fn run_driver(
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
     authoring: Arc<dyn AuthoringService>,
+    presentation_registry: Arc<crate::application::presentation::OperatorPresentationRegistry>,
     mut commands: mpsc::Receiver<Command>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
@@ -148,6 +149,7 @@ pub(super) async fn run_driver(
     let mut command_status = CommandStatus::Idle;
     publish(
         &snapshots,
+        &presentation_registry,
         lifecycle,
         &app_state,
         *camera_projection.borrow_and_update(),
@@ -184,12 +186,12 @@ pub(super) async fn run_driver(
                 }
                 let (operation, command_seq) = (operation(&command), command_sequences.next());
                 command_status = CommandStatus::Executing { command_seq, operation };
-                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
                 match command {
                     Command::EnumerateCameraDevices(respond) => {
                         if app_state.mode() != AppMode::Home {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnumerateCameraDevicesResponse::InvalidMode(invalid_mode(AppCommandKind::EnumerateCameraDevices, app_state.mode(), AppMode::Home))).expect("EnumerateCameraDevices requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::Enumerate { command_seq, respond });
@@ -201,7 +203,7 @@ pub(super) async fn run_driver(
                     }
                     Command::EnterEditMode { path, camera_device_id, respond } => {
                         if app_state.mode() != AppMode::Home {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterEditModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterEditMode, app_state.mode(), AppMode::Home))).expect("EnterEditMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterEdit { command_seq, respond });
@@ -217,7 +219,7 @@ pub(super) async fn run_driver(
                     }
                     Command::EnterProductionMode { path, camera_device_id, respond } => {
                         if app_state.mode() != AppMode::Home {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
@@ -250,7 +252,7 @@ pub(super) async fn run_driver(
                         } else {
                             ModifyDraftResponse::InvalidMode(invalid_mode(AppCommandKind::ModifyDraft, app_state.mode(), AppMode::EditMode))
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ModifyDraft requester dropped response");
                     }
                     Command::ExtractColorTarget { expected_draft_version, source, respond } => {
@@ -285,7 +287,7 @@ pub(super) async fn run_driver(
                             Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode)))
                         };
                         match guarded {
-                            Err(response) => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractColorTarget requester dropped response"); }
+                            Err(response) => { finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractColorTarget requester dropped response"); }
                             Ok((mode_session_id, draft_version, prepared, frame)) => {
                                 let existing_stage_id = prepared.existing_stage_id.clone();
                                 let expected_operator_id = prepared.expected_operator_id.clone();
@@ -314,7 +316,7 @@ pub(super) async fn run_driver(
                             Err(ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)))
                         };
                         match guarded {
-                            Err(response) => { finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractShapeTemplate requester dropped response"); }
+                            Err(response) => { finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractShapeTemplate requester dropped response"); }
                             Ok((mode_session_id, draft_version, prepared, frame)) => {
                                 let source_stage_id = prepared.source_stage_id.clone();
                                 let expected_operator_id = prepared.expected_operator_id.clone();
@@ -333,7 +335,7 @@ pub(super) async fn run_driver(
                                 InternalMessage::DraftValidated { command_seq, result: manager.validate_draft(config).await }
                             }));
                         } else {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(ValidateDraftResponse::InvalidMode(invalid_mode(AppCommandKind::ValidateDraft, app_state.mode(), AppMode::EditMode))).expect("ValidateDraft requester dropped response");
                         }
                     }
@@ -350,7 +352,7 @@ pub(super) async fn run_driver(
                                 InternalMessage::DraftSaved { command_seq, result: manager.save_draft(path, saved_config).await }
                             }));
                         } else {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(SaveDraftResponse::InvalidMode(invalid_mode(AppCommandKind::SaveDraft, app_state.mode(), AppMode::EditMode))).expect("SaveDraft requester dropped response");
                         }
                     }
@@ -364,7 +366,7 @@ pub(super) async fn run_driver(
                                 InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config).await }
                             }));
                         } else {
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(StartTestInspectionResponse::InvalidMode(invalid_mode(AppCommandKind::StartTestInspection, app_state.mode(), AppMode::EditMode))).expect("StartTestInspection requester dropped response");
                         }
                     }
@@ -381,7 +383,7 @@ pub(super) async fn run_driver(
                         } else {
                             StartProductionInspectionResponse::InvalidMode(invalid_mode(AppCommandKind::StartProductionInspection, app_state.mode(), AppMode::ProductionMode))
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(result).expect("StartProductionInspection requester dropped response");
                     }
                     Command::ReturnHome(respond) => {
@@ -411,7 +413,7 @@ pub(super) async fn run_driver(
                                 active_camera_session.is_none(),
                                 "Home unexpectedly retained an active camera session"
                             );
-                            finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                         }
                     }
@@ -429,7 +431,7 @@ pub(super) async fn run_driver(
                             Ok(devices) => EnumerateCameraDevicesResponse::Devices(devices),
                             Err(error) => EnumerateCameraDevicesResponse::EnumerationFailed(error),
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnumerateCameraDevices requester dropped response");
                     }
                     (PendingCommand::EnterEdit { respond, .. }, InternalMessage::EditPrepared { result, .. }) => {
@@ -447,7 +449,7 @@ pub(super) async fn run_driver(
                             Err(ModePreparationError::Scheme(error)) => panic!("edit load returned unrelated error: {error:?}"),
                             Err(ModePreparationError::Camera(error)) => EnterEditModeResponse::CameraOpenFailed(error),
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterEditMode requester dropped response");
                     }
                     (PendingCommand::EnterProduction { respond, .. }, InternalMessage::ProductionPrepared { result, .. }) => {
@@ -465,12 +467,12 @@ pub(super) async fn run_driver(
                             Err(ModePreparationError::Scheme(error)) => panic!("production load returned unrelated error: {error:?}"),
                             Err(ModePreparationError::Camera(error)) => EnterProductionModeResponse::CameraOpenFailed(error),
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterProductionMode requester dropped response");
                     }
                     (PendingCommand::Validate { respond, .. }, InternalMessage::DraftValidated { result, .. }) => {
                         let response = match result { Ok(()) => ValidateDraftResponse::DraftValid, Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ValidateDraftResponse::ConfigInvalid { location, code, diagnostic }, Err(error) => panic!("validation returned unrelated error: {error:?}") };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ValidateDraft requester dropped response");
                     }
                     (PendingCommand::Save { respond, saved_config, draft_version, .. }, InternalMessage::DraftSaved { result, .. }) => {
@@ -480,7 +482,7 @@ pub(super) async fn run_driver(
                             Err(AppCommandError::ConfigSaveFailed { config_path, phase, diagnostic }) => SaveDraftResponse::ConfigSaveFailed { config_path, phase, diagnostic },
                             Err(error) => panic!("save returned unrelated error: {error:?}"),
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("SaveDraft requester dropped response");
                     }
                     (PendingCommand::Test { respond, mode_session_id, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
@@ -489,7 +491,7 @@ pub(super) async fn run_driver(
                             Err(error) => panic!("test plan returned unrelated error: {error:?}"),
                             Ok(plan) => if let Some(frame) = latest_frame.latest() { match inspection.submit(SubmitInspection { mode_session_id, inspection_kind: InspectionKind::Test, frame, plan }).await { SubmitInspectionResponse::Accepted(metadata) => StartTestInspectionResponse::InspectionAccepted(metadata), SubmitInspectionResponse::Busy(metadata) => StartTestInspectionResponse::Busy(metadata) } } else { StartTestInspectionResponse::NoFrame },
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
                     (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, existing_stage_id, expected_operator_id, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
@@ -510,7 +512,7 @@ pub(super) async fn run_driver(
                         } else {
                             ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                         };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractColorTarget requester dropped response");
                     }
                     (PendingCommand::ExtractShape { respond, mode_session_id, draft_version, source_stage_id, expected_operator_id, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
@@ -526,7 +528,7 @@ pub(super) async fn run_driver(
                                 }
                             } else { match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) } }
                         } else { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) };
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractShapeTemplate requester dropped response");
                     }
                     (PendingCommand::ReturnHome { respond, mode_session_id, .. }, InternalMessage::CameraSessionStopped { .. }) => {
@@ -537,6 +539,7 @@ pub(super) async fn run_driver(
                         camera_projection_open = true;
                         publish(
                             &snapshots,
+                            &presentation_registry,
                             lifecycle,
                             &app_state,
                             *camera_projection.borrow_and_update(),
@@ -544,7 +547,7 @@ pub(super) async fn run_driver(
                             command_status,
                         );
                         inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
-                        finish(&snapshots, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                     }
                     _ => panic!("background completion type mismatch"),
@@ -558,12 +561,12 @@ pub(super) async fn run_driver(
                     );
                     camera_projection_open = false;
                 } else {
-                    publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
+                    publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
                 }
             }
             changed = inspection_projection.changed() => {
                 changed.expect("inspection projection sender closed unexpectedly");
-                publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow_and_update(), command_status);
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow_and_update(), command_status);
             }
             event = inspection_events.recv() => {
                 let event = event.expect("inspection event channel closed unexpectedly");
@@ -581,7 +584,7 @@ pub(super) async fn run_driver(
                     };
                     if let Some(slot) = slot {
                         *slot = Some(Arc::new(presentation));
-                        publish(&snapshots, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                        publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                     }
                 }
             }

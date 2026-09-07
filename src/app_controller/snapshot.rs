@@ -2,12 +2,8 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use crate::scheme::{
-    NormalizedRoi,
-    operators::{
-        color_mean_match::parse_validated, shape_template_match::parse_validated_search_roi,
-    },
-};
+use crate::application::presentation::OperatorPresentationRegistry;
+pub use crate::application::presentation::ProductionStageVisualization;
 use crate::{
     camera::message::CameraActorProjection,
     domain::id::{CommandSeq, ModeSessionId, SchemeId, StageId},
@@ -68,13 +64,6 @@ pub struct ProductionStagePreview {
     pub display_name: String,
     pub enabled: bool,
     pub visualization: ProductionStageVisualization,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub enum ProductionStageVisualization {
-    ColorRoi(NormalizedRoi),
-    ShapeSearchRoi(NormalizedRoi),
-    None,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -140,6 +129,7 @@ pub fn compose_snapshot(
     camera_projection: CameraActorProjection,
     inspection_projection: &InspectionActorProjection,
     command_status: CommandStatus,
+    presentation_registry: &OperatorPresentationRegistry,
 ) -> AppViewSnapshot {
     let running_state = match (lifecycle, app_state) {
         (ApplicationLifecycle::Running, Some(state)) => Some(state),
@@ -149,7 +139,9 @@ pub fn compose_snapshot(
     };
     AppViewSnapshot {
         lifecycle,
-        screen: running_state.map_or(Screen::Unavailable, compose_screen),
+        screen: running_state.map_or(Screen::Unavailable, |state| {
+            compose_screen(state, presentation_registry)
+        }),
         camera_status: compose_camera_status(lifecycle, camera_projection),
         inspection_status: running_state.map_or(InspectionStatus::Unavailable, |state| {
             compose_inspection_status(state, inspection_projection)
@@ -162,7 +154,10 @@ pub fn compose_snapshot(
     }
 }
 
-fn compose_screen(app_state: &AppState) -> Screen {
+fn compose_screen(
+    app_state: &AppState,
+    presentation_registry: &OperatorPresentationRegistry,
+) -> Screen {
     match app_state {
         AppState::Home(_) => Screen::Home,
         AppState::EditMode(state) => Screen::Edit(EditScreenSnapshot {
@@ -193,25 +188,11 @@ fn compose_screen(app_state: &AppState) -> Screen {
                     stage_id: stage.stage_id.clone(),
                     display_name: stage.display_name.clone(),
                     enabled: stage.enabled,
-                    visualization: production_stage_visualization(stage),
+                    visualization: presentation_registry.project(stage),
                 })
                 .collect(),
             presentation: state.presentation.clone(),
         }),
-    }
-}
-
-fn production_stage_visualization(
-    stage: &crate::scheme::StageConfig,
-) -> ProductionStageVisualization {
-    match stage.operator_id.as_str() {
-        "color_mean_match" => {
-            ProductionStageVisualization::ColorRoi(parse_validated(&stage.parameters).roi)
-        }
-        "shape_template_match" => ProductionStageVisualization::ShapeSearchRoi(
-            parse_validated_search_roi(&stage.parameters),
-        ),
-        _ => ProductionStageVisualization::None,
     }
 }
 
@@ -325,58 +306,6 @@ mod tests {
         })
     }
 
-    fn stage(value: &str, enabled: bool, roi_x: &str) -> StageConfig {
-        let form = crate::gui::form::ColorMeanMatchForm {
-            roi_x: roi_x.into(),
-            roi_y: "0".into(),
-            roi_width: "0.2".into(),
-            roi_height: "0.3".into(),
-            target_h_deg: "0".into(),
-            target_s: "0".into(),
-            target_v: "0".into(),
-            tolerance_h_deg: "0".into(),
-            tolerance_s: "0".into(),
-            tolerance_v: "0".into(),
-            tolerance_edit_mode: crate::gui::tolerance::ToleranceEditMode::Detailed,
-            tolerance_percent_state: crate::gui::tolerance::TolerancePercentState::Mapped(0),
-            tolerance_percent_input: crate::gui::tolerance::TolerancePercentInput::mapped(0),
-        };
-        StageConfig {
-            stage_id: StageId::new(value).unwrap(),
-            display_name: format!("Stage {value}"),
-            operator_id: OperatorId::new("color_mean_match").unwrap(),
-            enabled,
-            parameters: form.parameters().unwrap(),
-        }
-    }
-
-    fn shape_stage_with_unreadable_template(value: &str, roi_x: f64) -> StageConfig {
-        let f = |value| {
-            crate::scheme::ParameterValue::Float64(crate::scheme::FiniteF64::new(value).unwrap())
-        };
-        StageConfig {
-            stage_id: StageId::new(value).unwrap(),
-            display_name: format!("Shape {value}"),
-            operator_id: OperatorId::new("shape_template_match").unwrap(),
-            enabled: true,
-            parameters: crate::scheme::ParameterValue::Object(vec![
-                (
-                    "search_roi".into(),
-                    crate::scheme::ParameterValue::Object(vec![
-                        ("x".into(), f(roi_x)),
-                        ("y".into(), f(0.2)),
-                        ("width".into(), f(0.3)),
-                        ("height".into(), f(0.4)),
-                    ]),
-                ),
-                (
-                    "template".into(),
-                    crate::scheme::ParameterValue::Bool(false),
-                ),
-            ]),
-        }
-    }
-
     fn edit_state() -> AppState {
         AppState::EditMode(EditMode {
             mode_session_id: ModeSessionIdGenerator::new().next(),
@@ -406,6 +335,7 @@ mod tests {
                 CameraActorProjection::Capturing,
                 &InspectionActorProjection::Idle,
                 CommandStatus::Idle,
+                &OperatorPresentationRegistry::default(),
             );
             let actual_screen = match snapshot.screen {
                 Screen::Home => "home",
@@ -435,6 +365,7 @@ mod tests {
                     command_seq: crate::domain::id::CommandSeqGenerator::new().next(),
                     operation: ForegroundOperation::ReturningHome,
                 },
+                &OperatorPresentationRegistry::default(),
             );
             assert!(matches!(snapshot.screen, Screen::Unavailable));
             assert_eq!(snapshot.inspection_status, InspectionStatus::Unavailable);
@@ -500,37 +431,6 @@ mod tests {
     include!("snapshot_tests.rs");
 
     #[test]
-    fn visualization_projection_is_closed_and_shape_reads_only_search_roi() {
-        let color = stage("color", true, "0.1");
-        let shape = shape_stage_with_unreadable_template("shape", 0.25);
-        let other = StageConfig {
-            stage_id: StageId::new("other").unwrap(),
-            display_name: "Other".into(),
-            operator_id: OperatorId::new("other_operator").unwrap(),
-            enabled: true,
-            parameters: crate::scheme::ParameterValue::Bool(true),
-        };
-
-        assert!(matches!(
-            production_stage_visualization(&color),
-            ProductionStageVisualization::ColorRoi(NormalizedRoi { x: 0.1, .. })
-        ));
-        assert_eq!(
-            production_stage_visualization(&shape),
-            ProductionStageVisualization::ShapeSearchRoi(NormalizedRoi {
-                x: 0.25,
-                y: 0.2,
-                width: 0.3,
-                height: 0.4,
-            })
-        );
-        assert_eq!(
-            production_stage_visualization(&other),
-            ProductionStageVisualization::None
-        );
-    }
-
-    #[test]
     fn snapshot_clone_survives_after_app_state_is_dropped() {
         let snapshot = compose_snapshot(
             ApplicationLifecycle::Running,
@@ -538,6 +438,7 @@ mod tests {
             CameraActorProjection::Capturing,
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
+            &OperatorPresentationRegistry::default(),
         );
         let clone = snapshot.clone();
         drop(snapshot);
@@ -553,6 +454,7 @@ mod tests {
             CameraActorProjection::Capturing,
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
+            &OperatorPresentationRegistry::default(),
         );
     }
 
@@ -565,6 +467,7 @@ mod tests {
             CameraActorProjection::NotStarted,
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
+            &OperatorPresentationRegistry::default(),
         );
     }
 }

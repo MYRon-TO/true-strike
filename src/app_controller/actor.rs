@@ -12,6 +12,7 @@ use super::message::ShapePreprocessing;
 use crate::application::authoring::{AuthoringContext, AuthoringService};
 #[cfg(test)]
 use crate::application::authoring::{PreparedColorAuthoring, PreparedShapeAuthoring};
+use crate::application::presentation::OperatorPresentationRegistry;
 #[cfg(test)]
 use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
 
@@ -269,6 +270,7 @@ pub(crate) fn spawn_app_controller(
     latest_frame: LatestFrameReader,
     inspection: InspectionActorClient,
     authoring: Arc<dyn AuthoringService>,
+    presentation_registry: Arc<OperatorPresentationRegistry>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: AppControllerShutdownDependencies,
@@ -279,6 +281,7 @@ pub(crate) fn spawn_app_controller(
         latest_frame,
         Arc::new(inspection),
         authoring,
+        presentation_registry,
         inspection_projection,
         inspection_events,
         Some(shutdown),
@@ -292,6 +295,7 @@ fn spawn_app_controller_with_commands(
     latest_frame: LatestFrameReader,
     inspection: Arc<dyn InspectionCommands>,
     authoring: Arc<dyn AuthoringService>,
+    presentation_registry: Arc<OperatorPresentationRegistry>,
     inspection_projection: watch::Receiver<InspectionActorProjection>,
     inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     shutdown: Option<AppControllerShutdownDependencies>,
@@ -303,6 +307,7 @@ fn spawn_app_controller_with_commands(
         CameraActorProjection::NotStarted,
         &inspection_projection.borrow(),
         CommandStatus::Idle,
+        &presentation_registry,
     );
     let (snapshots, snapshot_receiver) = watch::channel(initial);
     let (startup, startup_receiver) = oneshot::channel();
@@ -312,6 +317,7 @@ fn spawn_app_controller_with_commands(
         latest_frame,
         inspection,
         authoring,
+        presentation_registry,
         commands,
         inspection_projection,
         inspection_events,
@@ -372,6 +378,7 @@ const fn invalid_mode(
 
 fn finish(
     snapshots: &watch::Sender<AppViewSnapshot>,
+    presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
     camera_projection: &watch::Receiver<CameraActorProjection>,
@@ -381,6 +388,7 @@ fn finish(
     *command_status = CommandStatus::Idle;
     publish(
         snapshots,
+        presentation_registry,
         lifecycle,
         app_state,
         *camera_projection.borrow(),
@@ -391,6 +399,7 @@ fn finish(
 
 fn publish(
     snapshots: &watch::Sender<AppViewSnapshot>,
+    presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
     camera_projection: CameraActorProjection,
@@ -403,6 +412,7 @@ fn publish(
         camera_projection,
         inspection_projection,
         command_status,
+        presentation_registry,
     ));
 }
 

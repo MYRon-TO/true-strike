@@ -52,7 +52,6 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
         ("app_controller/actor/driver_responses.rs", "shape"),
         # WU5.1 migration-only crate-private Shape candidate payload.
         ("application/authoring.rs", "shape"),
-        ("app_controller/snapshot.rs", "gui"),
         ("gui/color_extraction.rs", "scheme"),
         ("gui/color_extraction_view.rs", "scheme"),
         ("gui/edit.rs", "inspection"), ("gui/edit.rs", "scheme"),
@@ -155,6 +154,8 @@ def source_group(relative: Path) -> str | None:
         return "adapters"
     if top == "adapters" and relative.name == "authoring.rs":
         return "authoring_adapters"
+    if top == "adapters" and relative.name == "presentation.rs":
+        return "authoring_adapters"
     if top == "shape" and relative.name in {"qualification.rs", "qualification_runtime.rs"}:
         return "tools"
     return MODULE_GROUP.get(top if len(relative.parts) > 1 else relative.stem)
@@ -223,6 +224,15 @@ def check(root: Path) -> list[str]:
                     f"(crate::{module})"
                 )
                 continue
+            if relative.as_posix() == "app_controller/snapshot.rs" and module in {
+                "builtin_operators",
+                "shape",
+            }:
+                errors.append(
+                    f"{relative}: snapshot must use the application presentation registry "
+                    f"instead of crate::{module}"
+                )
+                continue
             target = MODULE_GROUP.get(module)
             if target is None or target == owner or target in ALLOWED[owner]:
                 continue
@@ -253,6 +263,10 @@ def self_test() -> list[str]:
             {"inspection.rs": "use crate::scheme_config::ExpressionValue;\n"},
             True,
         ),
+        "snapshot cannot depend on builtin projectors": (
+            {"app_controller/snapshot.rs": "use crate::builtin_operators::color_mean_match;\n"},
+            True,
+        ),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
         "comments and strings ignored": (
             {"domain.rs": '// crate::gui::View\nconst TEXT: &str = "crate::gui::View";\n'},
@@ -267,7 +281,9 @@ def self_test() -> list[str]:
             src = root / "src"
             src.mkdir(parents=True)
             for relative, contents in files.items():
-                (src / relative).write_text(contents, encoding="utf-8")
+                destination = src / relative
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_text(contents, encoding="utf-8")
             errors = check(root)
             if bool(errors) != should_fail:
                 outcome = "failed" if errors else "passed"

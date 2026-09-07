@@ -42,10 +42,23 @@ impl PartialEq for ParameterContract {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OperatorEditorCapability {
+    ColorMeanMatch,
+    ShapeTemplateMatch,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OperatorAuthoringCapability {
+    ColorTarget,
+    ShapeTemplate,
+}
 #[derive(Clone, Debug, PartialEq)]
 pub struct OperatorConfigDescriptor {
     pub operator_id: OperatorId,
     pub editor_display_name: String,
+    pub editor_capability: Option<OperatorEditorCapability>,
+    pub authoring_capability: Option<OperatorAuthoringCapability>,
     pub parameter_contract: ParameterContract,
     pub stage_output_type: StageOutputType,
     pub stage_output_fields: Vec<StageOutputFieldDescriptor>,

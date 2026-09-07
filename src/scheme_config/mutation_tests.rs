@@ -31,6 +31,8 @@ fn registry() -> Registry {
         OperatorConfigDescriptor {
             operator_id: oid("bool_op"),
             editor_display_name: "Bool".into(),
+            editor_capability: None,
+            authoring_capability: None,
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Bool,
                 schema_error_mapper: None,
@@ -50,6 +52,8 @@ fn registry() -> Registry {
         OperatorConfigDescriptor {
             operator_id: oid("ref_op"),
             editor_display_name: "Reference".into(),
+            editor_capability: None,
+            authoring_capability: None,
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![ParameterField {

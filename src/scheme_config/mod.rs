@@ -11,7 +11,8 @@ pub mod validation;
 
 pub use codec::{ConfigDecodeError, decode, encode};
 pub use descriptor::{
-    OperatorConfigDescriptor, OperatorConfigRegistry, OperatorDescriptorCatalog, ParameterContract,
+    OperatorAuthoringCapability, OperatorConfigDescriptor, OperatorConfigRegistry,
+    OperatorDescriptorCatalog, OperatorEditorCapability, ParameterContract,
     ParameterValidationError, ParameterValidationRule,
 };
 pub use error::*;

@@ -395,6 +395,12 @@ pub fn descriptor() -> OperatorDescriptor {
         config: OperatorConfigDescriptor {
             operator_id: OperatorId::new(OPERATOR_ID).unwrap(),
             editor_display_name: "轮廓模板匹配".into(),
+            editor_capability: Some(
+                crate::scheme_config::OperatorEditorCapability::ShapeTemplateMatch,
+            ),
+            authoring_capability: Some(
+                crate::scheme_config::OperatorAuthoringCapability::ShapeTemplate,
+            ),
                 parameter_contract,
             stage_output_type: output_contract.stage_output_type.clone(),
             stage_output_fields: output_contract.stage_output_fields.clone(),

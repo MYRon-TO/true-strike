@@ -49,6 +49,8 @@ fn registry() -> Registry {
     let empty = |operator_id: &str| OperatorConfigDescriptor {
         operator_id: OperatorId::new(operator_id).unwrap(),
         editor_display_name: operator_id.into(),
+        editor_capability: None,
+        authoring_capability: None,
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object { fields: vec![] },
             schema_error_mapper: None,
@@ -62,6 +64,8 @@ fn registry() -> Registry {
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("color_mean_match").unwrap(),
             editor_display_name: "Color".into(),
+            editor_capability: None,
+            authoring_capability: None,
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![
@@ -88,6 +92,8 @@ fn registry() -> Registry {
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("source").unwrap(),
             editor_display_name: "Source".into(),
+            editor_capability: None,
+            authoring_capability: None,
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object { fields: vec![] },
                 schema_error_mapper: None,
@@ -103,6 +109,8 @@ fn registry() -> Registry {
         OperatorConfigDescriptor {
             operator_id: OperatorId::new("consumer").unwrap(),
             editor_display_name: "Consumer".into(),
+            editor_capability: None,
+            authoring_capability: None,
             parameter_contract: ParameterContract {
                 schema: ParameterSchema::Object {
                     fields: vec![field(

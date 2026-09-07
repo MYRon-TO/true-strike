@@ -42,6 +42,7 @@ fn harness(factory: Arc<dyn CameraDeviceFactory>) -> Harness {
             Arc::new(SharedColorExtraction),
             Arc::new(SharedShapeExtraction),
         )),
+        Arc::new(crate::adapters::presentation::builtin_registry()),
         projection_rx,
         events_rx,
         None,

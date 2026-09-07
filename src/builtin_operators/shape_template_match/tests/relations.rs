@@ -388,6 +388,8 @@ fn mutation_and_complete_config_validation_use_the_same_parameter_contract() {
     let registry = Registry(OperatorConfigDescriptor {
         operator_id: operator_id.clone(),
         editor_display_name: "Shape".into(),
+        editor_capability: None,
+        authoring_capability: None,
         parameter_contract: parameter_contract(),
         stage_output_type: StageOutputType(STAGE_OUTPUT_TYPE.into()),
         stage_output_fields: vec![],

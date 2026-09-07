@@ -162,6 +162,7 @@ pub(super) async fn run_shutdown(
         CameraActorProjection::Stopped,
         &InspectionActorProjection::Idle,
         CommandStatus::Idle,
+        &crate::application::presentation::OperatorPresentationRegistry::default(),
     ));
     for waiter in waiters {
         waiter
@@ -247,6 +248,7 @@ fn publish_shutdown_snapshot(
         *camera_projection.borrow(),
         &inspection_projection.borrow(),
         CommandStatus::Idle,
+        &crate::application::presentation::OperatorPresentationRegistry::default(),
     ));
 }
 

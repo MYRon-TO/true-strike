@@ -85,6 +85,7 @@ async fn start_application_with_camera_factory_inner(
         config.inspection_cancellation_grace_period,
     ));
     let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(&registry));
+    let presentation_registry = Arc::new(crate::adapters::presentation::builtin_registry());
     let plan_builder = Arc::new(InspectionPlanBuilder::new(Arc::clone(&registry)));
     let scheme_manager = SchemeManager::new(plan_builder);
     let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
@@ -115,6 +116,7 @@ async fn start_application_with_camera_factory_inner(
         latest_frame.clone(),
         inspection_handle.client,
         Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
+        presentation_registry,
         inspection_projection,
         inspection_handle.events,
         {

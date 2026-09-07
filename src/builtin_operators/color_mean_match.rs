@@ -281,6 +281,10 @@ pub fn descriptor() -> OperatorDescriptor {
         config: OperatorConfigDescriptor {
             operator_id: operator_id(),
             editor_display_name: "ROI 颜色均值匹配".into(),
+            editor_capability: Some(crate::scheme_config::OperatorEditorCapability::ColorMeanMatch),
+            authoring_capability: Some(
+                crate::scheme_config::OperatorAuthoringCapability::ColorTarget,
+            ),
             parameter_contract,
             stage_output_type: output_contract.stage_output_type.clone(),
             stage_output_fields: output_contract.stage_output_fields.clone(),

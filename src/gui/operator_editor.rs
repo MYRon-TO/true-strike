@@ -166,11 +166,15 @@ mod tests {
             OperatorEditorEntry {
                 operator_id: operator_id("shape_template_match"),
                 display_name: "先显示轮廓".into(),
+                editor_capability: None,
+                authoring_capability: None,
                 decision_fields: vec![],
             },
             OperatorEditorEntry {
                 operator_id: operator_id("future_operator"),
                 display_name: "未来算子".into(),
+                editor_capability: None,
+                authoring_capability: None,
                 decision_fields: vec![],
             },
         ]);

@@ -21,6 +21,8 @@ fn descriptor() -> OperatorConfigDescriptor {
     OperatorConfigDescriptor {
         operator_id: OperatorId::new("consumer").unwrap(),
         editor_display_name: "Consumer".into(),
+        editor_capability: None,
+        authoring_capability: None,
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object {
                 fields: vec![ParameterField {

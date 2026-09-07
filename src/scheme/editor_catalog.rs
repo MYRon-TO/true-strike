@@ -4,7 +4,10 @@ use crate::domain::id::{DecisionFieldId, OperatorId};
 
 use super::ExpressionType;
 use super::registry::OperatorRegistry;
-use crate::scheme_config::{OperatorConfigDescriptor, OperatorDescriptorCatalog};
+use crate::scheme_config::{
+    OperatorAuthoringCapability, OperatorConfigDescriptor, OperatorDescriptorCatalog,
+    OperatorEditorCapability,
+};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct OperatorEditorDecisionField {
@@ -16,6 +19,8 @@ pub struct OperatorEditorDecisionField {
 pub struct OperatorEditorEntry {
     pub operator_id: OperatorId,
     pub display_name: String,
+    pub editor_capability: Option<OperatorEditorCapability>,
+    pub authoring_capability: Option<OperatorAuthoringCapability>,
     pub decision_fields: Vec<OperatorEditorDecisionField>,
 }
 
@@ -51,6 +56,8 @@ impl OperatorEditorCatalog {
         OperatorEditorEntry {
             operator_id: descriptor.operator_id.clone(),
             display_name: descriptor.editor_display_name.clone(),
+            editor_capability: descriptor.editor_capability,
+            authoring_capability: descriptor.authoring_capability,
             decision_fields,
         }
     }
@@ -107,6 +114,8 @@ mod tests {
             config: OperatorConfigDescriptor {
                 operator_id,
                 editor_display_name: display_name.into(),
+                editor_capability: None,
+                authoring_capability: None,
                 parameter_contract: ParameterContract {
                     schema: ParameterSchema::Bool,
                     schema_error_mapper: None,
@@ -229,6 +238,22 @@ mod tests {
         );
         let shape = entries[1];
         assert_eq!(shape.display_name, "轮廓模板匹配");
+        assert_eq!(
+            entries[0].editor_capability,
+            Some(OperatorEditorCapability::ColorMeanMatch)
+        );
+        assert_eq!(
+            entries[0].authoring_capability,
+            Some(OperatorAuthoringCapability::ColorTarget)
+        );
+        assert_eq!(
+            shape.editor_capability,
+            Some(OperatorEditorCapability::ShapeTemplateMatch)
+        );
+        assert_eq!(
+            shape.authoring_capability,
+            Some(OperatorAuthoringCapability::ShapeTemplate)
+        );
         assert_eq!(
             shape
                 .decision_fields

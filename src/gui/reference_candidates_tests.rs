@@ -40,6 +40,8 @@ fn catalog_with_operators(operators: Vec<TestOperator>) -> OperatorEditorCatalog
             .map(|(operator_id, display_name, fields)| OperatorEditorEntry {
                 operator_id: OperatorId::new(operator_id).unwrap(),
                 display_name: display_name.into(),
+                editor_capability: None,
+                authoring_capability: None,
                 decision_fields: fields
                     .into_iter()
                     .map(|(field_id, value_type)| OperatorEditorDecisionField {

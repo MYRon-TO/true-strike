@@ -69,6 +69,8 @@ pub(crate) fn full_descriptor(id_value: &str) -> OperatorDescriptor {
     let config = OperatorConfigDescriptor {
         operator_id,
         editor_display_name: format!("Display {id_value}"),
+        editor_capability: None,
+        authoring_capability: None,
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Bool,
             schema_error_mapper: None,

@@ -119,6 +119,8 @@ fn registry() -> Registry {
     Registry(OperatorConfigDescriptor {
         operator_id: OperatorId::new("codec_operator").unwrap(),
         editor_display_name: "Codec".into(),
+        editor_capability: None,
+        authoring_capability: None,
         parameter_contract: ParameterContract {
             schema: ParameterSchema::Object {
                 fields: vec![
