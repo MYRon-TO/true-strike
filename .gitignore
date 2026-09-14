@@ -5,3 +5,5 @@ tmp
 AGENTS.md
 /.pi
 /result
+
+__pycache__
