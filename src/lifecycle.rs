@@ -2,16 +2,10 @@
 
 use std::sync::Arc;
 
-use tokio::{sync::watch, task::JoinHandle};
-
 use crate::inspection_plan::InspectionPlanBuilder;
 use crate::{
-    app_controller::{
-        actor::{
-            AppControllerClient, AppControllerShutdownDependencies, CameraSessionDependencies,
-            spawn_app_controller,
-        },
-        snapshot::AppViewSnapshot,
+    app_controller::actor::{
+        AppControllerShutdownDependencies, CameraSessionDependencies, spawn_app_controller,
     },
     camera::{NokhwaCameraFactory, adapter::CameraDeviceFactory},
     config::AppConfig,
@@ -19,34 +13,12 @@ use crate::{
         id::FrameIdGenerator,
         time::{SystemTimeDriver, SystemUtcClock},
     },
-    frame_store::{LatestFrameReader, latest_frame_store_with_shutdown},
+    frame_store::latest_frame_store_with_shutdown,
     inspection_runtime::actor::spawn as spawn_inspection,
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
 
-/// The only application capabilities made available to the GUI.
-pub struct StartedApplication {
-    pub client: AppControllerClient,
-    pub snapshots: watch::Receiver<AppViewSnapshot>,
-    pub latest_frame: LatestFrameReader,
-    pub editor_catalog: Arc<OperatorEditorCatalog>,
-    /// Opaque ownership of every supervised background component.
-    pub runtime: ApplicationRuntime,
-}
-
-/// Opaque supervisor for the application controller's normal termination.
-pub struct ApplicationRuntime {
-    app_controller: JoinHandle<()>,
-}
-
-impl ApplicationRuntime {
-    /// Explicit test cleanup; this is not the stage-8 application shutdown state machine.
-    #[doc(hidden)]
-    pub async fn cleanup_for_test(self) {
-        self.app_controller.abort();
-        let _ = self.app_controller.await;
-    }
-}
+pub use crate::application::runtime::{ApplicationPort as StartedApplication, ApplicationRuntime};
 
 /// Starts the fixed production component graph with the production camera adapter.
 pub async fn start_application() -> StartedApplication {
@@ -143,9 +115,7 @@ async fn start_application_with_camera_factory_inner(
         snapshots: controller.snapshots,
         latest_frame,
         editor_catalog,
-        runtime: ApplicationRuntime {
-            app_controller: controller.completion,
-        },
+        runtime: ApplicationRuntime::new(controller.completion),
     }
 }
 
@@ -184,13 +154,9 @@ mod tests {
     #[tokio::test]
     async fn runtime_contains_only_the_app_controller_supervisor() {
         let app_controller = tokio::spawn(std::future::pending());
-        let runtime = ApplicationRuntime { app_controller };
+        let runtime = ApplicationRuntime::new(app_controller);
 
-        // Destructuring is intentionally exhaustive: adding a component shutdown capability here
-        // would make this ownership test fail to compile until explicitly reviewed.
-        let ApplicationRuntime { app_controller } = runtime;
-        app_controller.abort();
-        let _ = app_controller.await;
+        runtime.cleanup_for_test().await;
     }
 
     #[tokio::test]

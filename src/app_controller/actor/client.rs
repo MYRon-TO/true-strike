@@ -181,6 +181,12 @@ pub struct AppControllerClient {
 }
 
 impl AppControllerClient {
+    #[cfg(test)]
+    pub(crate) fn disconnected_for_test() -> Self {
+        let (mailbox, receiver) = mpsc::channel(1);
+        drop(receiver);
+        Self { mailbox }
+    }
     pub async fn confirm_color_for_insert(
         &self,
         request: crate::application::authoring::ConfirmAuthoring,
