@@ -3,8 +3,8 @@
 ## 1. 状态
 
 - 计划状态：已审查，可执行
-- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1～WU5.4 已完成，CP4 修复后待独立复审
-- 独立审查：CP3 通过；CP4 原审查存在阻塞项，修复后待复审，尚未通过
+- 实施状态：阶段 1～5、CP1～CP4 已完成；阶段 6 待执行
+- 独立审查：CP4 修复提交 `c609091` 获 OK with notes，主执行者复验自动门禁通过；用户 GUI 回执已记录，修复后 GUI 回归纳入 WU8.3
 - 目标依据：[`../README.md`](../README.md)
 - 正式行为依据：`docs/core/Architecture.md`、`docs/core/Contract.md`、`docs/core/Contract/SystemInvariants.md`
 - 本目录只定义实施工作，不包含代码实现。
@@ -89,7 +89,7 @@
 | CP1 | 阶段 1 后 | 测试真实性、Camera happens-before、依赖基线 |
 | CP2 | 阶段 2 后 | 低层契约、wire/bit 语义、取消和 artifact |
 | CP3 | 阶段 4 后 | 配置/算子/Plan/Runtime 单向依赖 |
-| CP4 | 阶段 5 后 | authoring、身份权威、预览投影与 GUI 消费；原审查阻塞，修复后待复审 |
+| CP4 | 阶段 5 后 | 已通过；authoring、身份权威、预览投影与 GUI 消费；非阻塞项见阶段 5 审查记录 |
 | CP5 | 阶段 6 后 | ApplicationPort、唯一 bootstrap、关机所有权 |
 | CP6 | 阶段 7 后 | Cargo 边界、公开 API、依赖和工具隔离 |
 | Final | 阶段 8 后 | 全目标、行为等价、用户回执和文档 |
