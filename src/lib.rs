@@ -8,7 +8,7 @@ pub mod builtin_operators;
 pub mod camera;
 pub mod config;
 pub mod domain;
-pub mod execution_contracts;
+pub use true_strike_domain::execution_contracts;
 pub mod frame_store;
 pub mod gui;
 pub mod inspection;

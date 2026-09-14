@@ -351,79 +351,110 @@ def operator_id_boundary_errors(relative: Path, owner: str, source: str) -> list
 
 
 def check(root: Path) -> list[str]:
-    src = root / "src"
+    source_sets = [
+        (root / "src", None, None, Path()),
+        (
+            root / "crates/true-strike-domain/src",
+            "domain",
+            "domain",
+            Path("crates/true-strike-domain/src"),
+        ),
+        (
+            root / "crates/true-strike-vision/src",
+            "vision",
+            "shape",
+            Path("crates/true-strike-vision/src"),
+        ),
+    ]
     errors: list[str] = []
-    if not src.is_dir():
-        return [f"source directory does not exist: {src}"]
-    for path, relative in production_files(src):
-        owner = source_group(relative)
-        if owner is None:
-            top = relative.parts[0] if len(relative.parts) > 1 else relative.stem
-            errors.append(
-                f"{relative}: unknown production module '{top}'; add it to MODULE_GROUP"
-            )
+    if not source_sets[0][0].is_dir():
+        return [f"source directory does not exist: {source_sets[0][0]}"]
+    for src, forced_owner, forced_module, display_prefix in source_sets:
+        if not src.is_dir():
             continue
-        source_module = relative.parts[0] if len(relative.parts) > 1 else relative.stem
-        source = production_source(path.read_text(encoding="utf-8"))
-        if owner == "gui":
-            errors.extend(gui_boundary_errors(relative, source))
-            errors.extend(gui_camera_boundary_errors(relative, source))
-        errors.extend(composition_boundary_errors(relative, owner, source_module, source))
-        errors.extend(operator_id_boundary_errors(relative, owner, source))
-        for module in sorted(referenced_modules(source)):
-            # These are distinct logical boundaries even though both map to the
-            # phase-7 domain crate group. Do not let same-group mapping hide a
-            # reverse dependency from domain into execution contracts.
-            if source_module == "domain" and module == "execution_contracts":
+        for path, local_relative in production_files(src):
+            relative = display_prefix / local_relative
+            owner = forced_owner or source_group(local_relative)
+            if owner is None:
+                top = (
+                    local_relative.parts[0]
+                    if len(local_relative.parts) > 1
+                    else local_relative.stem
+                )
                 errors.append(
-                    f"{relative}: domain must not depend on execution_contracts "
-                    "(crate::execution_contracts)"
+                    f"{relative}: unknown production module '{top}'; add it to MODULE_GROUP"
                 )
                 continue
-            if source_module == "execution_contracts" and module in {
-                "scheme",
-                "shape",
-                "inspection",
-                "app_controller",
-                "camera",
-                "config",
-                "frame_store",
-                "gui",
-                "lifecycle",
-                "logging",
-                "runtime",
+            source_module = forced_module or (
+                local_relative.parts[0]
+                if len(local_relative.parts) > 1
+                else local_relative.stem
+            )
+            if forced_owner == "domain" and local_relative.name in {
+                "execution_contracts.rs",
+                "descriptor.rs",
             }:
-                errors.append(
-                    f"{relative}: execution_contracts must not depend on {module} "
-                    f"(crate::{module})"
-                )
-                continue
-            if source_module == "inspection" and module in {
-                "scheme_config",
-                "builtin_operators",
-                "shape",
-                "config",
-            }:
-                errors.append(
-                    f"{relative}: inspection runtime must not depend on {module} "
-                    f"(crate::{module})"
-                )
-                continue
-            if relative.as_posix() == "app_controller/snapshot.rs" and module in {
-                "builtin_operators",
-                "shape",
-            }:
-                errors.append(
-                    f"{relative}: snapshot must use the application presentation registry "
-                    f"instead of crate::{module}"
-                )
-                continue
-            target = MODULE_GROUP.get(module)
-            if target is None or target == owner or target in ALLOWED[owner]:
-                continue
-            key = (relative.as_posix(), module)
-            if key not in BASELINE_EXCEPTIONS:
-                errors.append(f"{relative}: {owner} must not depend on {target} (crate::{module})")
+                source_module = "execution_contracts"
+            source = production_source(path.read_text(encoding="utf-8"))
+            if owner == "gui":
+                errors.extend(gui_boundary_errors(relative, source))
+                errors.extend(gui_camera_boundary_errors(relative, source))
+            errors += composition_boundary_errors(relative, owner, source_module, source)
+            errors.extend(operator_id_boundary_errors(relative, owner, source))
+            for module in sorted(referenced_modules(source)):
+                # These are distinct logical boundaries even though both map to the
+                # phase-7 domain crate group. Do not let same-group mapping hide a
+                # reverse dependency from domain into execution contracts.
+                if source_module == "domain" and module == "execution_contracts":
+                    errors.append(
+                        f"{relative}: domain must not depend on execution_contracts "
+                        "(crate::execution_contracts)"
+                    )
+                    continue
+                if source_module == "execution_contracts" and module in {
+                    "scheme",
+                    "shape",
+                    "inspection",
+                    "app_controller",
+                    "camera",
+                    "config",
+                    "frame_store",
+                    "gui",
+                    "lifecycle",
+                    "logging",
+                    "runtime",
+                }:
+                    errors.append(
+                        f"{relative}: execution_contracts must not depend on {module} "
+                        f"(crate::{module})"
+                    )
+                    continue
+                if source_module == "inspection" and module in {
+                    "scheme_config",
+                    "builtin_operators",
+                    "shape",
+                    "config",
+                }:
+                    errors.append(
+                        f"{relative}: inspection runtime must not depend on {module} "
+                        f"(crate::{module})"
+                    )
+                    continue
+                if local_relative.as_posix() == "app_controller/snapshot.rs" and module in {
+                    "builtin_operators",
+                    "shape",
+                }:
+                    errors.append(
+                        f"{relative}: snapshot must use the application presentation registry "
+                        f"instead of crate::{module}"
+                    )
+                    continue
+                target = MODULE_GROUP.get(module)
+                if target is None or target == owner or target in ALLOWED[owner]:
+                    continue
+                key = (local_relative.as_posix(), module)
+                if key not in BASELINE_EXCEPTIONS:
+                    errors += [f"{relative}: {owner} must not depend on {target} (crate::{module})"]
     return errors
 
 

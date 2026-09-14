@@ -1,6 +1,6 @@
 //! Runtime-neutral declarative descriptor values.
 
-use crate::domain::id::ParameterFieldId;
+use crate::id::ParameterFieldId;
 
 use super::{ExpressionType, FiniteF64, StageOutputType};
 

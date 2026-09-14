@@ -1,11 +1,6 @@
-//! Shape prototype support that is not registered as an executable operator.
+//! Transitional root namespace for production vision APIs and qualification tooling.
 
-pub mod codec;
-pub mod distance;
-pub mod matching;
-pub mod netpbm;
-pub mod preprocess;
-pub mod template;
+pub use true_strike_vision::{codec, distance, matching, netpbm, preprocess, template};
 
 pub mod qualification;
 pub mod qualification_runtime;

@@ -30,12 +30,11 @@ macro_rules! text_identifier {
                 Ok(Self(value))
             }
 
-            /// Materializes a decoded lexeme before domain validation.
-            #[allow(
-                dead_code,
-                reason = "used by the strict decoder added in the next planned step"
-            )]
-            pub(crate) fn from_unchecked_lexeme(value: impl Into<String>) -> Self {
+            /// Materializes a decoded lexeme without changing it.
+            ///
+            /// Callers must run domain validation with [`Self::is_valid`] before accepting
+            /// the value into a validated configuration.
+            pub fn from_unchecked_lexeme(value: impl Into<String>) -> Self {
                 Self(value.into())
             }
 
@@ -162,7 +161,7 @@ mod tests {
     }
 
     #[test]
-    fn unchecked_lexemes_are_crate_private_and_preserve_input_for_later_validation() {
+    fn unchecked_lexemes_preserve_input_for_later_validation() {
         let value = SchemeId::from_unchecked_lexeme(" Invalid ");
         assert_eq!(value.as_str(), " Invalid ");
         assert!(!value.is_valid());

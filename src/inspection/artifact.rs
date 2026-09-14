@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::domain::frame::Frame;
-use crate::execution_contracts::{CancellationObserver, ErasedKey};
+use crate::execution_contracts::CancellationObserver;
 
 pub use crate::execution_contracts::{
     ArtifactKey, ArtifactKind, ArtifactParameter, ArtifactType, BoundArtifactKey,
@@ -13,14 +13,41 @@ pub use crate::execution_contracts::{
     ErasedArtifactOutcome, ErasedArtifactRequest,
 };
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ArtifactCacheKey {
+    kind: ArtifactKind,
+    artifact_type: ArtifactType,
+    parameters: Vec<ArtifactParameter>,
+}
+
+impl From<&BoundArtifactKey> for ArtifactCacheKey {
+    fn from(key: &BoundArtifactKey) -> Self {
+        Self {
+            kind: ArtifactKind::new(key.artifact_kind.clone()),
+            artifact_type: key.artifact_type.clone(),
+            parameters: key.parameters.clone(),
+        }
+    }
+}
+
+impl From<&ErasedArtifactRequest> for ArtifactCacheKey {
+    fn from(request: &ErasedArtifactRequest) -> Self {
+        Self {
+            kind: request.kind().clone(),
+            artifact_type: request.artifact_type().clone(),
+            parameters: request.parameters().to_vec(),
+        }
+    }
+}
+
 /// A capability restricted to one stage's statically bound keys and one Core invocation.
 pub struct TaskArtifactProvider<'a> {
     frame: &'a Frame,
     cancellation: &'a CancellationObserver,
     producers: &'a [DerivedArtifactDescriptor],
-    allowed_keys: Vec<ErasedKey>,
+    allowed_keys: Vec<ArtifactCacheKey>,
     allowed_wrapper_errors: &'a [String],
-    cache: HashMap<ErasedKey, Arc<dyn Any + Send + Sync>>,
+    cache: HashMap<ArtifactCacheKey, Arc<dyn Any + Send + Sync>>,
 }
 
 impl<'a> TaskArtifactProvider<'a> {
@@ -35,14 +62,7 @@ impl<'a> TaskArtifactProvider<'a> {
             frame,
             cancellation,
             producers,
-            allowed_keys: allowed_keys
-                .iter()
-                .map(|key| ErasedKey {
-                    kind: ArtifactKind::new(key.artifact_kind.clone()),
-                    artifact_type: key.artifact_type.clone(),
-                    parameters: key.parameters.clone(),
-                })
-                .collect(),
+            allowed_keys: allowed_keys.iter().map(ArtifactCacheKey::from).collect(),
             allowed_wrapper_errors,
             cache: HashMap::new(),
         }
@@ -56,14 +76,7 @@ impl<'a> TaskArtifactProvider<'a> {
     ) -> StageArtifactProvider<'provider, 'a> {
         StageArtifactProvider {
             provider: self,
-            allowed_keys: allowed_keys
-                .iter()
-                .map(|key| ErasedKey {
-                    kind: ArtifactKind::new(key.artifact_kind.clone()),
-                    artifact_type: key.artifact_type.clone(),
-                    parameters: key.parameters.clone(),
-                })
-                .collect(),
+            allowed_keys: allowed_keys.iter().map(ArtifactCacheKey::from).collect(),
             allowed_wrapper_errors,
         }
     }
@@ -82,7 +95,7 @@ impl<'a> TaskArtifactProvider<'a> {
         request: ErasedArtifactRequest,
         wrapper_error_code: &str,
     ) -> ErasedArtifactOutcome {
-        let erased = request.key;
+        let erased = ArtifactCacheKey::from(&request);
         assert!(
             self.allowed_keys.contains(&erased),
             "undeclared artifact key"
@@ -90,15 +103,16 @@ impl<'a> TaskArtifactProvider<'a> {
         let descriptor = self
             .producers
             .iter()
-            .find(|producer| producer.artifact_kind == erased.kind)
+            .find(|producer| &producer.artifact_kind == request.kind())
             .expect("declared ArtifactKind has no producer");
         assert_eq!(
-            &descriptor.output_type, &erased.artifact_type,
+            &descriptor.output_type,
+            request.artifact_type(),
             "ArtifactType mismatch"
         );
         assert_eq!(
             descriptor.rust_type_id(),
-            request.rust_type_id,
+            request.rust_type_id(),
             "Rust artifact type mismatch"
         );
 
@@ -106,11 +120,11 @@ impl<'a> TaskArtifactProvider<'a> {
             return ErasedArtifactOutcome::Completed(Arc::clone(value));
         }
 
-        match descriptor.produce(self.frame, &erased.parameters, self.cancellation) {
+        match descriptor.produce(self.frame, request.parameters(), self.cancellation) {
             ErasedArtifactOutcome::Completed(value) => {
                 assert_eq!(
                     value.as_ref().type_id(),
-                    request.rust_type_id,
+                    request.rust_type_id(),
                     "producer returned the wrong Rust artifact type"
                 );
                 self.cache.insert(erased, Arc::clone(&value));
@@ -131,7 +145,7 @@ impl<'a> TaskArtifactProvider<'a> {
                     code: wrapper_error_code.into(),
                     diagnostic: format!(
                         "artifact {} failed with {}: {}",
-                        erased.kind.as_str(),
+                        request.kind().as_str(),
                         error.code,
                         error.diagnostic
                     ),
@@ -145,7 +159,7 @@ impl<'a> TaskArtifactProvider<'a> {
 /// A stage-scoped capability over one task provider.
 pub struct StageArtifactProvider<'provider, 'task> {
     provider: &'provider mut TaskArtifactProvider<'task>,
-    allowed_keys: Vec<ErasedKey>,
+    allowed_keys: Vec<ArtifactCacheKey>,
     allowed_wrapper_errors: &'provider [String],
 }
 
@@ -156,7 +170,8 @@ impl crate::execution_contracts::ArtifactProvider for StageArtifactProvider<'_, 
         wrapper_error_code: &str,
     ) -> ErasedArtifactOutcome {
         assert!(
-            self.allowed_keys.contains(&request.key),
+            self.allowed_keys
+                .contains(&ArtifactCacheKey::from(&request)),
             "undeclared artifact key"
         );
         assert!(

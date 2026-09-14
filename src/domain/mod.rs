@@ -1,8 +1,3 @@
-//! Pure domain foundations such as identifiers and time values.
+//! Transitional re-exports of the authoritative domain crate.
 
-pub mod geometry;
-pub mod limits;
-
-pub mod frame;
-pub mod id;
-pub mod time;
+pub use true_strike_domain::{frame, geometry, id, limits, time};

@@ -2,14 +2,14 @@ use super::*;
 use crate::execution_contracts::CancellationTrigger;
 
 use crate::domain::{frame::Frame, id::FrameIdGenerator, time::UtcTimestamp};
-use crate::shape::preprocess::{EDGE_GUARD_PX, ExtractionOutcome, extract_shape_template};
+use crate::preprocess::{EDGE_GUARD_PX, ExtractionOutcome, extract_shape_template};
 use std::{fs, path::Path};
 
 fn fixture_frame(name: &str) -> Frame {
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("tests/fixtures/shape")
+        .join("../../tests/fixtures/shape")
         .join(name);
-    let image = crate::shape::netpbm::parse_netpbm(&fs::read(path).unwrap()).unwrap();
+    let image = crate::netpbm::parse_netpbm(&fs::read(path).unwrap()).unwrap();
     Frame::new(
         FrameIdGenerator::new().next(),
         UtcTimestamp::new(0, 0).unwrap(),

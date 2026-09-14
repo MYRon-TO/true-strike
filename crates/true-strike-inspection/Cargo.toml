@@ -1,0 +1,8 @@
+[package]
+name = "true-strike-inspection"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+true-strike-domain.workspace = true
+true-strike-vision.workspace = true

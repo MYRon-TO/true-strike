@@ -1,0 +1,11 @@
+[package]
+name = "true-strike-bin"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+true-strike-adapters.workspace = true
+true-strike-application.workspace = true
+true-strike-domain.workspace = true
+true-strike-gui.workspace = true
+true-strike-inspection.workspace = true

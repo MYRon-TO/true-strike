@@ -4191,7 +4191,77 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "true-strike-domain",
+ "true-strike-vision",
  "v4l",
+]
+
+[[package]]
+name = "true-strike-adapters"
+version = "0.1.0"
+dependencies = [
+ "true-strike-application",
+ "true-strike-domain",
+]
+
+[[package]]
+name = "true-strike-application"
+version = "0.1.0"
+dependencies = [
+ "true-strike-domain",
+ "true-strike-inspection",
+]
+
+[[package]]
+name = "true-strike-bin"
+version = "0.1.0"
+dependencies = [
+ "true-strike-adapters",
+ "true-strike-application",
+ "true-strike-domain",
+ "true-strike-gui",
+ "true-strike-inspection",
+]
+
+[[package]]
+name = "true-strike-domain"
+version = "0.1.0"
+dependencies = [
+ "tokio",
+]
+
+[[package]]
+name = "true-strike-gui"
+version = "0.1.0"
+dependencies = [
+ "true-strike-application",
+ "true-strike-domain",
+]
+
+[[package]]
+name = "true-strike-inspection"
+version = "0.1.0"
+dependencies = [
+ "true-strike-domain",
+ "true-strike-vision",
+]
+
+[[package]]
+name = "true-strike-tools"
+version = "0.1.0"
+dependencies = [
+ "true-strike-domain",
+ "true-strike-vision",
+]
+
+[[package]]
+name = "true-strike-vision"
+version = "0.1.0"
+dependencies = [
+ "base64",
+ "crc32fast",
+ "tempfile",
+ "true-strike-domain",
 ]
 
 [[package]]

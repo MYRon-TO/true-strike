@@ -81,7 +81,8 @@ pub enum MatchingOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum MatchingCheckpoint {
+#[doc(hidden)]
+pub enum MatchingCheckpoint {
     SearchCandidates,
     ReverseCandidate,
     BeforeOutput,
@@ -123,7 +124,8 @@ pub fn match_shape_template(
     )
 }
 
-pub(crate) fn match_shape_template_with_hook(
+#[doc(hidden)]
+pub fn match_shape_template_with_hook(
     frame: &Frame,
     roi: NormalizedRoi,
     template: &ShapeTemplate,

@@ -9,7 +9,7 @@ use crate::scheme::registry::{
 };
 use crate::scheme::{FiniteF64, ParameterValue, apply_draft_mutation};
 use crate::shape::codec::TemplateCodecError;
-use crate::shape::template::{EdgePoint, ShapeTemplate, TemplateError, calculate_integrity};
+use crate::shape::template::{EdgePoint, ShapeTemplate, TemplateError};
 
 fn f(value: f64) -> ParameterValue {
     ParameterValue::Float64(FiniteF64::new(value).unwrap())
@@ -22,6 +22,22 @@ fn points(count: usize, width: u16) -> Vec<EdgePoint> {
             y: (index / usize::from(width)) as u16,
         })
         .collect()
+}
+
+/// Builds integrity-correct malformed wire fixtures so semantic error ordering remains tested.
+fn fixture_integrity(width: u16, height: u16, points: &[EdgePoint]) -> u32 {
+    let mut crc = crc32fast::Hasher::new();
+    crc.update(b"TSST");
+    crc.update(&1_u16.to_le_bytes());
+    crc.update(&width.to_le_bytes());
+    crc.update(&height.to_le_bytes());
+    crc.update(b"roi_pixel_top_left_v1");
+    crc.update(&(points.len() as u32).to_le_bytes());
+    for point in points {
+        crc.update(&point.x.to_le_bytes());
+        crc.update(&point.y.to_le_bytes());
+    }
+    crc.finalize()
 }
 
 fn encoded_template(width: u16, height: u16, count: usize) -> ParameterValue {
@@ -134,7 +150,7 @@ fn reseal_raw(value: &mut ParameterValue, raw: &[u8], count: usize) {
         })
         .collect::<Vec<_>>();
     *template_field_mut(value, 6) =
-        ParameterValue::String(format!("{:08x}", calculate_integrity(1280, 720, &decoded)));
+        ParameterValue::String(format!("{:08x}", fixture_integrity(1280, 720, &decoded)));
 }
 
 #[test]

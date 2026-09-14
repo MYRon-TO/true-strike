@@ -1,0 +1,8 @@
+[package]
+name = "true-strike-adapters"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+true-strike-application.workspace = true
+true-strike-domain.workspace = true

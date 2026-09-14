@@ -1,9 +1,10 @@
 //! Neutral values shared by scheme configuration and inspection execution.
 
+#[path = "descriptor.rs"]
 pub mod descriptor;
 pub use descriptor::{FloatBound, ParameterField, ParameterSchema};
 
-use crate::domain::{
+use crate::{
     frame::Frame,
     id::{StageId, StageOutputFieldId},
 };
@@ -228,7 +229,7 @@ pub enum Visualization {
 
 // Cancellation and operator execution capabilities live here so domain clients do not
 // depend on the inspection runtime.
-use crate::domain::id::{DecisionFieldId, ParameterFieldId};
+use crate::id::{DecisionFieldId, ParameterFieldId};
 use std::any::{Any, TypeId};
 use std::marker::PhantomData;
 use std::sync::{
@@ -561,7 +562,8 @@ impl DerivedArtifactDescriptor {
         }
     }
 
-    pub(crate) fn produce(
+    #[doc(hidden)]
+    pub fn produce(
         &self,
         frame: &Frame,
         parameters: &[ArtifactParameter],
@@ -570,7 +572,8 @@ impl DerivedArtifactDescriptor {
         self.producer.produce(frame, parameters, cancellation)
     }
 
-    pub(crate) fn rust_type_id(&self) -> TypeId {
+    #[doc(hidden)]
+    pub fn rust_type_id(&self) -> TypeId {
         self.producer.rust_type_id()
     }
 }
@@ -602,6 +605,26 @@ impl ErasedArtifactRequest {
             },
             rust_type_id: TypeId::of::<T>(),
         }
+    }
+
+    #[must_use]
+    pub fn kind(&self) -> &ArtifactKind {
+        &self.key.kind
+    }
+
+    #[must_use]
+    pub fn artifact_type(&self) -> &ArtifactType {
+        &self.key.artifact_type
+    }
+
+    #[must_use]
+    pub fn parameters(&self) -> &[ArtifactParameter] {
+        &self.key.parameters
+    }
+
+    #[must_use]
+    pub fn rust_type_id(&self) -> TypeId {
+        self.rust_type_id
     }
 }
 
@@ -760,7 +783,7 @@ pub fn assert_visualization_contract(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp};
+    use crate::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp};
 
     fn frame() -> Frame {
         Frame::new(

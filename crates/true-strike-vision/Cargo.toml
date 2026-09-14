@@ -1,0 +1,12 @@
+[package]
+name = "true-strike-vision"
+version.workspace = true
+edition.workspace = true
+
+[dependencies]
+base64.workspace = true
+crc32fast.workspace = true
+true-strike-domain.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
