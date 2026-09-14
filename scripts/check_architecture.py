@@ -18,7 +18,7 @@ ALLOWED = {
     "adapters": {"domain", "application"},
     "authoring_adapters": {"domain", "application", "inspection", "vision"},
     "gui": {"domain", "application"},
-    "bin": {"application", "adapters", "authoring_adapters", "inspection", "gui"},
+    "bin": {"domain", "application", "adapters", "authoring_adapters", "inspection", "gui"},
     "tools": {"domain", "vision", "inspection", "application", "adapters", "gui", "bin"},
 }
 
@@ -39,7 +39,7 @@ MODULE_GROUP = {
     "frame_store": "application",
     "runtime": "application",
     "gui": "gui",
-    "lifecycle": "bin",
+    "bootstrap": "bin",
     "logging": "bin",
 }
 
@@ -58,9 +58,7 @@ BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
         ("gui/result_views.rs", "inspection"),
         ("gui/roi.rs", "inspection"),
         ("gui/texts.rs", "scheme"),
-        ("gui/update/update_session.rs", "lifecycle"),
-        ("gui.rs", "inspection"), ("gui.rs", "lifecycle"), ("gui.rs", "scheme"),
-        ("lifecycle.rs", "domain"),
+        ("gui.rs", "inspection"), ("gui.rs", "scheme"),
         ("scheme/manager.rs", "runtime"),
     )
 }

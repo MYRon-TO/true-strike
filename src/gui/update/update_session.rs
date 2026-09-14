@@ -2,14 +2,13 @@ use super::*;
 
 pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
-        Message::Start => Task::perform(
-            async {
-                Arc::new(Mutex::new(Some(
-                    crate::lifecycle::start_application().await,
-                )))
-            },
-            Message::Started,
-        ),
+        Message::Start => {
+            let launcher = Arc::clone(&shell.launcher);
+            Task::perform(
+                async move { Arc::new(Mutex::new(Some(launcher.launch().await))) },
+                Message::Started,
+            )
+        }
         Message::Started(started) => {
             let started = started
                 .lock()

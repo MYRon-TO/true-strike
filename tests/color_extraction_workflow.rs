@@ -11,6 +11,8 @@ use true_strike::{
         },
         snapshot::Screen,
     },
+    application::runtime::ApplicationPort,
+    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -19,7 +21,6 @@ use true_strike::{
         presentation::InspectionPresentationOutcome,
         result::{InspectionDecision, MeasurementValue},
     },
-    lifecycle::{StartedApplication, start_application_with_camera_factory},
     scheme::{DraftMutation, FiniteF64, ParameterValue, decode},
 };
 
@@ -81,10 +82,7 @@ fn config(target: [f64; 3], tolerance: [f64; 3]) -> String {
     )
 }
 
-async fn enter(
-    app: &StartedApplication,
-    contents: &str,
-) -> (tempfile::TempDir, std::path::PathBuf) {
+async fn enter(app: &ApplicationPort, contents: &str) -> (tempfile::TempDir, std::path::PathBuf) {
     let directory = support::temp_directory();
     let path = directory.path().join("color.json");
     support::write_utf8(&path, contents).unwrap();
@@ -99,13 +97,13 @@ async fn enter(
     (directory, path)
 }
 
-async fn wait_for_frame(app: &StartedApplication) {
+async fn wait_for_frame(app: &ApplicationPort) {
     while app.latest_frame.latest().is_none() {
         tokio::task::yield_now().await;
     }
 }
 
-async fn wait_for_test(app: &mut StartedApplication) {
+async fn wait_for_test(app: &mut ApplicationPort) {
     loop {
         if matches!(&app.snapshots.borrow().screen, Screen::Edit(edit) if edit.presentation.is_some())
         {

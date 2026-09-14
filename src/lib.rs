@@ -3,6 +3,7 @@
 pub(crate) mod adapters;
 pub mod app_controller;
 pub mod application;
+pub mod bootstrap;
 pub mod builtin_operators;
 pub mod camera;
 pub mod config;
@@ -12,7 +13,6 @@ pub mod frame_store;
 pub mod gui;
 pub mod inspection;
 pub mod inspection_plan;
-pub mod lifecycle;
 pub mod logging;
 pub mod runtime;
 pub mod scheme;

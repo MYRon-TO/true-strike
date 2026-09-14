@@ -227,7 +227,7 @@ async fn dispatched_shell() -> (
         false,
     );
     let mut started =
-        crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+        crate::bootstrap::start_application_with_camera_factory(Arc::new(factory)).await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
     while started.snapshots.borrow().lifecycle != ApplicationLifecycle::Running {
@@ -276,7 +276,7 @@ async fn cleanup_shell(mut shell: Shell, barrier: crate::camera::fake::FakeBarri
 #[tokio::test]
 async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice() {
     let (factory, receipts) = crate::camera::fake::FakeCameraFactory::scripted([], false);
-    let started = crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+    let started = crate::bootstrap::start_application_with_camera_factory(Arc::new(factory)).await;
     let snapshot = started.snapshots.borrow().clone();
     let mut shell = Shell {
         candidate_path: Some(std::path::PathBuf::from("selected.json")),

@@ -9,11 +9,12 @@ use true_strike::{
         snapshot::{CameraStatus, Screen},
         state::ApplicationLifecycle,
     },
+    application::runtime::ApplicationPort,
+    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
     domain::time::UtcClock,
-    lifecycle::start_application_with_camera_factory,
 };
 
 const VALID_EMPTY: &str = r#"{
@@ -25,7 +26,7 @@ const VALID_EMPTY: &str = r#"{
   "decision_rule": {"kind": "always_pass"}
 }"#;
 
-async fn enter_edit_mode(application: &true_strike::lifecycle::StartedApplication) {
+async fn enter_edit_mode(application: &ApplicationPort) {
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), VALID_EMPTY).unwrap();
     assert!(matches!(

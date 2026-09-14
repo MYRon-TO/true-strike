@@ -33,7 +33,7 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
         false,
     );
     let mut application =
-        crate::lifecycle::start_application_with_camera_factory(Arc::new(factory)).await;
+        crate::bootstrap::start_application_with_camera_factory(Arc::new(factory)).await;
     let config = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(config.path(), VALID_EMPTY).unwrap();
     assert!(matches!(
@@ -186,7 +186,7 @@ async fn shutdown_from(origin: ShutdownOrigin) {
     );
     let (stage_tx, mut stages) = mpsc::unbounded_channel();
     let mut application =
-        crate::lifecycle::start_application_with_camera_factory_and_shutdown_receipts(
+        crate::bootstrap::start_application_with_camera_factory_and_shutdown_receipts(
             Arc::new(factory),
             stage_tx,
         )

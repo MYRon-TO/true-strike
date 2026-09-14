@@ -7,6 +7,7 @@ use crate::{
     app_controller::actor::{
         AppControllerShutdownDependencies, CameraSessionDependencies, spawn_app_controller,
     },
+    application::runtime::{ApplicationLauncher, ApplicationPort, ApplicationRuntime},
     camera::{NokhwaCameraFactory, adapter::CameraDeviceFactory},
     config::AppConfig,
     domain::{
@@ -18,39 +19,53 @@ use crate::{
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
 
-pub use crate::application::runtime::{ApplicationPort as StartedApplication, ApplicationRuntime};
+struct ProductionApplicationLauncher {
+    config: AppConfig,
+}
 
-/// Starts the fixed production component graph with the production camera adapter.
-pub async fn start_application() -> StartedApplication {
-    start_application_with_camera_factory(Arc::new(NokhwaCameraFactory::new())).await
+impl ApplicationLauncher for ProductionApplicationLauncher {
+    fn launch(&self) -> crate::application::runtime::ApplicationLaunchFuture {
+        let config = self.config;
+        Box::pin(async move {
+            validate_before_resource_creation(config, || ());
+            let camera_factory = Arc::new(NokhwaCameraFactory::new());
+            start_application_with_config(config, camera_factory, None).await
+        })
+    }
+}
+
+/// Starts iced with the validated fixed production component graph injected as a launcher.
+pub fn run_gui(config: AppConfig) -> iced::Result {
+    validate_before_resource_creation(config, || ());
+    let launcher: Arc<dyn ApplicationLauncher> = Arc::new(ProductionApplicationLauncher { config });
+    crate::gui::run(launcher)
 }
 
 /// Starts the production graph with an injected camera adapter for automated verification.
 ///
-/// The returned capabilities are identical to [`start_application`]; the factory is consumed by
-/// the Camera Actor and never exposed to the GUI.
+/// The factory is consumed by the Camera Actor and is never exposed through the application port.
 pub async fn start_application_with_camera_factory(
     camera_factory: Arc<dyn CameraDeviceFactory>,
-) -> StartedApplication {
-    start_application_with_camera_factory_inner(camera_factory, None).await
+) -> ApplicationPort {
+    start_application_with_config(AppConfig::fixed(), camera_factory, None).await
 }
 
 #[cfg(test)]
 pub(crate) async fn start_application_with_camera_factory_and_shutdown_receipts(
     camera_factory: Arc<dyn CameraDeviceFactory>,
     stage_receipts: tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
-) -> StartedApplication {
-    start_application_with_camera_factory_inner(camera_factory, Some(stage_receipts)).await
+) -> ApplicationPort {
+    start_application_with_config(AppConfig::fixed(), camera_factory, Some(stage_receipts)).await
 }
 
-async fn start_application_with_camera_factory_inner(
+async fn start_application_with_config(
+    config: AppConfig,
     camera_factory: Arc<dyn CameraDeviceFactory>,
     #[cfg(test)] stage_receipts: Option<
         tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
     >,
     #[cfg(not(test))] _stage_receipts: Option<()>,
-) -> StartedApplication {
-    let config = AppConfig::fixed();
+) -> ApplicationPort {
     validate_before_resource_creation(config, || ());
 
     let registry = Arc::new(OperatorRegistry::formal(
@@ -110,7 +125,7 @@ async fn start_application_with_camera_factory_inner(
     );
     controller.wait_until_running().await;
 
-    StartedApplication {
+    ApplicationPort {
         client: controller.client,
         snapshots: controller.snapshots,
         latest_frame,
@@ -124,11 +139,6 @@ fn validate_before_resource_creation<T>(config: AppConfig, create: impl FnOnce()
         .validate()
         .expect("fixed application configuration must be valid before startup");
     create()
-}
-
-/// Starts the validated minimal GUI composition.
-pub fn run_gui() -> iced::Result {
-    crate::gui::run()
 }
 
 #[cfg(test)]
@@ -160,7 +170,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn startup_exposes_formal_editor_catalog() {
+    async fn startup_exposes_formal_editor_catalog_without_accessing_camera_factory() {
         let (factory, receipts) = crate::camera::fake::FakeCameraFactory::scripted([], false);
         let started = start_application_with_camera_factory(Arc::new(factory)).await;
 
@@ -177,7 +187,7 @@ mod tests {
         );
         assert!(
             receipts.try_recv().is_err(),
-            "startup must not create or open a camera session"
+            "startup must neither enumerate nor open a camera session"
         );
 
         started.runtime.cleanup_for_test().await;

@@ -80,7 +80,10 @@ use crate::{
         },
         state::ApplicationLifecycle,
     },
-    application::editing::{EditRequest, EditorValues, OperatorEditorCatalog},
+    application::{
+        editing::{EditRequest, EditorValues, OperatorEditorCatalog},
+        runtime::{ApplicationLauncher, ApplicationPort, ApplicationRuntime},
+    },
     camera::adapter::CameraDeviceSummary,
     domain::{
         frame::Frame,
@@ -92,7 +95,6 @@ use crate::{
         presentation::{InspectionPresentation, InspectionPresentationOutcome},
         result::InspectionDecision,
     },
-    lifecycle::{ApplicationRuntime, StartedApplication},
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -100,6 +102,7 @@ const PREVIEW_MAX_WIDTH: u32 = 960;
 const PREVIEW_MAX_HEIGHT: u32 = 540;
 
 struct Shell {
+    launcher: Arc<dyn ApplicationLauncher>,
     started: Option<GuiRuntime>,
     candidate_path: Option<PathBuf>,
     camera_device_id: Option<String>,
@@ -177,9 +180,10 @@ struct GuiRuntime {
     _runtime: ApplicationRuntime,
 }
 
-impl Default for Shell {
-    fn default() -> Self {
+impl Shell {
+    fn new(launcher: Arc<dyn ApplicationLauncher>) -> Self {
         Self {
+            launcher,
             started: None,
             candidate_path: None,
             camera_device_id: None,
@@ -220,10 +224,37 @@ impl Default for Shell {
     }
 }
 
+#[cfg(test)]
+impl Default for Shell {
+    fn default() -> Self {
+        let launcher: Arc<dyn ApplicationLauncher> = Arc::new(|| async {
+            let (_snapshots_tx, snapshots) = watch::channel(AppViewSnapshot {
+                lifecycle: ApplicationLifecycle::Starting,
+                screen: Screen::Unavailable,
+                camera_status: CameraStatus::Starting,
+                inspection_status: InspectionStatus::Unavailable,
+                command_status: CommandStatus::Idle,
+            });
+            let (_latest_frame_writer, latest_frame) = crate::frame_store::latest_frame_store();
+            let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(
+                &crate::scheme::OperatorRegistry::new(vec![], Duration::from_secs(1)),
+            ));
+            ApplicationPort {
+                client: AppControllerClient::disconnected_for_test(),
+                snapshots,
+                latest_frame,
+                editor_catalog,
+                runtime: ApplicationRuntime::new(tokio::spawn(std::future::pending())),
+            }
+        });
+        Self::new(launcher)
+    }
+}
+
 #[derive(Clone)]
 enum Message {
     Start,
-    Started(Arc<Mutex<Option<StartedApplication>>>),
+    Started(Arc<Mutex<Option<ApplicationPort>>>),
     Refresh,
     Exit,
     WindowClose,
@@ -408,9 +439,14 @@ fn subscription(_shell: &Shell) -> Subscription<Message> {
 }
 
 /// Starts iced; production components are created asynchronously by the first iced task.
-pub fn run() -> iced::Result {
+pub fn run(launcher: Arc<dyn ApplicationLauncher>) -> iced::Result {
     iced::application(
-        || (Shell::default(), Task::done(Message::Start)),
+        move || {
+            (
+                Shell::new(Arc::clone(&launcher)),
+                Task::done(Message::Start),
+            )
+        },
         update,
         view,
     )

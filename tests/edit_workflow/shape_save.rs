@@ -83,7 +83,7 @@ fn shape_config() -> InspectionSchemeConfig {
 }
 
 async fn wait_decision(
-    application: &mut true_strike::lifecycle::StartedApplication,
+    application: &mut true_strike::application::runtime::ApplicationPort,
 ) -> InspectionDecision {
     loop {
         let decision = match &application.snapshots.borrow().screen {

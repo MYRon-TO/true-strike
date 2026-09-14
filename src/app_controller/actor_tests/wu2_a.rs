@@ -77,7 +77,7 @@ impl CameraDeviceFactory for EmptyCameraFactory {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn app_controller_startup_with_no_devices_is_running_home_without_camera_actor_or_open() {
     let factory = Arc::new(EmptyCameraFactory::default());
-    let started = crate::lifecycle::start_application_with_camera_factory(factory.clone()).await;
+    let started = crate::bootstrap::start_application_with_camera_factory(factory.clone()).await;
 
     assert_eq!(
         started.snapshots.borrow().lifecycle,

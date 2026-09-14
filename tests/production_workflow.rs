@@ -10,6 +10,7 @@ use true_strike::{
         },
         snapshot::{InspectionStatus, Screen},
     },
+    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -22,7 +23,6 @@ use true_strike::{
         presentation::InspectionPresentationOutcome,
         result::{Visualization, VisualizationGeometry, VisualizationSemantic},
     },
-    lifecycle::start_application_with_camera_factory,
     scheme::{
         DecisionRule, InspectionSchemeConfig, OperatorRegistry, StageConfig, decode, encode,
         operators::{

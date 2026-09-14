@@ -11,6 +11,7 @@ use true_strike::{
         },
         snapshot::Screen,
     },
+    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -20,7 +21,6 @@ use true_strike::{
         message::InspectionKind, presentation::InspectionPresentationOutcome,
         result::InspectionDecision,
     },
-    lifecycle::start_application_with_camera_factory,
     scheme::{
         ConfigLocation, DecisionRule, DraftMutation, Expression, OperatorRegistry, StageLocation,
         decode, validate_config,
@@ -92,7 +92,9 @@ impl CameraDevice for FakeCamera {
     }
 }
 
-async fn wait_for_test_result(application: &mut true_strike::lifecycle::StartedApplication) {
+async fn wait_for_test_result(
+    application: &mut true_strike::application::runtime::ApplicationPort,
+) {
     loop {
         let ready = matches!(&application.snapshots.borrow().screen,
             Screen::Edit(edit) if edit.presentation.as_ref().is_some_and(|p|

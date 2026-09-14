@@ -11,12 +11,12 @@ use true_strike::{
         },
         snapshot::Screen,
     },
+    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
     domain::id::{DecisionFieldId, StageId},
     domain::time::UtcClock,
-    lifecycle::start_application_with_camera_factory,
     scheme::{DecisionRule, DraftMutation, Expression},
 };
 
