@@ -12,7 +12,8 @@ use true_strike::{
     application::runtime::ApplicationPort,
     bootstrap::start_application_with_camera_factory,
     camera::adapter::{
-        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
+        CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
+        CameraEnumerationError, CameraOpenError, CapturedImage,
     },
     domain::time::UtcClock,
 };
@@ -112,6 +113,18 @@ impl CameraDeviceFactory for ControlledCameraFactory {
     }
 }
 
+struct UnexpectedCameraFactory;
+
+impl CameraDeviceFactory for UnexpectedCameraFactory {
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        panic!("shutdown from the no-camera graph must not enumerate devices");
+    }
+
+    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
+        panic!("shutdown from the no-camera graph must not open a device");
+    }
+}
+
 struct ControlledCamera {
     steps: VecDeque<CaptureStep>,
     close_fails: bool,
@@ -151,6 +164,56 @@ impl CameraDevice for ControlledCamera {
             Ok(())
         }
     }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn no_camera_full_graph_completes_all_shutdown_waiters_after_termination() {
+    let application =
+        start_application_with_camera_factory(Arc::new(UnexpectedCameraFactory)).await;
+
+    let (first, second, third) = tokio::join!(
+        application.client.shutdown(),
+        application.client.shutdown(),
+        application.client.shutdown(),
+    );
+
+    assert_eq!(first, ShutdownCompleted);
+    assert_eq!(second, ShutdownCompleted);
+    assert_eq!(third, ShutdownCompleted);
+    assert_eq!(
+        application.snapshots.borrow().lifecycle,
+        ApplicationLifecycle::Terminated
+    );
+    assert!(matches!(
+        application.snapshots.borrow().screen,
+        Screen::Unavailable
+    ));
+    assert!(application.latest_frame.latest().is_none());
+    application.runtime.join().await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn dropping_completion_guard_still_allows_explicit_shutdown_via_client_and_watch() {
+    let mut application =
+        start_application_with_camera_factory(Arc::new(UnexpectedCameraFactory)).await;
+    drop(application.runtime);
+    assert_eq!(
+        application.snapshots.borrow().lifecycle,
+        ApplicationLifecycle::Running,
+        "dropping completion must not initiate shutdown"
+    );
+
+    assert_eq!(application.client.shutdown().await, ShutdownCompleted);
+    application
+        .snapshots
+        .wait_for(|snapshot| snapshot.lifecycle == ApplicationLifecycle::Terminated)
+        .await
+        .expect("snapshot sender closed before explicit shutdown terminated");
+    assert!(matches!(
+        application.snapshots.borrow().screen,
+        Screen::Unavailable
+    ));
+    assert!(application.latest_frame.latest().is_none());
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -199,7 +262,7 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
     assert!(application.latest_frame.latest().is_none());
     assert!(matches!(retained_snapshot.screen, Screen::Edit(_)));
     assert_eq!(retained_frame.image().pixels(), &[1, 2, 3]);
-    drop(application.runtime);
+    application.runtime.join().await.unwrap();
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -232,5 +295,5 @@ async fn camera_close_failure_panics_and_never_completes_shutdown() {
         application.snapshots.borrow().lifecycle,
         ApplicationLifecycle::Terminated
     );
-    drop(application.runtime);
+    assert!(application.runtime.join().await.unwrap_err().is_panic());
 }

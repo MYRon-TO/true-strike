@@ -116,20 +116,49 @@ mod tests {
 
     #[tokio::test]
     async fn completion_join_waits_for_controller_task() {
-        let runtime = ApplicationRuntime::new(tokio::spawn(async {}));
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
+        let runtime = ApplicationRuntime::new(tokio::spawn(async move {
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+        }));
+        let joining = tokio::spawn(runtime.join());
 
-        assert!(runtime.join().await.is_ok());
+        started_rx.await.unwrap();
+        assert!(
+            !joining.is_finished(),
+            "completion joined before the controller task terminated"
+        );
+        release_tx.send(()).unwrap();
+
+        assert!(joining.await.unwrap().is_ok());
+    }
+
+    #[tokio::test]
+    async fn completion_join_exposes_controller_panic() {
+        let runtime = ApplicationRuntime::new(tokio::spawn(async {
+            panic!("controller failure");
+        }));
+
+        let error = runtime.join().await.unwrap_err();
+
+        assert!(error.is_panic());
     }
 
     #[tokio::test]
     async fn dropping_completion_guard_detaches_without_aborting() {
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let (release_tx, release_rx) = tokio::sync::oneshot::channel();
         let (completed_tx, completed_rx) = tokio::sync::oneshot::channel();
         let runtime = ApplicationRuntime::new(tokio::spawn(async move {
-            tokio::task::yield_now().await;
-            let _ = completed_tx.send(());
+            started_tx.send(()).unwrap();
+            release_rx.await.unwrap();
+            completed_tx.send(()).unwrap();
         }));
 
+        started_rx.await.unwrap();
         drop(runtime);
+        release_tx.send(()).unwrap();
 
         assert_eq!(completed_rx.await, Ok(()));
     }
