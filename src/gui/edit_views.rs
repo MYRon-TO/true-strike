@@ -83,7 +83,7 @@ fn edit_content<'a>(
                 let supported = shell
                     .selected_new_operator
                     .as_ref()
-                    .is_some_and(operator_editor::supports_new_stage);
+                    .is_some_and(|id| operator_editor::supports_new_stage(catalog, id));
                 stage_list = stage_list
                     .push(
                         iced::widget::pick_list(choices, selected, |choice| {

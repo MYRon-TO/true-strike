@@ -15,6 +15,8 @@ OperatorEditorCatalog
 └── entries: OperatorEditorEntry[]
     ├── operator_id: OperatorId
     ├── display_name: String
+    ├── editor_capability: Optional<OperatorEditorCapability>
+    ├── authoring_capability: Optional<OperatorAuthoringCapability>
     └── decision_fields: OperatorEditorDecisionField[]
         ├── field_id: DecisionFieldId
         └── value_type: ExpressionType
@@ -24,6 +26,8 @@ OperatorEditorCatalog
 OperatorEditorEntry
 ├── operator_id: OperatorId
 ├── display_name: String
+├── editor_capability: Optional<OperatorEditorCapability>
+├── authoring_capability: Optional<OperatorAuthoringCapability>
 └── decision_fields: OperatorEditorDecisionField[]
 ```
 
@@ -38,11 +42,15 @@ OperatorEditorDecisionField
 - 目录只能从已验证且不可变的 `OperatorRegistry` 纯构造；
 - 算子顺序保持注册表声明顺序；
 - 字段顺序保持 `OutputContract.decision_fields` 声明顺序；
-- 只复制 `OperatorId`、`editor_display_name`、`DecisionFieldId` 和 `ExpressionType`；
+- 只复制算子身份、展示名称、editor/authoring capability 和判定字段元数据；
 - 不复制或暴露参数模式、Builder、ExecutableOperator、BuildContract、取消对象、Artifact Provider 或注册表引用；
 - 目录条目必须与同源注册表的 OperatorId、字段 ID 和字段类型完全一致；
 - 构造发现不一致直接 `panic`，GUI 不修补、不回退映射、不猜测替代字段；
 - `display_name` 来自 `editor_display_name`，不得由 `operator_id` 格式化、翻译或推断。
+- GUI 按 `editor_capability` 选择颜色或轮廓专用表单，按 `authoring_capability` 启用提取；不得定义或比较内置算子 ID 字面量。
+- 未知表单条目保持可见但禁用；缺少展示适配器的阶段投影为 `EditorValues::Unsupported`。
+- `DraftConfigSnapshot.editors` 由应用注入的编辑适配器生成，提供颜色数值、轮廓数值和模板摘要；GUI 不解析 `ParameterValue`，不接收算法模板对象。
+- GUI 提交 `EditRequest`。参数编码、候选应用和单次 `DraftMutation` 构造属于应用适配器与 Controller。
 
 ## 3. 引用候选模型
 

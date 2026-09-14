@@ -1,7 +1,7 @@
 //! View-only presentation for color target extraction.
 
 use super::*;
-use crate::scheme::operators::color_mean_match::{ACHROMATIC_S_THRESHOLD, BLACK_V_THRESHOLD};
+use crate::application::editing::{ACHROMATIC_S_THRESHOLD, BLACK_V_THRESHOLD};
 use iced::widget::column;
 
 const ACHROMATIC_NOTE: &str = "色相不参与匹配，仍比较饱和度和明度";
@@ -12,7 +12,10 @@ pub(super) fn view<'a>(
     selected_index: usize,
 ) -> Element<'a, Message> {
     let stage = &screen.draft.stages[selected_index];
-    if stage.operator_id.as_str() != form::COLOR_MEAN_MATCH_OPERATOR_ID {
+    if !matches!(
+        screen.draft.editors.get(&stage.stage_id),
+        Some(EditorValues::Color(_))
+    ) {
         return column![].into();
     }
     let mut content = target_view(
@@ -38,8 +41,10 @@ pub(super) fn new_stage_view<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
 ) -> Element<'a, Message> {
-    let stage_id =
-        operator_editor::generate_stage_id_for(&screen.draft, form::COLOR_MEAN_MATCH_OPERATOR_ID);
+    let Some(operator_id) = shell.selected_new_operator.as_ref() else {
+        return column![].into();
+    };
+    let stage_id = operator_editor::generate_stage_id_for(&screen.draft, operator_id.as_str());
     target_view(
         shell,
         &stage_id,
@@ -120,6 +125,13 @@ fn candidate_application_enabled(shell: &Shell) -> bool {
 }
 
 fn new_extraction_enabled(shell: &Shell) -> bool {
+    if !operator_editor::supports_authoring(
+        shell,
+        None,
+        crate::application::editing::OperatorAuthoringCapability::ColorTarget,
+    ) {
+        return false;
+    }
     extraction_conditions(
         shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch),
         shell.preview.is_some() && shell.insert_form.roi().is_ok(),
@@ -135,6 +147,17 @@ pub(super) fn extraction_enabled(
     screen: &EditScreenSnapshot,
     selected_index: usize,
 ) -> bool {
+    if !operator_editor::supports_authoring(
+        shell,
+        screen
+            .draft
+            .stages
+            .get(selected_index)
+            .map(|stage| &stage.stage_id),
+        crate::application::editing::OperatorAuthoringCapability::ColorTarget,
+    ) {
+        return false;
+    }
     extraction_conditions(
         shell.new_stage_editor.is_none()
             && screen
@@ -142,7 +165,10 @@ pub(super) fn extraction_enabled(
                 .stages
                 .get(selected_index)
                 .is_some_and(|stage| {
-                    stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
+                    matches!(
+                        screen.draft.editors.get(&stage.stage_id),
+                        Some(EditorValues::Color(_))
+                    )
                 }),
         shell.preview.is_some(),
         shell.command_in_flight,

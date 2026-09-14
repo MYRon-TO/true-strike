@@ -258,6 +258,14 @@ pub(super) fn reject_during_shutdown(
 ) {
     let command = command.expect("app controller command mailbox closed during shutdown");
     match command {
+        Command::ConfirmColorForInsert { respond, .. } => respond
+            .send(Err(
+                crate::application::editing::AuthoringConfirmationFailure::ShuttingDown,
+            ))
+            .expect("ConfirmColorForInsert requester dropped response"),
+        Command::CancelAuthoring { respond, .. } => respond
+            .send(false)
+            .expect("CancelAuthoring requester dropped response"),
         Command::Shutdown(respond) => waiters.push(respond),
         Command::EnumerateCameraDevices(respond) => respond
             .send(EnumerateCameraDevicesResponse::ShuttingDown)
@@ -268,7 +276,7 @@ pub(super) fn reject_during_shutdown(
         Command::EnterProductionMode { respond, .. } => respond
             .send(EnterProductionModeResponse::ShuttingDown)
             .expect("EnterProductionMode requester dropped response"),
-        Command::ModifyDraft { respond, .. } => respond
+        Command::ModifyDraft { respond, .. } | Command::EditDraft { respond, .. } => respond
             .send(ModifyDraftResponse::ShuttingDown)
             .expect("ModifyDraft requester dropped response"),
         Command::ExtractColorTarget { respond, .. } => respond

@@ -62,6 +62,8 @@ use shape_authoring::ShapeAuthoringState;
 use stage_selection::StageSelection;
 use tokio::sync::watch;
 
+#[cfg(test)]
+use crate::scheme::DraftMutation;
 use crate::{
     app_controller::{
         actor::AppControllerClient,
@@ -78,6 +80,7 @@ use crate::{
         },
         state::ApplicationLifecycle,
     },
+    application::editing::{EditRequest, EditorValues, OperatorEditorCatalog},
     camera::adapter::CameraDeviceSummary,
     domain::{
         frame::Frame,
@@ -90,7 +93,6 @@ use crate::{
         result::InspectionDecision,
     },
     lifecycle::{ApplicationRuntime, StartedApplication},
-    scheme::{DraftMutation, OperatorEditorCatalog},
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
@@ -272,6 +274,7 @@ enum Message {
     ExtractColorTarget,
     ExtractNewColorTarget,
     ColorTargetExtracted(ExtractColorTargetResponse),
+    NewColorTargetConfirmed(crate::application::editing::ConfirmColorFormResponse),
     CancelColorTarget,
     ConfirmColorTarget,
     EditShapeField(ShapeField, String),
@@ -285,7 +288,7 @@ enum Message {
     CancelShapeAuthoring,
     ConfirmShapeCandidate,
     SubmitShapeParameters,
-    SubmitMutation(DraftMutation),
+    SubmitMutation(EditRequest),
     Modified(ModifyDraftResponse),
     ValidateDraft,
     Validated(ValidateDraftResponse),
@@ -348,6 +351,7 @@ impl fmt::Debug for Message {
             Self::ExtractNewColorTarget => "ExtractNewColorTarget",
             Self::ColorTargetExtracted(_) => "ColorTargetExtracted",
             Self::CancelColorTarget => "CancelColorTarget",
+            Self::NewColorTargetConfirmed(_) => "NewColorTargetConfirmed",
             Self::ConfirmColorTarget => "ConfirmColorTarget",
             Self::EditShapeField(..) => "EditShapeField",
             Self::SetShapeToleranceMode(_) => "SetShapeToleranceMode",
@@ -419,3 +423,16 @@ pub fn run() -> iced::Result {
 #[cfg(test)]
 #[path = "gui_tests/mod.rs"]
 mod tests;
+
+#[cfg(test)]
+fn project_test_draft(
+    mut draft: crate::app_controller::snapshot::DraftConfigSnapshot,
+) -> crate::app_controller::snapshot::DraftConfigSnapshot {
+    let registry = crate::adapters::presentation::builtin_registry();
+    draft.editors = draft
+        .stages
+        .iter()
+        .map(|stage| (stage.stage_id.clone(), registry.editor_values(stage)))
+        .collect();
+    draft
+}

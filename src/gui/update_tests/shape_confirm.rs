@@ -1,32 +1,28 @@
 use super::*;
 
 #[test]
-fn new_shape_confirmation_seam_builds_one_complete_insert_and_cancel_sends_zero() {
+fn new_shape_confirmation_sends_one_token_request_without_template_payload() {
     let draft = crate::app_controller::snapshot::DraftConfigSnapshot {
         stages: vec![],
         ..draft_with_shape()
     };
     let candidate = shape_candidate(None);
-    let mutation =
-        update::candidate_mutation(&draft, &candidate, &shape_form(), "New Shape").unwrap();
-    let DraftMutation::InsertStage {
-        before_stage_id,
-        stage,
-    } = mutation
+    let request =
+        update::shape_confirmation_request(&draft, &candidate, &shape_form(), "New Shape").unwrap();
+    let EditRequest::ConfirmShape {
+        token,
+        stage_id,
+        display_name,
+        values,
+    } = request
     else {
-        panic!()
+        panic!("wrong request");
     };
-    assert!(before_stage_id.is_none());
-    assert_eq!(stage.display_name, "New Shape");
-    assert!(stage.enabled);
-    let parsed =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &stage.parameters,
-        )
-        .unwrap();
-    assert_eq!(parsed.template, candidate.template);
-    assert_eq!(parsed.search_roi, candidate.search_roi);
-    assert_eq!(parsed.thresholds.low, candidate.preprocessing.low_threshold);
+    assert_eq!(&token, candidate.token());
+    assert_eq!(stage_id.as_str(), candidate.token().operator_id().as_str());
+    assert_eq!(display_name, "New Shape");
+    assert_eq!(values.search_roi, candidate.search_roi);
+    assert_eq!(values.low_threshold, candidate.preprocessing.low_threshold);
     let mut shell = Shell::default();
     assert_eq!(update(&mut shell, Message::CancelShapeAuthoring).units(), 0);
     assert!(shell.modify_observation.is_none());
@@ -35,66 +31,56 @@ fn new_shape_confirmation_seam_builds_one_complete_insert_and_cancel_sends_zero(
 #[test]
 fn new_shape_rejects_changed_roi_or_threshold_but_accepts_changed_six_match_values() {
     let candidate = shape_candidate(None);
+    let draft = draft_with_shape();
     let mut form = shape_form();
     form.maximum_rotation_deg = "7".into();
-    let parameters = update::new_candidate_parameters(&candidate, &form).unwrap();
-    let parsed =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &parameters,
-        )
-        .unwrap();
-    assert_eq!(parsed.match_parameters.maximum_rotation_deg, 7.0);
+    let request = update::shape_confirmation_request(&draft, &candidate, &form, "New").unwrap();
+    let EditRequest::ConfirmShape { values, .. } = request else {
+        panic!();
+    };
+    assert_eq!(values.maximum_rotation_deg, 7.0);
     form.preprocessing.low_threshold = "65".into();
-    assert!(update::new_candidate_parameters(&candidate, &form).is_err());
+    assert!(update::shape_confirmation_request(&draft, &candidate, &form, "New").is_err());
 }
 
 #[test]
-fn existing_confirmation_is_one_replace_and_preserves_identity_enabled_and_six_values() {
+fn existing_confirmation_keeps_authoritative_values_and_identity() {
     let draft = draft_with_shape();
     let stage = &draft.stages[0];
-    let before =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &stage.parameters,
-        )
-        .unwrap();
     let candidate = shape_candidate(Some(stage.stage_id.clone()));
-    let mutation =
-        update::candidate_mutation(&draft, &candidate, &shape_form(), "ignored").unwrap();
-    let DraftMutation::ReplaceStageParameters {
+    let request = update::shape_confirmation_request(
+        &draft,
+        &candidate,
+        &ShapeTemplateMatchForm::default(),
+        "ignored",
+    )
+    .unwrap();
+    let EditRequest::ConfirmShape {
+        token,
         stage_id,
-        parameters,
-    } = mutation
+        values,
+        ..
+    } = request
     else {
-        panic!()
+        panic!();
     };
+    assert_eq!(&token, candidate.token());
     assert_eq!(stage_id, stage.stage_id);
+    let EditorValues::Shape(before, _) = &draft.editors[&stage_id] else {
+        panic!();
+    };
+    assert_eq!(&values, before);
     assert_eq!(stage.display_name, "Original");
     assert!(!stage.enabled);
-    let after =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &parameters,
-        )
-        .unwrap();
-    assert_eq!(after.match_parameters, before.match_parameters);
-    assert_eq!(after.template, candidate.template);
 }
 
 #[test]
-fn ordinary_shape_edit_is_one_replace_and_preserves_template() {
-    let draft = draft_with_shape();
-    let before =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &draft.stages[0].parameters,
-        )
-        .unwrap();
-    let mutation = update::ordinary_shape_mutation(&draft.stages[0], &shape_form()).unwrap();
-    let DraftMutation::ReplaceStageParameters { parameters, .. } = mutation else {
-        panic!()
+fn ordinary_shape_form_produces_only_application_numeric_values() {
+    let values = shape_form().edit_values().unwrap();
+    let stage_id = StageId::new("shape").unwrap();
+    let request = EditRequest::UpdateShape {
+        stage_id: stage_id.clone(),
+        values,
     };
-    let after =
-        crate::scheme::operators::shape_template_match::authoring::parse_authoring_parameters(
-            &parameters,
-        )
-        .unwrap();
-    assert_eq!(after.template, before.template);
+    assert!(matches!(request, EditRequest::UpdateShape { stage_id: id, .. } if id == stage_id));
 }

@@ -179,7 +179,8 @@ fn shape_values() -> crate::scheme::operators::shape_template_match::authoring::
 fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
     let mut values = shape_values();
     values.thresholds = crate::shape::preprocess::EdgeThresholds { low: 10, high: 20 };
-    crate::app_controller::snapshot::DraftConfigSnapshot {
+    super::project_test_draft(crate::app_controller::snapshot::DraftConfigSnapshot {
+        editors: Default::default(),
         draft_version: 4,
         scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),
         revision: 0,
@@ -197,7 +198,7 @@ fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
                 .unwrap(),
         }],
         decision_rule: crate::scheme::DecisionRule::AlwaysPass,
-    }
+    })
 }
 
 const VALID_EMPTY: &[u8] = br#"{

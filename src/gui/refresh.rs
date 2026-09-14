@@ -258,7 +258,10 @@ pub(super) fn sync_shape_form_from_snapshot(
     };
     let Some(stage) = screen.draft.stages.iter().find(|stage| {
         &stage.stage_id == selected
-            && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+            && matches!(
+                screen.draft.editors.get(&stage.stage_id),
+                Some(EditorValues::Shape(..))
+            )
     }) else {
         *provenance = None;
         return;
@@ -271,8 +274,8 @@ pub(super) fn sync_shape_form_from_snapshot(
     if provenance.as_ref() == Some(&next) {
         return;
     }
-    if let Ok(form) = ShapeTemplateMatchForm::from_parameters(&stage.parameters) {
-        *shape_form = form;
+    if let Some(EditorValues::Shape(values, _)) = screen.draft.editors.get(&stage.stage_id) {
+        *shape_form = ShapeTemplateMatchForm::from_values(values);
         *shape_display_name = stage.display_name.clone();
         *provenance = Some(next);
     }

@@ -6,6 +6,7 @@ use crate::{
         ShapeAuthoringResult, ShapeCandidatePreview, ShapeExtractionFailure, ShapeExtractionSource,
         ShapeTemplateCandidate,
     },
+    builtin_operators::{color_mean_match, shape_template_match},
     domain::id::OperatorId,
     scheme::InspectionSchemeConfig,
 };
@@ -19,7 +20,8 @@ impl AuthoringService for BuiltinAuthoringAdapter {
         config: &InspectionSchemeConfig,
         source: &ColorExtractionSource,
     ) -> Result<PreparedColorAuthoring, AuthoringPreparationFailure> {
-        let expected_operator_id = OperatorId::new("color_mean_match").expect("static operator id");
+        let expected_operator_id =
+            OperatorId::new(color_mean_match::OPERATOR_ID).expect("static operator id");
         let (stage_id, existing_stage_id, roi) = match source {
             ColorExtractionSource::NewStage { stage_id, roi } => (stage_id.clone(), None, *roi),
             ColorExtractionSource::ExistingStage { stage_id } => {
@@ -28,7 +30,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
                     .iter()
                     .find(|stage| stage.stage_id == *stage_id)
                     .expect("driver checked stage existence");
-                if stage.operator_id.as_str() != "color_mean_match" {
+                if stage.operator_id.as_str() != color_mean_match::OPERATOR_ID {
                     return Err(AuthoringPreparationFailure::OperatorMismatch {
                         stage_id: stage_id.clone(),
                         actual_operator_id: stage.operator_id.clone(),
@@ -68,7 +70,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
                     context.mode_session_id,
                     context.draft_version,
                     context.frame.frame_id(),
-                    OperatorId::new("color_mean_match").expect("static operator id"),
+                    OperatorId::new(color_mean_match::OPERATOR_ID).expect("static operator id"),
                     Some(prepared.stage_id),
                 ),
                 prepared.roi,
@@ -110,7 +112,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
                     .iter()
                     .find(|stage| stage.stage_id == *stage_id)
                     .expect("driver checked stage existence");
-                if stage.operator_id.as_str() != "shape_template_match" {
+                if stage.operator_id.as_str() != shape_template_match::OPERATOR_ID {
                     return Err(AuthoringPreparationFailure::OperatorMismatch {
                         stage_id: stage_id.clone(),
                         actual_operator_id: stage.operator_id.clone(),
@@ -126,7 +128,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
         match crate::shape::preprocess::validate_extraction_inputs(roi, thresholds) {
             Ok(()) => Ok(PreparedShapeAuthoring {
                 source_stage_id,
-                expected_operator_id: OperatorId::new("shape_template_match")
+                expected_operator_id: OperatorId::new(shape_template_match::OPERATOR_ID)
                     .expect("static operator id"),
                 roi,
                 preprocessing,
@@ -166,14 +168,17 @@ impl AuthoringService for BuiltinAuthoringAdapter {
 pub(crate) fn map_color_failure(
     error: crate::scheme::operators::color_measurement::ColorMeasurementError,
 ) -> ColorExtractionFailure {
-    use crate::scheme::operators::color_measurement::ColorMeasurementError::*;
+    use crate::scheme::operators::color_measurement::ColorMeasurementError;
     match error {
-        InvalidRoiEdge | RoiEdgeOutOfBounds => ColorExtractionFailure::InvalidRoi,
-        EmptyRasterizedRoi => ColorExtractionFailure::EmptyRoi,
-        ArithmeticOverflow | CoordinateOutOfBounds | PixelCountExceedsI64 => {
-            ColorExtractionFailure::ArithmeticOverflow
+        ColorMeasurementError::InvalidRoiEdge => ColorExtractionFailure::InvalidRoiEdge,
+        ColorMeasurementError::RoiEdgeOutOfBounds => ColorExtractionFailure::RoiEdgeOutOfBounds,
+        ColorMeasurementError::EmptyRasterizedRoi => ColorExtractionFailure::EmptyRasterizedRoi,
+        ColorMeasurementError::ArithmeticOverflow => ColorExtractionFailure::ArithmeticOverflow,
+        ColorMeasurementError::CoordinateOutOfBounds => {
+            ColorExtractionFailure::CoordinateOutOfBounds
         }
-        NonFiniteResult => ColorExtractionFailure::InvalidColor,
+        ColorMeasurementError::PixelCountExceedsI64 => ColorExtractionFailure::PixelCountExceedsI64,
+        ColorMeasurementError::NonFiniteResult => ColorExtractionFailure::NonFiniteResult,
     }
 }
 
@@ -182,7 +187,6 @@ pub(crate) fn map_shape(
     context: AuthoringContext,
     prepared: PreparedShapeAuthoring,
 ) -> ShapeAuthoringResult {
-    use crate::shape::{preprocess::ExtractionError, template::TemplateError};
     match outcome {
         crate::shape::preprocess::ExtractionOutcome::Completed(extraction) => {
             Ok(ShapeTemplateCandidate::new(
@@ -190,7 +194,7 @@ pub(crate) fn map_shape(
                     context.mode_session_id,
                     context.draft_version,
                     context.frame.frame_id(),
-                    OperatorId::new("shape_template_match").expect("static operator id"),
+                    OperatorId::new(shape_template_match::OPERATOR_ID).expect("static operator id"),
                     prepared.source_stage_id,
                 ),
                 prepared.roi,
@@ -226,30 +230,172 @@ pub(crate) fn map_shape(
         crate::shape::preprocess::ExtractionOutcome::Cancelled => {
             panic!("uncancellable shape extraction was cancelled")
         }
-        crate::shape::preprocess::ExtractionOutcome::Failed(error) => Err(match error {
-            ExtractionError::InvalidRoiEdge
-            | ExtractionError::RoiEdgeOutOfBounds
-            | ExtractionError::EmptyRasterizedRoi => ShapeExtractionFailure::InvalidRoi,
-            ExtractionError::InvalidThresholds => ShapeExtractionFailure::InvalidThresholds,
-            ExtractionError::NoEdges => ShapeExtractionFailure::NoEdges,
-            ExtractionError::TooFewEdges
-            | ExtractionError::Template(TemplateError::TooFewEdgePoints) => {
-                ShapeExtractionFailure::TooFewEdges
-            }
-            ExtractionError::TooManyEdges => ShapeExtractionFailure::TooManyEdges,
-            ExtractionError::DimensionsExceeded
-            | ExtractionError::ArithmeticOverflow
-            | ExtractionError::CoordinateOutOfBounds
-            | ExtractionError::Template(
-                TemplateError::InvalidWidth
-                | TemplateError::InvalidHeight
-                | TemplateError::PixelCountExceeded
-                | TemplateError::TooManyEdgePoints
-                | TemplateError::PointOutOfBounds,
-            ) => ShapeExtractionFailure::ResourceLimitExceeded,
-            ExtractionError::Template(
-                TemplateError::PointsNotStrictlyOrdered | TemplateError::IntegrityMismatch,
-            ) => ShapeExtractionFailure::ExtractionFailed,
-        }),
+        crate::shape::preprocess::ExtractionOutcome::Failed(error) => Err(map_shape_failure(error)),
+    }
+}
+
+pub(crate) fn map_shape_failure(
+    error: crate::shape::preprocess::ExtractionError,
+) -> ShapeExtractionFailure {
+    use crate::shape::{preprocess::ExtractionError, template::TemplateError};
+    match error {
+        ExtractionError::InvalidThresholds => ShapeExtractionFailure::InvalidThresholds,
+        ExtractionError::InvalidRoiEdge => ShapeExtractionFailure::InvalidRoiEdge,
+        ExtractionError::RoiEdgeOutOfBounds => ShapeExtractionFailure::RoiEdgeOutOfBounds,
+        ExtractionError::EmptyRasterizedRoi => ShapeExtractionFailure::EmptyRasterizedRoi,
+        ExtractionError::DimensionsExceeded => ShapeExtractionFailure::DimensionsExceeded,
+        ExtractionError::ArithmeticOverflow => ShapeExtractionFailure::ArithmeticOverflow,
+        ExtractionError::CoordinateOutOfBounds => ShapeExtractionFailure::CoordinateOutOfBounds,
+        ExtractionError::NoEdges => ShapeExtractionFailure::NoEdges,
+        ExtractionError::TooFewEdges => ShapeExtractionFailure::TooFewEdges,
+        ExtractionError::TooManyEdges => ShapeExtractionFailure::TooManyEdges,
+        ExtractionError::Template(TemplateError::InvalidWidth) => {
+            ShapeExtractionFailure::TemplateInvalidWidth
+        }
+        ExtractionError::Template(TemplateError::InvalidHeight) => {
+            ShapeExtractionFailure::TemplateInvalidHeight
+        }
+        ExtractionError::Template(TemplateError::PixelCountExceeded) => {
+            ShapeExtractionFailure::TemplatePixelCountExceeded
+        }
+        ExtractionError::Template(TemplateError::TooFewEdgePoints) => {
+            ShapeExtractionFailure::TemplateTooFewEdgePoints
+        }
+        ExtractionError::Template(TemplateError::TooManyEdgePoints) => {
+            ShapeExtractionFailure::TemplateTooManyEdgePoints
+        }
+        ExtractionError::Template(TemplateError::PointOutOfBounds) => {
+            ShapeExtractionFailure::TemplatePointOutOfBounds
+        }
+        ExtractionError::Template(TemplateError::PointsNotStrictlyOrdered) => {
+            ShapeExtractionFailure::TemplatePointsNotStrictlyOrdered
+        }
+        ExtractionError::Template(TemplateError::IntegrityMismatch) => {
+            ShapeExtractionFailure::TemplateIntegrityMismatch
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        scheme::operators::color_measurement::ColorMeasurementError,
+        shape::{preprocess::ExtractionError, template::TemplateError},
+    };
+
+    #[test]
+    fn color_algorithm_failures_map_one_to_one_to_neutral_failures() {
+        let cases = [
+            (
+                ColorMeasurementError::InvalidRoiEdge,
+                ColorExtractionFailure::InvalidRoiEdge,
+            ),
+            (
+                ColorMeasurementError::RoiEdgeOutOfBounds,
+                ColorExtractionFailure::RoiEdgeOutOfBounds,
+            ),
+            (
+                ColorMeasurementError::EmptyRasterizedRoi,
+                ColorExtractionFailure::EmptyRasterizedRoi,
+            ),
+            (
+                ColorMeasurementError::ArithmeticOverflow,
+                ColorExtractionFailure::ArithmeticOverflow,
+            ),
+            (
+                ColorMeasurementError::CoordinateOutOfBounds,
+                ColorExtractionFailure::CoordinateOutOfBounds,
+            ),
+            (
+                ColorMeasurementError::PixelCountExceedsI64,
+                ColorExtractionFailure::PixelCountExceedsI64,
+            ),
+            (
+                ColorMeasurementError::NonFiniteResult,
+                ColorExtractionFailure::NonFiniteResult,
+            ),
+        ];
+        for (algorithm, neutral) in cases {
+            assert_eq!(map_color_failure(algorithm), neutral);
+        }
+    }
+
+    #[test]
+    fn shape_algorithm_failures_map_one_to_one_to_neutral_failures() {
+        let cases = [
+            (
+                ExtractionError::InvalidThresholds,
+                ShapeExtractionFailure::InvalidThresholds,
+            ),
+            (
+                ExtractionError::InvalidRoiEdge,
+                ShapeExtractionFailure::InvalidRoiEdge,
+            ),
+            (
+                ExtractionError::RoiEdgeOutOfBounds,
+                ShapeExtractionFailure::RoiEdgeOutOfBounds,
+            ),
+            (
+                ExtractionError::EmptyRasterizedRoi,
+                ShapeExtractionFailure::EmptyRasterizedRoi,
+            ),
+            (
+                ExtractionError::DimensionsExceeded,
+                ShapeExtractionFailure::DimensionsExceeded,
+            ),
+            (
+                ExtractionError::ArithmeticOverflow,
+                ShapeExtractionFailure::ArithmeticOverflow,
+            ),
+            (
+                ExtractionError::CoordinateOutOfBounds,
+                ShapeExtractionFailure::CoordinateOutOfBounds,
+            ),
+            (ExtractionError::NoEdges, ShapeExtractionFailure::NoEdges),
+            (
+                ExtractionError::TooFewEdges,
+                ShapeExtractionFailure::TooFewEdges,
+            ),
+            (
+                ExtractionError::TooManyEdges,
+                ShapeExtractionFailure::TooManyEdges,
+            ),
+            (
+                ExtractionError::Template(TemplateError::InvalidWidth),
+                ShapeExtractionFailure::TemplateInvalidWidth,
+            ),
+            (
+                ExtractionError::Template(TemplateError::InvalidHeight),
+                ShapeExtractionFailure::TemplateInvalidHeight,
+            ),
+            (
+                ExtractionError::Template(TemplateError::PixelCountExceeded),
+                ShapeExtractionFailure::TemplatePixelCountExceeded,
+            ),
+            (
+                ExtractionError::Template(TemplateError::TooFewEdgePoints),
+                ShapeExtractionFailure::TemplateTooFewEdgePoints,
+            ),
+            (
+                ExtractionError::Template(TemplateError::TooManyEdgePoints),
+                ShapeExtractionFailure::TemplateTooManyEdgePoints,
+            ),
+            (
+                ExtractionError::Template(TemplateError::PointOutOfBounds),
+                ShapeExtractionFailure::TemplatePointOutOfBounds,
+            ),
+            (
+                ExtractionError::Template(TemplateError::PointsNotStrictlyOrdered),
+                ShapeExtractionFailure::TemplatePointsNotStrictlyOrdered,
+            ),
+            (
+                ExtractionError::Template(TemplateError::IntegrityMismatch),
+                ShapeExtractionFailure::TemplateIntegrityMismatch,
+            ),
+        ];
+        for (algorithm, neutral) in cases {
+            assert_eq!(map_shape_failure(algorithm), neutral);
+        }
     }
 }

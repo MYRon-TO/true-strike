@@ -154,6 +154,7 @@ mod tests {
             mode_session_id: session_id,
             config_path: PathBuf::new(),
             draft: DraftConfigSnapshot {
+                editors: Default::default(),
                 draft_version: 0,
                 scheme_id: SchemeId::new("scheme").unwrap(),
                 revision: 0,

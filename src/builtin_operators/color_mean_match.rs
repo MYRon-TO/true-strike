@@ -22,7 +22,7 @@ use crate::execution_contracts::{
 use crate::scheme_config::error::{ParameterPath, ParameterPathSegment};
 use crate::scheme_config::model::{ExpressionType, ParameterValue};
 
-const OPERATOR_ID: &str = "color_mean_match";
+pub const OPERATOR_ID: &str = "color_mean_match";
 const OUTPUT_TYPE: &str = "color_mean_match.output.v1";
 const ERROR_PREFIX: &str = "operator.color_mean_match.parameter.";
 

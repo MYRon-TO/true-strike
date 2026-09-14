@@ -1,17 +1,22 @@
 //! Pure string form state for shape-template-match authoring.
 
-use crate::scheme::ParameterValue;
-use crate::scheme::operators::color_mean_match::NormalizedRoi;
-use crate::scheme::operators::shape_template_match::{
+pub use crate::application::editing::ShapeTemplateSummary;
+use crate::application::editing::{
     MAX_COVERAGE_RATIO, MAX_GRADIENT_THRESHOLD, MAX_MATCH_DISTANCE_PX, MAX_ROTATION_DEG,
     MAX_TRANSLATION_PX, RECOMMENDED_HIGH_THRESHOLD, RECOMMENDED_LOW_THRESHOLD,
     RECOMMENDED_MAXIMUM_ROTATION_DEG, RECOMMENDED_MAXIMUM_TRANSLATION_X_PX,
-    RECOMMENDED_MAXIMUM_TRANSLATION_Y_PX, ShapeTemplateMatchParameters,
-    authoring::{AuthoringError, AuthoringValues, parse_authoring_parameters},
+    RECOMMENDED_MAXIMUM_TRANSLATION_Y_PX, ShapeEditorValues,
 };
-use crate::shape::matching::MatchParameters;
-use crate::shape::preprocess::EdgeThresholds;
-use crate::shape::template::ShapeTemplate;
+use crate::domain::geometry::NormalizedRoi;
+#[cfg(test)]
+use crate::{
+    builtin_operators::shape_template_match::{
+        ShapeTemplateMatchParameters,
+        authoring::{AuthoringError, AuthoringValues, parse_authoring_parameters},
+    },
+    scheme::ParameterValue,
+    shape::{matching::MatchParameters, preprocess::EdgeThresholds, template::ShapeTemplate},
+};
 
 use crate::gui::tolerance::{
     DEFAULT_TOLERANCE_PERCENT, ShapeTolerance, ToleranceEditMode, TolerancePercentInput,
@@ -103,13 +108,7 @@ pub struct ShapeFormError {
     pub message: &'static str,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub struct ShapeTemplateSummary {
-    pub canonical_width: u16,
-    pub canonical_height: u16,
-    pub edge_count: u32,
-}
-
+#[cfg(test)]
 impl ShapeTemplateSummary {
     pub fn from_template(template: &ShapeTemplate) -> Self {
         Self {
@@ -121,6 +120,29 @@ impl ShapeTemplateSummary {
 }
 
 impl ShapeTemplateMatchForm {
+    pub fn from_values(parsed: &ShapeEditorValues) -> Self {
+        let mut form = Self {
+            search_roi_x: parsed.search_roi.x.to_string(),
+            search_roi_y: parsed.search_roi.y.to_string(),
+            search_roi_width: parsed.search_roi.width.to_string(),
+            search_roi_height: parsed.search_roi.height.to_string(),
+            preprocessing: ShapePreprocessingForm {
+                low_threshold: parsed.low_threshold.to_string(),
+                high_threshold: parsed.high_threshold.to_string(),
+            },
+            maximum_translation_x_px: parsed.maximum_translation_x_px.to_string(),
+            maximum_translation_y_px: parsed.maximum_translation_y_px.to_string(),
+            maximum_rotation_deg: parsed.maximum_rotation_deg.to_string(),
+            maximum_match_distance: parsed.maximum_match_distance.to_string(),
+            minimum_edge_coverage: parsed.minimum_edge_coverage.to_string(),
+            maximum_missing_ratio: parsed.maximum_missing_ratio.to_string(),
+            ..Self::default()
+        };
+        form.refresh_tolerance_percent_state();
+        form
+    }
+
+    #[cfg(test)]
     pub fn from_parameters(parameters: &ParameterValue) -> Result<Self, AuthoringError> {
         let parsed = parse_authoring_parameters(parameters)?;
         Ok(Self::from_parsed(&parsed))
@@ -178,7 +200,7 @@ impl ShapeTemplateMatchForm {
         self.search_roi_height = roi.height.to_string();
     }
 
-    pub fn authoring_values(&self) -> Result<AuthoringValues, ShapeFormError> {
+    pub fn edit_values(&self) -> Result<ShapeEditorValues, ShapeFormError> {
         let x = parse_float(&self.search_roi_x, ShapeField::SearchRoiX)?;
         let y = parse_float(&self.search_roi_y, ShapeField::SearchRoiY)?;
         let width = parse_float(&self.search_roi_width, ShapeField::SearchRoiWidth)?;
@@ -216,44 +238,47 @@ impl ShapeTemplateMatchForm {
             ShapeField::MaximumTranslationY,
             u64::from(MAX_TRANSLATION_PX),
         )?;
-        Ok(AuthoringValues {
+        Ok(ShapeEditorValues {
             search_roi: NormalizedRoi {
                 x,
                 y,
                 width,
                 height,
             },
-            thresholds: EdgeThresholds {
-                low: low as u16,
-                high: high as u16,
-            },
-            match_parameters: MatchParameters {
-                maximum_translation_x_px: tx as u8,
-                maximum_translation_y_px: ty as u8,
-                maximum_rotation_deg: bounded_float(
-                    &self.maximum_rotation_deg,
-                    ShapeField::MaximumRotation,
-                    MAX_ROTATION_DEG,
-                )?,
-                maximum_match_distance: bounded_float(
-                    &self.maximum_match_distance,
-                    ShapeField::MaximumMatchDistance,
-                    MAX_MATCH_DISTANCE_PX,
-                )?,
-                minimum_edge_coverage: bounded_float(
-                    &self.minimum_edge_coverage,
-                    ShapeField::MinimumCoverage,
-                    MAX_COVERAGE_RATIO,
-                )?,
-                maximum_missing_ratio: bounded_float(
-                    &self.maximum_missing_ratio,
-                    ShapeField::MaximumMissingRatio,
-                    MAX_COVERAGE_RATIO,
-                )?,
-            },
+            low_threshold: low as u16,
+            high_threshold: high as u16,
+            maximum_translation_x_px: tx as u8,
+            maximum_translation_y_px: ty as u8,
+            maximum_rotation_deg: bounded_float(
+                &self.maximum_rotation_deg,
+                ShapeField::MaximumRotation,
+                MAX_ROTATION_DEG,
+            )?,
+            maximum_match_distance: bounded_float(
+                &self.maximum_match_distance,
+                ShapeField::MaximumMatchDistance,
+                MAX_MATCH_DISTANCE_PX,
+            )?,
+            minimum_edge_coverage: bounded_float(
+                &self.minimum_edge_coverage,
+                ShapeField::MinimumCoverage,
+                MAX_COVERAGE_RATIO,
+            )?,
+            maximum_missing_ratio: bounded_float(
+                &self.maximum_missing_ratio,
+                ShapeField::MaximumMissingRatio,
+                MAX_COVERAGE_RATIO,
+            )?,
         })
     }
 
+    #[cfg(test)]
+    pub fn authoring_values(&self) -> Result<AuthoringValues, ShapeFormError> {
+        self.edit_values()
+            .map(crate::adapters::presentation::shape_values)
+    }
+
+    #[cfg(test)]
     fn from_parsed(parsed: &ShapeTemplateMatchParameters) -> Self {
         let roi = parsed.search_roi;
         let matches = parsed.match_parameters;

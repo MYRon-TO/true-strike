@@ -51,9 +51,11 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
         Message::EditShapeField(ShapeField::SearchRoiX, "0.3".into()),
     );
     assert!(
-        update::new_candidate_parameters(
+        update::shape_confirmation_request(
+            &draft_with_shape(),
             shell.shape_authoring.candidate().unwrap(),
-            &shell.shape_form
+            &shell.shape_form,
+            "New"
         )
         .is_err()
     );
@@ -198,7 +200,7 @@ async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritativ
     assert!(shell.shape_authoring.receive(generation, candidate));
     shell.pending_insert_stage_id = Some(StageId::new("pending_shape").unwrap());
 
-    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 0);
+    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 1);
     assert_eq!(shell.shape_form, expected);
     assert_eq!(shell.shape_display_name, "Original");
     assert_eq!(shell.shape_form_provenance, authoritative_provenance);
@@ -557,6 +559,7 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
     extracted.target_s = 0.45;
     extracted.target_v = 0.67;
     shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    shell.selected_new_operator = Some(extracted.token().operator_id().clone());
     shell.insert_form.roi_x = "0.11".into();
     shell.insert_form.roi_y = "0.22".into();
     shell.insert_form.roi_width = "0.33".into();
@@ -580,9 +583,17 @@ async fn new_color_candidate_is_applied_only_to_the_insert_form() {
             .color_extraction
             .begin(stage_id, screen.draft.draft_version)
     );
-    assert!(shell.color_extraction.receive(extracted));
+    assert!(shell.color_extraction.receive(extracted.clone()));
 
-    assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 0);
+    let before_target = shell.insert_form.target_h_deg.clone();
+    assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 1);
+    assert_eq!(shell.insert_form.target_h_deg, before_target);
+    assert!(shell.command_in_flight);
+    assert!(shell.modify_observation.is_none());
+    assert_eq!(
+        update(&mut shell, Message::NewColorTargetConfirmed(Ok(extracted))).units(),
+        0
+    );
     assert_eq!(shell.insert_form.target_h_deg, "123");
     assert_eq!(shell.insert_form.target_s, "0.45");
     assert_eq!(shell.insert_form.target_v, "0.67");
@@ -805,15 +816,15 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
 
     let mut changed = shape_form();
     changed.maximum_rotation_deg = "7".into();
-    let DraftMutation::ReplaceStageParameters { parameters, .. } =
-        update::ordinary_shape_mutation(&draft.stages[0], &changed).unwrap()
-    else {
-        panic!()
-    };
-    draft.stages[0].parameters = parameters;
+    draft.stages[0].parameters =
+        crate::builtin_operators::shape_template_match::authoring::edit_parameters(
+            &draft.stages[0].parameters,
+            changed.authoring_values().unwrap(),
+        )
+        .unwrap();
     draft.stages[0].display_name = "Second".into();
     draft.draft_version += 1;
-    screen.draft = draft;
+    screen.draft = crate::gui::project_test_draft(draft);
     shell
         .stage_selection
         .reconcile(&Screen::Edit(screen.clone()));
@@ -843,6 +854,7 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
     other_shape.stage_id = other_id.clone();
     other_shape.display_name = "Third".into();
     screen.draft.stages.push(other_shape);
+    screen.draft = crate::gui::project_test_draft(screen.draft);
     shell
         .stage_selection
         .reconcile(&Screen::Edit(screen.clone()));
@@ -859,6 +871,10 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
 
     screen.draft.stages[1].operator_id =
         crate::domain::id::OperatorId::new("color_mean_match").unwrap();
+    screen
+        .draft
+        .editors
+        .remove(&screen.draft.stages[1].stage_id);
     shell.shape_form.maximum_rotation_deg = "do-not-submit".into();
     refresh::sync_shape_form_from_snapshot(
         &mut shell.shape_form,

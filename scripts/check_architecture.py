@@ -48,26 +48,16 @@ MODULE_GROUP = {
 BASELINE_EXCEPTIONS: set[tuple[str, str]] = {
     (path, module)
     for path, module in (
-        ("app_controller/actor.rs", "shape"),
-        ("app_controller/actor/driver_responses.rs", "shape"),
         # WU5.1 migration-only crate-private Shape candidate payload.
         ("application/authoring.rs", "shape"),
-        ("gui/color_extraction.rs", "scheme"),
-        ("gui/color_extraction_view.rs", "scheme"),
         ("gui/edit.rs", "inspection"), ("gui/edit.rs", "scheme"),
         ("gui/edit_views.rs", "scheme"),
         ("gui/expression.rs", "scheme"),
         ("gui/expression_reference_view.rs", "scheme"),
-        ("gui/form.rs", "scheme"),
-        ("gui/operator_editor.rs", "scheme"),
         ("gui/reference_candidates.rs", "scheme"),
-        ("gui/result_views.rs", "inspection"), ("gui/result_views.rs", "scheme"),
-        ("gui/roi.rs", "inspection"), ("gui/roi.rs", "scheme"),
-        ("gui/shape_authoring.rs", "scheme"),
-        ("gui/shape_form.rs", "scheme"), ("gui/shape_form.rs", "shape"),
-        ("gui/stage_selection.rs", "scheme"),
+        ("gui/result_views.rs", "inspection"),
+        ("gui/roi.rs", "inspection"),
         ("gui/texts.rs", "scheme"),
-        ("gui/update.rs", "scheme"), ("gui/update.rs", "shape"),
         ("gui/update/update_session.rs", "lifecycle"),
         ("gui.rs", "inspection"), ("gui.rs", "lifecycle"), ("gui.rs", "scheme"),
         ("lifecycle.rs", "domain"),
@@ -97,10 +87,17 @@ def without_comments_and_literals(text: str) -> str:
             i = end + 2
         elif text[i] in {'"', "'"}:
             quote = text[i]
-            # A lifetime is not a character literal.
-            if quote == "'" and i + 1 < len(text) and text[i + 1].isalpha() and "'" not in text[i + 1 : i + 8]:
-                i += 1
-                continue
+            if quote == "'" and i + 1 < len(text) and (text[i + 1].isalpha() or text[i + 1] == "_"):
+                # Rust lifetimes are an apostrophe followed by an identifier and
+                # no closing apostrophe immediately after that identifier.
+                lifetime_end = i + 2
+                while lifetime_end < len(text) and (
+                    text[lifetime_end].isalnum() or text[lifetime_end] == "_"
+                ):
+                    lifetime_end += 1
+                if lifetime_end >= len(text) or text[lifetime_end] != "'":
+                    i = lifetime_end
+                    continue
             j = i + 1
             while j < len(text):
                 if text[j] == "\\":
@@ -117,6 +114,66 @@ def without_comments_and_literals(text: str) -> str:
         else:
             i += 1
     return "".join(out)
+
+
+def operator_id_literals(text: str):
+    """Yield exact built-in operator ID string literals outside comments."""
+    ids = {"color_mean_match", "shape_template_match"}
+    i = 0
+    while i < len(text):
+        if text.startswith("//", i):
+            end = text.find("\n", i)
+            i = len(text) if end < 0 else end
+            continue
+        if text.startswith("/*", i):
+            end = text.find("*/", i + 2)
+            i = len(text) if end < 0 else end + 2
+            continue
+
+        raw = re.match(r"(?:br|r)(?P<hashes>#{0,255})\"", text[i:])
+        if raw:
+            hashes = raw.group("hashes")
+            content_start = i + raw.end()
+            terminator = '"' + hashes
+            end = text.find(terminator, content_start)
+            if end < 0:
+                return
+            value = text[content_start:end]
+            if value in ids:
+                yield i, value
+            i = end + len(terminator)
+            continue
+
+        if text[i] == '"':
+            start = i
+            i += 1
+            value = []
+            escaped = False
+            while i < len(text):
+                if text[i] == "\\":
+                    escaped = True
+                    i += 2
+                    continue
+                if text[i] == '"':
+                    i += 1
+                    break
+                value.append(text[i])
+                i += 1
+            if not escaped and "".join(value) in ids:
+                yield start, "".join(value)
+            continue
+
+        if text[i] == "'":
+            # Skip character literals, but leave lifetime-like apostrophes alone.
+            char_end = i + 1
+            if char_end < len(text) and text[char_end] == "\\":
+                char_end += 2
+            else:
+                char_end += 1
+            if char_end < len(text) and text[char_end] == "'":
+                i = char_end + 1
+                continue
+        i += 1
 
 
 def referenced_modules(text: str) -> set[str]:
@@ -170,6 +227,73 @@ def production_files(src: Path):
             continue
         yield path, relative
 
+def production_source(text: str) -> str:
+    """Remove cfg(test) items while retaining production literals for boundary checks."""
+    clean = without_comments_and_literals(text)
+    result = list(text)
+    for match in re.finditer(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", clean):
+        start = match.start()
+        cursor = match.end()
+        paren_depth = 0
+        bracket_depth = 0
+        angle_depth = 0
+        while cursor < len(clean):
+            character = clean[cursor]
+            if character == "(":
+                paren_depth += 1
+            elif character == ")":
+                paren_depth -= 1
+            elif character == "[":
+                bracket_depth += 1
+            elif character == "]":
+                bracket_depth -= 1
+            elif character == "<":
+                angle_depth += 1
+            elif character == ">" and angle_depth:
+                angle_depth -= 1
+            elif paren_depth == 0 and bracket_depth == 0 and angle_depth == 0:
+                if character == "{":
+                    depth = 1
+                    cursor += 1
+                    while cursor < len(clean) and depth:
+                        if clean[cursor] == "{":
+                            depth += 1
+                        elif clean[cursor] == "}":
+                            depth -= 1
+                        cursor += 1
+                    break
+                if character in ";,":
+                    cursor += 1
+                    break
+            cursor += 1
+        for index in range(start, cursor):
+            if result[index] != "\n":
+                result[index] = " "
+    return "".join(result)
+
+
+def gui_boundary_errors(relative: Path, source: str) -> list[str]:
+    errors = []
+    clean = without_comments_and_literals(source)
+    clean = re.sub(r"\bOperatorAuthoringCapability\s*::\s*ShapeTemplate\b", "AUTHORING_CAPABILITY", clean)
+    for forbidden in (r"\bDraftMutation\b", r"\bParameterValue\b", r"\bShapeTemplate\b", r"\bColorMeasurementError\b", r"\bAuthoringError\b", r"\bfrom_operator_id\b", r"\boperators\b", r"\bcrate::builtin_operators\b", r"\bcrate::shape\b"):
+        if re.search(forbidden, clean):
+            errors.append(f"{relative}: GUI must consume application DTOs ({forbidden})")
+    return errors
+
+
+def operator_id_boundary_errors(relative: Path, owner: str, source: str) -> list[str]:
+    errors = []
+    if owner not in {"gui", "application", "authoring_adapters", "bin"}:
+        return errors
+    for offset, _operator_id in operator_id_literals(source):
+        line = source.count("\n", 0, offset) + 1
+        errors.append(
+            f"{relative}:{line}: {owner} must use the authoritative built-in operator ID, "
+            "not a duplicate literal"
+        )
+    return errors
+
 
 def check(root: Path) -> list[str]:
     src = root / "src"
@@ -185,7 +309,11 @@ def check(root: Path) -> list[str]:
             )
             continue
         source_module = relative.parts[0] if len(relative.parts) > 1 else relative.stem
-        for module in sorted(referenced_modules(path.read_text(encoding="utf-8"))):
+        source = production_source(path.read_text(encoding="utf-8"))
+        if owner == "gui":
+            errors.extend(gui_boundary_errors(relative, source))
+        errors.extend(operator_id_boundary_errors(relative, owner, source))
+        for module in sorted(referenced_modules(source)):
             # These are distinct logical boundaries even though both map to the
             # phase-7 domain crate group. Do not let same-group mapping hide a
             # reverse dependency from domain into execution contracts.
@@ -245,6 +373,51 @@ def check(root: Path) -> list[str]:
 def self_test() -> list[str]:
     """Exercise positive and negative checks in isolated temporary repositories."""
     cases = {
+        "GUI color ID literal": ({"gui/form.rs": 'const ID: &str = "color_mean_match";'}, True),
+        "GUI shape ID raw literal": ({"gui.rs": 'const ID: &str = r#"shape_template_match"#;'}, True),
+        "GUI test ID literal excluded": ({"gui.rs": '#[cfg(test)] const ID: &str = "color_mean_match";'}, False),
+        "application ID literal": ({"application/service.rs": 'const ID: &str = "color_mean_match";'}, True),
+        "application test ID literal excluded": ({"application/service.rs": '#[cfg(test)] const ID: &str = "color_mean_match";'}, False),
+        "authoring adapter ID literal": ({"adapters/authoring.rs": 'const ID: &str = "shape_template_match";'}, True),
+        "authoring adapter test ID literal excluded": ({"adapters/authoring.rs": '#[cfg(test)] const ID: &str = "shape_template_match";'}, False),
+        "binary ID literal": ({"main.rs": 'const ID: &str = "color_mean_match";'}, True),
+        "binary test ID literal excluded": ({"main.rs": '#[cfg(test)] const ID: &str = "color_mean_match";'}, False),
+        "ID literals in comments excluded": ({"main.rs": '// "color_mean_match"\n/* r#"shape_template_match"# */'}, False),
+        "GUI mutation construction": ({"gui/edit.rs": 'fn edit() { DraftMutation::SetName(name); }'}, True),
+        "GUI parameter parsing": ({"gui/form.rs": 'fn read(value: ParameterValue) {}'}, True),
+        "GUI authoring capability": ({"gui.rs": 'fn capability() { let value = crate::application::editing::OperatorAuthoringCapability::ShapeTemplate; }'}, False),
+        "GUI algorithm template type": ({"gui/form.rs": 'fn template(value: ShapeTemplate) {}'}, True),
+        "GUI DTO consumption": ({"gui/form.rs": 'use crate::application::editing::EditorValues;'}, False),
+        "GUI inline test excluded": ({"gui/form.rs": '#[cfg(test)] mod tests { const ID: &str = "color_mean_match"; use crate::builtin_operators::Color; }'}, False),
+        "GUI production after test is checked": ({"gui/form.rs": '#[cfg(test)] fn fixture() {} const ID: &str = "shape_template_match";'}, True),
+        "lifetime does not hide dependency": (
+            {"domain.rs": "fn borrow<'a>(value: &'a crate::gui::View) -> &'a crate::gui::View { value }"},
+            True,
+        ),
+        "character literal is ignored": (
+            {"domain.rs": "const APOSTROPHE: char = '\\''; const BRACE: char = '{';"},
+            False,
+        ),
+        "cfg test field excluded": (
+            {"application.rs": "struct Values { #[cfg(test)] fixture: Result<crate::gui::View, crate::gui::View>, production: crate::domain::Frame } impl Values { fn frame(&self) -> Option<crate::domain::Frame> { None } }"},
+            False,
+        ),
+        "cfg test generic-return function excluded": (
+            {"application.rs": "#[cfg(test)] fn fixture() -> Result<crate::gui::View, crate::adapters::Camera> { todo!() } use crate::domain::Frame;"},
+            False,
+        ),
+        "cfg test nested use excluded": (
+            {"application.rs": "#[cfg(test)] use crate::{gui::{View, Widget}, adapters::Camera}; use crate::domain::Frame;"},
+            False,
+        ),
+        "production field after cfg test field is checked": (
+            {"application.rs": "struct Values { #[cfg(test)] fixture: crate::domain::Frame, production: crate::gui::View }"},
+            True,
+        ),
+        "production impl after cfg test field is checked": (
+            {"application.rs": "struct Values { #[cfg(test)] fixture: crate::domain::Frame, production: crate::domain::Frame } impl Values { fn view(&self) -> Option<crate::gui::View> { None } }"},
+            True,
+        ),
         "allowed dependency": ({"gui.rs": "use crate::domain::Frame;\n"}, False),
         "forbidden dependency": ({"domain.rs": "use crate::gui::View;\n"}, True),
         "domain cannot depend on execution contracts": (

@@ -93,6 +93,9 @@ AppCommand
 ├── EnterProductionMode(config_path, camera_device_id)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
+├── EditDraft(expected_draft_version, request: EditRequest)
+├── ConfirmColorForInsert(request: ConfirmAuthoring)
+├── CancelAuthoring(request: CancelAuthoring)
 ├── ExtractColorTarget(expected_draft_version, source)
 ├── ExtractShapeTemplate(expected_draft_version, source)
 ├── ValidateDraft
@@ -104,9 +107,9 @@ AppCommand
 └── Shutdown
 ```
 
-`mutation` 是 [配置、方案与算子规约](./SchemeAndOperators.md#12-draftmutation) 定义的单个 `DraftMutation`；`expected_draft_version` 是 GUI 构造命令所依据的编辑会话草稿版本。文件选择对话框及候选路径属于 GUI 本地状态，不是 AppCommand。
+`AppCommand` 作为现有调用方的公共命令 API 保留；新增应用 DTO 路径不移除或收窄该兼容入口。`ModifyDraft` 及 `AppControllerClient::modify_draft` 同样作为单个 `DraftMutation` 的兼容应用端口保留。GUI 新流程使用 `EditDraft` 提交应用编辑 DTO，不构造 mutation 或配置参数树；Controller 经注入适配器转换后执行一次 `DraftMutation`。`expected_draft_version` 固定提交依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。
 
-除 `Shutdown` 外，上述命令的发送方是 GUI；`Shutdown` 的发送方是 GUI 或应用运行环境。接收方均为 App Controller，每条命令都携带第 1.2 节定义的一次性响应句柄。
+`AppCommand::kind()` 沿用稳定的操作分类：`ConfirmColorForInsert` 映射为 `ExtractColorTarget`，`EditDraft` 与 `CancelAuthoring` 映射为 `ModifyDraft`。其余命令映射到同名 `AppCommandKind`。GUI 使用除兼容 `ModifyDraft` 外的上述应用命令；`Shutdown` 也可由应用运行环境发送。接收方均为 App Controller，每条命令都携带第 1.2 节定义的一次性响应句柄。
 
 ### 3.2 命令响应
 
@@ -116,6 +119,9 @@ AppCommand
 | `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
+| `EditDraft` | `DraftModified(draft_version)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`ConfigInvalid` |
+| `ConfirmColorForInsert` | 固定来源的颜色候选 | `ShuttingDown`、`StaleCandidate` |
+| `CancelAuthoring` | 是否撤销当前候选令牌 | 旧令牌、已消费令牌及关机返回 `false` |
 | `ExtractColorTarget` | `Candidate(ColorTargetCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict { expected, actual }`、`StageNotFound`、`OperatorMismatch`、`NoFrame`、`ExtractionFailed` |
 | `ExtractShapeTemplate` | `Candidate(ShapeTemplateCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`StageNotFound`、`OperatorMismatch`、`InvalidRoi`、`InvalidThresholds`、`NoFrame`、`NoEdges`、`TooFewEdges`、`TooManyEdges`、`ResourceLimitExceeded`、`ExtractionFailed` |
 | `ValidateDraft` | `DraftValid` | `InvalidMode`、`ConfigInvalid` |
@@ -138,11 +144,8 @@ AppCommand
 
 ```text
 ColorTargetCandidate
-├── mode_session_id: ModeSessionId
-├── source_draft_version: u64
-├── source_frame_id: FrameId
-├── source_frame: Shared<Frame>
-├── stage_id: StageId
+├── token: AuthoringToken
+├── 固定 Frame 的只读预览访问
 ├── source_roi: NormalizedRoi
 ├── mean_r, mean_g, mean_b: Float64
 ├── target_h_deg, target_s, target_v: Float64
@@ -156,10 +159,10 @@ ExtractColorTargetResponse
 ├── StageNotFound(StageId)
 ├── OperatorMismatch { stage_id, actual_operator_id }
 ├── NoFrame
-└── ExtractionFailed(ColorMeasurementError)
+└── ExtractionFailed(ColorExtractionFailure)
 ```
 
-该命令使用一次性可靠响应，成功候选不携带 tolerance。公共守卫顺序为：生命周期 → EditMode → `draft_version`。现有阶段来源随后校验阶段存在及 `operator_id == color_mean_match`，并从权威草稿读取 ROI；新增阶段来源使用命令携带的显式 ROI。之后固定 Latest Frame 并执行阻塞测量。失败时不读取后续输入。候选只在响应中转移给 GUI；App Controller 不保留副本。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
+该命令使用一次性可靠响应，成功候选不携带 tolerance。公共守卫顺序为：生命周期 → EditMode → `draft_version`。现有阶段来源随后校验阶段存在及 `operator_id == color_mean_match`，并从权威草稿读取 ROI；新增阶段来源使用命令携带的显式 ROI。之后固定 Latest Frame 并执行阻塞测量。失败时不读取后续输入。候选通过响应转移给 GUI；令牌持有不可变来源资源，Controller 只登记弱引用，不延长候选资源的物理生命周期。候选不是草稿、快照或检查结果，不得进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或 Inspection Actor/Worker 消息。
 
 ### 3.4 轮廓模板提取响应
 
@@ -173,26 +176,18 @@ ShapeExtractionSource
 └── ExistingStage { stage_id: StageId, search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
 
 ShapeTemplateCandidate
-├── mode_session_id: ModeSessionId
-├── source_draft_version: u64
-├── source_frame_id: FrameId
-├── source_frame: Shared<Frame>
-├── optional_source_stage_id: Optional<StageId>
+├── token: AuthoringToken
+├── 固定 Frame 的只读预览访问
 ├── search_roi: NormalizedRoi
 ├── preprocessing: ShapePreprocessing
-├── template: ShapeTemplate
-├── template_bounds: ShapeTemplateBounds
-├── edge_count: Int64
-├── edge_density: Float64
-├── raw_edge_count: Int64
-├── border_filtered_edge_count: Int64
-└── border_filtered_edge_ratio: Float64
+└── preview: ShapeCandidatePreview
 
-ShapeTemplateBounds
-├── min_x: u16
-├── min_y: u16
-├── max_x: u16
-└── max_y: u16
+ShapeCandidatePreview
+├── canonical_width, canonical_height: u32
+├── edge_points: List<PixelPoint { x: u32, y: u32 }>
+├── bounds: PixelBounds { min_x, min_y, max_x, max_y: u32 }
+├── edge_count, raw_edge_count, border_filtered_edge_count: usize
+└── edge_density, border_filtered_edge_ratio: Float64
 
 ExtractShapeTemplateResponse
 ├── Candidate(ShapeTemplateCandidate)
@@ -215,7 +210,16 @@ ExtractShapeTemplateResponse
 
 GUI 必须将每个结构化失败显示为明确中文原因，至少分别为“当前没有可用画面”“草稿版本已变化”“阶段不存在”“所选阶段不是轮廓匹配算子”“搜索区域无效”“阈值无效”“未检测到有效边缘”“有效边缘少于 32 个”“有效边缘超过 8192 个”“尺寸或容量超限”“轮廓提取内部失败”；不得统一显示“提取失败”。
 
-`ShapeTemplateBounds` 是闭区间整数边界：原点为候选 canonical extracted template / 栅格化 search ROI 的左上角，X 向右、Y 向下；`min_x <= max_x < template.canonical_width` 且 `min_y <= max_y < template.canonical_height`。它只概括模板边缘点的 ROI-local 范围，不是 Frame 坐标，不是 inspection `VisualizationPrimitive` 的 `PixelRect`，也不得直接送入公共检查图元契约。
+`ShapeCandidatePreview.bounds` 是闭区间整数边界：原点为候选 canonical extracted template / 栅格化 search ROI 的左上角，X 向右、Y 向下；`min_x <= max_x < template.canonical_width` 且 `min_y <= max_y < template.canonical_height`。它只概括模板边缘点的 ROI-local 范围，不是 Frame 坐标，不是 inspection `VisualizationPrimitive` 的 `PixelRect`，也不得直接送入公共检查图元契约。
+
+### 3.5 候选确认与取消
+
+- `AuthoringToken` 固定候选代次、session、draft version、Frame、stage 和 operator identity；令牌关联的不可变载荷固定 ROI、阈值和计算结果。同一 Frame 重复提取也产生不同代次。
+- `EditRequest::ConfirmColor` 和 `ConfirmShape` 提交令牌，不携带可变模板或参数树。Controller 校验当前登记、session 和版本；重复、已取消及旧会话令牌不得提交。
+- 现有颜色确认仅替换目标值；现有轮廓确认仅替换候选模板、ROI 和阈值，保留权威草稿中的六个匹配值。新增轮廓确认校验 ROI/阈值未变，并执行一次插入。
+- 新增颜色保持原有两步语义：`ConfirmColorForInsert` 确认后只填写本地新增表单，不改变草稿；明确点击插入时，`EditDraft` 执行一次插入。
+- `CancelAuthoring` 只撤销匹配令牌，不修改草稿。成功提交、保存和离开会话清除登记；旧令牌不能取消后续候选。最后一个候选或令牌引用释放后，固定 Frame 和模板资源随之释放。
+- GUI 的 ROI 与参数表单读取 `DraftConfigSnapshot.editors`，生产预览继续读取应用展示 DTO；具体参数解析和编码由注入适配器负责。
 
 ## 4. 检查申请
 

@@ -21,6 +21,7 @@ pub trait OperatorPresentationProjector: Send + Sync {
 #[derive(Clone, Default)]
 pub struct OperatorPresentationRegistry {
     projectors: HashMap<OperatorId, Arc<dyn OperatorPresentationProjector>>,
+    editors: HashMap<OperatorId, Arc<dyn super::editing::OperatorEditingAdapter>>,
 }
 
 impl OperatorPresentationRegistry {
@@ -30,6 +31,7 @@ impl OperatorPresentationRegistry {
     ) -> Self {
         Self {
             projectors: projectors.into_iter().collect(),
+            editors: HashMap::new(),
         }
     }
 
@@ -40,6 +42,83 @@ impl OperatorPresentationRegistry {
             .map_or(ProductionStageVisualization::None, |projector| {
                 projector.project(stage)
             })
+    }
+
+    #[must_use]
+    pub fn with_editors(
+        mut self,
+        editors: impl IntoIterator<Item = (OperatorId, Arc<dyn super::editing::OperatorEditingAdapter>)>,
+    ) -> Self {
+        self.editors = editors.into_iter().collect();
+        self
+    }
+
+    pub fn editor_values(&self, stage: &StageConfig) -> super::editing::EditorValues {
+        self.editors
+            .get(&stage.operator_id)
+            .map_or(super::editing::EditorValues::Unsupported, |adapter| {
+                adapter.project(stage)
+            })
+    }
+
+    pub(crate) fn edit(
+        &self,
+        config: &crate::scheme::InspectionSchemeConfig,
+        request: &super::editing::EditRequest,
+        candidate: Option<&super::editing::StoredCandidate>,
+    ) -> Result<crate::scheme::DraftMutation, &'static str> {
+        use super::editing::EditRequest as R;
+        use crate::scheme::DraftMutation as M;
+        let stage_id = match request {
+            R::SetName(name) => return Ok(M::SetName(name.clone())),
+            R::SetStageDisplayName {
+                stage_id,
+                display_name,
+            } => {
+                return Ok(M::SetStageDisplayName {
+                    stage_id: stage_id.clone(),
+                    display_name: display_name.clone(),
+                });
+            }
+            R::RemoveStage(id) => return Ok(M::RemoveStage(id.clone())),
+            R::SetStageEnabled { stage_id, enabled } => {
+                return Ok(M::SetStageEnabled {
+                    stage_id: stage_id.clone(),
+                    enabled: *enabled,
+                });
+            }
+            R::MoveStage {
+                stage_id,
+                before_stage_id,
+            } => {
+                return Ok(M::MoveStage {
+                    stage_id: stage_id.clone(),
+                    before_stage_id: before_stage_id.clone(),
+                });
+            }
+            R::SetDecisionRule(rule) => return Ok(M::SetDecisionRule(rule.clone())),
+            R::UpdateColor { stage_id, .. } | R::UpdateShape { stage_id, .. } => Some(stage_id),
+            _ => None,
+        };
+        let operator_id = if let Some(stage_id) = stage_id {
+            &config
+                .stages
+                .iter()
+                .find(|stage| &stage.stage_id == stage_id)
+                .ok_or("stage not found")?
+                .operator_id
+        } else {
+            match request {
+                R::InsertColor { operator_id, .. } => operator_id,
+                R::ConfirmColor { token } | R::ConfirmShape { token, .. } => token.operator_id(),
+                _ => unreachable!(),
+            }
+        };
+        let candidate = candidate.map(super::editing::AuthoringCandidate::from);
+        self.editors
+            .get(operator_id)
+            .ok_or("unsupported editor")?
+            .mutation(config, request, candidate.as_ref())
     }
 }
 

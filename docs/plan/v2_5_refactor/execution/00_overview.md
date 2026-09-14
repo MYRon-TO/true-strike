@@ -3,12 +3,12 @@
 ## 1. 状态
 
 - 计划状态：已审查，可执行
-- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1～WU5.3 已完成，WU5.4 进行中
-- 独立审查：CP3 通过；无未解决 material finding
+- 实施状态：阶段 1～4、CP1～CP3 已完成；阶段 5 WU5.1～WU5.4 已完成，CP4 修复后待独立复审
+- 独立审查：CP3 通过；CP4 原审查存在阻塞项，修复后待复审，尚未通过
 - 目标依据：[`../README.md`](../README.md)
 - 正式行为依据：`docs/core/Architecture.md`、`docs/core/Contract.md`、`docs/core/Contract/SystemInvariants.md`
 - 本目录只定义实施工作，不包含代码实现。
-- 已接受延期项：架构门禁统一文档接入归 WU8.4；erased artifact seam 的跨 crate 可见性与 runtime 接入归阶段 7。CP3 的报告性备注（同组纯层序约束、`#[cfg(test)]` 扫描精度、测试内兼容路径）不阻塞，分别由阶段 7 crate 边界或后续清理处理。
+- 已接受延期项：架构门禁统一文档接入归 WU8.4。erased artifact seam 的跨 crate 可见性必须在阶段 7 前确定，并由 CP5 检查应用端口/组合根边界、CP6 检查 Cargo 公开 API 与依赖边界；CP4 修复不扩大可见性。CP3 的报告性备注（同组纯层序约束、`#[cfg(test)]` 扫描精度、测试内兼容路径）不阻塞，分别由阶段 7 crate 边界或后续清理处理。
 
 ## 2. 已确认约束
 
@@ -89,7 +89,7 @@
 | CP1 | 阶段 1 后 | 测试真实性、Camera happens-before、依赖基线 |
 | CP2 | 阶段 2 后 | 低层契约、wire/bit 语义、取消和 artifact |
 | CP3 | 阶段 4 后 | 配置/算子/Plan/Runtime 单向依赖 |
-| CP4 | 阶段 5 后 | authoring、身份权威、预览投影与 GUI 消费 |
+| CP4 | 阶段 5 后 | authoring、身份权威、预览投影与 GUI 消费；原审查阻塞，修复后待复审 |
 | CP5 | 阶段 6 后 | ApplicationPort、唯一 bootstrap、关机所有权 |
 | CP6 | 阶段 7 后 | Cargo 边界、公开 API、依赖和工具隔离 |
 | Final | 阶段 8 后 | 全目标、行为等价、用户回执和文档 |

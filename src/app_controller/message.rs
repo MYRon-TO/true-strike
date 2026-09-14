@@ -33,6 +33,12 @@ pub enum AppCommandKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppCommand {
+    EditDraft {
+        expected_draft_version: u64,
+        request: crate::application::editing::EditRequest,
+    },
+    ConfirmColorForInsert(crate::application::authoring::ConfirmAuthoring),
+    CancelAuthoring(crate::application::authoring::CancelAuthoring),
     EnumerateCameraDevices,
     EnterEditMode {
         config_path: PathBuf,
@@ -66,6 +72,8 @@ impl AppCommand {
     #[must_use]
     pub const fn kind(&self) -> AppCommandKind {
         match self {
+            Self::EditDraft { .. } | Self::CancelAuthoring(_) => AppCommandKind::ModifyDraft,
+            Self::ConfirmColorForInsert(_) => AppCommandKind::ExtractColorTarget,
             Self::EnumerateCameraDevices => AppCommandKind::EnumerateCameraDevices,
             Self::EnterEditMode { .. } => AppCommandKind::EnterEditMode,
             Self::EnterProductionMode { .. } => AppCommandKind::EnterProductionMode,
@@ -317,6 +325,41 @@ mod tests {
         );
         assert_eq!(AppCommand::Shutdown.kind(), AppCommandKind::Shutdown);
         assert_eq!(ShutdownCompleted, ShutdownCompleted);
+    }
+
+    #[test]
+    fn compatibility_commands_keep_their_stable_operation_kinds() {
+        use crate::domain::id::{FrameIdGenerator, ModeSessionIdGenerator};
+
+        let token = crate::application::authoring::AuthoringToken::new(
+            ModeSessionIdGenerator::new().next(),
+            1,
+            FrameIdGenerator::new().next(),
+            OperatorId::new("operator").unwrap(),
+            None,
+        );
+        assert_eq!(
+            AppCommand::EditDraft {
+                expected_draft_version: 1,
+                request: crate::application::editing::EditRequest::SetName("name".into()),
+            }
+            .kind(),
+            AppCommandKind::ModifyDraft
+        );
+        assert_eq!(
+            AppCommand::CancelAuthoring(crate::application::authoring::CancelAuthoring::new(
+                token.clone(),
+            ))
+            .kind(),
+            AppCommandKind::ModifyDraft
+        );
+        assert_eq!(
+            AppCommand::ConfirmColorForInsert(
+                crate::application::authoring::ConfirmAuthoring::new(token),
+            )
+            .kind(),
+            AppCommandKind::ExtractColorTarget
+        );
     }
 
     #[test]

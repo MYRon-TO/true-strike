@@ -24,7 +24,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             let expected = form.source_version;
             let client = runtime.client.clone();
             Task::perform(
-                async move { client.modify_draft(expected, mutation).await },
+                async move { client.edit_draft(expected, mutation).await },
                 Message::Modified,
             )
         }

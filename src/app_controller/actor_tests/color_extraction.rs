@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_controller::snapshot::Screen;
 
 use std::sync::{Condvar, Mutex};
 
@@ -306,7 +307,7 @@ async fn extraction_failure_is_closed_and_does_not_modify_state_or_file() {
     assert_eq!(
         task.await.unwrap(),
         ExtractColorTargetResponse::ExtractionFailed(
-            crate::application::authoring::ColorExtractionFailure::EmptyRoi
+            crate::application::authoring::ColorExtractionFailure::EmptyRasterizedRoi
         )
     );
     assert_eq!(before, format!("{:?}", app.snapshots.borrow().screen));
@@ -436,7 +437,7 @@ async fn cancelled_background_join_is_fatal_at_completion_boundary() {
     let task = tokio::spawn(async {
         InternalMessage::ColorTargetExtracted {
             command_seq: crate::domain::id::CommandSeqGenerator::new().next(),
-            result: Err(crate::application::authoring::ColorExtractionFailure::InvalidColor),
+            result: Err(crate::application::authoring::ColorExtractionFailure::NonFiniteResult),
         }
     });
     task.abort();
@@ -445,4 +446,187 @@ async fn cancelled_background_join_is_fatal_at_completion_boundary() {
         super::driver::background_completion(Err(error))
     }));
     assert!(panic.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn token_confirmation_commits_once_and_preserves_non_target_parameters() {
+    use crate::application::editing::EditRequest;
+    let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let (_file, _) = enter_color(&app.client).await;
+    writer.publish(frame(32));
+    let before = match &app.snapshots.borrow().screen {
+        Screen::Edit(screen) => screen.draft.stages[0].clone(),
+        _ => panic!(),
+    };
+    let ExtractColorTargetResponse::Candidate(candidate) =
+        app.client.extract_color_target(0, stage_id()).await
+    else {
+        panic!();
+    };
+    let request = EditRequest::ConfirmColor {
+        token: candidate.token().clone(),
+    };
+    assert_eq!(
+        app.client.edit_draft(0, request.clone()).await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    assert!(matches!(
+        app.client.edit_draft(1, request).await,
+        ModifyDraftResponse::ConfigInvalid { .. }
+    ));
+    let after = match &app.snapshots.borrow().screen {
+        Screen::Edit(screen) => {
+            assert_eq!(screen.draft.draft_version, 1);
+            screen.draft.stages[0].clone()
+        }
+        _ => panic!(),
+    };
+    let old = crate::builtin_operators::color_mean_match::parse_validated(&before.parameters);
+    let new = crate::builtin_operators::color_mean_match::parse_validated(&after.parameters);
+    assert_eq!(old.roi, new.roi);
+    assert_eq!(old.tolerance, new.tolerance);
+    assert_eq!(before.stage_id, after.stage_id);
+    assert_eq!(before.display_name, after.display_name);
+    assert_eq!(new.target.h_deg, candidate.target_h_deg);
+    assert_eq!(new.target.s, candidate.target_s);
+    assert_eq!(new.target.v, candidate.target_v);
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancelled_token_cannot_confirm_or_cancel_a_later_candidate_from_same_frame() {
+    use crate::application::{authoring::CancelAuthoring, editing::EditRequest};
+    let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let (_file, _) = enter_color(&app.client).await;
+    writer.publish(frame(32));
+    let ExtractColorTargetResponse::Candidate(first) =
+        app.client.extract_color_target(0, stage_id()).await
+    else {
+        panic!();
+    };
+    assert!(
+        app.client
+            .cancel_authoring(CancelAuthoring::new(first.token().clone()))
+            .await
+    );
+    let ExtractColorTargetResponse::Candidate(second) =
+        app.client.extract_color_target(0, stage_id()).await
+    else {
+        panic!();
+    };
+    assert_ne!(first.token(), second.token());
+    assert_eq!(first.token().frame_id(), second.token().frame_id());
+    assert!(
+        !app.client
+            .cancel_authoring(CancelAuthoring::new(first.token().clone()))
+            .await
+    );
+    assert!(matches!(
+        app.client
+            .edit_draft(
+                0,
+                EditRequest::ConfirmColor {
+                    token: first.token().clone()
+                }
+            )
+            .await,
+        ModifyDraftResponse::ConfigInvalid { .. }
+    ));
+    assert_eq!(
+        app.client
+            .edit_draft(
+                0,
+                EditRequest::ConfirmColor {
+                    token: second.token().clone()
+                }
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn new_color_confirmation_only_fills_form_then_insert_commits_once() {
+    use crate::application::{
+        authoring::ConfirmAuthoring,
+        editing::{ColorEditorValues, EditRequest},
+    };
+    let (mut app, camera, barrier, writer, _inspection, _projection, _events) =
+        recording_controller();
+    app.wait_until_running().await;
+    let (_file, _) = enter_color(&app.client).await;
+    writer.publish(frame(32));
+    let stage_id = crate::domain::id::StageId::new("new_color").unwrap();
+    let roi = crate::scheme::NormalizedRoi {
+        x: 0.0,
+        y: 0.0,
+        width: 1.0,
+        height: 1.0,
+    };
+    let ExtractColorTargetResponse::Candidate(candidate) = app
+        .client
+        .extract_color_target_from(
+            0,
+            ColorExtractionSource::NewStage {
+                stage_id: stage_id.clone(),
+                roi,
+            },
+        )
+        .await
+    else {
+        panic!();
+    };
+    let request = ConfirmAuthoring::new(candidate.token().clone());
+    assert_eq!(
+        app.client
+            .confirm_color_for_insert(request.clone())
+            .await
+            .unwrap(),
+        candidate
+    );
+    assert!(app.client.confirm_color_for_insert(request).await.is_err());
+    {
+        let snapshot = app.snapshots.borrow();
+        let Screen::Edit(screen) = &snapshot.screen else {
+            panic!();
+        };
+        assert_eq!(screen.draft.draft_version, 0);
+        assert_eq!(screen.draft.stages.len(), 1);
+    }
+    let values = ColorEditorValues {
+        roi,
+        target_h_deg: candidate.target_h_deg,
+        target_s: candidate.target_s,
+        target_v: candidate.target_v,
+        tolerance_h_deg: 15.0,
+        tolerance_s: 0.1,
+        tolerance_v: 0.1,
+    };
+    assert_eq!(
+        app.client
+            .edit_draft(
+                0,
+                EditRequest::InsertColor {
+                    operator_id: candidate.token().operator_id().clone(),
+                    stage_id,
+                    display_name: "New".into(),
+                    before_stage_id: None,
+                    values
+                }
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(1)
+    );
+    barrier.release();
+    app.completion.abort();
+    camera.completion.abort();
 }

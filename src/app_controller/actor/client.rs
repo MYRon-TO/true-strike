@@ -3,6 +3,19 @@
 use super::*;
 
 pub(super) enum Command {
+    ConfirmColorForInsert {
+        request: crate::application::authoring::ConfirmAuthoring,
+        respond: oneshot::Sender<crate::application::editing::ConfirmColorFormResponse>,
+    },
+    EditDraft {
+        expected_draft_version: u64,
+        request: crate::application::editing::EditRequest,
+        respond: oneshot::Sender<ModifyDraftResponse>,
+    },
+    CancelAuthoring {
+        request: crate::application::authoring::CancelAuthoring,
+        respond: oneshot::Sender<bool>,
+    },
     EnumerateCameraDevices(oneshot::Sender<EnumerateCameraDevicesResponse>),
     EnterEditMode {
         path: PathBuf,
@@ -168,6 +181,52 @@ pub struct AppControllerClient {
 }
 
 impl AppControllerClient {
+    pub async fn confirm_color_for_insert(
+        &self,
+        request: crate::application::authoring::ConfirmAuthoring,
+    ) -> crate::application::editing::ConfirmColorFormResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::ConfirmColorForInsert { request, respond })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped ConfirmColorForInsert response")
+    }
+
+    pub async fn edit_draft(
+        &self,
+        expected_draft_version: u64,
+        request: crate::application::editing::EditRequest,
+    ) -> ModifyDraftResponse {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::EditDraft {
+                expected_draft_version,
+                request,
+                respond,
+            })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped EditDraft response")
+    }
+
+    pub async fn cancel_authoring(
+        &self,
+        request: crate::application::authoring::CancelAuthoring,
+    ) -> bool {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(Command::CancelAuthoring { request, respond })
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped CancelAuthoring response")
+    }
     pub async fn enumerate_camera_devices(&self) -> EnumerateCameraDevicesResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox

@@ -11,8 +11,10 @@ use crate::{
 };
 
 /// Correlates an authoring result with the exact application state that produced it.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct AuthoringToken {
+    generation: u64,
+    payload: Option<Arc<super::editing::StoredCandidate>>,
     mode_session_id: ModeSessionId,
     source_draft_version: u64,
     source_frame_id: FrameId,
@@ -20,7 +22,31 @@ pub struct AuthoringToken {
     optional_source_stage_id: Option<StageId>,
 }
 
+impl PartialEq for AuthoringToken {
+    fn eq(&self, other: &Self) -> bool {
+        self.generation == other.generation
+    }
+}
+impl Eq for AuthoringToken {}
+impl std::fmt::Debug for AuthoringToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("AuthoringToken")
+            .field("generation", &self.generation)
+            .field("session", &self.mode_session_id)
+            .field("draft_version", &self.source_draft_version)
+            .field("frame_id", &self.source_frame_id)
+            .field("operator_id", &self.operator_id)
+            .field("stage_id", &self.optional_source_stage_id)
+            .finish()
+    }
+}
 impl AuthoringToken {
+    pub(crate) fn weak_payload(&self) -> std::sync::Weak<super::editing::StoredCandidate> {
+        self.payload
+            .as_ref()
+            .map(Arc::downgrade)
+            .unwrap_or_default()
+    }
     #[must_use]
     pub fn mode_session_id(&self) -> ModeSessionId {
         self.mode_session_id
@@ -49,7 +75,17 @@ impl AuthoringToken {
         operator_id: OperatorId,
         optional_source_stage_id: Option<StageId>,
     ) -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let generation = NEXT
+            .fetch_update(
+                std::sync::atomic::Ordering::Relaxed,
+                std::sync::atomic::Ordering::Relaxed,
+                |value| value.checked_add(1),
+            )
+            .expect("authoring token generation exhausted");
         Self {
+            generation,
+            payload: None,
             mode_session_id,
             source_draft_version,
             source_frame_id,
@@ -103,6 +139,11 @@ pub struct ColorTargetCandidate {
     pub(crate) source_frame: Arc<Frame>,
 }
 impl ColorTargetCandidate {
+    fn pin_payload(&mut self) {
+        let mut canonical = self.clone();
+        canonical.token.payload = None;
+        self.token.payload = Some(Arc::new(super::editing::StoredCandidate::Color(canonical)));
+    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn new(
         token: AuthoringToken,
@@ -116,7 +157,7 @@ impl ColorTargetCandidate {
         target_v: f64,
         pixel_count: i64,
     ) -> Self {
-        Self {
+        let mut candidate = Self {
             token,
             source_roi,
             source_frame,
@@ -127,7 +168,9 @@ impl ColorTargetCandidate {
             target_s,
             target_v,
             pixel_count,
-        }
+        };
+        candidate.pin_payload();
+        candidate
     }
     #[must_use]
     pub fn token(&self) -> &AuthoringToken {
@@ -155,16 +198,20 @@ impl ColorTargetCandidate {
             self.token.operator_id().clone(),
             Some(stage),
         );
+        self.pin_payload();
         self
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ColorExtractionFailure {
-    InvalidRoi,
-    EmptyRoi,
+    InvalidRoiEdge,
+    RoiEdgeOutOfBounds,
+    EmptyRasterizedRoi,
     ArithmeticOverflow,
-    InvalidColor,
+    CoordinateOutOfBounds,
+    PixelCountExceedsI64,
+    NonFiniteResult,
 }
 
 pub type ColorAuthoringResult = Result<ColorTargetCandidate, ColorExtractionFailure>;
@@ -222,6 +269,11 @@ pub struct ShapeTemplateCandidate {
     pub(crate) template: crate::shape::template::ShapeTemplate,
 }
 impl ShapeTemplateCandidate {
+    fn pin_payload(&mut self) {
+        let mut canonical = self.clone();
+        canonical.token.payload = None;
+        self.token.payload = Some(Arc::new(super::editing::StoredCandidate::Shape(canonical)));
+    }
     pub(crate) fn new(
         token: AuthoringToken,
         search_roi: NormalizedRoi,
@@ -230,14 +282,16 @@ impl ShapeTemplateCandidate {
         source_frame: Arc<Frame>,
         template: crate::shape::template::ShapeTemplate,
     ) -> Self {
-        Self {
+        let mut candidate = Self {
             token,
             search_roi,
             preprocessing,
             preview,
             source_frame,
             template,
-        }
+        };
+        candidate.pin_payload();
+        candidate
     }
     #[must_use]
     pub fn token(&self) -> &AuthoringToken {
@@ -258,19 +312,31 @@ impl ShapeTemplateCandidate {
             self.token.operator_id().clone(),
             self.token.stage_id().cloned(),
         );
+        self.pin_payload();
         self
     }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ShapeExtractionFailure {
-    InvalidRoi,
     InvalidThresholds,
+    InvalidRoiEdge,
+    RoiEdgeOutOfBounds,
+    EmptyRasterizedRoi,
+    DimensionsExceeded,
+    ArithmeticOverflow,
+    CoordinateOutOfBounds,
     NoEdges,
     TooFewEdges,
     TooManyEdges,
-    ResourceLimitExceeded,
-    ExtractionFailed,
+    TemplateInvalidWidth,
+    TemplateInvalidHeight,
+    TemplatePixelCountExceeded,
+    TemplateTooFewEdgePoints,
+    TemplateTooManyEdgePoints,
+    TemplatePointOutOfBounds,
+    TemplatePointsNotStrictlyOrdered,
+    TemplateIntegrityMismatch,
 }
 pub type ShapeAuthoringResult = Result<ShapeTemplateCandidate, ShapeExtractionFailure>;
 

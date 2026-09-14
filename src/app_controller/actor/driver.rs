@@ -22,17 +22,31 @@ fn shape_failure_response(
 ) -> ExtractShapeTemplateResponse {
     use crate::application::authoring::ShapeExtractionFailure;
     match error {
-        ShapeExtractionFailure::InvalidRoi => ExtractShapeTemplateResponse::InvalidRoi,
+        ShapeExtractionFailure::InvalidRoiEdge
+        | ShapeExtractionFailure::RoiEdgeOutOfBounds
+        | ShapeExtractionFailure::EmptyRasterizedRoi => ExtractShapeTemplateResponse::InvalidRoi,
         ShapeExtractionFailure::InvalidThresholds => {
             ExtractShapeTemplateResponse::InvalidThresholds
         }
         ShapeExtractionFailure::NoEdges => ExtractShapeTemplateResponse::NoEdges,
-        ShapeExtractionFailure::TooFewEdges => ExtractShapeTemplateResponse::TooFewEdges,
+        ShapeExtractionFailure::TooFewEdges | ShapeExtractionFailure::TemplateTooFewEdgePoints => {
+            ExtractShapeTemplateResponse::TooFewEdges
+        }
         ShapeExtractionFailure::TooManyEdges => ExtractShapeTemplateResponse::TooManyEdges,
-        ShapeExtractionFailure::ResourceLimitExceeded => {
+        ShapeExtractionFailure::DimensionsExceeded
+        | ShapeExtractionFailure::ArithmeticOverflow
+        | ShapeExtractionFailure::CoordinateOutOfBounds
+        | ShapeExtractionFailure::TemplateInvalidWidth
+        | ShapeExtractionFailure::TemplateInvalidHeight
+        | ShapeExtractionFailure::TemplatePixelCountExceeded
+        | ShapeExtractionFailure::TemplateTooManyEdgePoints
+        | ShapeExtractionFailure::TemplatePointOutOfBounds => {
             ExtractShapeTemplateResponse::ResourceLimitExceeded
         }
-        ShapeExtractionFailure::ExtractionFailed => ExtractShapeTemplateResponse::ExtractionFailed,
+        ShapeExtractionFailure::TemplatePointsNotStrictlyOrdered
+        | ShapeExtractionFailure::TemplateIntegrityMismatch => {
+            ExtractShapeTemplateResponse::ExtractionFailed
+        }
     }
 }
 
@@ -165,6 +179,7 @@ pub(super) async fn run_driver(
     let mode_sessions = ModeSessionIdGenerator::new();
     let mut pending_command: Option<PendingCommand> = None;
     let mut scheme_task: Option<JoinHandle<InternalMessage>> = None;
+    let mut authoring_candidate = crate::application::editing::CandidateStore::default();
     loop {
         tokio::select! {
             command = commands.recv(), if pending_command.is_none() => {
@@ -189,6 +204,21 @@ pub(super) async fn run_driver(
                 publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
                 match command {
+                    Command::ConfirmColorForInsert { request, respond } => {
+                        let response = super::editing::confirm_color_for_insert(&app_state, &request, &mut authoring_candidate);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ConfirmColorForInsert requester dropped response");
+                    }
+                    Command::EditDraft { expected_draft_version, request, respond } => {
+                        let response = super::editing::edit_draft(&mut app_state, expected_draft_version, &request, &mut authoring_candidate, &presentation_registry, &scheme_manager);
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("EditDraft requester dropped response");
+                    }
+                    Command::CancelAuthoring { request, respond } => {
+                        let cancelled = authoring_candidate.cancel(request.token());
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(cancelled).expect("CancelAuthoring requester dropped response");
+                    }
                     Command::EnumerateCameraDevices(respond) => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -243,6 +273,7 @@ pub(super) async fn run_driver(
                                         let version = increment_version(edit.draft_version, "draft_version exhausted");
                                         edit.draft_config = candidate;
                                         edit.draft_version = version;
+                                        authoring_candidate.clear();
                                         ModifyDraftResponse::DraftModified(version)
                                     }
                                     Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ModifyDraftResponse::ConfigInvalid { location, code, diagnostic },
@@ -256,6 +287,7 @@ pub(super) async fn run_driver(
                         respond.send(response).expect("ModifyDraft requester dropped response");
                     }
                     Command::ExtractColorTarget { expected_draft_version, source, respond } => {
+                        authoring_candidate.clear();
                         let guarded = if lifecycle != ApplicationLifecycle::Running {
                             Err(ExtractColorTargetResponse::ShuttingDown)
                         } else if let AppState::EditMode(edit) = &app_state {
@@ -298,6 +330,7 @@ pub(super) async fn run_driver(
                         }
                     }
                     Command::ExtractShapeTemplate { expected_draft_version, source, respond } => {
+                        authoring_candidate.clear();
                         let guarded = if lifecycle != ApplicationLifecycle::Running {
                             Err(ExtractShapeTemplateResponse::ShuttingDown)
                         } else if let AppState::EditMode(edit) = &app_state {
@@ -387,6 +420,7 @@ pub(super) async fn run_driver(
                         respond.send(result).expect("StartProductionInspection requester dropped response");
                     }
                     Command::ReturnHome(respond) => {
+                        authoring_candidate.clear();
                         if let Some(mode_session_id) = app_state.mode_session_id() {
                             let camera_session = active_camera_session
                                 .take()
@@ -477,7 +511,7 @@ pub(super) async fn run_driver(
                     }
                     (PendingCommand::Save { respond, saved_config, draft_version, .. }, InternalMessage::DraftSaved { result, .. }) => {
                         let response = match result {
-                            Ok(()) => { let AppState::EditMode(edit) = &mut app_state else { panic!("save completion outside EditMode") }; edit.draft_config = saved_config; edit.draft_version = draft_version; SaveDraftResponse::DraftSaved { scheme_id: edit.draft_config.scheme_id.clone(), revision: edit.draft_config.revision, draft_version } }
+                            Ok(()) => { authoring_candidate.clear(); let AppState::EditMode(edit) = &mut app_state else { panic!("save completion outside EditMode") }; edit.draft_config = saved_config; edit.draft_version = draft_version; SaveDraftResponse::DraftSaved { scheme_id: edit.draft_config.scheme_id.clone(), revision: edit.draft_config.revision, draft_version } }
                             Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => SaveDraftResponse::ConfigInvalid { location, code, diagnostic },
                             Err(AppCommandError::ConfigSaveFailed { config_path, phase, diagnostic }) => SaveDraftResponse::ConfigSaveFailed { config_path, phase, diagnostic },
                             Err(error) => panic!("save returned unrelated error: {error:?}"),
@@ -512,6 +546,7 @@ pub(super) async fn run_driver(
                         } else {
                             ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                         };
+                        if let ExtractColorTargetResponse::Candidate(candidate) = &response { authoring_candidate.register(candidate.token()); }
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractColorTarget requester dropped response");
                     }
@@ -528,6 +563,7 @@ pub(super) async fn run_driver(
                                 }
                             } else { match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) } }
                         } else { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) };
+                        if let ExtractShapeTemplateResponse::Candidate(candidate) = &response { authoring_candidate.register(candidate.token()); }
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractShapeTemplate requester dropped response");
                     }
@@ -588,6 +624,81 @@ pub(super) async fn run_driver(
                     }
                 }
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::application::authoring::ShapeExtractionFailure as F;
+
+    #[test]
+    fn neutral_shape_failures_preserve_response_classification() {
+        let cases = [
+            (F::InvalidRoiEdge, ExtractShapeTemplateResponse::InvalidRoi),
+            (
+                F::RoiEdgeOutOfBounds,
+                ExtractShapeTemplateResponse::InvalidRoi,
+            ),
+            (
+                F::EmptyRasterizedRoi,
+                ExtractShapeTemplateResponse::InvalidRoi,
+            ),
+            (
+                F::InvalidThresholds,
+                ExtractShapeTemplateResponse::InvalidThresholds,
+            ),
+            (F::NoEdges, ExtractShapeTemplateResponse::NoEdges),
+            (F::TooFewEdges, ExtractShapeTemplateResponse::TooFewEdges),
+            (
+                F::TemplateTooFewEdgePoints,
+                ExtractShapeTemplateResponse::TooFewEdges,
+            ),
+            (F::TooManyEdges, ExtractShapeTemplateResponse::TooManyEdges),
+            (
+                F::DimensionsExceeded,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::ArithmeticOverflow,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::CoordinateOutOfBounds,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplateInvalidWidth,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplateInvalidHeight,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplatePixelCountExceeded,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplateTooManyEdgePoints,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplatePointOutOfBounds,
+                ExtractShapeTemplateResponse::ResourceLimitExceeded,
+            ),
+            (
+                F::TemplatePointsNotStrictlyOrdered,
+                ExtractShapeTemplateResponse::ExtractionFailed,
+            ),
+            (
+                F::TemplateIntegrityMismatch,
+                ExtractShapeTemplateResponse::ExtractionFailed,
+            ),
+        ];
+        for (failure, expected) in cases {
+            assert_eq!(shape_failure_response(failure), expected);
         }
     }
 }

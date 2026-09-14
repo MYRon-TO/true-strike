@@ -2,9 +2,10 @@
 
 use crate::{
     app_controller::{message::ModifyDraftResponse, snapshot::DraftConfigSnapshot},
+    application::editing::{EditRequest, EditorValues},
     domain::id::StageId,
     inspection::{message::InspectionKind, presentation::InspectionPresentation},
-    scheme::{ConfigLocation, DecisionRuleLocation, DraftMutation, StageLocation},
+    scheme::{ConfigLocation, DecisionRuleLocation, StageLocation},
 };
 
 use super::{expression::DecisionRuleForm, form::ColorMeanMatchForm};
@@ -37,44 +38,47 @@ impl EditFormState {
                     stage_id: stage.stage_id.clone(),
                     display_name: stage.display_name.clone(),
                     enabled: stage.enabled,
-                    parameters: (stage.operator_id.as_str() == "color_mean_match")
-                        .then(|| ColorMeanMatchForm::from_parameters(&stage.parameters))
-                        .flatten(),
+                    parameters: match snapshot.editors.get(&stage.stage_id) {
+                        Some(EditorValues::Color(values)) => {
+                            Some(ColorMeanMatchForm::from_values(values))
+                        }
+                        _ => None,
+                    },
                 })
                 .collect(),
             decision_rule: DecisionRuleForm::from_rule(&snapshot.decision_rule),
         }
     }
 
-    pub fn set_name_mutation(&self) -> DraftMutation {
-        DraftMutation::SetName(self.name.clone())
+    pub fn set_name_mutation(&self) -> EditRequest {
+        EditRequest::SetName(self.name.clone())
     }
 
-    pub fn stage_display_name_mutation(&self, stage_id: StageId) -> Option<DraftMutation> {
+    pub fn stage_display_name_mutation(&self, stage_id: StageId) -> Option<EditRequest> {
         self.stages
             .iter()
             .find(|stage| stage.stage_id == stage_id)
-            .map(|stage| DraftMutation::SetStageDisplayName {
+            .map(|stage| EditRequest::SetStageDisplayName {
                 stage_id,
                 display_name: stage.display_name.clone(),
             })
     }
-    pub fn remove_stage(stage_id: StageId) -> DraftMutation {
-        DraftMutation::RemoveStage(stage_id)
+    pub fn remove_stage(stage_id: StageId) -> EditRequest {
+        EditRequest::RemoveStage(stage_id)
     }
-    pub fn set_enabled(stage_id: StageId, enabled: bool) -> DraftMutation {
-        DraftMutation::SetStageEnabled { stage_id, enabled }
+    pub fn set_enabled(stage_id: StageId, enabled: bool) -> EditRequest {
+        EditRequest::SetStageEnabled { stage_id, enabled }
     }
-    pub fn move_stage(stage_id: StageId, before_stage_id: Option<StageId>) -> DraftMutation {
-        DraftMutation::MoveStage {
+    pub fn move_stage(stage_id: StageId, before_stage_id: Option<StageId>) -> EditRequest {
+        EditRequest::MoveStage {
             stage_id,
             before_stage_id,
         }
     }
-    pub fn decision_rule_mutation(&self) -> Result<DraftMutation, &'static str> {
+    pub fn decision_rule_mutation(&self) -> Result<EditRequest, &'static str> {
         self.decision_rule
             .build()
-            .map(DraftMutation::SetDecisionRule)
+            .map(EditRequest::SetDecisionRule)
             .map_err(|error| error.0)
     }
 }
@@ -241,7 +245,7 @@ mod tests {
 
         assert_eq!(
             form.stage_display_name_mutation(stage_id.clone()),
-            Some(DraftMutation::SetStageDisplayName {
+            Some(EditRequest::SetStageDisplayName {
                 stage_id: stage_id.clone(),
                 display_name: "Renamed".into(),
             })

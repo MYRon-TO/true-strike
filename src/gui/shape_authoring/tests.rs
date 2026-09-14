@@ -103,6 +103,32 @@ fn screen(
         mode_session_id: session,
         config_path: PathBuf::from("draft.json"),
         draft: DraftConfigSnapshot {
+            editors: stage
+                .into_iter()
+                .filter(|(_, operator)| *operator == SHAPE_TEMPLATE_MATCH_OPERATOR_ID)
+                .map(|(id, _)| {
+                    let values = crate::gui::form::ShapeTemplateMatchForm {
+                        search_roi_x: "0".into(),
+                        search_roi_y: "0".into(),
+                        search_roi_width: "1".into(),
+                        search_roi_height: "1".into(),
+                        ..Default::default()
+                    }
+                    .edit_values()
+                    .unwrap();
+                    (
+                        id.clone(),
+                        crate::application::editing::EditorValues::Shape(
+                            values,
+                            crate::application::editing::ShapeTemplateSummary {
+                                canonical_width: 1280,
+                                canonical_height: 720,
+                                edge_count: 32,
+                            },
+                        ),
+                    )
+                })
+                .collect(),
             draft_version: version,
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 0,

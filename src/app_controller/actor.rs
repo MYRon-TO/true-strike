@@ -64,6 +64,7 @@ trait InspectionCommands: Send + Sync {
 
 mod client;
 mod driver;
+mod editing;
 mod shutdown;
 
 pub use client::AppControllerClient;
@@ -338,8 +339,12 @@ const fn operation(command: &Command) -> ForegroundOperation {
         Command::EnumerateCameraDevices(_) => ForegroundOperation::EnumeratingCameraDevices,
         Command::EnterEditMode { .. } => ForegroundOperation::EnteringEditMode,
         Command::EnterProductionMode { .. } => ForegroundOperation::EnteringProductionMode,
-        Command::ModifyDraft { .. } => ForegroundOperation::ModifyingDraft,
-        Command::ExtractColorTarget { .. } => ForegroundOperation::ExtractingColorTarget,
+        Command::ModifyDraft { .. }
+        | Command::EditDraft { .. }
+        | Command::CancelAuthoring { .. } => ForegroundOperation::ModifyingDraft,
+        Command::ExtractColorTarget { .. } | Command::ConfirmColorForInsert { .. } => {
+            ForegroundOperation::ExtractingColorTarget
+        }
         Command::ExtractShapeTemplate { .. } => ForegroundOperation::ExtractingShapeTemplate,
         Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
         Command::SaveDraft(_) => ForegroundOperation::SavingDraft,

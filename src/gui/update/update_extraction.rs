@@ -2,6 +2,27 @@ use super::*;
 
 pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
+        Message::NewColorTargetConfirmed(response) => {
+            shell.command_in_flight = false;
+            let valid = response.as_ref().ok().is_some_and(|candidate| {
+                shell.color_extraction.candidate().is_some_and(|pending| pending.token() == candidate.token())
+                    && shell.started.as_ref().is_some_and(|runtime| matches!(&runtime.snapshot.screen, Screen::Edit(screen) if screen.mode_session_id == candidate.token().mode_session_id() && screen.draft.draft_version == candidate.token().draft_version()))
+                    && shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
+            });
+            shell.color_extraction.finish_apply();
+            if valid {
+                let candidate = response.expect("checked confirmation");
+                shell.insert_form.set_target(
+                    candidate.target_h_deg,
+                    candidate.target_s,
+                    candidate.target_v,
+                );
+                shell.notice = Some("颜色候选已应用到新增阶段表单".into());
+            } else {
+                shell.notice = Some("候选已过期，请重新提取".into());
+            }
+            Task::none()
+        }
         Message::ExtractColorTarget => extract_color(shell, false),
         Message::ExtractNewColorTarget => extract_color(shell, true),
         Message::ColorTargetExtracted(response) => {
@@ -28,8 +49,15 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::CancelColorTarget => {
+            let task = cancel_candidate_task(
+                shell,
+                shell
+                    .color_extraction
+                    .candidate()
+                    .map(|candidate| candidate.token().clone()),
+            );
             shell.color_extraction.cancel();
-            Task::none()
+            task
         }
         Message::ConfirmColorTarget => {
             if shell.command_in_flight || shell.modify_observation.is_some() {
@@ -44,22 +72,25 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 return Task::none();
             };
             if shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
-                let stage_id = operator_editor::generate_stage_id_for(
-                    &screen.draft,
-                    form::COLOR_MEAN_MATCH_OPERATOR_ID,
-                );
+                let Some(operator_id) = shell.selected_new_operator.as_ref() else {
+                    return Task::none();
+                };
+                let stage_id =
+                    operator_editor::generate_stage_id_for(&screen.draft, operator_id.as_str());
                 let Some(candidate) = shell.color_extraction.take_new_candidate(screen, &stage_id)
                 else {
                     shell.notice = Some("候选已过期，请重新提取".into());
                     return Task::none();
                 };
-                shell.insert_form.set_target(
-                    candidate.target_h_deg,
-                    candidate.target_s,
-                    candidate.target_v,
-                );
-                shell.notice = Some("颜色候选已应用到新增阶段表单".into());
-                Task::none()
+                let request =
+                    crate::application::authoring::ConfirmAuthoring::new(candidate.token().clone());
+                shell.color_extraction = ColorExtractionState::Applying(candidate);
+                shell.command_in_flight = true;
+                let client = runtime.client.clone();
+                Task::perform(
+                    async move { client.confirm_color_for_insert(request).await },
+                    Message::NewColorTargetConfirmed,
+                )
             } else {
                 let mutation = shell
                     .color_extraction
@@ -90,7 +121,12 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             let Some(operator_id) = shell.selected_new_operator.as_ref() else {
                 return Task::none();
             };
-            match operator_editor::OperatorEditorKind::from_operator_id(operator_id.as_str()) {
+            match shell.started.as_ref().and_then(|runtime| {
+                operator_editor::OperatorEditorKind::from_catalog(
+                    &runtime._editor_catalog,
+                    operator_id,
+                )
+            }) {
                 Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
                     shell.new_stage_editor =
                         Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
@@ -133,8 +169,18 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::CancelNewStage => {
+            let token = shell
+                .shape_authoring
+                .candidate()
+                .map(|c| c.token().clone())
+                .or_else(|| {
+                    shell
+                        .color_extraction
+                        .candidate()
+                        .map(|c| c.token().clone())
+                });
             cancel_new_stage(shell);
-            Task::none()
+            cancel_candidate_task(shell, token)
         }
         Message::EditShapeField(field, value) => {
             set_shape_field(&mut shell.shape_form, field, value);
@@ -176,6 +222,10 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::CancelShapeAuthoring => {
+            let token = shell
+                .shape_authoring
+                .candidate()
+                .map(|candidate| candidate.token().clone());
             if shell.new_stage_editor
                 == Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch)
             {
@@ -184,7 +234,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.shape_authoring.cancel();
                 shell.roi_selection.cancel();
             }
-            Task::none()
+            cancel_candidate_task(shell, token)
         }
         Message::ConfirmShapeCandidate => confirm_shape(shell),
         Message::SubmitShapeParameters => submit_shape_parameters(shell),
@@ -220,6 +270,17 @@ fn cancel_new_stage(shell: &mut Shell) {
     }
 }
 fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
+    if !operator_editor::supports_authoring(
+        shell,
+        if new_stage {
+            None
+        } else {
+            shell.stage_selection.selected()
+        },
+        crate::application::editing::OperatorAuthoringCapability::ColorTarget,
+    ) {
+        return Task::none();
+    }
     let Some(runtime) = shell.started.as_ref() else {
         return Task::none();
     };
@@ -235,6 +296,9 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
     }
 
     let source = if new_stage {
+        let Some(operator_id) = shell.selected_new_operator.as_ref() else {
+            return Task::none();
+        };
         if shell.new_stage_editor != Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
             || matches!(shell.roi_selection, RoiSelection::Dragging { .. })
         {
@@ -245,10 +309,7 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
             return Task::none();
         };
         ColorExtractionSource::NewStage {
-            stage_id: operator_editor::generate_stage_id_for(
-                &screen.draft,
-                form::COLOR_MEAN_MATCH_OPERATOR_ID,
-            ),
+            stage_id: operator_editor::generate_stage_id_for(&screen.draft, operator_id.as_str()),
             roi,
         }
     } else {
@@ -260,7 +321,10 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
         };
         if !screen.draft.stages.iter().any(|stage| {
             stage.stage_id == stage_id
-                && stage.operator_id.as_str() == form::COLOR_MEAN_MATCH_OPERATOR_ID
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Color(_))
+                )
         }) {
             return Task::none();
         }
@@ -310,7 +374,14 @@ fn set_shape_field(form: &mut ShapeTemplateMatchForm, field: ShapeField, value: 
 }
 
 fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> {
-    let Ok(values) = shell.shape_form.authoring_values() else {
+    if !operator_editor::supports_authoring(
+        shell,
+        stage_id.as_ref(),
+        crate::application::editing::OperatorAuthoringCapability::ShapeTemplate,
+    ) {
+        return Task::none();
+    }
+    let Ok(values) = shell.shape_form.edit_values() else {
         shell.notice = Some("轮廓参数格式错误，请检查搜索区域、阈值和匹配范围".into());
         return Task::none();
     };
@@ -329,8 +400,8 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
         return Task::none();
     }
     let preprocessing = ShapePreprocessing {
-        low_threshold: values.thresholds.low,
-        high_threshold: values.thresholds.high,
+        low_threshold: values.low_threshold,
+        high_threshold: values.high_threshold,
     };
     let source = match stage_id {
         Some(stage_id) => ShapeExtractionSource::ExistingStage {
@@ -378,7 +449,7 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
-    let Ok(mutation) = candidate_mutation(
+    let Ok(mutation) = shape_confirmation_request(
         &screen.draft,
         &candidate,
         &shell.shape_form,
@@ -387,22 +458,19 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
         shell.notice = Some("候选的搜索区域或阈值已被修改，请重新提取".into());
         return Task::none();
     };
-    let began = match &mutation {
-        DraftMutation::InsertStage { stage, .. } => shell
-            .shape_authoring
-            .begin_apply_insert(stage.stage_id.clone()),
-        DraftMutation::ReplaceStageParameters { .. } => {
-            shell.shape_authoring.begin_apply_replacement()
-        }
-        _ => unreachable!("shape candidate creates one stage mutation"),
+    let EditRequest::ConfirmShape { stage_id, .. } = &mutation else {
+        unreachable!();
+    };
+    let began = if candidate.token().stage_id().is_none() {
+        shell.shape_authoring.begin_apply_insert(stage_id.clone())
+    } else {
+        shell.shape_authoring.begin_apply_replacement()
     };
     if !began {
         return Task::none();
     }
-    if candidate.token().stage_id().is_none()
-        && let DraftMutation::InsertStage { stage, .. } = &mutation
-    {
-        shell.pending_insert_stage_id = Some(stage.stage_id.clone());
+    if candidate.token().stage_id().is_none() {
+        shell.pending_insert_stage_id = Some(stage_id.clone());
     }
     update(shell, Message::SubmitMutation(mutation))
 }
@@ -426,16 +494,23 @@ fn submit_shape_parameters(shell: &mut Shell) -> Task<Message> {
     };
     let Some(stage) = screen.draft.stages.iter().find(|stage| {
         stage.stage_id == stage_id
-            && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+            && matches!(
+                screen.draft.editors.get(&stage.stage_id),
+                Some(EditorValues::Shape(..))
+            )
     }) else {
         return Task::none();
     };
-    let mutation = match ordinary_shape_mutation(stage, &shell.shape_form) {
-        Ok(mutation) => mutation,
-        Err(()) => {
+    let values = match shell.shape_form.edit_values() {
+        Ok(values) => values,
+        Err(_) => {
             shell.notice = Some("轮廓参数格式错误，请检查搜索区域、阈值和匹配范围".into());
             return Task::none();
         }
+    };
+    let mutation = EditRequest::UpdateShape {
+        stage_id: stage.stage_id.clone(),
+        values,
     };
     update(shell, Message::SubmitMutation(mutation))
 }

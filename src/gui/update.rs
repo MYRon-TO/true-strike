@@ -123,6 +123,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::ExtractColorTarget
         | Message::ExtractNewColorTarget
         | Message::ColorTargetExtracted(_)
+        | Message::NewColorTargetConfirmed(_)
         | Message::CancelColorTarget
         | Message::ConfirmColorTarget
         | Message::SelectNewOperator(_)
@@ -241,88 +242,125 @@ pub(super) fn complete_pending_insert(shell: &mut Shell) {
     }
 }
 
-pub(super) fn new_candidate_parameters(
-    candidate: &crate::app_controller::message::ShapeTemplateCandidate,
-    form: &ShapeTemplateMatchForm,
-) -> Result<crate::scheme::ParameterValue, ()> {
-    let mut values = form.authoring_values().map_err(|_| ())?;
-    let candidate_thresholds = crate::shape::preprocess::EdgeThresholds {
-        low: candidate.preprocessing.low_threshold,
-        high: candidate.preprocessing.high_threshold,
-    };
-    if values.search_roi != candidate.search_roi || values.thresholds != candidate_thresholds {
-        return Err(());
-    }
-    values.search_roi = candidate.search_roi;
-    values.thresholds = candidate_thresholds;
-    crate::scheme::operators::shape_template_match::authoring::build_new_parameters(
-        candidate.template(),
-        values,
-    )
-    .map_err(|_| ())
-}
-
-pub(super) fn candidate_mutation(
+pub(super) fn shape_confirmation_request(
     draft: &crate::app_controller::snapshot::DraftConfigSnapshot,
-    candidate: &crate::app_controller::message::ShapeTemplateCandidate,
+    candidate: &crate::application::authoring::ShapeTemplateCandidate,
     form: &ShapeTemplateMatchForm,
     display_name: &str,
-) -> Result<DraftMutation, ()> {
-    if let Some(stage_id) = candidate.token().stage_id().cloned() {
-        let stage = draft
-            .stages
-            .iter()
-            .find(|stage| {
-                stage.stage_id == stage_id
-                    && stage.operator_id.as_str()
-                        == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
-            })
-            .ok_or(())?;
-        let parameters =
-            crate::scheme::operators::shape_template_match::authoring::replace_extracted_template(
-                &stage.parameters,
-                candidate.search_roi,
-                crate::shape::preprocess::EdgeThresholds {
-                    low: candidate.preprocessing.low_threshold,
-                    high: candidate.preprocessing.high_threshold,
-                },
-                candidate.template(),
-            )
-            .map_err(|_| ())?;
-        Ok(DraftMutation::ReplaceStageParameters {
-            stage_id,
-            parameters,
-        })
+) -> Result<EditRequest, ()> {
+    let values = if let Some(stage_id) = candidate.token().stage_id() {
+        match draft.editors.get(stage_id) {
+            Some(EditorValues::Shape(values, _)) => *values,
+            _ => return Err(()),
+        }
     } else {
-        let parameters = new_candidate_parameters(candidate, form)?;
-        operator_editor::insert_stage_mutation(
-            draft,
-            operator_editor::StageInsertRequest {
-                kind: operator_editor::OperatorEditorKind::ShapeTemplateMatch,
-                display_name: display_name.into(),
-                parameters,
-                before_stage_id: None,
-            },
-        )
-        .map_err(|_| ())
-    }
-}
-
-pub(super) fn ordinary_shape_mutation(
-    stage: &crate::scheme::StageConfig,
-    form: &ShapeTemplateMatchForm,
-) -> Result<DraftMutation, ()> {
-    if stage.operator_id.as_str() != shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID {
+        form.edit_values().map_err(|_| ())?
+    };
+    if candidate.token().stage_id().is_none()
+        && (values.search_roi != candidate.search_roi
+            || values.low_threshold != candidate.preprocessing.low_threshold
+            || values.high_threshold != candidate.preprocessing.high_threshold)
+    {
         return Err(());
     }
-    let values = form.authoring_values().map_err(|_| ())?;
-    let parameters = crate::scheme::operators::shape_template_match::authoring::edit_parameters(
-        &stage.parameters,
+    let stage_id = candidate.token().stage_id().cloned().unwrap_or_else(|| {
+        operator_editor::generate_stage_id_for(draft, candidate.token().operator_id().as_str())
+    });
+    Ok(EditRequest::ConfirmShape {
+        token: candidate.token().clone(),
+        stage_id,
+        display_name: display_name.into(),
         values,
-    )
-    .map_err(|_| ())?;
-    Ok(DraftMutation::ReplaceStageParameters {
-        stage_id: stage.stage_id.clone(),
-        parameters,
     })
+}
+
+fn cancel_candidate_task(
+    shell: &Shell,
+    token: Option<crate::application::authoring::AuthoringToken>,
+) -> Task<Message> {
+    let Some(runtime) = &shell.started else {
+        return Task::none();
+    };
+    let Some(token) = token else {
+        return Task::none();
+    };
+    let client = runtime.client.clone();
+    Task::perform(
+        async move {
+            client
+                .cancel_authoring(crate::application::authoring::CancelAuthoring::new(token))
+                .await;
+        },
+        |()| Message::Refresh,
+    )
+}
+
+fn stage_operator_name(shell: &Shell, stage_id: &StageId) -> String {
+    shell
+        .started
+        .as_ref()
+        .and_then(|runtime| stage_operator_id(&runtime.snapshot.screen, stage_id))
+        .unwrap_or_default()
+}
+
+fn stage_operator_id(screen: &Screen, stage_id: &StageId) -> Option<String> {
+    let Screen::Edit(screen) = screen else {
+        return None;
+    };
+    screen
+        .draft
+        .stages
+        .iter()
+        .find(|stage| stage.stage_id == *stage_id)
+        .map(|stage| stage.operator_id.as_str().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stage_operator_lookup_uses_the_requested_stage_identity() {
+        let requested = StageId::new("requested").unwrap();
+        let other = StageId::new("other").unwrap();
+        let screen = Screen::Edit(crate::app_controller::snapshot::EditScreenSnapshot {
+            mode_session_id: crate::domain::id::ModeSessionIdGenerator::new().next(),
+            config_path: std::path::PathBuf::new(),
+            draft: crate::app_controller::snapshot::DraftConfigSnapshot {
+                draft_version: 0,
+                scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),
+                revision: 0,
+                name: String::new(),
+                stages: vec![
+                    crate::scheme::StageConfig {
+                        stage_id: other,
+                        display_name: String::new(),
+                        operator_id: crate::domain::id::OperatorId::new("first_operator").unwrap(),
+                        enabled: true,
+                        parameters: crate::scheme::ParameterValue::Null,
+                    },
+                    crate::scheme::StageConfig {
+                        stage_id: requested.clone(),
+                        display_name: String::new(),
+                        operator_id: crate::domain::id::OperatorId::new("requested_operator")
+                            .unwrap(),
+                        enabled: true,
+                        parameters: crate::scheme::ParameterValue::Null,
+                    },
+                ],
+                editors: Default::default(),
+                decision_rule: crate::scheme::DecisionRule::AlwaysPass,
+            },
+            presentation: None,
+        });
+
+        assert_eq!(
+            stage_operator_id(&screen, &requested).as_deref(),
+            Some("requested_operator")
+        );
+        assert_eq!(
+            stage_operator_id(&screen, &StageId::new("missing").unwrap()),
+            None
+        );
+    }
 }

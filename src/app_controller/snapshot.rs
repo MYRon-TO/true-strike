@@ -73,6 +73,7 @@ pub struct DraftConfigSnapshot {
     pub revision: u64,
     pub name: String,
     pub stages: Vec<crate::scheme::StageConfig>,
+    pub editors: std::collections::BTreeMap<StageId, crate::application::editing::EditorValues>,
     pub decision_rule: crate::scheme::DecisionRule,
 }
 
@@ -169,6 +170,17 @@ fn compose_screen(
                 revision: state.draft_config.revision,
                 name: state.draft_config.name.clone(),
                 stages: state.draft_config.stages.clone(),
+                editors: state
+                    .draft_config
+                    .stages
+                    .iter()
+                    .map(|stage| {
+                        (
+                            stage.stage_id.clone(),
+                            presentation_registry.editor_values(stage),
+                        )
+                    })
+                    .collect(),
                 decision_rule: state.draft_config.decision_rule.clone(),
             },
             presentation: state.presentation.clone(),

@@ -99,6 +99,7 @@ DraftConfigSnapshot
 ├── name
 ├── stages: StageConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
+├── editors: Map<StageId, EditorValues>
 └── decision_rule: DecisionRule
 
 StageConfig
@@ -154,7 +155,7 @@ StageConfig
 
 ### GUI 候选确认协议
 
-候选是 GUI 本地编辑辅助状态，不是领域草稿。GUI 预览必须使用候选固定的 `source_frame` 与 `source_roi`，Latest Frame 更新不得替换候选来源。取消候选不发送命令。确认前必须核对当前模式会话、选中 StageId 和权威 `draft_version` 与候选来源一致；不一致即释放候选并提示重新提取，不自动重试。确认时以当前权威阶段参数为基础，只替换 target，原样保留 ROI 与 tolerance，并通过既有 `SubmitMutation` / `ModifyObservation` 乱序协议只发送一次 `ReplaceStageParameters`。成功或失败均释放候选 Frame；版本冲突要求重新提取。返回 Home、会话或选择变化、阶段删除或改算子、关机均清除候选。
+候选是 GUI 本地编辑辅助状态，不是领域草稿。预览使用候选固定的 Frame 和 ROI，Latest Frame 更新不得替换来源。确认前核对会话、StageId 和草稿版本；不一致时释放候选并提示重新提取。GUI 通过 `EditRequest::ConfirmColor` 提交令牌，Controller 校验登记后由应用适配器仅替换 target，保留 ROI 与 tolerance，执行一次 `ReplaceStageParameters`。响应/快照协调继续由 `ModifyObservation` 负责。取消通过 `CancelAuthoring` 撤销令牌，产生零个 mutation；丢弃最后一个候选或令牌引用即释放资源。新增颜色确认只填写新增表单，明确插入时才修改草稿。返回 Home、会话或选择变化、阶段删除或改算子、关机均清除本地候选。
 
 ## 5.2 提取轮廓模板候选
 
@@ -164,7 +165,7 @@ StageConfig
 - **失败**：无帧、版本冲突、阶段不存在、算子不匹配、ROI/阈值无效、过滤后无有效边缘、有效边缘少于 32、有效边缘超过 8192、尺寸/容量超限和内部提取失败均是可靠结构化响应；GUI 必须显示对应明确中文原因，不得只显示“提取失败”。边界过滤比例只展示，不作为失败门限。
 - **并发/取消**：命令投影为 `ForegroundOperation::ExtractingShapeTemplate`；等待时可处理 InspectionEvent 和投影，后续应用命令 FIFO。GUI 取消只放弃本地请求，已开始的有界计算继续完成，迟到候选立即释放。
 
-候选确认前复核 ModeSessionId、来源版本和来源类型。NewStage 在确认时才按当前权威草稿生成 StageId，并发送一个包含完整有效名称、`shape_template_match`、enabled=true 和参数的 `InsertStage`。ExistingStage 以当前权威参数为基础，只替换 search ROI、两个阈值和 template，通过一次 `ReplaceStageParameters` 提交；六项搜索/容差、display_name、StageId、OperatorId 和 enabled 保持不变。版本冲突不得自动重试；取消或失败发送零个额外 mutation。
+候选确认前复核 ModeSessionId、来源版本和来源类型。GUI 通过 `EditRequest::ConfirmShape` 提交令牌和新增表单值，不构造参数树或 mutation。Controller 校验登记后，NewStage 由应用适配器构造一个包含完整名称、算子身份、enabled=true 和参数的 `InsertStage`；ExistingStage 以权威参数为基础，只替换 ROI、两个阈值和模板，通过一次 `ReplaceStageParameters` 提交，保留六项匹配值、名称、身份及 enabled。版本冲突不得自动重试；取消撤销令牌，产生零个额外 mutation。
 
 ### GUI-only 容错度与目录新增协议
 

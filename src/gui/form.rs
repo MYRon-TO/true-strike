@@ -1,4 +1,4 @@
-//! Pure GUI form state and `color_mean_match` mutation construction.
+//! Local color editor form state consuming application values.
 
 #[path = "shape_form.rs"]
 mod shape_form;
@@ -11,13 +11,18 @@ use crate::gui::tolerance::{
     ColorTolerance, DEFAULT_TOLERANCE_PERCENT, ToleranceEditMode, TolerancePercentInput,
     TolerancePercentState, color_tolerance_from_percent, color_tolerance_percent,
 };
+#[cfg(test)]
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
-    domain::id::{OperatorId, StageId},
-    scheme::{DraftMutation, FiniteF64, ParameterValue, StageConfig},
+    domain::id::OperatorId,
+    scheme::{DraftMutation, ParameterValue, StageConfig},
 };
 
-pub const COLOR_MEAN_MATCH_OPERATOR_ID: &str = "color_mean_match";
+#[cfg(test)]
+pub const COLOR_MEAN_MATCH_OPERATOR_ID: &str =
+    crate::builtin_operators::color_mean_match::OPERATOR_ID;
+use crate::application::editing::{ColorEditorValues, EditRequest};
+use crate::{domain::id::StageId, execution_contracts::FiniteF64};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ColorMeanMatchForm {
@@ -86,6 +91,44 @@ pub struct FormError {
 }
 
 impl ColorMeanMatchForm {
+    pub fn from_values(values: &ColorEditorValues) -> Self {
+        let mut form = Self {
+            roi_x: values.roi.x.to_string(),
+            roi_y: values.roi.y.to_string(),
+            roi_width: values.roi.width.to_string(),
+            roi_height: values.roi.height.to_string(),
+            target_h_deg: values.target_h_deg.to_string(),
+            target_s: values.target_s.to_string(),
+            target_v: values.target_v.to_string(),
+            tolerance_h_deg: values.tolerance_h_deg.to_string(),
+            tolerance_s: values.tolerance_s.to_string(),
+            tolerance_v: values.tolerance_v.to_string(),
+            ..Self::default()
+        };
+        form.refresh_tolerance_percent_state();
+        form
+    }
+
+    pub fn edit_values(&self) -> Result<ColorEditorValues, FormError> {
+        Ok(ColorEditorValues {
+            roi: self.roi()?,
+            target_h_deg: parse_finite(&self.target_h_deg, ColorField::TargetHDeg)?.get(),
+            target_s: parse_finite(&self.target_s, ColorField::TargetS)?.get(),
+            target_v: parse_finite(&self.target_v, ColorField::TargetV)?.get(),
+            tolerance_h_deg: parse_finite(&self.tolerance_h_deg, ColorField::ToleranceHDeg)?.get(),
+            tolerance_s: parse_finite(&self.tolerance_s, ColorField::ToleranceS)?.get(),
+            tolerance_v: parse_finite(&self.tolerance_v, ColorField::ToleranceV)?.get(),
+        })
+    }
+
+    pub fn edit_request(&self, stage_id: StageId) -> Result<EditRequest, FormError> {
+        Ok(EditRequest::UpdateColor {
+            stage_id,
+            values: self.edit_values()?,
+        })
+    }
+
+    #[cfg(test)]
     pub fn from_parameters(parameters: &ParameterValue) -> Option<Self> {
         let root = object(parameters)?;
         let roi = object(field(root, "roi")?)?;
@@ -173,8 +216,8 @@ impl ColorMeanMatchForm {
         self.roi_height = roi.height.to_string();
     }
 
-    pub(super) fn roi(&self) -> Result<crate::scheme::NormalizedRoi, FormError> {
-        Ok(crate::scheme::NormalizedRoi {
+    pub(super) fn roi(&self) -> Result<crate::domain::geometry::NormalizedRoi, FormError> {
+        Ok(crate::domain::geometry::NormalizedRoi {
             x: parse_finite(&self.roi_x, ColorField::RoiX)?.get(),
             y: parse_finite(&self.roi_y, ColorField::RoiY)?.get(),
             width: parse_finite(&self.roi_width, ColorField::RoiWidth)?.get(),
@@ -188,6 +231,7 @@ impl ColorMeanMatchForm {
         self.target_v = v.to_string();
     }
 
+    #[cfg(test)]
     pub fn parameters(&self) -> Result<ParameterValue, FormError> {
         let value = |text: &str, field| parse_finite(text, field).map(ParameterValue::Float64);
         Ok(ParameterValue::Object(vec![
@@ -237,6 +281,7 @@ impl ColorMeanMatchForm {
         ]))
     }
 
+    #[cfg(test)]
     pub fn replace_parameters(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
         Ok(DraftMutation::ReplaceStageParameters {
             stage_id,
@@ -244,6 +289,7 @@ impl ColorMeanMatchForm {
         })
     }
 
+    #[cfg(test)]
     pub fn replace_definition(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
         Ok(DraftMutation::ReplaceStageDefinition {
             stage_id,
@@ -253,6 +299,7 @@ impl ColorMeanMatchForm {
         })
     }
 
+    #[cfg(test)]
     pub fn insert(
         &self,
         stage_id: StageId,
@@ -272,15 +319,17 @@ impl ColorMeanMatchForm {
     }
 }
 
+#[cfg(test)]
 pub fn generate_stage_id(snapshot: &DraftConfigSnapshot) -> StageId {
     generate_stage_id_from(snapshot.stages.iter().map(|stage| stage.stage_id.as_str()))
 }
 
+#[cfg(test)]
 pub fn generate_stage_id_from<'a>(existing: impl IntoIterator<Item = &'a str>) -> StageId {
     let existing = existing
         .into_iter()
         .collect::<std::collections::BTreeSet<_>>();
-    let base = "color_mean_match";
+    let base = COLOR_MEAN_MATCH_OPERATOR_ID;
     if !existing.contains(base) {
         return StageId::new(base).expect("fixed stage id is valid");
     }
@@ -309,17 +358,20 @@ fn parse_finite(text: &str, field: ColorField) -> Result<FiniteF64, FormError> {
         })
 }
 
+#[cfg(test)]
 fn object(value: &ParameterValue) -> Option<&[(String, ParameterValue)]> {
     match value {
         ParameterValue::Object(fields) => Some(fields),
         _ => None,
     }
 }
+#[cfg(test)]
 fn field<'a>(fields: &'a [(String, ParameterValue)], name: &str) -> Option<&'a ParameterValue> {
     fields
         .iter()
         .find_map(|(key, value)| (key == name).then_some(value))
 }
+#[cfg(test)]
 fn float_text(value: &ParameterValue) -> Option<String> {
     match value {
         ParameterValue::Float64(value) => Some(value.get().to_string()),
@@ -543,6 +595,7 @@ mod tests {
     #[test]
     fn snapshot_generator_uses_all_current_stages() {
         let snapshot = DraftConfigSnapshot {
+            editors: Default::default(),
             draft_version: 0,
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 1,

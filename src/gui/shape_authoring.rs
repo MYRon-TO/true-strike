@@ -11,7 +11,9 @@ use crate::{
 use super::edit::{ModifyObservation, ModifyOutcome};
 use crate::app_controller::message::ModifyDraftResponse;
 
-pub(super) const SHAPE_TEMPLATE_MATCH_OPERATOR_ID: &str = "shape_template_match";
+#[cfg(test)]
+pub(super) const SHAPE_TEMPLATE_MATCH_OPERATOR_ID: &str =
+    crate::builtin_operators::shape_template_match::OPERATOR_ID;
 
 #[derive(Clone, Debug)]
 pub(super) enum ShapeAuthoringState {
@@ -399,7 +401,10 @@ impl ShapeAuthoringState {
             && (selected != Some(stage_id)
                 || !screen.draft.stages.iter().any(|stage| {
                     stage.stage_id == *stage_id
-                        && stage.operator_id.as_str() == SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+                        && matches!(
+                            screen.draft.editors.get(&stage.stage_id),
+                            Some(crate::application::editing::EditorValues::Shape(..))
+                        )
                 }))
         {
             return false;
@@ -453,12 +458,12 @@ fn candidate_matches_source(
 }
 
 trait SourceFields {
-    fn search_roi(&self) -> &crate::scheme::NormalizedRoi;
+    fn search_roi(&self) -> &crate::domain::geometry::NormalizedRoi;
     fn preprocessing(&self) -> &crate::app_controller::message::ShapePreprocessing;
     fn stage_id(&self) -> Option<&StageId>;
 }
 impl SourceFields for ShapeExtractionSource {
-    fn search_roi(&self) -> &crate::scheme::NormalizedRoi {
+    fn search_roi(&self) -> &crate::domain::geometry::NormalizedRoi {
         match self {
             Self::NewStage { search_roi, .. } | Self::ExistingStage { search_roi, .. } => {
                 search_roi

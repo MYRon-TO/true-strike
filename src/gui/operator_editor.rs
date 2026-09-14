@@ -1,6 +1,7 @@
 //! Shared GUI contracts for operator-specific stage editors.
 
 use super::*;
+use crate::application::editing::{ColorEditorValues, EditRequest, OperatorEditorCapability};
 use crate::domain::id::OperatorId;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -15,7 +16,9 @@ impl std::fmt::Display for OperatorChoice {
     }
 }
 
-pub(super) fn choices(catalog: &crate::scheme::OperatorEditorCatalog) -> Vec<OperatorChoice> {
+pub(super) fn choices(
+    catalog: &crate::application::editing::OperatorEditorCatalog,
+) -> Vec<OperatorChoice> {
     catalog
         .entries()
         .map(|entry| OperatorChoice {
@@ -25,10 +28,38 @@ pub(super) fn choices(catalog: &crate::scheme::OperatorEditorCatalog) -> Vec<Ope
         .collect()
 }
 
-pub(super) fn supports_new_stage(operator_id: &OperatorId) -> bool {
-    OperatorEditorKind::from_operator_id(operator_id.as_str()).is_some()
+pub(super) fn supports_new_stage(
+    catalog: &OperatorEditorCatalog,
+    operator_id: &OperatorId,
+) -> bool {
+    OperatorEditorKind::from_catalog(catalog, operator_id).is_some()
 }
 
+pub(super) fn supports_authoring(
+    shell: &Shell,
+    stage_id: Option<&StageId>,
+    capability: crate::application::editing::OperatorAuthoringCapability,
+) -> bool {
+    let Some(runtime) = &shell.started else {
+        return false;
+    };
+    let operator_id = if let Some(stage_id) = stage_id {
+        let Screen::Edit(screen) = &runtime.snapshot.screen else {
+            return false;
+        };
+        screen
+            .draft
+            .stages
+            .iter()
+            .find(|stage| &stage.stage_id == stage_id)
+            .map(|stage| &stage.operator_id)
+    } else {
+        shell.selected_new_operator.as_ref()
+    };
+    operator_id
+        .and_then(|id| runtime._editor_catalog.entry(id))
+        .is_some_and(|entry| entry.authoring_capability == Some(capability))
+}
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum OperatorEditorKind {
     ColorMeanMatch,
@@ -36,18 +67,13 @@ pub(super) enum OperatorEditorKind {
 }
 
 impl OperatorEditorKind {
-    pub(super) fn from_operator_id(operator_id: &str) -> Option<Self> {
-        match operator_id {
-            form::COLOR_MEAN_MATCH_OPERATOR_ID => Some(Self::ColorMeanMatch),
-            shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID => Some(Self::ShapeTemplateMatch),
-            _ => None,
-        }
-    }
-
-    pub(super) const fn operator_id(self) -> &'static str {
-        match self {
-            Self::ColorMeanMatch => form::COLOR_MEAN_MATCH_OPERATOR_ID,
-            Self::ShapeTemplateMatch => shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID,
+    pub(super) fn from_catalog(
+        catalog: &OperatorEditorCatalog,
+        operator_id: &OperatorId,
+    ) -> Option<Self> {
+        match catalog.entry(operator_id)?.editor_capability? {
+            OperatorEditorCapability::ColorMeanMatch => Some(Self::ColorMeanMatch),
+            OperatorEditorCapability::ShapeTemplateMatch => Some(Self::ShapeTemplateMatch),
         }
     }
 
@@ -59,32 +85,21 @@ impl OperatorEditorKind {
     }
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct StageInsertRequest {
-    pub(super) kind: OperatorEditorKind,
-    pub(super) display_name: String,
-    pub(super) parameters: crate::scheme::ParameterValue,
-    pub(super) before_stage_id: Option<StageId>,
-}
-
-pub(super) fn insert_stage_mutation(
+pub(super) fn insert_color_request(
     draft: &crate::app_controller::snapshot::DraftConfigSnapshot,
-    request: StageInsertRequest,
-) -> Result<DraftMutation, &'static str> {
-    if request.display_name.trim().is_empty() {
+    operator_id: OperatorId,
+    display_name: String,
+    values: ColorEditorValues,
+) -> Result<EditRequest, &'static str> {
+    if display_name.trim().is_empty() {
         return Err("阶段显示名称不能为空");
     }
-    let operator_id = request.kind.operator_id();
-    Ok(DraftMutation::InsertStage {
-        before_stage_id: request.before_stage_id,
-        stage: crate::scheme::StageConfig {
-            stage_id: generate_stage_id_for(draft, operator_id),
-            display_name: request.display_name,
-            operator_id: crate::domain::id::OperatorId::new(operator_id)
-                .expect("built-in operator id is valid"),
-            enabled: true,
-            parameters: request.parameters,
-        },
+    Ok(EditRequest::InsertColor {
+        stage_id: generate_stage_id_for(draft, operator_id.as_str()),
+        operator_id,
+        display_name,
+        before_stage_id: None,
+        values,
     })
 }
 
@@ -187,14 +202,26 @@ mod tests {
 
     #[test]
     fn only_specialized_new_stage_operators_are_enabled() {
-        assert!(supports_new_stage(&operator_id("color_mean_match")));
-        assert!(supports_new_stage(&operator_id("shape_template_match")));
-        assert!(!supports_new_stage(&operator_id("future_operator")));
+        let catalog = OperatorEditorCatalog::from_registry(
+            &crate::scheme::OperatorRegistry::formal(std::time::Duration::from_secs(1)),
+        );
+        assert!(supports_new_stage(
+            &catalog,
+            &operator_id("color_mean_match")
+        ));
+        assert!(supports_new_stage(
+            &catalog,
+            &operator_id("shape_template_match")
+        ));
+        assert!(!supports_new_stage(
+            &catalog,
+            &operator_id("future_operator")
+        ));
         assert!(Shell::default().selected_new_operator.is_none());
     }
 
     #[test]
-    fn unified_color_dispatch_uses_fifty_percent_and_unknown_dispatch_is_inert() {
+    fn dispatch_without_injected_catalog_is_inert_and_preserves_form_defaults() {
         let mut color = Shell {
             selected_new_operator: Some(operator_id("color_mean_match")),
             ..Shell::default()
@@ -207,10 +234,7 @@ mod tests {
             color.insert_form.tolerance_percent_state,
             crate::gui::tolerance::TolerancePercentState::Mapped(50)
         );
-        assert_eq!(
-            color.new_stage_editor,
-            Some(OperatorEditorKind::ColorMeanMatch)
-        );
+        assert_eq!(color.new_stage_editor, None);
         assert!(color.modify_observation.is_none());
 
         let mut unknown = Shell {
@@ -227,5 +251,34 @@ mod tests {
         );
         assert!(unknown.new_stage_editor.is_none());
         assert!(unknown.modify_observation.is_none());
+    }
+
+    #[test]
+    fn injected_capability_selects_form_without_interpreting_operator_spelling() {
+        let catalog = OperatorEditorCatalog::from_entries_for_test(vec![
+            OperatorEditorEntry {
+                operator_id: operator_id("renamed_operator"),
+                display_name: "颜色表单".into(),
+                editor_capability: Some(OperatorEditorCapability::ColorMeanMatch),
+                authoring_capability: None,
+                decision_fields: vec![],
+            },
+            OperatorEditorEntry {
+                operator_id: operator_id("color_mean_match"),
+                display_name: "未注册表单".into(),
+                editor_capability: None,
+                authoring_capability: None,
+                decision_fields: vec![],
+            },
+        ]);
+        assert_eq!(choices(&catalog).len(), 2);
+        assert_eq!(
+            OperatorEditorKind::from_catalog(&catalog, &operator_id("renamed_operator")),
+            Some(OperatorEditorKind::ColorMeanMatch)
+        );
+        assert!(!supports_new_stage(
+            &catalog,
+            &operator_id("color_mean_match")
+        ));
     }
 }

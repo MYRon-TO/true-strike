@@ -191,7 +191,7 @@ fn camera_open_error_text(error: crate::camera::adapter::CameraOpenError) -> Str
 pub(super) fn shape_extraction_response_text(response: &ExtractShapeTemplateResponse) -> String {
     match response {
         ExtractShapeTemplateResponse::Candidate(_) => "轮廓候选已提取".into(),
-        ExtractShapeTemplateResponse::ShuttingDown => "应用正在关闭，无法提取轮廓".into(),
+        ExtractShapeTemplateResponse::ShuttingDown => shutting_down_text(),
         ExtractShapeTemplateResponse::InvalidMode(_) => "当前不在编辑模式，无法提取轮廓".into(),
         ExtractShapeTemplateResponse::DraftVersionConflict { .. } => {
             "草稿版本已变化，请基于最新版本重新提取".into()
@@ -215,6 +215,11 @@ pub(super) fn shape_extraction_response_text(response: &ExtractShapeTemplateResp
 
 pub(super) fn modify_error_text(response: &ModifyDraftResponse) -> String {
     match response {
+        ModifyDraftResponse::ConfigInvalid { code, .. }
+            if code == crate::application::editing::STALE_AUTHORING_CODE =>
+        {
+            "候选已过期，请重新提取".into()
+        }
         ModifyDraftResponse::ShuttingDown => shutting_down_text(),
         ModifyDraftResponse::DraftVersionConflict { .. } => {
             "草稿已更新，请基于最新内容重新修改".into()
@@ -367,7 +372,7 @@ mod color_extraction_tests {
             ExtractColorTargetResponse::StageNotFound(StageId::new("missing").unwrap()),
             ExtractColorTargetResponse::NoFrame,
             ExtractColorTargetResponse::ExtractionFailed(
-                crate::application::authoring::ColorExtractionFailure::EmptyRoi,
+                crate::application::authoring::ColorExtractionFailure::EmptyRasterizedRoi,
             ),
         ];
         let texts: Vec<_> = responses.iter().map(extract_color_response_text).collect();
@@ -388,6 +393,10 @@ mod shape_extraction_tests {
 
     #[test]
     fn every_structured_shape_failure_has_a_distinct_specific_chinese_reason() {
+        assert_eq!(
+            shape_extraction_response_text(&ExtractShapeTemplateResponse::ShuttingDown),
+            shutting_down_text()
+        );
         let responses = vec![
             ExtractShapeTemplateResponse::ShuttingDown,
             ExtractShapeTemplateResponse::InvalidMode(

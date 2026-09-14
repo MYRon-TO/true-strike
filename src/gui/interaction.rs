@@ -54,7 +54,10 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
                 .find(|stage| &stage.stage_id == selected)
         })
         .and_then(|stage| {
-            operator_editor::OperatorEditorKind::from_operator_id(stage.operator_id.as_str())
+            operator_editor::OperatorEditorKind::from_catalog(
+                &runtime._editor_catalog,
+                &stage.operator_id,
+            )
         });
     let new_shape_context = shell.shape_authoring.new_stage_context();
     let new_color_context = (shell.new_stage_editor

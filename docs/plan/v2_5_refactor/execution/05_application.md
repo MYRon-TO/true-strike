@@ -160,7 +160,7 @@ cargo test --test shutdown_workflow
 ```bash
 cargo test --lib app_controller::snapshot::tests
 cargo test --lib scheme::editor_catalog
-cargo test --lib scheme::registry::tests
+cargo test --lib builtin_operators::registry
 cargo test --test production_workflow
 ```
 
@@ -219,6 +219,41 @@ python3 scripts/check_architecture.py
 - 专用表单、候选确认/取消、ROI 和预览行为经用户确认无变化；
 - 未知算子仍可见但禁用。
 
+#### WU5.4 实施记录
+
+**状态：** WU5.4 代码、自动验证及用户回执已完成；CP4 原独立审查存在阻塞项，修复完成后仍待独立复审，不提前判定 CP4 通过。
+
+**实施结果：**
+
+- 新增 `application::editing`：编辑值 DTO、`EditRequest`、注入适配器端口和候选登记。
+- GUI 按 editor/authoring capability 分派表单与提取，只读取应用编辑投影和中性候选预览；参数编码和单次 mutation 构造移至应用适配器。
+- 候选确认/取消通过令牌发送可靠命令；新增颜色保留“确认填写本地表单、明确插入才修改草稿”的两步语义。
+- 令牌具有独立候选代次和不可变载荷；Controller 使用弱登记，避免延长固定 Frame 生命周期。已验证重复确认、旧令牌取消、预览副本修改和资源释放。
+- 静态检查禁止 GUI 生产代码使用内置 ID 字面量、参数树、mutation 和算法内部类型；检查排除 `cfg(test)`，并有正反例自测。
+
+**自动验证结果：**
+
+| 验证 | 结果 |
+| --- | --- |
+| `cargo fmt --check` | PASS |
+| `cargo clippy --all-targets --all-features -- -D warnings` | PASS |
+| `cargo build --all-targets --all-features` | PASS |
+| `python3 scripts/check_architecture.py` 及 `--self-test` | PASS |
+| `cargo test --lib app_controller:: -- --skip gui::` | 76 PASS |
+| `cargo test --lib adapters::presentation::tests -- --skip gui::` | 4 PASS |
+| `cargo test --lib application::editing -- --skip gui::` | 3 PASS |
+| `color_extraction_workflow`、`edit_workflow`、`edit_workflow_stage2`、`production_workflow`、`shutdown_workflow` | 共 11 PASS |
+| `git diff --check` | PASS |
+
+**执行偏差：** 一次 `cargo test --lib app_controller` 子串筛选误执行了 `gui::update_tests::app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice`，结果通过；未启动窗口或真实摄像头。后续筛选已显式排除 `gui::`。该结果不替代用户 GUI 验收。
+
+**用户验收信息（修复前基线）：**
+
+- 待测版本：`fallback-5.4`，基线 `c277320` 加 WU5.4 工作区变更；变更尚未提交，不应只检出基线测试。
+- 环境：Linux 图形会话，Wayland、可用 GPU 驱动和文件选择 portal；MG-02～MG-05 使用用户现有测试方案与摄像头环境。
+- 用户已确认 `cargo test --all-features --lib gui::` 与 MG-01～MG-05 全部通过。该结果来源于用户回执，是本轮 CP4 修复前版本的基线证据，不作为修复后重测结果。
+- 失败仍须提供步骤与日志；阻塞须说明环境缺失。
+
 ## 4. Reviewer 检查点 CP4
 
 **时机：** WU5.4 后、阶段 6 前。
@@ -228,3 +263,8 @@ python3 scripts/check_architecture.py
 **主要风险：** 候选不再固定 Frame/version/session、确认产生多次 mutation、算法进入 Actor/GUI 线程、ID 权威复制、GUI 仍解析 `ParameterValue`。
 
 **通过条件：** 自动验收通过，用户 GUI 回执完成，无具体算子内部类型泄漏到 App Controller 公共协议。
+
+
+**CP4 审查记录：** 原独立审查因错误分类、算子 ID 权威引用、零测试筛选、关机提示与阶段身份定位等问题阻塞。上述问题进入修复批次后，CP4 状态为修复完成待独立复审；复审完成前不得启动阶段 6 或宣告 CP4 通过。
+
+**后续必须裁决：** erased artifact seam 的跨 crate 公开面必须在阶段 7 前确定，并在 CP5 检查应用端口/组合根边界、在 CP6 检查 Cargo 公开 API 与依赖边界。本阶段只记录检查点，不扩大任何可见性。

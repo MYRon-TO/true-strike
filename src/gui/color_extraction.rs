@@ -5,11 +5,12 @@ use crate::{
         message::ColorTargetCandidate,
         snapshot::{EditScreenSnapshot, Screen},
     },
+    application::editing::{EditRequest, EditorValues},
     domain::id::{ModeSessionId, StageId},
-    scheme::{DraftMutation, FiniteF64, ParameterValue},
 };
 
-use super::form::COLOR_MEAN_MATCH_OPERATOR_ID;
+#[cfg(test)]
+use crate::scheme::{FiniteF64, ParameterValue};
 
 #[derive(Clone, Debug, Default)]
 pub(super) enum ColorExtractionState {
@@ -69,7 +70,7 @@ impl ColorExtractionState {
         &mut self,
         screen: &EditScreenSnapshot,
         selected: Option<&StageId>,
-    ) -> Option<DraftMutation> {
+    ) -> Option<EditRequest> {
         let Self::Candidate(candidate) = self else {
             return None;
         };
@@ -148,7 +149,6 @@ impl ColorExtractionState {
         Some(candidate)
     }
 
-    #[cfg(test)]
     pub(super) fn candidate(&self) -> Option<&ColorTargetCandidate> {
         match self {
             Self::Candidate(candidate) | Self::Applying(candidate) => Some(candidate),
@@ -179,52 +179,35 @@ fn stage_is_valid(
     let existing_stage = selected == Some(stage_id)
         && screen.draft.stages.iter().any(|stage| {
             stage.stage_id == *stage_id
-                && stage.operator_id.as_str() == COLOR_MEAN_MATCH_OPERATOR_ID
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Color(_))
+                )
         });
     let pending_new_stage = new_color_stage
-        && super::operator_editor::generate_stage_id_for(
-            &screen.draft,
-            COLOR_MEAN_MATCH_OPERATOR_ID,
-        ) == *stage_id;
+        && !screen
+            .draft
+            .stages
+            .iter()
+            .any(|stage| &stage.stage_id == stage_id);
     existing_stage || pending_new_stage
 }
 
 fn mutation_for_candidate(
     screen: &EditScreenSnapshot,
     candidate: &ColorTargetCandidate,
-) -> Option<DraftMutation> {
-    let stage = screen.draft.stages.iter().find(|stage| {
+) -> Option<EditRequest> {
+    screen.draft.stages.iter().find(|stage| {
         &stage.stage_id == candidate.stage_id()
-            && stage.operator_id.as_str() == COLOR_MEAN_MATCH_OPERATOR_ID
+            && &stage.operator_id == candidate.token().operator_id()
+            && matches!(
+                screen.draft.editors.get(&stage.stage_id),
+                Some(EditorValues::Color(_))
+            )
     })?;
-    let mut parameters = stage.parameters.clone();
-    replace_target(&mut parameters, candidate)?;
-    Some(DraftMutation::ReplaceStageParameters {
-        stage_id: candidate.stage_id().clone(),
-        parameters,
+    Some(EditRequest::ConfirmColor {
+        token: candidate.token().clone(),
     })
-}
-
-fn replace_target(parameters: &mut ParameterValue, candidate: &ColorTargetCandidate) -> Option<()> {
-    let ParameterValue::Object(fields) = parameters else {
-        return None;
-    };
-    let target = fields.iter_mut().find(|(name, _)| name == "target")?;
-    target.1 = ParameterValue::Object(vec![
-        (
-            "h_deg".into(),
-            ParameterValue::Float64(FiniteF64::new(candidate.target_h_deg)?),
-        ),
-        (
-            "s".into(),
-            ParameterValue::Float64(FiniteF64::new(candidate.target_s)?),
-        ),
-        (
-            "v".into(),
-            ParameterValue::Float64(FiniteF64::new(candidate.target_v)?),
-        ),
-    ]);
-    Some(())
 }
 
 pub(super) fn edit_screen(screen: &Screen) -> Option<&EditScreenSnapshot> {
@@ -238,6 +221,7 @@ pub(super) fn edit_screen(screen: &Screen) -> Option<&EditScreenSnapshot> {
 mod tests {
     use std::{path::PathBuf, sync::Arc};
 
+    use super::super::form::COLOR_MEAN_MATCH_OPERATOR_ID;
     use super::*;
     use crate::{
         app_controller::snapshot::DraftConfigSnapshot,
@@ -254,7 +238,12 @@ mod tests {
         ParameterValue::Object(vec![
             (
                 "roi".into(),
-                ParameterValue::Object(vec![("x".into(), f(0.1)), ("width".into(), f(0.3))]),
+                ParameterValue::Object(vec![
+                    ("x".into(), f(0.1)),
+                    ("y".into(), f(0.1)),
+                    ("width".into(), f(0.3)),
+                    ("height".into(), f(0.3)),
+                ]),
             ),
             (
                 "target".into(),
@@ -280,6 +269,20 @@ mod tests {
             mode_session_id: session,
             config_path: PathBuf::from("draft.json"),
             draft: DraftConfigSnapshot {
+                editors: [(
+                    StageId::new("color").unwrap(),
+                    if operator == COLOR_MEAN_MATCH_OPERATOR_ID {
+                        EditorValues::Color(
+                            super::super::form::ColorMeanMatchForm::from_parameters(&parameters())
+                                .unwrap()
+                                .edit_values()
+                                .unwrap(),
+                        )
+                    } else {
+                        EditorValues::Unsupported
+                    },
+                )]
+                .into(),
                 draft_version: version,
                 scheme_id: SchemeId::new("scheme").unwrap(),
                 revision: 0,
@@ -388,7 +391,7 @@ mod tests {
     }
 
     #[test]
-    fn confirm_builds_one_replace_and_preserves_every_non_target_value() {
+    fn confirm_sends_one_token_and_does_not_modify_snapshot_parameters() {
         let session = ModeSessionIdGenerator::new().next();
         let screen = screen(session, 2, COLOR_MEAN_MATCH_OPERATOR_ID);
         let original = screen.draft.stages[0].parameters.clone();
@@ -396,32 +399,14 @@ mod tests {
         let mut state = ColorExtractionState::Idle;
         state.begin(stage.clone(), 2);
         state.receive(candidate(session, 2));
-        let DraftMutation::ReplaceStageParameters {
-            stage_id,
-            parameters: updated,
-        } = state.confirm(&screen, Some(&stage)).unwrap()
+        let EditRequest::ConfirmColor { token } = state.confirm(&screen, Some(&stage)).unwrap()
         else {
-            panic!("wrong mutation")
+            panic!("wrong request");
         };
-        assert_eq!(stage_id, stage);
-        let ParameterValue::Object(before) = original else {
-            panic!()
-        };
-        let ParameterValue::Object(after) = updated else {
-            panic!()
-        };
-        assert_eq!(
-            before.iter().find(|v| v.0 == "roi"),
-            after.iter().find(|v| v.0 == "roi")
-        );
-        assert_eq!(
-            before.iter().find(|v| v.0 == "tolerance"),
-            after.iter().find(|v| v.0 == "tolerance")
-        );
-        assert_ne!(
-            before.iter().find(|v| v.0 == "target"),
-            after.iter().find(|v| v.0 == "target")
-        );
+        assert_eq!(token.stage_id(), Some(&stage));
+        assert_eq!(token.draft_version(), 2);
+        assert_eq!(screen.draft.stages[0].parameters, original);
+        assert!(state.confirm(&screen, Some(&stage)).is_none());
     }
 
     #[test]

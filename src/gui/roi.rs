@@ -1,7 +1,7 @@
 //! ROI preview drawing, pointer gestures, and GUI-local selection state.
 
 use super::*;
-use crate::scheme::NormalizedRoi;
+use crate::domain::geometry::NormalizedRoi;
 use iced::{Color, Point, Size};
 
 use super::preview_geometry::{self, NormalizedRect};
@@ -71,16 +71,10 @@ pub fn authoritative_edit_roi(
         .stages
         .iter()
         .find(|stage| &stage.stage_id == selected)?;
-    let roi = match stage.operator_id.as_str() {
-        form::COLOR_MEAN_MATCH_OPERATOR_ID => {
-            crate::scheme::operators::color_mean_match::parse_validated(&stage.parameters).roi
-        }
-        shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID => {
-            crate::scheme::operators::shape_template_match::parse_validated_search_roi(
-                &stage.parameters,
-            )
-        }
-        _ => return None,
+    let roi = match screen.draft.editors.get(&stage.stage_id)? {
+        EditorValues::Color(values) => values.roi,
+        EditorValues::Shape(values, _) => values.search_roi,
+        EditorValues::Unsupported => return None,
     };
     Some((stage.stage_id.clone(), roi.into(), stage.enabled))
 }

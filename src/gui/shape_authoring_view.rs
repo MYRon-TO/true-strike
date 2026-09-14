@@ -35,7 +35,10 @@ fn selected_shape(shell: &Shell, screen: &EditScreenSnapshot) -> bool {
     shell.stage_selection.selected().is_some_and(|selected| {
         screen.draft.stages.iter().any(|stage| {
             &stage.stage_id == selected
-                && stage.operator_id.as_str() == shape_authoring::SHAPE_TEMPLATE_MATCH_OPERATOR_ID
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Shape(..))
+                )
         })
     })
 }
@@ -47,6 +50,15 @@ fn view<'a>(
 ) -> Element<'a, Message> {
     let selected_shape = selected_shape(shell, screen);
     let existing = placement == AuthoringPlacement::ExistingStage;
+    let can_extract = operator_editor::supports_authoring(
+        shell,
+        if existing {
+            shell.stage_selection.selected()
+        } else {
+            None
+        },
+        crate::application::editing::OperatorAuthoringCapability::ShapeTemplate,
+    );
     let locked = operator_editor::editor_locked(shell);
     let field = |label: &'a str, value: &'a str, kind| {
         operator_editor::labeled_input(
@@ -189,6 +201,7 @@ fn view<'a>(
             row![
                 button("提取新阶段候选").on_press_maybe(
                     (!existing
+                        && can_extract
                         && !shell.command_in_flight
                         && shell.modify_observation.is_none()
                         && matches!(shell.color_extraction, ColorExtractionState::Idle)
@@ -199,8 +212,12 @@ fn view<'a>(
                     .then_some(Message::ExtractNewShape)
                 ),
                 button("重新提取当前轮廓阶段").on_press_maybe(
-                    (existing && !locked && selected_shape && shell.shape_authoring.is_idle())
-                        .then_some(Message::ExtractExistingShape)
+                    (existing
+                        && can_extract
+                        && !locked
+                        && selected_shape
+                        && shell.shape_authoring.is_idle())
+                    .then_some(Message::ExtractExistingShape)
                 ),
                 button("更新参数").on_press_maybe(
                     (existing && !locked && selected_shape && shell.shape_authoring.is_idle())
@@ -233,7 +250,7 @@ fn view<'a>(
         .candidate()
         .filter(|candidate| candidate.token().stage_id().is_some() == existing)
     {
-        let summary = form::ShapeTemplateSummary::from_template(candidate.template());
+        let summary = &candidate.preview;
         panel = panel.push(
             column![
                 text("候选预览（固定使用提取时 source_frame，尚未应用）"),

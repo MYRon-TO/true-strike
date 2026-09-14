@@ -90,7 +90,7 @@ async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_e
         ShapeAuthoringState::ApplyingInsert { .. }
     ));
     assert_eq!(update(&mut shell, Message::Modified(failure)).units(), 0);
-    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 0);
+    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 1);
     assert!(!shell.shape_authoring.is_active());
     assert!(shell.new_stage_editor.is_none());
     assert!(shell.selected_new_operator.is_none());
