@@ -365,6 +365,12 @@ def check(root: Path) -> list[str]:
             "shape",
             Path("crates/true-strike-vision/src"),
         ),
+        (
+            root / "crates/true-strike-inspection/src",
+            "inspection",
+            None,
+            Path("crates/true-strike-inspection/src"),
+        ),
     ]
     errors: list[str] = []
     if not source_sets[0][0].is_dir():
@@ -426,6 +432,18 @@ def check(root: Path) -> list[str]:
                 }:
                     errors.append(
                         f"{relative}: execution_contracts must not depend on {module} "
+                        f"(crate::{module})"
+                    )
+                    continue
+                if source_module == "scheme_config" and module in {
+                    "builtin_operators",
+                    "inspection_plan",
+                    "inspection",
+                    "shape",
+                    "config",
+                }:
+                    errors.append(
+                        f"{relative}: scheme config must not depend on {module} "
                         f"(crate::{module})"
                     )
                     continue
@@ -524,6 +542,20 @@ def self_test() -> list[str]:
             {"inspection.rs": "use crate::scheme_config::ExpressionValue;\n"},
             True,
         ),
+        "inspection crate runtime cannot depend on config domain": (
+            {
+                "crates/true-strike-inspection/src/inspection/core.rs":
+                    "use crate::scheme_config::ExpressionValue;\n"
+            },
+            True,
+        ),
+        "inspection crate config cannot depend on runtime": (
+            {
+                "crates/true-strike-inspection/src/scheme_config/model.rs":
+                    "use crate::inspection::result::InspectionError;\n"
+            },
+            True,
+        ),
         "snapshot cannot depend on builtin projectors": (
             {"app_controller/snapshot.rs": "use crate::builtin_operators::color_mean_match;\n"},
             True,
@@ -567,7 +599,12 @@ def self_test() -> list[str]:
             src = root / "src"
             src.mkdir(parents=True)
             for relative, contents in files.items():
-                destination = src / relative
+                relative_path = Path(relative)
+                destination = (
+                    root / relative_path
+                    if relative_path.parts[0] == "crates"
+                    else src / relative_path
+                )
                 destination.parent.mkdir(parents=True, exist_ok=True)
                 destination.write_text(contents, encoding="utf-8")
             errors = check(root)

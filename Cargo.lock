@@ -4192,6 +4192,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "true-strike-domain",
+ "true-strike-inspection",
  "true-strike-vision",
  "v4l",
 ]
@@ -4242,6 +4243,13 @@ dependencies = [
 name = "true-strike-inspection"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "crc32fast",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tracing",
  "true-strike-domain",
  "true-strike-vision",
 ]

@@ -59,6 +59,7 @@ tokio.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
 true-strike-domain.workspace = true
+true-strike-inspection.workspace = true
 true-strike-vision.workspace = true
 v4l.workspace = true
 

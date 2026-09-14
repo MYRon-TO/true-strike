@@ -48,10 +48,17 @@ def read_index(path: Path) -> list[tuple[str, str, str]]:
 
 def cargo_tests(target: str, cargo: str = "cargo", cwd: Path | None = None) -> set[str]:
     command = [cargo, "test"]
-    if target == "lib":
+    package: str | None = None
+    cargo_target = target
+    if "/" in target:
+        package, cargo_target = target.split("/", 1)
+        if not package or not cargo_target:
+            raise VerificationError(f"invalid package-qualified target {target!r}")
+        command.extend(["-p", package])
+    if cargo_target == "lib":
         command.append("--lib")
     else:
-        command.extend(["--test", target])
+        command.extend(["--test", cargo_target])
     command.extend(["--", "--list"])
     result = subprocess.run(command, cwd=cwd, text=True, capture_output=True, check=False)
     if result.returncode != 0:
@@ -129,6 +136,7 @@ elif '--test' in sys.argv:
             ),
             ("target with zero tests", [("empty", "suite::exists", "REQ")]),
             ("unknown target", [("missing", "suite::exists", "REQ")]),
+            ("invalid package-qualified target", [("/alpha", "suite::exists", "REQ")]),
             ("zero matching items", []),
         ]
         for label, rows in cases:
@@ -142,6 +150,15 @@ elif '--test' in sys.argv:
         write_index(manifest, [("alpha", "suite::exists", "REQ")])
         if verify(manifest, cargo=str(fake_cargo), cwd=root) != 1:
             raise VerificationError("self-test failed: valid index did not match once")
+
+        write_index(
+            manifest,
+            [("true-strike-inspection/alpha", "suite::exists", "REQ")],
+        )
+        if verify(manifest, cargo=str(fake_cargo), cwd=root) != 1:
+            raise VerificationError(
+                "self-test failed: package-qualified target did not match once"
+            )
 
 
 def main() -> int:

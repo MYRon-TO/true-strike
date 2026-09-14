@@ -1,16 +1,7 @@
 //! Scheme runtime boundary with compatibility exports for the configuration domain.
 
 pub mod codec {
-    #[cfg(test)]
-    pub(crate) use crate::domain::id::OperatorId;
-    #[cfg(test)]
-    pub(crate) use crate::scheme_config::OperatorConfigRegistry;
-    #[cfg(test)]
-    pub(crate) use crate::scheme_config::codec::parameter;
     pub use crate::scheme_config::codec::*;
-    #[cfg(test)]
-    #[path = "codec_tests.rs"]
-    mod tests;
 }
 pub mod error {
     pub use crate::scheme_config::error::*;
