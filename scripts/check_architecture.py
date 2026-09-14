@@ -296,8 +296,8 @@ def gui_camera_boundary_errors(relative: Path, source: str) -> list[str]:
         return []
 
     errors = []
-    forbidden_submodules = {"actor", "fake", "message", "nokhwa_adapter"}
-    for module in sorted(forbidden_submodules):
+    forbidden_implementations = {"actor", "fake", "message", "nokhwa_adapter", "NokhwaCameraFactory"}
+    for module in sorted(forbidden_implementations):
         if re.search(rf"\bcamera::(?:\{{[^;]*\b)?{module}\b", compact):
             errors.append(f"{relative}: GUI must not depend on camera implementation '{module}'")
 
@@ -508,6 +508,11 @@ def self_test() -> list[str]:
         "GUI camera factory nested import": ({"gui.rs": "use crate::{camera::adapter::{CameraDeviceSummary, CameraDeviceFactory}, domain::Frame};"}, True),
         "GUI camera adapter module alias": ({"gui.rs": "use crate::camera::adapter as camera_adapter;"}, True),
         "GUI production camera implementation": ({"gui.rs": "use crate::camera::nokhwa_adapter::NokhwaCameraFactory;"}, True),
+        "GUI production camera root import": ({"gui.rs": "use crate::camera::NokhwaCameraFactory;"}, True),
+        "GUI production camera root alias": ({"gui.rs": "use crate::camera::NokhwaCameraFactory as Factory;"}, True),
+        "GUI production camera root nested import": ({"gui.rs": "use crate::{camera::{CameraDeviceSummary, NokhwaCameraFactory}, domain::Frame};"}, True),
+        "GUI production camera root qualified reference": ({"gui.rs": "fn run() { crate::camera::NokhwaCameraFactory::new(); }"}, True),
+        "GUI camera root read contracts": ({"gui.rs": "use crate::camera::{CameraDeviceSummary, CameraEnumerationError, CameraOpenError};"}, False),
         "lower production bootstrap import": ({"application/service.rs": "use crate::bootstrap::Launcher;"}, True),
         "same-group logging bootstrap import": ({"logging.rs": "use crate::bootstrap::Launcher;"}, True),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
