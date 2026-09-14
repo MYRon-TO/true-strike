@@ -14,7 +14,7 @@ use super::adapter::{
 };
 
 #[derive(Clone, Debug)]
-pub(crate) struct FakeSourceImage {
+pub struct FakeSourceImage {
     pub width: u32,
     pub height: u32,
     pub stride: usize,
@@ -23,13 +23,13 @@ pub(crate) struct FakeSourceImage {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FakePixelFormat {
+pub enum FakePixelFormat {
     Rgb8,
     Bgr8,
 }
 
 #[derive(Clone, Debug)]
-pub(crate) enum FakeCaptureStep {
+pub enum FakeCaptureStep {
     Image(FakeSourceImage),
     Block(FakeBarrier),
     Fail,
@@ -37,7 +37,7 @@ pub(crate) enum FakeCaptureStep {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum FakeReceipt {
+pub enum FakeReceipt {
     Started,
     ImageAcquired,
     ClockRead,
@@ -51,7 +51,13 @@ pub(crate) enum FakeReceipt {
 }
 
 #[derive(Clone, Debug)]
-pub(crate) struct FakeBarrier(Arc<(Mutex<bool>, Condvar)>);
+pub struct FakeBarrier(Arc<(Mutex<bool>, Condvar)>);
+
+impl Default for FakeBarrier {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 impl FakeBarrier {
     pub fn new() -> Self {
@@ -64,7 +70,7 @@ impl FakeBarrier {
         changed.notify_all();
     }
 
-    pub(crate) fn reset(&self) {
+    pub fn reset(&self) {
         let (released, _) = &*self.0;
         *released.lock().expect("fake barrier mutex poisoned") = false;
     }
@@ -80,7 +86,7 @@ impl FakeBarrier {
     }
 }
 
-pub(crate) struct FakeCameraFactory {
+pub struct FakeCameraFactory {
     initialization_fails: bool,
     steps: Mutex<Option<VecDeque<FakeCaptureStep>>>,
     close_fails: bool,
@@ -233,7 +239,7 @@ impl Drop for FakeCameraDevice {
 
 /// Shared deterministic multi-device backend for camera session tests.
 #[derive(Clone)]
-pub(crate) struct MultiDeviceFakeFactory {
+pub struct MultiDeviceFakeFactory {
     shared: Arc<Mutex<MultiDeviceState>>,
     receipts: mpsc::Sender<FakeReceipt>,
 }

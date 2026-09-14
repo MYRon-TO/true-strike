@@ -6,7 +6,7 @@ use crate::camera::message::StopCameraResponse;
 use crate::inspection::message::{CancelCurrentForShutdown, CancelCurrentForShutdownResponse};
 use tracing::{error, info};
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn record_stage(
     receipts: &Option<mpsc::UnboundedSender<super::ShutdownStage>>,
     stage: super::ShutdownStage,
@@ -30,7 +30,7 @@ pub(super) async fn run_shutdown(
     shutdown: AppControllerShutdownDependencies,
     first_waiter: oneshot::Sender<ShutdownCompleted>,
 ) {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     let stage_receipts = shutdown.stage_receipts.clone();
     publish_shutdown_snapshot(&snapshots, &camera_projection, &inspection_projection);
     info!("shutdown: ShuttingDown committed");
@@ -56,7 +56,7 @@ pub(super) async fn run_shutdown(
         .await;
         assert_eq!(stop_response, StopCameraResponse::CameraStopped);
         info!("shutdown: camera stopped");
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         record_stage(&stage_receipts, super::ShutdownStage::CameraStopped);
         Some(camera)
     } else {
@@ -84,7 +84,7 @@ pub(super) async fn run_shutdown(
         CancelCurrentForShutdownResponse::InspectionBecameIdle(_)
     ));
     info!("shutdown: inspection became idle");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_stage(&stage_receipts, super::ShutdownStage::InspectionIdle);
 
     info!("shutdown: inspection worker close requested");
@@ -105,7 +105,7 @@ pub(super) async fn run_shutdown(
     .await
     .unwrap_or_else(|error| panic!("inspection worker close failed: {error}"));
     info!("shutdown: inspection worker closed");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_stage(&stage_receipts, super::ShutdownStage::WorkerClosed);
 
     let inspection_for_close = shutdown.inspection_client.clone();
@@ -130,12 +130,12 @@ pub(super) async fn run_shutdown(
         .inspection_driver
         .await
         .expect("inspection actor driver panicked or was cancelled");
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_stage(&stage_receipts, super::ShutdownStage::ActorClosed);
 
     drop(app_state);
     shutdown.store_shutdown.clear();
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     record_stage(&stage_receipts, super::ShutdownStage::StoreCleared);
     drop(shutdown.inspection_client);
     if let Some(camera) = stopped_camera {

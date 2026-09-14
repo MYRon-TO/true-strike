@@ -33,7 +33,8 @@ pub struct ApplicationRuntime {
 }
 
 impl ApplicationRuntime {
-    pub(crate) fn new(app_controller: JoinHandle<()>) -> Self {
+    #[doc(hidden)]
+    pub fn new(app_controller: JoinHandle<()>) -> Self {
         Self { app_controller }
     }
 
@@ -43,7 +44,8 @@ impl ApplicationRuntime {
     }
 
     /// Explicit test cleanup; this is not the application shutdown state machine.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub async fn cleanup_for_test(self) {
         self.app_controller.abort();
         let _ = self.app_controller.await;
@@ -68,8 +70,9 @@ where
     }
 }
 
-#[cfg(test)]
-pub(crate) fn fake_application_port() -> ApplicationPort {
+#[cfg(any(test, feature = "test-support"))]
+#[doc(hidden)]
+pub fn fake_application_port() -> ApplicationPort {
     use crate::{
         app_controller::{
             snapshot::{AppViewSnapshot, CameraStatus, CommandStatus, InspectionStatus, Screen},

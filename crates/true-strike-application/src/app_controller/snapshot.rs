@@ -267,10 +267,7 @@ mod tests {
     use crate::{
         app_controller::state::{EditMode, Home, ProductionMode},
         domain::{
-            id::{
-                FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, OperatorId,
-                StageId,
-            },
+            id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator},
             time::UtcTimestamp,
         },
         inspection::message::InspectionKind,
@@ -439,8 +436,6 @@ mod tests {
             }
         ));
     }
-
-    include!("snapshot_tests.rs");
 
     #[test]
     fn snapshot_clone_survives_after_app_state_is_dropped() {

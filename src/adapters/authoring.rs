@@ -1,14 +1,16 @@
 use crate::{
     application::authoring::{
-        AuthoringContext, AuthoringPreparationFailure, AuthoringService, AuthoringToken,
-        ColorAuthoringResult, ColorExtractionFailure, ColorExtractionSource, ColorTargetCandidate,
-        PixelBounds, PixelPoint, PreparedColorAuthoring, PreparedShapeAuthoring,
-        ShapeAuthoringResult, ShapeCandidatePreview, ShapeExtractionFailure, ShapeExtractionSource,
-        ShapeTemplateCandidate,
+        AuthoringToken, ColorAuthoringResult, ColorExtractionFailure, ColorExtractionSource,
+        ColorTargetCandidate, PixelBounds, PixelPoint, ShapeAuthoringResult, ShapeCandidatePreview,
+        ShapeExtractionFailure, ShapeExtractionSource, ShapeTemplateCandidate,
     },
     builtin_operators::{color_mean_match, shape_template_match},
     domain::id::OperatorId,
     scheme::InspectionSchemeConfig,
+};
+use true_strike_application::composition::{
+    AuthoringContext, AuthoringPreparationFailure, AuthoringService, PreparedColorAuthoring,
+    PreparedShapeAuthoring,
 };
 
 #[derive(Default)]
@@ -397,5 +399,51 @@ mod tests {
         for (algorithm, neutral) in cases {
             assert_eq!(map_shape_failure(algorithm), neutral);
         }
+    }
+
+    #[test]
+    fn builtin_color_adapter_preserves_real_measurement_values_and_frame_identity() {
+        use crate::domain::{
+            frame::{Frame, Rgb8Image},
+            id::{FrameIdGenerator, ModeSessionIdGenerator, StageId},
+            time::UtcTimestamp,
+        };
+
+        let frame = std::sync::Arc::new(Frame::new(
+            FrameIdGenerator::new().next(),
+            UtcTimestamp::new(1, 0).unwrap(),
+            Rgb8Image::try_from_packed_bytes(1, 1, vec![64, 64, 64]).unwrap(),
+        ));
+        let frame_id = frame.frame_id();
+        let candidate = BuiltinAuthoringAdapter
+            .extract_color(
+                AuthoringContext {
+                    mode_session_id: ModeSessionIdGenerator::new().next(),
+                    draft_version: 3,
+                    frame: frame.clone(),
+                },
+                PreparedColorAuthoring {
+                    stage_id: StageId::new("color").unwrap(),
+                    existing_stage_id: Some(StageId::new("color").unwrap()),
+                    expected_operator_id: OperatorId::new(color_mean_match::OPERATOR_ID).unwrap(),
+                    roi: crate::scheme::NormalizedRoi {
+                        x: 0.0,
+                        y: 0.0,
+                        width: 1.0,
+                        height: 1.0,
+                    },
+                },
+            )
+            .unwrap();
+
+        assert_eq!(candidate.token().frame_id(), frame_id);
+        assert_eq!(candidate.mean_r, 64.0 / 255.0);
+        assert_eq!(candidate.mean_g, 64.0 / 255.0);
+        assert_eq!(candidate.mean_b, 64.0 / 255.0);
+        assert_eq!(candidate.target_h_deg, 0.0);
+        assert_eq!(candidate.target_s, 0.0);
+        assert_eq!(candidate.target_v, 64.0 / 255.0);
+        assert_eq!(candidate.pixel_count, 1);
+        assert!(std::sync::Arc::ptr_eq(candidate.source_frame(), &frame));
     }
 }

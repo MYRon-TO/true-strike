@@ -181,7 +181,7 @@ pub struct AppControllerClient {
 }
 
 impl AppControllerClient {
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn disconnected_for_test() -> Self {
         let (mailbox, receiver) = mpsc::channel(1);
         drop(receiver);

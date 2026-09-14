@@ -45,11 +45,13 @@ impl SchemeManager {
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn from_registry(registry: Arc<crate::scheme::OperatorRegistry>) -> Self {
         Self::new(Arc::new(InspectionPlanBuilder::new(registry)))
     }
 
     #[cfg(test)]
+    #[allow(dead_code)]
     pub(crate) fn with_load_gate(mut self, gate: Arc<tokio::sync::Semaphore>) -> Self {
         self.load_gate = Some(gate);
         self

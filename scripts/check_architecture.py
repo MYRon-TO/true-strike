@@ -230,7 +230,8 @@ def production_source(text: str) -> str:
     """Remove cfg(test) items while retaining production literals for boundary checks."""
     clean = without_comments_and_literals(text)
     result = list(text)
-    for match in re.finditer(r"#\s*\[\s*cfg\s*\(\s*test\s*\)\s*\]", clean):
+    test_cfg = r'#\s*\[\s*cfg\s*\(\s*(?:test|any\s*\(\s*test\s*,\s*feature\s*=\s*"test-support"\s*\))\s*\)\s*\]'
+    for match in re.finditer(test_cfg, text):
         start = match.start()
         cursor = match.end()
         paren_depth = 0
@@ -332,6 +333,10 @@ def composition_boundary_errors(
     if owner == "gui":
         for module in sorted(modules & {"adapters", "bootstrap", "builtin_operators", "lifecycle"}):
             errors.append(f"{relative}: GUI production must not depend on crate::{module}")
+        if re.search(r"\btrue_strike_application\s*::\s*(?:composition|test_support)\b", source):
+            errors.append(
+                f"{relative}: GUI production must not depend on application composition/test support"
+            )
     if source_module not in {"bootstrap", "lib", "main"} and "bootstrap" in modules:
         errors.append(f"{relative}: lower production module must not depend on crate::bootstrap")
     return errors
@@ -370,6 +375,12 @@ def check(root: Path) -> list[str]:
             "inspection",
             None,
             Path("crates/true-strike-inspection/src"),
+        ),
+        (
+            root / "crates/true-strike-application/src",
+            "application",
+            None,
+            Path("crates/true-strike-application/src"),
         ),
     ]
     errors: list[str] = []
@@ -508,6 +519,10 @@ def self_test() -> list[str]:
             {"application.rs": "struct Values { #[cfg(test)] fixture: Result<crate::gui::View, crate::gui::View>, production: crate::domain::Frame } impl Values { fn frame(&self) -> Option<crate::domain::Frame> { None } }"},
             False,
         ),
+        "cfg test-support item excluded": (
+            {"application.rs": '#[cfg(any(test, feature = "test-support"))] fn fixture() -> crate::shape::Template { todo!() } use crate::domain::Frame;'},
+            False,
+        ),
         "cfg test generic-return function excluded": (
             {"application.rs": "#[cfg(test)] fn fixture() -> Result<crate::gui::View, crate::adapters::Camera> { todo!() } use crate::domain::Frame;"},
             False,
@@ -561,6 +576,8 @@ def self_test() -> list[str]:
             True,
         ),
         "GUI bootstrap qualified reference": ({"gui.rs": "fn run() { crate::bootstrap::run(); }"}, True),
+        "GUI application composition facade": ({"gui.rs": "use true_strike_application::composition::spawn_app_controller;"}, True),
+        "GUI application test support facade": ({"gui.rs": "use true_strike_application::test_support::FakeCameraFactory;"}, True),
         "GUI lifecycle nested import": ({"gui.rs": "use crate::{lifecycle::Runtime, domain::Frame};"}, True),
         "GUI adapter reexport": ({"gui.rs": "pub use crate::adapters::presentation::View;"}, True),
         "GUI builtin nested import": ({"gui.rs": "use crate::{builtin_operators::registry, domain::Frame};"}, True),

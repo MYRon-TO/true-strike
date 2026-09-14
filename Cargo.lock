@@ -4191,6 +4191,7 @@ dependencies = [
  "tokio",
  "tracing",
  "tracing-subscriber",
+ "true-strike-application",
  "true-strike-domain",
  "true-strike-inspection",
  "true-strike-vision",
@@ -4209,6 +4210,10 @@ dependencies = [
 name = "true-strike-application"
 version = "0.1.0"
 dependencies = [
+ "arc-swap",
+ "tempfile",
+ "tokio",
+ "tracing",
  "true-strike-domain",
  "true-strike-inspection",
 ]

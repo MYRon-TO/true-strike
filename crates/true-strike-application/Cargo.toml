@@ -3,6 +3,16 @@ name = "true-strike-application"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+test-support = []
+
 [dependencies]
+arc-swap.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 true-strike-domain.workspace = true
 true-strike-inspection.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

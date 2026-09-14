@@ -15,7 +15,7 @@ use crate::{
         authoring::{AuthoringError, AuthoringValues, parse_authoring_parameters},
     },
     scheme::ParameterValue,
-    shape::{matching::MatchParameters, preprocess::EdgeThresholds, template::ShapeTemplate},
+    shape::{matching::MatchParameters, preprocess::EdgeThresholds},
 };
 
 use crate::gui::tolerance::{
@@ -106,17 +106,6 @@ pub enum ShapeField {
 pub struct ShapeFormError {
     pub field: ShapeField,
     pub message: &'static str,
-}
-
-#[cfg(test)]
-impl ShapeTemplateSummary {
-    pub fn from_template(template: &ShapeTemplate) -> Self {
-        Self {
-            canonical_width: template.canonical_width(),
-            canonical_height: template.canonical_height(),
-            edge_count: template.element_count(),
-        }
-    }
 }
 
 impl ShapeTemplateMatchForm {

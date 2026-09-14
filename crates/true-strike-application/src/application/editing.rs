@@ -64,6 +64,18 @@ pub struct ShapeTemplateSummary {
     pub edge_count: u32,
 }
 
+#[cfg(any(test, feature = "test-support"))]
+impl ShapeTemplateSummary {
+    #[doc(hidden)]
+    pub fn from_template(template: &crate::shape::template::ShapeTemplate) -> Self {
+        Self {
+            canonical_width: template.canonical_width(),
+            canonical_height: template.canonical_height(),
+            edge_count: template.element_count(),
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditorValues {
     Color(ColorEditorValues),
@@ -116,7 +128,8 @@ pub enum EditRequest {
 
 /// Kept by the application, never supplied by a confirmation request.
 #[derive(Clone, Debug)]
-pub(crate) enum StoredCandidate {
+#[doc(hidden)]
+pub enum StoredCandidate {
     Color(ColorTargetCandidate),
     Shape(ShapeTemplateCandidate),
 }

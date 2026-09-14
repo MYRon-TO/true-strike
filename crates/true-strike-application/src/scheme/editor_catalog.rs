@@ -74,8 +74,9 @@ impl OperatorEditorCatalog {
             .find(|entry| &entry.operator_id == operator_id)
     }
 
-    #[cfg(test)]
-    pub(crate) fn from_entries_for_test(entries: Vec<OperatorEditorEntry>) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn from_entries_for_test(entries: Vec<OperatorEditorEntry>) -> Self {
         Self { entries }
     }
 }

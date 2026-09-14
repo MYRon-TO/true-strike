@@ -1,6 +1,3 @@
-//! Pure application-controller state, command, and view boundaries.
+//! Transitional application-controller compatibility exports.
 
-pub mod actor;
-pub mod message;
-pub mod snapshot;
-pub mod state;
+pub use true_strike_application::app_controller::*;

@@ -9,10 +9,10 @@ true-strike-vision/lib	codec::tests::golden_vector_reencoding_and_maximum_bound_
 true-strike-vision/lib	matching::tests::synthetic_fixtures_have_stable_production_classifications	V1-ALGORITHM-MATCHING
 true-strike-inspection/lib	inspection::actor::tests::outcomes::arbitration::mailbox_order_deterministically_arbitrates_outcome_and_deadlines	V1-INSPECTION-ARBITRATION
 true-strike-inspection/lib	inspection::actor::tests::outcomes::isolation::stale_output_deadlines_receipt_and_cancellation_are_isolated_from_next_task	V1-INSPECTION-ISOLATION
-lib	app_controller::actor::tests::startup::starting_then_running_home_without_waiting_for_a_frame	V1-APP-STARTUP
-lib	app_controller::actor::tests::enter_edit::edit_entry_and_modify_use_complete_versioned_snapshots	V1-APP-EDIT
-lib	app_controller::actor::tests::enter_production::load_failure_keeps_home_and_invalid_mode_does_not_reload	V1-APP-PRODUCTION
+true-strike-application/lib	app_controller::actor::tests::startup::starting_then_running_home_without_waiting_for_a_frame	V1-APP-STARTUP
+true-strike-application/lib	app_controller::actor::tests::enter_edit::edit_entry_and_modify_use_complete_versioned_snapshots	V1-APP-EDIT
+true-strike-application/lib	app_controller::actor::tests::enter_production::load_failure_keeps_home_and_invalid_mode_does_not_reload	V1-APP-PRODUCTION
 application_workflow	home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle	V1-APP-STATE-MACHINE
 shutdown_workflow	formal_graph_shutdown_releases_core_resources_without_waiting_for_retained_values	V1-SHUTDOWN-RESOURCES
 shutdown_workflow	camera_close_failure_panics_and_never_completes_shutdown	V1-SHUTDOWN-FAILURE
-lib	app_controller::actor::tests::shutdown::shutdown_is_unique_rejects_commands_and_terminates_after_components_close	V1-SHUTDOWN-STATE
+lib	bootstrap::actor_recovery_tests::shutdown_is_unique_rejects_commands_and_terminates_after_components_close	V1-SHUTDOWN-STATE

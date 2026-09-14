@@ -63,10 +63,7 @@ pub trait CameraDevice {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for the planned production adapter")
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) enum SourcePixelFormat {
     Rgb8,
     Bgr8,
@@ -126,10 +123,7 @@ pub(crate) fn convert_to_packed_rgb8(
     }
     Ok(output)
 }
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "reserved for the planned production adapter")
-)]
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn captured_image_from_source(
     captured_at: UtcTimestamp,
     width: u32,

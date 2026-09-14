@@ -56,6 +56,25 @@ pub mod operators {
     }
     pub mod shape_template_match {
         pub use crate::builtin_operators::shape_template_match::*;
+
+        /// Bounded authoring facade for application and composition adapters.
+        pub mod authoring_shape {
+            pub use crate::builtin_operators::shape_template_match::authoring::{
+                AuthoringError, AuthoringValues, build_new_parameters, edit_parameters,
+                parse_authoring_parameters, replace_extracted_template,
+            };
+
+            pub mod preprocess {
+                pub use true_strike_vision::preprocess::{
+                    EdgeThresholds, ExtractionError, ExtractionOutcome, ShapeExtraction,
+                    ShapeTemplateBounds, extract_shape_template, validate_extraction_inputs,
+                };
+            }
+
+            pub mod template {
+                pub use true_strike_vision::template::{EdgePoint, ShapeTemplate, TemplateError};
+            }
+        }
     }
 }
 

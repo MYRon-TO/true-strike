@@ -4,9 +4,6 @@ use std::sync::Arc;
 
 use crate::inspection_plan::InspectionPlanBuilder;
 use crate::{
-    app_controller::actor::{
-        AppControllerShutdownDependencies, CameraSessionDependencies, spawn_app_controller,
-    },
     application::runtime::{ApplicationLauncher, ApplicationPort, ApplicationRuntime},
     camera::{NokhwaCameraFactory, adapter::CameraDeviceFactory},
     config::AppConfig,
@@ -18,6 +15,11 @@ use crate::{
     inspection_runtime::actor::spawn as spawn_inspection,
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
+use true_strike_application::composition::{
+    AppControllerShutdownDependencies, CameraSessionDependencies, spawn_app_controller,
+};
+#[cfg(test)]
+use true_strike_application::test_support::ShutdownStage;
 
 struct ProductionApplicationLauncher {
     config: AppConfig,
@@ -51,9 +53,10 @@ pub async fn start_application_with_camera_factory(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) async fn start_application_with_camera_factory_and_shutdown_receipts(
     camera_factory: Arc<dyn CameraDeviceFactory>,
-    stage_receipts: tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
+    stage_receipts: tokio::sync::mpsc::UnboundedSender<ShutdownStage>,
 ) -> ApplicationPort {
     start_application_with_config(AppConfig::fixed(), camera_factory, Some(stage_receipts)).await
 }
@@ -61,9 +64,7 @@ pub(crate) async fn start_application_with_camera_factory_and_shutdown_receipts(
 async fn start_application_with_config(
     config: AppConfig,
     camera_factory: Arc<dyn CameraDeviceFactory>,
-    #[cfg(test)] stage_receipts: Option<
-        tokio::sync::mpsc::UnboundedSender<crate::app_controller::actor::ShutdownStage>,
-    >,
+    #[cfg(test)] stage_receipts: Option<tokio::sync::mpsc::UnboundedSender<ShutdownStage>>,
     #[cfg(not(test))] _stage_receipts: Option<()>,
 ) -> ApplicationPort {
     validate_before_resource_creation(config, || ());
@@ -193,3 +194,7 @@ mod tests {
         started.runtime.cleanup_for_test().await;
     }
 }
+
+#[cfg(test)]
+#[path = "bootstrap_actor_recovery_tests.rs"]
+mod actor_recovery_tests;

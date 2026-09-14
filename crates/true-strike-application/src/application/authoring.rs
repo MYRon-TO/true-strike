@@ -41,7 +41,8 @@ impl std::fmt::Debug for AuthoringToken {
     }
 }
 impl AuthoringToken {
-    pub(crate) fn weak_payload(&self) -> std::sync::Weak<super::editing::StoredCandidate> {
+    #[doc(hidden)]
+    pub fn weak_payload(&self) -> std::sync::Weak<super::editing::StoredCandidate> {
         self.payload
             .as_ref()
             .map(Arc::downgrade)
@@ -68,7 +69,8 @@ impl AuthoringToken {
         self.optional_source_stage_id.as_ref()
     }
 
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         mode_session_id: ModeSessionId,
         source_draft_version: u64,
         source_frame_id: FrameId,
@@ -136,7 +138,8 @@ pub struct ColorTargetCandidate {
     pub target_s: f64,
     pub target_v: f64,
     pub pixel_count: i64,
-    pub(crate) source_frame: Arc<Frame>,
+    #[doc(hidden)]
+    pub source_frame: Arc<Frame>,
 }
 impl ColorTargetCandidate {
     fn pin_payload(&mut self) {
@@ -145,7 +148,8 @@ impl ColorTargetCandidate {
         self.token.payload = Some(Arc::new(super::editing::StoredCandidate::Color(canonical)));
     }
     #[allow(clippy::too_many_arguments)]
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         token: AuthoringToken,
         source_roi: NormalizedRoi,
         source_frame: Arc<Frame>,
@@ -176,16 +180,19 @@ impl ColorTargetCandidate {
     pub fn token(&self) -> &AuthoringToken {
         &self.token
     }
-    pub(crate) fn source_frame(&self) -> &Arc<Frame> {
+    #[doc(hidden)]
+    pub fn source_frame(&self) -> &Arc<Frame> {
         &self.source_frame
     }
-    pub(crate) fn stage_id(&self) -> &StageId {
+    #[doc(hidden)]
+    pub fn stage_id(&self) -> &StageId {
         self.token
             .stage_id()
             .expect("color candidate has stage identity")
     }
-    #[cfg(test)]
-    pub(crate) fn with_test_context(
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_test_context(
         mut self,
         session: ModeSessionId,
         version: u64,
@@ -265,8 +272,10 @@ pub struct ShapeTemplateCandidate {
     pub search_roi: NormalizedRoi,
     pub preprocessing: ShapePreprocessing,
     pub preview: ShapeCandidatePreview,
-    pub(crate) source_frame: Arc<Frame>,
-    pub(crate) template: crate::shape::template::ShapeTemplate,
+    #[doc(hidden)]
+    pub source_frame: Arc<Frame>,
+    #[doc(hidden)]
+    pub template: crate::shape::template::ShapeTemplate,
 }
 impl ShapeTemplateCandidate {
     fn pin_payload(&mut self) {
@@ -274,7 +283,8 @@ impl ShapeTemplateCandidate {
         canonical.token.payload = None;
         self.token.payload = Some(Arc::new(super::editing::StoredCandidate::Shape(canonical)));
     }
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         token: AuthoringToken,
         search_roi: NormalizedRoi,
         preprocessing: ShapePreprocessing,
@@ -297,14 +307,17 @@ impl ShapeTemplateCandidate {
     pub fn token(&self) -> &AuthoringToken {
         &self.token
     }
-    pub(crate) fn source_frame(&self) -> &Arc<Frame> {
+    #[doc(hidden)]
+    pub fn source_frame(&self) -> &Arc<Frame> {
         &self.source_frame
     }
-    pub(crate) fn template(&self) -> &crate::shape::template::ShapeTemplate {
+    #[doc(hidden)]
+    pub fn template(&self) -> &crate::shape::template::ShapeTemplate {
         &self.template
     }
-    #[cfg(test)]
-    pub(crate) fn with_test_context(mut self, session: ModeSessionId, version: u64) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_test_context(mut self, session: ModeSessionId, version: u64) -> Self {
         self.token = AuthoringToken::new(
             session,
             version,
@@ -369,14 +382,16 @@ impl CancelAuthoring {
     }
 }
 #[derive(Clone)]
-pub(crate) struct AuthoringContext {
+#[doc(hidden)]
+pub struct AuthoringContext {
     pub mode_session_id: ModeSessionId,
     pub draft_version: u64,
     pub frame: Arc<Frame>,
 }
 
 #[derive(Clone)]
-pub(crate) struct PreparedColorAuthoring {
+#[doc(hidden)]
+pub struct PreparedColorAuthoring {
     pub stage_id: StageId,
     pub existing_stage_id: Option<StageId>,
     pub expected_operator_id: OperatorId,
@@ -384,7 +399,8 @@ pub(crate) struct PreparedColorAuthoring {
 }
 
 #[derive(Clone)]
-pub(crate) struct PreparedShapeAuthoring {
+#[doc(hidden)]
+pub struct PreparedShapeAuthoring {
     pub source_stage_id: Option<StageId>,
     pub expected_operator_id: OperatorId,
     pub roi: NormalizedRoi,
@@ -392,7 +408,8 @@ pub(crate) struct PreparedShapeAuthoring {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum AuthoringPreparationFailure {
+#[doc(hidden)]
+pub enum AuthoringPreparationFailure {
     OperatorMismatch {
         stage_id: StageId,
         actual_operator_id: OperatorId,
@@ -402,7 +419,8 @@ pub(crate) enum AuthoringPreparationFailure {
 }
 
 /// Synchronous, blocking authoring compute port. Drivers choose the executor.
-pub(crate) trait AuthoringService: Send + Sync {
+#[doc(hidden)]
+pub trait AuthoringService: Send + Sync {
     fn prepare_color(
         &self,
         config: &crate::scheme::InspectionSchemeConfig,

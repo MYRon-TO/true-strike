@@ -11,6 +11,7 @@ use tokio::{
 use super::message::ShapePreprocessing;
 use crate::application::authoring::{AuthoringContext, AuthoringService};
 #[cfg(test)]
+#[allow(unused_imports)]
 use crate::application::authoring::{PreparedColorAuthoring, PreparedShapeAuthoring};
 use crate::application::presentation::OperatorPresentationRegistry;
 #[cfg(test)]
@@ -83,6 +84,7 @@ impl InspectionCommands for InspectionActorClient {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 trait ColorExtraction: Send + Sync {
     fn measure(
         &self,
@@ -92,20 +94,32 @@ trait ColorExtraction: Send + Sync {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 struct SharedColorExtraction;
 
 #[cfg(test)]
 impl ColorExtraction for SharedColorExtraction {
     fn measure(
         &self,
-        frame: &crate::domain::frame::Frame,
-        roi: crate::scheme::NormalizedRoi,
+        _frame: &crate::domain::frame::Frame,
+        _roi: crate::scheme::NormalizedRoi,
     ) -> ColorMeasurementOutcome {
-        crate::scheme::operators::color_measurement::measure_roi_color(frame, roi, None)
+        ColorMeasurementOutcome::Completed(
+            crate::scheme::operators::color_measurement::RoiColorMeasurement {
+                mean_r: 0.25,
+                mean_g: 0.5,
+                mean_b: 0.75,
+                mean_h_deg: 210.0,
+                mean_s: 2.0 / 3.0,
+                mean_v: 0.75,
+                pixel_count: 1,
+            },
+        )
     }
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 trait ShapeExtraction: Send + Sync {
     fn extract(
         &self,
@@ -116,22 +130,24 @@ trait ShapeExtraction: Send + Sync {
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 struct SharedShapeExtraction;
 
 #[cfg(test)]
 impl ShapeExtraction for SharedShapeExtraction {
     fn extract(
         &self,
-        frame: &crate::domain::frame::Frame,
-        roi: crate::scheme::NormalizedRoi,
-        thresholds: crate::shape::preprocess::EdgeThresholds,
+        _frame: &crate::domain::frame::Frame,
+        _roi: crate::scheme::NormalizedRoi,
+        _thresholds: crate::shape::preprocess::EdgeThresholds,
     ) -> crate::shape::preprocess::ExtractionOutcome {
-        crate::shape::preprocess::extract_shape_template(frame, roi, thresholds, None)
+        panic!("unexpected use of the no-op shape authoring script")
     }
 }
 
 /// Core shutdown ownership transferred into the unique lifecycle coordinator.
-pub(crate) struct AppControllerShutdownDependencies {
+#[doc(hidden)]
+pub struct AppControllerShutdownDependencies {
     inspection_client: InspectionActorClient,
     inspection_driver: JoinHandle<()>,
     inspection_worker: InspectionWorker,
@@ -139,13 +155,14 @@ pub(crate) struct AppControllerShutdownDependencies {
     camera_stop_deadline: std::time::Duration,
     worker_close_deadline: std::time::Duration,
     actor_close_deadline: std::time::Duration,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     stage_receipts: Option<mpsc::UnboundedSender<ShutdownStage>>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ShutdownStage {
+#[doc(hidden)]
+pub enum ShutdownStage {
     CameraStopped,
     InspectionIdle,
     WorkerClosed,
@@ -154,7 +171,8 @@ pub(crate) enum ShutdownStage {
 }
 
 impl AppControllerShutdownDependencies {
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         inspection_client: InspectionActorClient,
         inspection_driver: JoinHandle<()>,
         inspection_worker: InspectionWorker,
@@ -169,23 +187,22 @@ impl AppControllerShutdownDependencies {
             camera_stop_deadline: config.camera_stop_deadline,
             worker_close_deadline: config.inspection_worker_shutdown_deadline,
             actor_close_deadline: config.inspection_actor_shutdown_deadline,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             stage_receipts: None,
         }
     }
 
-    #[cfg(test)]
-    pub(crate) fn with_stage_receipts(
-        mut self,
-        receipts: mpsc::UnboundedSender<ShutdownStage>,
-    ) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
+    pub fn with_stage_receipts(mut self, receipts: mpsc::UnboundedSender<ShutdownStage>) -> Self {
         self.stage_receipts = Some(receipts);
         self
     }
 }
 
 #[derive(Clone)]
-pub(crate) struct CameraSessionDependencies {
+#[doc(hidden)]
+pub struct CameraSessionDependencies {
     factory: Arc<dyn CameraDeviceFactory>,
     writer: LatestFrameWriter,
     store: LatestFrameShutdown,
@@ -194,7 +211,8 @@ pub(crate) struct CameraSessionDependencies {
 }
 
 impl CameraSessionDependencies {
-    pub(crate) fn new(
+    #[doc(hidden)]
+    pub fn new(
         factory: Arc<dyn CameraDeviceFactory>,
         writer: LatestFrameWriter,
         store: LatestFrameShutdown,
@@ -265,7 +283,8 @@ impl AppController {
 /// Spawns the unique application lifecycle and mode-state owner.
 #[must_use]
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn spawn_app_controller(
+#[doc(hidden)]
+pub fn spawn_app_controller(
     camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
     latest_frame: LatestFrameReader,

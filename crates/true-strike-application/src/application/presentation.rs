@@ -61,7 +61,8 @@ impl OperatorPresentationRegistry {
             })
     }
 
-    pub(crate) fn edit(
+    #[doc(hidden)]
+    pub fn edit(
         &self,
         config: &crate::scheme::InspectionSchemeConfig,
         request: &super::editing::EditRequest,

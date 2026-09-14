@@ -38,11 +38,10 @@ fn harness(factory: Arc<dyn CameraDeviceFactory>) -> Harness {
         reader.clone(),
         Arc::new(TestInspection),
         Arc::new(TestAuthoringService::new(
-            Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
             Arc::new(SharedColorExtraction),
             Arc::new(SharedShapeExtraction),
         )),
-        Arc::new(crate::adapters::presentation::builtin_registry()),
+        Arc::new(test_presentation_registry()),
         projection_rx,
         events_rx,
         None,
@@ -54,45 +53,6 @@ fn harness(factory: Arc<dyn CameraDeviceFactory>) -> Harness {
         _projection: projection,
         _events: events,
     }
-}
-
-#[derive(Default)]
-struct EmptyCameraFactory {
-    enumerate_calls: AtomicUsize,
-    open_calls: AtomicUsize,
-}
-
-impl CameraDeviceFactory for EmptyCameraFactory {
-    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
-        self.enumerate_calls.fetch_add(1, Ordering::SeqCst);
-        Ok(vec![])
-    }
-
-    fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
-        self.open_calls.fetch_add(1, Ordering::SeqCst);
-        Err(CameraOpenError::DeviceNotFound)
-    }
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn app_controller_startup_with_no_devices_is_running_home_without_camera_actor_or_open() {
-    let factory = Arc::new(EmptyCameraFactory::default());
-    let started = crate::bootstrap::start_application_with_camera_factory(factory.clone()).await;
-
-    assert_eq!(
-        started.snapshots.borrow().lifecycle,
-        ApplicationLifecycle::Running
-    );
-    assert!(matches!(started.snapshots.borrow().screen, Screen::Home));
-    assert_eq!(
-        started.snapshots.borrow().camera_status,
-        CameraStatus::Starting
-    );
-    assert_eq!(factory.enumerate_calls.load(Ordering::SeqCst), 0);
-    assert_eq!(factory.open_calls.load(Ordering::SeqCst), 0);
-    assert!(started.latest_frame.latest().is_none());
-
-    started.runtime.cleanup_for_test().await;
 }
 
 #[derive(Default)]

@@ -3,6 +3,7 @@
 use super::*;
 
 #[cfg(test)]
+#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_completion_response(
     lifecycle: ApplicationLifecycle,
@@ -74,6 +75,7 @@ pub(crate) fn shape_completion_response(
 }
 
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn shape_response(
     result: crate::shape::preprocess::ExtractionOutcome,
     mode_session_id: crate::domain::id::ModeSessionId,

@@ -15,6 +15,7 @@ mod driver_responses;
 pub(super) use driver_responses::background_completion;
 use driver_responses::increment_version;
 #[cfg(test)]
+#[allow(unused_imports)]
 pub(super) use driver_responses::{shape_completion_response, shape_response};
 
 fn shape_failure_response(

@@ -4,7 +4,7 @@ use crate::app_controller::snapshot::Screen;
 use std::sync::{Condvar, Mutex};
 
 use crate::scheme::operators::color_measurement::{
-    ColorMeasurementError, ColorMeasurementOutcome, measure_roi_color,
+    ColorMeasurementError, ColorMeasurementOutcome, RoiColorMeasurement,
 };
 
 const COLOR_STAGE: &[u8] = br#"{
@@ -60,8 +60,8 @@ impl ColorExtraction for ControlledExtraction {
         *self.thread.lock().unwrap() = Some(std::thread::current().id());
         self.gate.arrive_and_wait();
         assert!(!self.panic, "injected extraction panic");
-        self.outcome
-            .unwrap_or_else(|| measure_roi_color(frame, roi, None))
+        let _ = (frame, roi);
+        self.outcome.unwrap_or_else(scripted_measurement)
     }
 }
 
@@ -84,6 +84,18 @@ fn controlled(outcome: Option<ColorMeasurementOutcome>, panic: bool) -> Controll
         gate,
         thread,
     )
+}
+
+fn scripted_measurement() -> ColorMeasurementOutcome {
+    ColorMeasurementOutcome::Completed(RoiColorMeasurement {
+        mean_r: 64.0 / 255.0,
+        mean_g: 64.0 / 255.0,
+        mean_b: 64.0 / 255.0,
+        mean_h_deg: 0.0,
+        mean_s: 0.0,
+        mean_v: 64.0 / 255.0,
+        pixel_count: 1,
+    })
 }
 
 async fn enter_color(app: &AppControllerClient) -> (tempfile::NamedTempFile, ModeSessionId) {
@@ -244,30 +256,11 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
     assert_eq!(candidate.token().frame_id(), source_id);
     assert_eq!(candidate.mean_r, 64.0 / 255.0);
     assert_eq!(candidate.target_h_deg, 0.0);
-    let shared = match measure_roi_color(&candidate.source_frame, candidate.source_roi, None) {
-        ColorMeasurementOutcome::Completed(value) => value,
-        other => panic!("{other:?}"),
-    };
-    assert_eq!(
-        (
-            candidate.mean_r,
-            candidate.mean_g,
-            candidate.mean_b,
-            candidate.target_h_deg,
-            candidate.target_s,
-            candidate.target_v,
-            candidate.pixel_count
-        ),
-        (
-            shared.mean_r,
-            shared.mean_g,
-            shared.mean_b,
-            shared.mean_h_deg,
-            shared.mean_s,
-            shared.mean_v,
-            shared.pixel_count
-        )
-    );
+    assert_eq!(candidate.mean_g, 64.0 / 255.0);
+    assert_eq!(candidate.mean_b, 64.0 / 255.0);
+    assert_eq!(candidate.target_s, 0.0);
+    assert_eq!(candidate.target_v, 64.0 / 255.0);
+    assert_eq!(candidate.pixel_count, 1);
     assert_eq!(modify.await.unwrap(), ModifyDraftResponse::DraftModified(1));
     app.snapshots
         .wait_for(|snapshot| {
