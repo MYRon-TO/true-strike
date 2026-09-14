@@ -69,8 +69,7 @@ where
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+pub(crate) fn fake_application_port() -> ApplicationPort {
     use crate::{
         app_controller::{
             snapshot::{AppViewSnapshot, CameraStatus, CommandStatus, InspectionStatus, Screen},
@@ -79,32 +78,34 @@ mod tests {
         frame_store::latest_frame_store,
         scheme::{OperatorEditorCatalog, OperatorRegistry},
     };
+    let (_snapshots_tx, snapshots) = watch::channel(AppViewSnapshot {
+        lifecycle: ApplicationLifecycle::Starting,
+        screen: Screen::Unavailable,
+        camera_status: CameraStatus::Starting,
+        inspection_status: InspectionStatus::Unavailable,
+        command_status: CommandStatus::Idle,
+    });
+    let (_latest_frame_writer, latest_frame) = latest_frame_store();
+    let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(
+        &OperatorRegistry::new(vec![], std::time::Duration::from_secs(1)),
+    ));
 
-    fn fake_port() -> ApplicationPort {
-        let (_snapshots_tx, snapshots) = watch::channel(AppViewSnapshot {
-            lifecycle: ApplicationLifecycle::Starting,
-            screen: Screen::Unavailable,
-            camera_status: CameraStatus::Starting,
-            inspection_status: InspectionStatus::Unavailable,
-            command_status: CommandStatus::Idle,
-        });
-        let (_latest_frame_writer, latest_frame) = latest_frame_store();
-        let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(
-            &OperatorRegistry::new(vec![], std::time::Duration::from_secs(1)),
-        ));
-
-        ApplicationPort {
-            client: AppControllerClient::disconnected_for_test(),
-            snapshots,
-            latest_frame,
-            editor_catalog,
-            runtime: ApplicationRuntime::new(tokio::spawn(std::future::pending())),
-        }
+    ApplicationPort {
+        client: AppControllerClient::disconnected_for_test(),
+        snapshots,
+        latest_frame,
+        editor_catalog,
+        runtime: ApplicationRuntime::new(tokio::spawn(std::future::pending())),
     }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
 
     #[tokio::test]
     async fn fake_launcher_returns_complete_port_without_production_factory() {
-        let launcher: Arc<dyn ApplicationLauncher> = Arc::new(|| async { fake_port() });
+        let launcher: Arc<dyn ApplicationLauncher> = Arc::new(|| async { fake_application_port() });
 
         let port = launcher.launch().await;
 

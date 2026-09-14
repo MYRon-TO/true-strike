@@ -57,7 +57,7 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
 }
 
 #[test]
-fn exit_intent_is_committed_only_after_shutdown_completed() {
+fn normal_shutdown_waits_for_shutdown_completed_before_exit() {
     let mut shell = Shell::default();
     let _ = update(&mut shell, Message::Exit);
     assert_eq!(shell.shutdown, GuiShutdownState::Waiting);

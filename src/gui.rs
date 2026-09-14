@@ -227,26 +227,8 @@ impl Shell {
 #[cfg(test)]
 impl Default for Shell {
     fn default() -> Self {
-        let launcher: Arc<dyn ApplicationLauncher> = Arc::new(|| async {
-            let (_snapshots_tx, snapshots) = watch::channel(AppViewSnapshot {
-                lifecycle: ApplicationLifecycle::Starting,
-                screen: Screen::Unavailable,
-                camera_status: CameraStatus::Starting,
-                inspection_status: InspectionStatus::Unavailable,
-                command_status: CommandStatus::Idle,
-            });
-            let (_latest_frame_writer, latest_frame) = crate::frame_store::latest_frame_store();
-            let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(
-                &crate::scheme::OperatorRegistry::new(vec![], Duration::from_secs(1)),
-            ));
-            ApplicationPort {
-                client: AppControllerClient::disconnected_for_test(),
-                snapshots,
-                latest_frame,
-                editor_catalog,
-                runtime: ApplicationRuntime::new(tokio::spawn(std::future::pending())),
-            }
-        });
+        let launcher: Arc<dyn ApplicationLauncher> =
+            Arc::new(|| async { crate::application::runtime::fake_application_port() });
         Self::new(launcher)
     }
 }

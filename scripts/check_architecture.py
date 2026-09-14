@@ -41,6 +41,7 @@ MODULE_GROUP = {
     "gui": "gui",
     "bootstrap": "bin",
     "logging": "bin",
+    "lifecycle": "bin",
 }
 
 # Existing cycles are migration debt, not permission for new files to add the same
@@ -280,6 +281,62 @@ def gui_boundary_errors(relative: Path, source: str) -> list[str]:
     return errors
 
 
+GUI_CAMERA_READ_CONTRACTS = {
+    "CameraDeviceSummary",
+    "CameraEnumerationError",
+    "CameraOpenError",
+}
+
+
+def gui_camera_boundary_errors(relative: Path, source: str) -> list[str]:
+    """Reject GUI access to camera implementations while retaining read-only DTOs."""
+    clean = without_comments_and_literals(source)
+    compact = re.sub(r"\s*::\s*", "::", clean)
+    if not re.search(r"\bcrate::(?:\{\s*)?camera\b", compact):
+        return []
+
+    errors = []
+    forbidden_submodules = {"actor", "fake", "message", "nokhwa_adapter"}
+    for module in sorted(forbidden_submodules):
+        if re.search(rf"\bcamera::(?:\{{[^;]*\b)?{module}\b", compact):
+            errors.append(f"{relative}: GUI must not depend on camera implementation '{module}'")
+
+    adapter_prefix = r"\bcamera::(?:\{\s*)?adapter"
+    if not re.search(adapter_prefix, compact):
+        return errors
+
+    referenced_contracts = set(
+        re.findall(adapter_prefix + r"::\s*([A-Za-z_]\w*)", compact)
+    )
+    for group in re.findall(adapter_prefix + r"::\s*\{([^}]*)\}", compact):
+        for item in group.split(","):
+            name = re.match(r"\s*([A-Za-z_]\w*)", item)
+            if name:
+                referenced_contracts.add(name.group(1))
+    for name in sorted(referenced_contracts - GUI_CAMERA_READ_CONTRACTS):
+        errors.append(f"{relative}: GUI must not depend on camera adapter capability '{name}'")
+    if re.search(r"\badapter\s+as\s+\w+\s*[;,}]", clean) or re.search(
+        r"\badapter\s*[;,}]", clean
+    ):
+        errors.append(
+            f"{relative}: GUI may import camera adapter read contracts, not the adapter module"
+        )
+    return errors
+
+
+def composition_boundary_errors(
+    relative: Path, owner: str, source_module: str, source: str
+) -> list[str]:
+    modules = referenced_modules(source)
+    errors = []
+    if owner == "gui":
+        for module in sorted(modules & {"adapters", "bootstrap", "builtin_operators", "lifecycle"}):
+            errors.append(f"{relative}: GUI production must not depend on crate::{module}")
+    if source_module not in {"bootstrap", "lib", "main"} and "bootstrap" in modules:
+        errors.append(f"{relative}: lower production module must not depend on crate::bootstrap")
+    return errors
+
+
 def operator_id_boundary_errors(relative: Path, owner: str, source: str) -> list[str]:
     errors = []
     if owner not in {"gui", "application", "authoring_adapters", "bin"}:
@@ -310,6 +367,8 @@ def check(root: Path) -> list[str]:
         source = production_source(path.read_text(encoding="utf-8"))
         if owner == "gui":
             errors.extend(gui_boundary_errors(relative, source))
+            errors.extend(gui_camera_boundary_errors(relative, source))
+        errors.extend(composition_boundary_errors(relative, owner, source_module, source))
         errors.extend(operator_id_boundary_errors(relative, owner, source))
         for module in sorted(referenced_modules(source)):
             # These are distinct logical boundaries even though both map to the
@@ -438,6 +497,19 @@ def self_test() -> list[str]:
             {"app_controller/snapshot.rs": "use crate::builtin_operators::color_mean_match;\n"},
             True,
         ),
+        "GUI bootstrap qualified reference": ({"gui.rs": "fn run() { crate::bootstrap::run(); }"}, True),
+        "GUI lifecycle nested import": ({"gui.rs": "use crate::{lifecycle::Runtime, domain::Frame};"}, True),
+        "GUI adapter reexport": ({"gui.rs": "pub use crate::adapters::presentation::View;"}, True),
+        "GUI builtin nested import": ({"gui.rs": "use crate::{builtin_operators::registry, domain::Frame};"}, True),
+        "GUI camera summary read contract": ({"gui.rs": "use crate::camera::adapter::CameraDeviceSummary;"}, False),
+        "GUI camera error read contracts": ({"gui.rs": "use crate::camera::adapter::{CameraEnumerationError, CameraOpenError};"}, False),
+        "GUI camera factory import": ({"gui.rs": "use crate::camera::adapter::CameraDeviceFactory;"}, True),
+        "GUI camera factory qualified reference": ({"gui.rs": "fn use_factory(_: &dyn crate::camera::adapter::CameraDeviceFactory) {}"}, True),
+        "GUI camera factory nested import": ({"gui.rs": "use crate::{camera::adapter::{CameraDeviceSummary, CameraDeviceFactory}, domain::Frame};"}, True),
+        "GUI camera adapter module alias": ({"gui.rs": "use crate::camera::adapter as camera_adapter;"}, True),
+        "GUI production camera implementation": ({"gui.rs": "use crate::camera::nokhwa_adapter::NokhwaCameraFactory;"}, True),
+        "lower production bootstrap import": ({"application/service.rs": "use crate::bootstrap::Launcher;"}, True),
+        "same-group logging bootstrap import": ({"logging.rs": "use crate::bootstrap::Launcher;"}, True),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
         "comments and strings ignored": (
             {"domain.rs": '// crate::gui::View\nconst TEXT: &str = "crate::gui::View";\n'},
@@ -445,6 +517,13 @@ def self_test() -> list[str]:
         ),
     }
     failures: list[str] = []
+    lifecycle_exceptions = sorted(
+        path for path, module in BASELINE_EXCEPTIONS if module == "lifecycle"
+    )
+    if lifecycle_exceptions:
+        failures.append(
+            f"obsolete lifecycle baseline exceptions remain: {lifecycle_exceptions}"
+        )
     with tempfile.TemporaryDirectory(prefix="check-architecture-") as directory:
         base = Path(directory)
         for index, (name, (files, should_fail)) in enumerate(cases.items()):

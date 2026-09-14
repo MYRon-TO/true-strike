@@ -1,13 +1,16 @@
 use super::*;
 
+pub(crate) async fn launch_application(
+    launcher: Arc<dyn ApplicationLauncher>,
+) -> Arc<Mutex<Option<ApplicationPort>>> {
+    Arc::new(Mutex::new(Some(launcher.launch().await)))
+}
+
 pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
         Message::Start => {
             let launcher = Arc::clone(&shell.launcher);
-            Task::perform(
-                async move { Arc::new(Mutex::new(Some(launcher.launch().await))) },
-                Message::Started,
-            )
+            Task::perform(launch_application(launcher), Message::Started)
         }
         Message::Started(started) => {
             let started = started

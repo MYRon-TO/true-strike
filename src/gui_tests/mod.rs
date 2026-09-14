@@ -20,3 +20,4 @@ mod exit;
 mod messages;
 mod previews;
 mod results;
+mod startup;
