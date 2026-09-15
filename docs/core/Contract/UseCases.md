@@ -1,8 +1,8 @@
 # 用例与命令规约
 
-本文定义 v1 的端到端用例。整体规约索引见 [行为规约](../Contract.md)。
+本文定义当前 v2.5 实现的端到端用例。整体规约索引见 [行为规约](../Contract.md)。
 
-App Controller 按命令接收顺序串行处理应用命令。可能阻塞的 Scheme Manager 操作在独立执行环境中完成，App Controller 异步等待期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理后续应用命令；后续命令包括 ReturnHome 和 Shutdown 均保持排队。v1 不为该等待设置截止时间，操作永久不返回时，当前命令及其后的命令可以永久等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。模式切换仍是不可中断的原子提交：准备期间保持原状态，全部准备成功后一次性提交新状态，失败时释放未提交资源。
+App Controller 按命令接收顺序串行处理应用命令。可能阻塞的 Scheme Manager 操作在独立执行环境中完成，App Controller 异步等待期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理后续应用命令；后续命令包括 ReturnHome 和 Shutdown 均保持排队。当前实现不为该等待设置截止时间，操作永久不返回时，当前命令及其后的命令可以永久等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。模式切换仍是不可中断的原子提交：准备期间保持原状态，全部准备成功后一次性提交新状态，失败时释放未提交资源。
 
 除重复关机请求外，ApplicationLifecycle 不是 `Running` 时，应用命令按生命周期规则拒绝。ApplicationLifecycle 为 `Running`、但命令与当前 AppState 不匹配时，统一返回携带命令、实际模式和期望模式的 `InvalidMode`；Home 中的返回主页命令除外，它幂等成功。状态不匹配时不执行命令内容。ApplicationLifecycle 为 `ShuttingDown` 时，重复关机请求附着到当前关机流程。
 
@@ -41,7 +41,7 @@ GUI 选择方案路径后发送可靠枚举命令。App Controller 在独立阻�
 - **资源变化**：EditMode 取得配置路径和草稿；快照取得完整草稿的不可变值投影；失败时释放全部临时资源。
 - **并发关系**：处理期间不处理后续应用命令；相关命令按 App Controller 的串行顺序执行。
 
-v1 不允许使用可解析但校验失败的配置进入 EditMode。
+当前实现不允许使用可解析但校验失败的配置进入 EditMode。
 
 ## 3. 进入生产模式
 
@@ -79,7 +79,7 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 
 ## 5. 修改配置草稿
 
-本节不改变 v2 的只读算子目录职责；目录仅用于 GUI 编辑辅助，草稿修改仍由 App Controller 独占。
+本节不改变只读算子目录职责；目录仅用于 GUI 编辑辅助，草稿修改仍由 App Controller 独占。
 
 本用例所称完整草稿及其快照使用同一结构：
 
@@ -110,7 +110,7 @@ StageConfig
 └── parameters: ParameterValue
 ```
 
-`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。v2 的阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `ModifyDraft` 在途锁和响应/快照协调。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态，并以当前权威快照重建表单。
+`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。当前阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `ModifyDraft` 在途锁和响应/快照协调。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态，并以当前权威快照重建表单。
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
@@ -130,7 +130,7 @@ StageConfig
 - **完成边界**：修改后的 Draft Config、`draft_version`、对应编辑屏幕快照和 `Idle` 已经依次提交，`DraftModified(draft_version)` 随后完成。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定；可靠成功响应可以先于或后于对应 `draft_version` 的快照被观察，最新值通道可以跳过中间快照，观察到更高版本也表示目标提交已被观察。GUI 持有旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期或据此绕过版本协议。
 - **资源变化**：不修改配置文件，不创建或修改生产方案，也不清除现有展示对象；新快照持有完整草稿和版本的不可变值投影。
-- **并发关系**：修改、校验、保存和测试命令按 App Controller 的串行顺序执行；单次修改不可被其他命令或事件打断。v1 GUI 同一时间最多允许一个 `ModifyDraft` 在途；成功时须收到可靠响应并观察到 `draft_version` 等于响应版本的快照后才能发起下一次草稿编辑，已经观察到更高版本时也视为目标提交已被观察；失败时收到失败响应即可基于未改变的当前快照恢复编辑。
+- **并发关系**：修改、校验、保存和测试命令按 App Controller 的串行顺序执行；单次修改不可被其他命令或事件打断。GUI 同一时间最多允许一个 `ModifyDraft` 在途；成功时须收到可靠响应并观察到 `draft_version` 等于响应版本的快照后才能发起下一次草稿编辑，已经观察到更高版本时也视为目标提交已被观察；失败时收到失败响应即可基于未改变的当前快照恢复编辑。
 
 字段级校验允许草稿暂时存在跨阶段引用错误，不替代完整配置校验；每种 mutation 的输入、校验范围、稳定错误码和原子边界由配置、方案与算子规约定义。
 

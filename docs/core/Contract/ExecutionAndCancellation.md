@@ -1,6 +1,6 @@
 # 执行、并发与取消规约
 
-本文定义视觉检测系统 v1 的执行边界、串行裁决、时间语义、协作式取消和竞争处理规则。整体规约索引见 [行为规约](../Contract.md)，状态及转换见 [状态机规约](./StateMachines.md)，消息关联与投递见 [消息规约](./Messages.md)，任务资源的持有和释放见 [资源生命周期规约](./Resources.md)。
+本文定义当前视觉检测系统的执行边界、串行裁决、时间语义、协作式取消和竞争处理规则。整体规约索引见 [行为规约](../Contract.md)，状态及转换见 [状态机规约](./StateMachines.md)，消息关联与投递见 [消息规约](./Messages.md)，任务资源的持有和释放见 [资源生命周期规约](./Resources.md)。
 
 本文所称“任务终止”只表示当前检查任务的同步执行已经返回并产生终止输出，不表示 Inspection Worker 工作线程已经退出。工作线程只在关机阶段处理 `CloseInspectionWorker` 后退出。
 
@@ -24,11 +24,11 @@
 - Inspection Worker 同一时间最多接受并执行一个检查任务；
 - Inspection Core 不在 GUI、App Controller 或 Inspection Actor 的执行边界中运行；
 - Scheme Manager 对 App Controller 提供逻辑同步调用，但可能阻塞的配置读取、解析、校验、方案构建和保存必须在独立执行环境中完成；App Controller 异步等待结果，期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理排在当前命令之后的应用命令；
-- v1 不为上述 Scheme Manager 操作设置截止时间，也不保证其有界完成；排在未完成命令之后的 ReturnHome 或 Shutdown 必须保持排队，且不得越过当前命令。
+- 当前实现不为上述 Scheme Manager 操作设置截止时间，也不保证其有界完成；排在未完成命令之后的 ReturnHome 或 Shutdown 必须保持排队，且不得越过当前命令。
 - `ExtractColorTarget` 在 App Controller 固定会话、草稿版本、候选 StageId、现有阶段权威 ROI 或新增阶段显式 ROI，以及最新 Frame 后，必须通过独立阻塞执行环境（例如 `spawn_blocking`）调用共享 ROI 颜色测量；不得在 GUI、App Controller driver、Inspection Actor 或异步运行时执行线程上遍历像素；
 - 颜色提取不复用 Inspection Actor、Inspection Worker、InspectionMetadata 或 InspectionPresentation，也不建立 Authoring Actor；阻塞任务 panic 或 Join 失败是内部错误，直接 `panic`；
-- App Controller 等待提取期间可以处理 InspectionEvent、Camera/Inspection 投影并发布快照，但命令状态保持同一 `Executing(ExtractingColorTarget)`，不得开始后续应用命令；ReturnHome 和 Shutdown 严格 FIFO 排队。本阶段不强制终止已经开始且有界的提取。
-- `ExtractShapeTemplate` 同样在固定会话、版本、显式来源 ROI/阈值和最新完整 Frame 后，于独立阻塞执行环境调用 `src/shape/` 生产提取 API；不得在 GUI、App Controller Actor 处理线程或 Inspection Actor/Worker 遍历像素，也不建立 Authoring Actor；
+- App Controller 等待提取期间可以处理 InspectionEvent、Camera/Inspection 投影并发布快照，但命令状态保持同一 `Executing(ExtractingColorTarget)`，不得开始后续应用命令；ReturnHome 和 Shutdown 严格 FIFO 排队。当前实现不强制终止已经开始且有界的提取。
+- `ExtractShapeTemplate` 同样在固定会话、版本、显式来源 ROI/阈值和最新完整 Frame 后，于独立阻塞执行环境调用 `true-strike-inspection` 暴露的生产 Shape authoring API；不得在 GUI、App Controller Actor 处理线程或 Inspection Actor/Worker 遍历像素，也不建立 Authoring Actor；
 - 轮廓提取等待期间保持同一 `Executing(ExtractingShapeTemplate)`，事件与投影可继续处理，后续应用命令保持 FIFO；GUI 取消仅放弃本地请求，不新增取消命令，迟到候选释放；显式提取错误可靠返回，阻塞任务 panic 或 Join 失败直接 `panic`。
 
 - 摄像头设备枚举与按标识打开同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。

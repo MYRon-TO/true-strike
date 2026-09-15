@@ -1,6 +1,6 @@
 # 轮廓模板匹配算子规约
 
-本文固定 v2 `shape_template_match` 的正式业务契约，并作为阶段 5 实现及阶段 6 提取、可视化的共同语义依据。
+本文固定当前 v2.5 `shape_template_match` 的正式业务契约，覆盖生产执行、编辑提取、生产 ROI 预览和结果可视化的共同语义。
 
 ## 1. 身份、输入与参数
 
@@ -90,6 +90,8 @@ DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_r
 
 最终匹配结果必须向 Core 暴露生成上述图元所需的最小、确定、有界生产数据；GUI 不执行旋转、量化、距离判断或缺失判定。图元属于单次调用，不跨任务缓存。取消或执行失败不得返回部分点集。模板提取成功摘要包含过滤后 `edge_count`、`edge_density = edge_count / rasterized_roi_pixel_count`、`raw_edge_count`、`border_filtered_edge_count` 和 `border_filtered_edge_ratio`；过滤比例只用于展示和验证，不作为失败门限。NoEdges、TooFewEdges、TooManyEdges、ROI/阈值无效和资源边界保持结构化提取失败。
 
-## 7. 范围边界
+## 7. 生产预览、提取与范围边界
 
-本规约不注册代码、不实现 Scheme 构建或 GUI 消息；不支持尺度、透视、非刚性形变、GPU、外部模板文件，也不定义阶段 6 提取交互协议。
+生产 composition 为 `shape_template_match` 登记 presentation projector，只从已验证参数投影 `ShapeSearchRoi`。GUI 在固定最新 Frame 上绘制该 ROI；它不解析模板或任意 `ParameterValue`。检查完成后的四类图元由算子/Core 生成并绑定 Presentation 固定 Frame，GUI 只进行坐标投影和绘制。
+
+编辑提取由 App Controller 固定会话、草稿版本、显式 ROI/阈值和 Frame，经 application/inspection 的有界 authoring facade 在独立阻塞环境执行；候选确认最终只形成一次草稿 mutation，不建立 Authoring Actor。本实现不支持尺度、透视、非刚性形变、GPU 或外部模板文件。

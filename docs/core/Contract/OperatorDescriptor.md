@@ -1,10 +1,10 @@
 # 算子描述符规约
 
-本文定义 v1 算子注册表中 `OperatorDescriptor` 的完整结构、参数和输入输出类型、构建与执行错误、取消契约，以及任务级派生产物的声明和复用方式。配置、方案构建和阶段组合的公共规则见[配置、方案与算子规约](./SchemeAndOperators.md)，参数值和 StageOutputReference 的磁盘表示见[配置文件格式规约](./ConfigFileFormat.md)，规范 Frame 见[规范 Frame 规约](./FrameFormat.md)，Inspection Core 的取消边界见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
+本文定义当前算子注册表中 `OperatorDescriptor` 的完整结构、参数和输入输出类型、构建与执行错误、取消契约，以及任务级派生产物的声明和复用方式。配置、方案构建和阶段组合的公共规则见[配置、方案与算子规约](./SchemeAndOperators.md)，参数值和 StageOutputReference 的磁盘表示见[配置文件格式规约](./ConfigFileFormat.md)，规范 Frame 见[规范 Frame 规约](./FrameFormat.md)，Inspection Core 的取消边界见[执行、并发与取消规约](./ExecutionAndCancellation.md)。
 
 ## 1. 设计边界
 
-每种可注册算子必须具有一个完整且可自校验的描述符；v2 额外为 GUI 编辑器目录保留稳定用户显示名：
+每种可注册算子必须具有一个完整且可自校验的描述符；当前描述符为 GUI 编辑器目录保留稳定用户显示名：
 
 ```text
 OperatorDescriptor
@@ -18,7 +18,7 @@ OperatorDescriptor
 └── editor_display_name: String
 ```
 
-描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。v2 还要求 `editor_display_name` 为 1～128 个 Unicode 标量值、不得包含控制字符；不同算子可以复用同一显示名，且该字段不参与 OperatorId、构建、执行、校验或结果关联。注册表发布后不可变。
+描述符是程序内固定规约，不是配置数据。注册表初始化必须校验描述符内部一致性；重复 OperatorId、无效类型引用、重复字段、错误码冲突或互相矛盾的契约均属于组件初始化失败，直接 `panic`。当前实现还要求 `editor_display_name` 为 1～128 个 Unicode 标量值、不得包含控制字符；不同算子可以复用同一显示名，且该字段不参与 OperatorId、构建、执行、校验或结果关联。注册表发布后不可变。
 
 ## 2. 参数契约
 
@@ -212,7 +212,7 @@ operator.<operator_id>.execution.<code>
 
 Inspection Core 使用当前 StageId 和 OperatorId 将错误包装为 `OperatorExecutionFailed`。错误诊断文本不得作为程序分支依据。实际输出违反 OutputContract 属于内部不变量破坏，直接 `panic`，不得转换为执行错误。
 
-确定性契约必须声明数值运算顺序、是否允许并行归并或近似计算，以及所有影响结果的输入。v1 算子不得读取时间、随机数或未声明状态；相同显式输入必须产生相同正常结果。
+确定性契约必须声明数值运算顺序、是否允许并行归并或近似计算，以及所有影响结果的输入。算子不得读取时间、随机数或未声明状态；相同显式输入必须产生相同正常结果。
 
 资源契约必须给出临时内存上界或其关于受限输入尺寸的计算方式。算子不得在调用返回后保留对输入、Provider 或执行上下文的借用。
 
@@ -294,7 +294,7 @@ Provider 负责查找、计算协调、成功发布和生命周期管理。算�
 - 首次请求中的生产失败归入当前请求阶段的 OperatorExecutionFailed，使用请求算子已声明的稳定包装错误码，并在诊断上下文中保留派生产物种类和原因码；
 - Core 完成、失败或取消后释放缓存及其共享引用。
 
-v1 按阶段线性执行，不要求并发初始化。未来允许并发请求时，仍必须保证同一键只发布一个确定结果。
+当前实现按阶段线性执行，不要求并发初始化。未来允许并发请求时，仍必须保证同一键只发布一个确定结果。
 
 ## 9. 描述符初始化不变量
 

@@ -1,8 +1,8 @@
 # 配置、方案与算子规约
 
-本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。v2 阶段编辑仅在此处固定算子目录、候选和过滤边界，不引入新的语法或执行能力。
+本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。当前编辑实现仅在此处固定算子目录、候选和过滤边界，不引入新的语法或执行能力。
 
-本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。v1 注册的具体算子由独立算子文档定义。
+本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。当前注册的 `color_mean_match` 与 `shape_template_match` 由独立算子文档定义。
 
 ## 1. 配置模型与术语
 
@@ -51,11 +51,11 @@ DecisionRule
 
 `display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。`OperatorDescriptor.editor_display_name` 的展示目录来源于已验证且不可变的算子注册表，不属于配置数据。
 
-配置数组顺序定义启用阶段的执行顺序。v1 不根据阶段引用自动重排阶段。
+配置数组顺序定义启用阶段的执行顺序。当前实现不根据阶段引用自动重排阶段。
 
 ### 1.1 草稿字段权限与版本
 
-EditMode 中只有 `name`、`stages` 和 `decision_rule` 可以通过 `ModifyDraft` 修改。`scheme_id` 和 `revision` 是只读字段：`scheme_id` 在整个编辑会话中保持不变；`revision` 只能由成功的 `SaveDraft` 按保存用例递增。v1 不支持克隆方案、另存为或改变方案身份。
+EditMode 中只有 `name`、`stages` 和 `decision_rule` 可以通过 `ModifyDraft` 修改。`scheme_id` 和 `revision` 是只读字段：`scheme_id` 在整个编辑会话中保持不变；`revision` 只能由成功的 `SaveDraft` 按保存用例递增。当前实现不支持克隆方案、另存为或改变方案身份。
 
 EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交 `ModifyDraft`，以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
 

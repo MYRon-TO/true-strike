@@ -1,88 +1,101 @@
 # true-strike
 
-`true-strike` 是一个以 Rust 实现的视觉检查应用。本仓库当前完成 v1 阶段 1：工程边界、固定配置、可测试时间与标识基础设施，以及 iced/Tokio、阻塞执行和固定开发摄像头的技术资格验证。当前 GUI 目标仅考虑 Wayland；阶段 1 尚未实现正式检查业务闭环。
+`true-strike` 是 Rust 2024 workspace 中实现的视觉检查桌面应用。当前代码实现 v2.5 的分层边界：规范配置与不可变检查方案、Camera/Inspection Actor、Latest Frame Store、颜色与轮廓算子、编辑辅助、生产预览和 iced GUI。本文描述当前实现，不代表 v2.5 最终发布验收已经完成；GUI 与真实设备项目仍须按维护清单由用户执行。
 
-## Nix 开发环境
+## Workspace 架构
 
-仓库的 `flake.nix` 面向 `x86_64-linux`，提供 Rust 工具链以及当前开发机所需的系统库：Wayland、libxkbcommon、Vulkan loader、Mesa、clang/libclang、OpenCV 和 SQLite。进入环境：
+生产依赖方向为 `domain <- vision <- inspection <- application <- gui`，并由外层 crate 组合：
+
+- `true-strike-domain`：运行时无关的 ID、时间、几何、Frame 和执行契约；
+- `true-strike-vision`：轮廓模板 codec、预处理、距离和匹配算法；
+- `true-strike-inspection`：配置、内置算子描述符、不可变 Plan 和检查运行时；
+- `true-strike-application`：用例、App Controller、Camera/Inspection 生命周期和稳定 ports；
+- `true-strike-adapters`：生产 V4L 摄像头适配器；
+- `true-strike-gui`：只依赖稳定应用/领域边界的 iced 界面；
+- `true-strike-bin`：唯一生产 composition root，装配 registry、projector、adapter、应用与 GUI；
+- `true-strike-tools`：非生产 qualification、报告检查和探针工具，能力均由 feature 隔离。
+
+详细边界见 [workspace 说明](docs/workspace.md)、[系统架构](docs/core/Architecture.md)和[行为规约](docs/core/Contract.md)。
+
+## 开发环境
+
+`flake.nix` 面向 `x86_64-linux`，提供 Rust、Wayland、libxkbcommon、Vulkan/Mesa、clang/libclang 和 V4L2 所需环境：
 
 ```bash
 nix develop
 ```
 
-如果父 shell 已有旧的 `LD_LIBRARY_PATH`，它可能使 Nix 自身加载错误的 `libstdc++`。此时从父 shell 直接运行命令应先移除该变量，例如：
+父 shell 的旧 `LD_LIBRARY_PATH` 可能干扰 Nix；可从普通 shell 使用：
 
 ```bash
-env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features
+env -u LD_LIBRARY_PATH nix develop --command cargo build --workspace --all-targets --all-features
 ```
 
-`flake.nix` 中的 OpenCV、SQLite、LLVM/clang、`LIBCLANG_PATH`、`CLANG_PATH` 和相关 `LD_LIBRARY_PATH` 配置作为已批准的开发环境能力保留。不过 Rust v1 阶段 1 **没有接入** OpenCV、`rusqlite`、`bardecoder` 或 `imageproc`；它们不在 `Cargo.toml` 的阶段 1 Rust 依赖中。摄像头使用 nokhwa 原生 Linux 后端和其 RGB 解码能力。
+非 Nix Linux 至少需要 Rust 2024 edition 可用的 Cargo/rustfmt/Clippy、C/C++ 构建工具、Wayland 与 libxkbcommon 开发库、Vulkan/Mesa 驱动和 V4L2 支持。GUI 需要可用的 Wayland 图形会话。
 
-## 非 Nix Linux 环境
+## 构建、检查与运行
 
-包名因发行版而异；至少需要安装：
-
-- Rust 2024 edition 可用的 `rustc`、Cargo、rustfmt 和 Clippy；
-- `pkg-config`、C/C++ 构建工具、clang 和 libclang；
-- Wayland 客户端开发库、libxkbcommon；
-- Vulkan loader 和可工作的 Vulkan/Mesa 图形驱动；
-- Linux V4L2 设备支持。
-
-若需要复现 Nix shell 的全部开发能力，还需 OpenCV 与 SQLite 开发库，即使阶段 1 Rust crate 尚未链接它们。GUI 必须在可用的 Wayland 会话中运行；确认 `XDG_SESSION_TYPE=wayland`、`WAYLAND_DISPLAY` 已设置，并确保图形驱动允许当前用户创建 Vulkan surface。v1 当前不以 X11 为目标。
-
-## 摄像头与权限
-
-阶段 1 固定资格验证设备为 `/dev/video0`。先检查设备和当前用户权限：
+不会打开 GUI 或真实设备的常用命令：
 
 ```bash
-ls -l /dev/video0
-stat /dev/video0
-id
-getfacl /dev/video0       # 若系统提供 getfacl
-v4l2-ctl --device=/dev/video0 --all  # 若系统提供 v4l-utils
+cargo fmt --check
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo build --workspace --all-targets --all-features
+python3 scripts/check_architecture.py
+python3 scripts/check_docs.py
+python3 scripts/verify_acceptance_index.py tests/acceptance/v1_tests.tsv
 ```
 
-当前用户必须对设备具有读写权限。通常通过发行版的 `video` 组或登录会话 ACL 授权；修改组成员后需要重新登录。不要用长期以 root 运行应用的方式绕过权限。摄像头探针只接受固定设备，并可重复执行：
+### 非 GUI 回归测试
+
+以下核心 crate 测试彼此独立，可按需单独运行：
 
 ```bash
-cargo run -p true-strike-tools --features camera-probe --bin camera-probe -- /dev/video0
+cargo test -p true-strike-domain
+cargo test -p true-strike-vision
+cargo test -p true-strike-inspection
+cargo test -p true-strike-application
 ```
 
-探针会枚举模式、为每个候选检查 30 帧、转换为紧凑 RGB8，并将样本写到 `/tmp/true-strike-camera-probe.ppm`。实际设备资格验证结果见 `docs/plan/v1/exec/01-foundation-verification.md` 和 `data/camera.yaml`。
-
-## 阶段 5 摄像头硬件验收
-
-阶段 5 的命令行验收工具使用正式 Latest Frame Store、Camera Actor 和固定 nokhwa 生产适配。它默认持续采集 10 分钟，以 500 ms 的慢节奏读取最新帧，报告 frame_id 跳跃和当前帧共享引用计数，测量停止耗时，并把最后一帧无损保存为 PPM：
+`true-strike-bin` 的非 GUI 集成测试应显式限定为以下六个 target，避免运行 `gui_composition`：
 
 ```bash
-env -u LD_LIBRARY_PATH nix develop --command cargo run -p true-strike-tools --features camera-verification --bin camera-verification
+cargo test -p true-strike-bin --features test-support --test application_workflow --test color_extraction_workflow --test edit_workflow --test edit_workflow_stage2 --test production_workflow --test shutdown_workflow
 ```
 
-`--duration-seconds N` 仅用于缩短本地冒烟运行，不能作为最终硬件验收记录；可用 `--output PATH` 更改默认输出 `/tmp/true-strike-camera-stage5-last.ppm`。最终验收需要用户顺序运行上述默认时长命令两次，并手工查看两次输出及保存图像，确认红、绿、蓝通道、图像方向、停止小于 10 秒，以及首次退出后设备可再次打开。该工具不启动 GUI，构建或自动测试也不会打开 `/dev/video0`；未执行的硬件和图像检查不得视为通过。
+### 用户执行的全 workspace/GUI 测试
 
-## GUI 手工探针
-
-在 Wayland 图形会话的终端中运行：
+以下完整命令包含全部 target 和 feature，可能涉及 GUI 环境，不属于自动化非 GUI 门禁。用户应在合适的 Wayland 会话中运行，并在要求重复回归时完整运行两次；本文不记录执行结果：
 
 ```bash
-cargo run -p true-strike-tools --features iced-probe --bin iced-probe
-cargo run --bin true-strike
+cargo test --workspace --all-targets --all-features
 ```
 
-第一个命令验证最新值订阅、可靠一次性响应和独立阻塞执行；第二个命令启动阶段 1 最小应用窗口。这两个可重复运行的探针均属于阶段证据，不是正式业务实现。
-
-## 阶段 1 质量门禁
-
-从普通父 shell 执行推荐使用以下完整命令，以避免继承的动态库路径影响 Nix：
+用户在 Wayland 会话中启动生产应用：
 
 ```bash
-env -u LD_LIBRARY_PATH nix develop --command cargo fmt --check
-env -u LD_LIBRARY_PATH nix develop --command cargo clippy --all-targets --all-features -- -D warnings
-env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features
-env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-application
-env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-bin --lib --features test-support
-env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-bin --features test-support --test application_workflow --test color_extraction_workflow --test edit_workflow --test edit_workflow_stage2 --test production_workflow --test shutdown_workflow
-git diff --check
+cargo run -p true-strike-bin
 ```
 
-自动门禁显式列出 bin 的非 GUI targets，不执行 GUI 或 `gui_composition`。后者由用户运行 `cargo test -p true-strike-bin --test gui_composition --features test-support`；实施者只对 GUI targets 执行 check/build。
+生产 composition 使用 `true-strike-adapters` 的 `V4lCameraFactory`；生产依赖树不使用 nokhwa。`nokhwa` 只保留在 `true-strike-tools` 的可选 `camera-probe` feature 中，不属于生产摄像头路径。
+
+## 工具
+
+以下命令只校验已提交的轮廓样本清单或既有报告，不打开 GUI、摄像头或 held-out qualification 图像：
+
+```bash
+cargo run -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-manifest tests/fixtures/shape/manifest.json
+cargo run -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
+cargo run -p true-strike-tools --features shape-qualification --bin shape-report-check
+```
+
+样本分组、调优纪律和报告维护见 [qualification 文档](docs/qualification/README.md)。摄像头探针、硬件验证和 iced 探针会访问设备或打开窗口，只能按 [GUI/设备手工清单](docs/plan/v2_5_refactor/execution/09_manual_gui_checklist.md)由用户执行；普通构建、检查和文档门禁不会执行它们。
+
+## 验收清单维护
+
+[验收覆盖矩阵](docs/acceptance/v1.md)说明覆盖意图，`tests/acceptance/v1_tests.tsv` 是测试关联的机器清单。测试增删或改名时必须同步清单并运行：
+
+```bash
+python3 scripts/verify_acceptance_index.py tests/acceptance/v1_tests.tsv
+python3 scripts/verify_acceptance_index.py --self-test
+```

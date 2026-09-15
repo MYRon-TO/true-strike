@@ -12,7 +12,7 @@
 - 错误和结果语义；
 - 系统级不变量。
 
-本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)，版本边界见 [Scope v1](./Scope/v1.md)。
+本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)；v1、v1.5 与 v2 scope 是能力来源，本文描述当前 v2.5 实现的统一规约。
 
 ## 2. 设计方法与基础约束
 
@@ -70,7 +70,7 @@ UtcTimestamp
 
 详细规约见 [Contract/UseCases.md](./Contract/UseCases.md)。
 
-v1 用例包括：
+当前实现的核心用例包括：
 
 1. 启动应用；
 2. 进入编辑模式；
@@ -190,7 +190,7 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 
 ### 9.1 分类与公共规则
 
-v1 将错误与结果分为四类：
+当前实现将错误与结果分为四类：
 
 1. **应用命令业务错误**：命令在当前业务条件下无法执行，通过命令响应返回；
 2. **检查执行错误**：Inspection Core 无法正常完成算子或判定求值，以 `InspectionError` 作为 WorkerOutcome 载荷；
@@ -320,7 +320,7 @@ InspectionEvent
 
 App Controller 按 ApplicationLifecycle、AppState 和事件中的 `mode_session_id` 过滤事件。Completed 和 Failed 从 `presentation.metadata` 取得会话标识，TimedOut 从自身 metadata 取得；不存在事件顶层 metadata 与 Presentation metadata 的重复副本。只有通过过滤的 Completed 或 Failed 才原子替换当前模式的 Presentation。
 
-检查失败、超时或取消后，v1 不恢复或重放原任务。用户只能发起一次使用命令处理时最新输入的新检查。
+检查失败、超时或取消后，当前实现不恢复或重放原任务。用户只能发起一次使用命令处理时最新输入的新检查。
 
 ### 9.5 致命错误
 

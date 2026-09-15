@@ -49,7 +49,9 @@
 - [系统范围（v1）](./core/Scope/v1.md)：v1 目标、功能范围和版本边界；
 - [系统范围（v1.5）](./core/Scope/v1_5.md)：v1.5 GUI、阶段选择、ROI 交互和预览稳定性范围；
 - [系统范围（v2）](./core/Scope/v2.md)：v2 颜色与轮廓检测能力、编辑辅助、优先级和验收边界；
-- [v2 开发总计划](./plan/v2/README.md)：v2 实施阶段、依赖、质量门禁和发布边界；
+- [v2.5 refactor 总计划](./plan/v2_5_refactor/README.md)：当前重构阶段、依赖和验收边界（历史执行计划不作为当前命令清单）；
+- [workspace 职责](./workspace.md)：crate、公开边界、bootstrap、adapter 与 tools 隔离；
+- [qualification 维护](./qualification/README.md)：Shape 样本、调优纪律和报告检查；
 - [系统架构](./core/Architecture.md)：组件、状态所有权、依赖方向和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
   - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
@@ -65,7 +67,7 @@
   - [规范 Frame](./core/Contract/FrameFormat.md)：v1 图像类型、内存布局、构造和采集边界转换；
   - [系统级不变量](./core/Contract/SystemInvariants.md)：按正确性性质分类的跨组件核心不变量；
   - [系统级不变量整理与维护指南](./core/Contract/SystemInvariantsGuide.md)：双轴检查框架、覆盖矩阵和维护方法。
-- 现有算子：文档统一位于 `./core/operators/` 目录；
+- 现有算子：文档统一位于 `./core/Operators/` 目录；
   - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；
-  - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（代码注册留待后续阶段）；
+  - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（包括生产执行、编辑提取、生产 ROI 预览和结果可视化）；
 

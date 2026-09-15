@@ -4,7 +4,7 @@
 
 本文定义视觉检测系统的组件划分、状态所有权、依赖方向和执行边界。
 
-具体的跨组件行为、状态转换、并发裁决和资源生命周期见 [Contract.md](./Contract.md)。版本目标与范围见 [Scope v1](./Scope/v1.md)。
+具体的跨组件行为、状态转换、并发裁决和资源生命周期见 [Contract.md](./Contract.md)。能力来源见 [Scope v1](./Scope/v1.md)、[Scope v1.5](./Scope/v1_5.md) 与 [Scope v2](./Scope/v2.md)；本文描述当前 v2.5 workspace 实现。
 
 ## 2. 总体结构
 
@@ -189,10 +189,11 @@ ProductionStagePreview
 
 ProductionStageVisualization
 ├── ColorRoi(NormalizedRoi)
+├── ShapeSearchRoi(NormalizedRoi)
 └── None
 ```
 
-当前 `color_mean_match` 映射为 `ColorRoi`，其他已注册算子映射为 `None`。该快照不得暴露任意 `ParameterValue`、可执行算子、`OperatorDescriptor` 或 Inspection Plan。GUI 展示阶段时优先显示 `display_name` 并同时显示 `stage_id` 以区分重复名称；GUI 的内部选择仍只使用 `stage_id`。
+当前 `color_mean_match` 映射为 `ColorRoi`，`shape_template_match` 映射为 `ShapeSearchRoi`，没有已登记 projector 的算子映射为 `None`。生产 projector 在 composition root 登记并只解析已验证参数。该快照不得暴露任意 `ParameterValue`、可执行算子、`OperatorDescriptor` 或 Inspection Plan。GUI 展示阶段时优先显示 `display_name` 并同时显示 `stage_id` 以区分重复名称；GUI 的内部选择仍只使用 `stage_id`。
 
 ### 5.3 Scheme Manager
 
@@ -280,7 +281,7 @@ Inspection Core：
 - 不执行持久化或修改全局业务状态；
 - 通过显式取消信号协作取消。
 
-阶段 6 的完整成功输出额外携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(StageId, display_name)`，并与固定 Frame、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
+当前完整成功输出携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(StageId, display_name)`，并与固定 Frame、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
 
 可视化是封闭 CPU 纯值：`Visualization::None | Primitives`。轮廓算子按 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 顺序贡献 Frame 左上像素坐标图元，Core 验证 descriptor 与 StageId 归属并按阶段顺序合并；颜色算子仍贡献 `None`。Failed/Cancelled 无部分 stage_outputs 或图元，GUI 只在 Presentation 固定 Frame 上绘制。
 
@@ -315,12 +316,12 @@ GUI 使用 iced 实现，负责：
 - 显示摄像头状态；
 - 选择配置文件；
 - 预览最新帧；
-- 展示和编辑配置草稿（当前阶段名称只读展示，不提供名称编辑控件）；
+- 展示和编辑配置草稿（包括受版本约束的阶段名称编辑）；
 - 发起测试或生产检查；
 - 显示检查状态、结果和错误；
 - 本地预览颜色候选，并在适用性确认后通过一次既有 `ReplaceStageParameters` 只提交 target。
 
-GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core、ROI 像素遍历或 RGB→HSV 计算；v2 只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
+GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core、ROI 像素遍历或 RGB→HSV 计算；只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
 
 GUI 按自身刷新节奏读取最新帧，允许跳帧且不维护待显示帧队列；只读算子目录不进入快照，单独作为编辑辅助数据读取。
 
@@ -341,3 +342,9 @@ GUI 不持有或长期借用 AppState。各 Actor 以替换式最新值语义发
 11. GUI 不持有或长期借用 AppState，只持有不可变的最新状态快照。
 12. 返回 Home 使用被关闭的 `ModeSessionId` 请求取消当前属于该会话的任务；`inspection_id` 仍用于具体任务、Worker 输出和计时器关联。
 13. Camera Actor 进入 `Stopping` 后不再发布 Frame。
+
+## 9. Crate、bootstrap 与 adapter 边界
+
+workspace 职责依次为 `true-strike-domain`（基础值与执行契约）、`true-strike-vision`（Shape 算法）、`true-strike-inspection`（配置、描述符、Plan 与检查运行时）、`true-strike-application`（用例与稳定 ports）、`true-strike-gui`（iced 展示）。`true-strike-adapters` 提供具体生产 V4L adapter；`true-strike-bin` 是唯一生产 bootstrap/composition root，创建 registry、编辑目录、presentation projector、adapter、应用 launcher 和 GUI。`true-strike-tools` 只承载 feature 隔离的 qualification、报告检查和探针，不进入生产依赖图。完整清单见 [workspace 职责](../workspace.md)。
+
+内层 crate 不依赖 GUI、bin 或 tools。GUI 不取得 composition 模块、设备 factory、registry、Plan 或可执行算子。生产摄像头由 `V4lCameraFactory` 装配；可选 nokhwa 探针只属于 tools，不是生产 adapter。
