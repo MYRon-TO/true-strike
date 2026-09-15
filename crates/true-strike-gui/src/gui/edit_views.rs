@@ -1,6 +1,9 @@
 use super::*;
 use iced::widget::{button, column, row, scrollable};
 
+/// Space between the selected node subtree and its outline.
+const SELECTION_OUTLINE_PADDING: f32 = 4.0;
+
 pub(super) fn edit_view<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
@@ -441,7 +444,7 @@ fn scheme_panel<'a>(
                 locked,
             ),
         ]
-        .spacing(10)
+        .spacing(20)
         .width(Length::Fill),
     )
 }
@@ -609,10 +612,10 @@ fn decision_rule_view<'a>(
                 )))
             ),
         ]
-        .spacing(4)
+        .spacing(8)
         .wrap(),
     ]
-    .spacing(6)
+    .spacing(16)
     .width(Length::Fill);
     match rule {
         DecisionRuleForm::AlwaysPass => view.push(style::muted("当前规则：始终通过")),
@@ -620,7 +623,13 @@ fn decision_rule_view<'a>(
         DecisionRuleForm::Expression(root) => {
             view = view
                 .push(style::muted("当前规则：表达式"))
-                .push(expression_tree_view(root, vec![], selected_path, locked))
+                .push(expression_tree_view(
+                    root,
+                    vec![],
+                    selected_path,
+                    locked,
+                    None,
+                ))
                 .push(selected_node_editor(
                     root,
                     selected_path,
@@ -642,72 +651,100 @@ fn expression_tree_view<'a>(
     path: Vec<usize>,
     selected_path: &[usize],
     locked: bool,
+    remove: Option<(Message, bool)>,
 ) -> iced::widget::Column<'a, Message> {
-    let mut view = column![
-        row![
-            style::body(format!(
-                "{}{} {}",
-                "  ".repeat(path.len()),
-                if path == selected_path { "▶" } else { "" },
-                node.summary()
-            )),
-            style::compact_action(
-                "选择",
-                (!locked).then(|| Message::SelectExpressionNode(path.clone()))
-            ),
-        ]
-        .spacing(4)
+    let selected = path == selected_path;
+    let mut actions = row![style::choice_action(
+        if selected { "已选中" } else { "选择" },
+        (!locked).then(|| Message::SelectExpressionNode(path.clone())),
+        selected,
+    )]
+    .spacing(8)
+    .align_y(iced::Alignment::Center);
+    if let Some((message, enabled)) = remove {
+        actions = actions.push(style::compact_action(
+            "移除",
+            (!locked && enabled).then_some(message),
+        ));
+    }
+    let header = row![style::body(node.summary()), actions]
+        .spacing(16)
         .align_y(iced::Alignment::Center)
-    ]
-    .spacing(3);
+        .wrap();
+    let mut view = column![header].spacing(10);
+    let mut children = column![].spacing(8);
     match node {
         ExpressionNodeForm::Not(operand) => {
             let mut child = path;
             child.push(0);
-            view = view.push(expression_tree_view(operand, child, selected_path, locked));
+            children = children.push(expression_tree_view(
+                operand,
+                child,
+                selected_path,
+                locked,
+                None,
+            ));
         }
         ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => {
-            view = view.push(style::compact_action(
-                "添加操作数",
-                (!locked && operands.len() < 64)
-                    .then(|| Message::AddExpressionOperand(path.clone())),
-            ));
             for (index, operand) in operands.iter().enumerate() {
                 let mut child = path.clone();
                 child.push(index);
-                view = view.push(
-                    row![
-                        expression_tree_view(operand, child, selected_path, locked),
-                        style::compact_action(
-                            "移除",
-                            (!locked && operands.len() > 2).then(|| {
-                                Message::RemoveExpressionOperand {
-                                    parent: path.clone(),
-                                    index,
-                                }
-                            })
-                        ),
-                    ]
-                    .spacing(4)
-                    .wrap(),
-                );
+                children = children.push(expression_tree_view(
+                    operand,
+                    child,
+                    selected_path,
+                    locked,
+                    Some((
+                        Message::RemoveExpressionOperand {
+                            parent: path.clone(),
+                            index,
+                        },
+                        operands.len() > 2,
+                    )),
+                ));
             }
+            children = children.push(style::compact_action(
+                "＋ 添加操作数",
+                (!locked && operands.len() < 64)
+                    .then(|| Message::AddExpressionOperand(path.clone())),
+            ));
         }
         ExpressionNodeForm::Compare { left, right, .. } => {
             let mut left_path = path.clone();
             left_path.push(0);
             let mut right_path = path;
             right_path.push(1);
-            view = view
-                .push(expression_tree_view(left, left_path, selected_path, locked))
+            children = children
+                .push(expression_tree_view(
+                    left,
+                    left_path,
+                    selected_path,
+                    locked,
+                    None,
+                ))
                 .push(expression_tree_view(
                     right,
                     right_path,
                     selected_path,
                     locked,
+                    None,
                 ));
         }
         ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. } => {}
+    }
+    if !matches!(
+        node,
+        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. }
+    ) {
+        view = view.push(container(children).padding(iced::Padding::ZERO.left(16)));
+    }
+    // 边框包围整棵子树，标明当前选中的表达式层级。
+    if selected {
+        return column![
+            container(view)
+                .style(style::selection_outline_style)
+                .padding(SELECTION_OUTLINE_PADDING)
+        ];
     }
     view
 }
@@ -722,16 +759,23 @@ fn selected_node_editor<'a>(
     let Some(node) = root.node(selected_path) else {
         return column![style::muted("选中的节点已不存在")];
     };
-    let kinds = row![
-        kind_button("字面量", ExpressionNodeKind::Literal, locked),
-        kind_button("阶段输出", ExpressionNodeKind::StageOutputRef, locked),
-        kind_button("非", ExpressionNodeKind::Not, locked),
-        kind_button("与", ExpressionNodeKind::And, locked),
-        kind_button("或", ExpressionNodeKind::Or, locked),
-        kind_button("比较", ExpressionNodeKind::Compare, locked),
+    let kinds = column![
+        row![
+            kind_button("字面量", ExpressionNodeKind::Literal, locked),
+            kind_button("阶段输出", ExpressionNodeKind::StageOutputRef, locked),
+            kind_button("非", ExpressionNodeKind::Not, locked),
+        ]
+        .spacing(8)
+        .wrap(),
+        row![
+            kind_button("与", ExpressionNodeKind::And, locked),
+            kind_button("或", ExpressionNodeKind::Or, locked),
+            kind_button("比较", ExpressionNodeKind::Compare, locked),
+        ]
+        .spacing(8)
+        .wrap(),
     ]
-    .spacing(3)
-    .wrap();
+    .spacing(8);
     let editor: Element<'a, Message> = match node {
         ExpressionNodeForm::Literal { value, .. } => column![
             row![
@@ -793,8 +837,8 @@ fn selected_node_editor<'a>(
             style::muted(format!("{} 个操作数", values.len())).into()
         }
     };
-    column![style::muted("选中节点编辑器"), kinds, style::inset(editor),]
-        .spacing(6)
+    column![style::muted("选中节点 · 节点类型"), kinds, editor,]
+        .spacing(12)
         .width(Length::Fill)
 }
 
@@ -803,7 +847,7 @@ fn kind_button(
     kind: ExpressionNodeKind,
     locked: bool,
 ) -> iced::widget::Button<'_, Message> {
-    style::compact_action(
+    style::action(
         label,
         (!locked).then_some(Message::ReplaceExpressionNode(kind)),
     )

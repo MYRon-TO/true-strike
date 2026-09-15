@@ -197,6 +197,22 @@ fn colored(color: Color) -> impl Fn(&Theme) -> text::Style {
     move |_theme| text::Style { color: Some(color) }
 }
 
+/// Outline of the subtree of the selected expression node.
+///
+/// The tree shows depth with leading spaces alone, so the selected layer needs a
+/// boundary that states where it starts and ends. Only a border is drawn: the
+/// content keeps the surface of its parent.
+pub(super) fn selection_outline_style(_theme: &Theme) -> container::Style {
+    container::Style {
+        border: Border {
+            color: PRIMARY,
+            width: 1.0,
+            radius: INSET_RADIUS.into(),
+        },
+        ..container::Style::default()
+    }
+}
+
 /// Screen heading text.
 pub(super) fn page_title<'a>(label: impl Into<String>) -> Text<'a> {
     text(label.into())
