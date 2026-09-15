@@ -2,7 +2,10 @@ use super::*;
 
 use super::leave::LeaveState;
 use super::texts::{camera_status_text, command_status_text, inspection_status_text};
-use iced::widget::{column, row};
+use iced::widget::{Stack, column, row, scrollable};
+
+/// Widest allowed content column on the home screen.
+const HOME_MAX_WIDTH: f32 = 680.0;
 
 pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
     if shell.shutdown == GuiShutdownState::Waiting {
@@ -15,24 +18,29 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         return leave_confirmation_view(state, shell.notice.as_deref());
     }
 
-    let header = row![
-        text("True Strike").size(28),
-        text(format!(
-            "摄像头：{}",
-            camera_status_text(runtime.snapshot.camera_status)
-        )),
-        text(format!(
-            "检查：{}",
-            inspection_status_text(&runtime.snapshot.inspection_status)
-        )),
-        text(format!(
-            "操作：{}",
-            command_status_text(runtime.snapshot.command_status)
-        )),
-    ]
-    .spacing(20)
-    .align_y(iced::Alignment::Center)
-    .wrap();
+    let header = container(
+        row![
+            style::page_title("True Strike"),
+            style::body(format!(
+                "摄像头：{}",
+                camera_status_text(runtime.snapshot.camera_status)
+            )),
+            style::body(format!(
+                "检查：{}",
+                inspection_status_text(&runtime.snapshot.inspection_status)
+            )),
+            style::body(format!(
+                "操作：{}",
+                command_status_text(runtime.snapshot.command_status)
+            )),
+        ]
+        .spacing(20)
+        .align_y(iced::Alignment::Center)
+        .wrap(),
+    )
+    .style(style::panel_style)
+    .padding([8, 14])
+    .width(Length::Fill);
 
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => centered_message_body("正在启动…"),
@@ -40,33 +48,48 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         Screen::Edit(screen) => edit_views::edit_view(shell, screen),
         Screen::Production(screen) => production_view(shell, screen),
     };
-    let notice = shell.notice.as_deref().unwrap_or("");
-    container(
+
+    let base: Element<'_, Message> = container(
         column![
             header,
-            text(notice),
             container(body).width(Length::Fill).height(Length::Fill),
-            row![button("退出").on_press(Message::Exit)]
+            row![style::action("退出", Some(Message::Exit))],
         ]
-        .spacing(12),
+        .spacing(12)
+        .width(Length::Fill)
+        .height(Length::Fill),
     )
-    .padding(20)
+    .padding(16)
     .width(Length::Fill)
     .height(Length::Fill)
-    .into()
+    .into();
+
+    match shell.notice.as_deref().filter(|notice| !notice.is_empty()) {
+        Some(notice) => Stack::with_children([base, style::toast(notice).into()])
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into(),
+        None => base,
+    }
 }
 
 fn centered_message(title: &str, message: &str) -> Element<'static, Message> {
-    container(column![text(title.to_owned()).size(28), text(message.to_owned())].spacing(12))
-        .padding(24)
-        .center(Length::Fill)
-        .into()
+    container(
+        style::plain_panel(
+            column![style::page_title(title), style::muted(message)]
+                .spacing(10)
+                .width(Length::Fill)
+                .align_x(iced::Alignment::Center),
+        )
+        .max_width(520),
+    )
+    .padding(24)
+    .center(Length::Fill)
+    .into()
 }
 
 fn centered_message_body(message: &str) -> Element<'static, Message> {
-    container(text(message.to_owned()))
-        .center(Length::Fill)
-        .into()
+    container(style::muted(message)).center(Length::Fill).into()
 }
 
 fn home_view(shell: &Shell) -> Element<'_, Message> {
@@ -74,7 +97,7 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         .candidate_path
         .as_ref()
         .map_or_else(|| "尚未选择方案".into(), |path| path.display().to_string());
-    let mut device_list = column![].spacing(6);
+    let mut device_list = column![].spacing(6).width(Length::Fill);
     for device in &shell.camera_devices {
         let selected = shell.camera_device_id.as_deref() == Some(device.device_id.as_str());
         let label = if selected {
@@ -82,9 +105,14 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         } else {
             format!("○ {}", device.display_name)
         };
-        device_list = device_list.push(button(text(label)).on_press_maybe(
-            (!shell.command_in_flight).then(|| Message::SelectCamera(device.device_id.clone())),
-        ));
+        device_list = device_list.push(
+            style::choice_action(
+                label.as_str(),
+                (!shell.command_in_flight).then(|| Message::SelectCamera(device.device_id.clone())),
+                selected,
+            )
+            .width(Length::Fill),
+        );
     }
     let camera_state = match shell.home_camera_state {
         HomeCameraState::Unselected => "未选择",
@@ -102,48 +130,64 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
             shell.home_camera_state,
             HomeCameraState::Ready | HomeCameraState::Failed
         );
-    let camera_controls: Element<'_, Message> = if has_path {
-        column![
-            text(format!("摄像头选择：{camera_state}")).size(18),
-            button(if shell.camera_devices.is_empty() {
-                "枚举摄像头"
-            } else {
-                "刷新摄像头"
-            })
-            .on_press_maybe((!shell.command_in_flight).then_some(Message::EnumerateCameras)),
-            device_list,
-            row![
-                button("使用所选摄像头进入编辑模式")
-                    .on_press_maybe(can_connect.then_some(Message::EnterEdit)),
-                button("使用所选摄像头进入生产模式")
-                    .on_press_maybe(can_connect.then_some(Message::EnterProduction)),
+
+    let mut content = column![
+        style::page_title("主页"),
+        style::panel(
+            "当前候选配置文件",
+            column![
+                style::body(candidate),
+                row![style::action(
+                    "选择方案",
+                    (!shell.dialog_open && !shell.command_in_flight).then_some(Message::ChooseFile)
+                )],
             ]
-            .spacing(12)
-            .wrap(),
-        ]
-        .spacing(8)
-        .into()
-    } else {
-        column![].into()
-    };
-    let content = column![
-        text("主页").size(28),
-        text("当前候选配置文件").size(18),
-        container(text(candidate)).padding(12).width(Length::Fill),
-        button("选择方案").on_press_maybe(
-            (!shell.dialog_open && !shell.command_in_flight).then_some(Message::ChooseFile)
+            .spacing(8)
+            .width(Length::Fill),
         ),
-        camera_controls,
     ]
-    .spacing(14)
-    .max_width(680);
-    scrollable(container(content).padding(24).center_x(Length::Fill))
-        .direction(iced::widget::scrollable::Direction::Both {
-            vertical: iced::widget::scrollable::Scrollbar::new(),
-            horizontal: iced::widget::scrollable::Scrollbar::new(),
-        })
-        .height(Length::Fill)
-        .into()
+    .spacing(12);
+    if has_path {
+        content = content.push(style::panel(
+            "摄像头",
+            column![
+                style::muted(format!("选择状态：{camera_state}")),
+                row![style::action(
+                    if shell.camera_devices.is_empty() {
+                        "枚举摄像头"
+                    } else {
+                        "刷新摄像头"
+                    },
+                    (!shell.command_in_flight).then_some(Message::EnumerateCameras),
+                )],
+                device_list,
+                row![
+                    style::primary_action(
+                        "使用所选摄像头进入编辑模式",
+                        can_connect.then_some(Message::EnterEdit),
+                    ),
+                    style::action(
+                        "使用所选摄像头进入生产模式",
+                        can_connect.then_some(Message::EnterProduction),
+                    ),
+                ]
+                .spacing(8)
+                .wrap(),
+            ]
+            .spacing(8)
+            .width(Length::Fill),
+        ));
+    }
+    scrollable(
+        container(content.width(Length::Fill).max_width(HOME_MAX_WIDTH))
+            .padding(4)
+            .center_x(Length::Fill),
+    )
+    .direction(iced::widget::scrollable::Direction::Vertical(
+        iced::widget::scrollable::Scrollbar::new(),
+    ))
+    .height(Length::Fill)
+    .into()
 }
 
 fn production_view<'a>(
@@ -159,88 +203,102 @@ fn production_content<'a>(
     available_width: f32,
 ) -> Element<'a, Message> {
     let stages = if screen.stages.is_empty() {
-        column![text("没有启用的阶段")].spacing(8)
+        column![style::muted("没有启用的阶段")]
+            .spacing(8)
+            .width(Length::Fill)
     } else {
-        screen.stages.iter().fold(
-            column![text("启用阶段").size(20)].spacing(8),
-            |list, stage| {
+        screen
+            .stages
+            .iter()
+            .fold(column![].spacing(6).width(Length::Fill), |list, stage| {
                 let selected = shell.stage_selection.selected() == Some(&stage.stage_id);
                 let label = production_stage_label(stage, selected);
                 list.push(
-                    button(text(label))
-                        .width(Length::Fill)
-                        .on_press(Message::SelectStage(stage.stage_id.clone())),
+                    style::choice_action(
+                        label.as_str(),
+                        Some(Message::SelectStage(stage.stage_id.clone())),
+                        selected,
+                    )
+                    .width(Length::Fill),
                 )
-            },
-        )
+            })
     };
 
-    let preview = column![
-        text("实时预览").size(20),
-        roi::preview(
+    let preview = style::panel(
+        "实时预览",
+        container(roi::preview(
             shell.preview.clone(),
             roi::authoritative_production_roi(screen, shell.stage_selection.selected()),
             None,
             false,
             false,
             shell.result_flash.tone(),
-        )
-    ]
-    .spacing(8)
-    .width(Length::Fill)
+        ))
+        .width(Length::Fill)
+        .height(Length::Fill),
+    )
     .height(Length::Fill);
-    let result = column![
-        text("检查状态与结果").size(20),
-        text(format!(
-            "当前状态：{}",
-            inspection_status_text(&shell.started.as_ref().unwrap().snapshot.inspection_status)
-        )),
-        result_views::presentation_view(
-            screen.presentation.as_deref(),
-            shell.presentation.as_ref()
-        ),
-    ]
-    .spacing(8);
+    let result = style::panel(
+        "检查状态与结果",
+        column![
+            style::muted(format!(
+                "当前状态：{}",
+                inspection_status_text(&shell.started.as_ref().unwrap().snapshot.inspection_status)
+            )),
+            scrollable(result_views::presentation_view(
+                screen.presentation.as_deref(),
+                shell.presentation.as_ref()
+            ))
+            .width(Length::Fill)
+            .height(Length::Fill),
+        ]
+        .spacing(8)
+        .width(Length::Fill),
+    )
+    .height(Length::Fill);
 
     column![
-        row![
-            column![
-                text("生产模式").size(28),
-                text(format!("方案：{}", screen.scheme_name)),
-                text(format!("修订号：{}", screen.scheme_revision)),
-            ]
-            .spacing(3),
+        style::plain_panel(
             row![
-                button("生产检查")
-                    .on_press_maybe((!shell.command_in_flight).then_some(Message::StartInspection)),
-                button("返回主页")
-                    .on_press_maybe((!shell.command_in_flight).then_some(Message::ReturnHome)),
+                column![
+                    style::page_title("生产模式"),
+                    style::muted(format!("方案：{}", screen.scheme_name)),
+                    style::muted(format!("修订号：{}", screen.scheme_revision)),
+                ]
+                .spacing(3),
+                row![
+                    style::primary_action(
+                        "生产检查",
+                        (!shell.command_in_flight).then_some(Message::StartInspection),
+                    ),
+                    style::action(
+                        "返回主页",
+                        (!shell.command_in_flight).then_some(Message::ReturnHome),
+                    ),
+                ]
+                .spacing(8),
             ]
-            .spacing(8),
-        ]
-        .spacing(24)
-        .wrap(),
+            .spacing(24)
+            .wrap(),
+        ),
         {
             let wide = available_width >= 1_180.0;
             let panels = row![
-                container(scrollable(stages).width(Length::Fill).height(Length::Fill))
-                    .padding(10)
-                    .width(280)
-                    .height(Length::Fill),
-                container(preview)
-                    .padding(10)
-                    .width(if wide {
-                        Length::Fill
-                    } else {
-                        Length::Fixed(480.0)
-                    })
-                    .height(Length::Fill),
-                container(scrollable(result).width(Length::Fill).height(Length::Fill))
-                    .padding(10)
-                    .width(360)
-                    .height(Length::Fill),
+                style::panel(
+                    "启用阶段",
+                    scrollable(stages).width(Length::Fill).height(Length::Fill)
+                )
+                .width(280)
+                .height(Length::Fill),
+                preview.width(if wide {
+                    Length::Fill
+                } else {
+                    Length::Fixed(480.0)
+                }),
+                result.width(360),
             ]
             .spacing(12)
+            .width(Length::Fill)
             .height(Length::Fill);
 
             let panels: Element<'a, Message> = if wide {
@@ -258,6 +316,7 @@ fn production_content<'a>(
         },
     ]
     .spacing(12)
+    .width(Length::Fill)
     .height(Length::Fill)
     .into()
 }
@@ -277,29 +336,36 @@ pub(super) fn production_stage_label(
 fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> Element<'a, Message> {
     let content = match state {
         LeaveState::Confirming(_) => column![
-            text("存在未保存修改").size(24),
-            text("请选择如何处理已提交但尚未保存的草稿修改。"),
-            text(notice.unwrap_or("")),
+            style::page_title("存在未保存修改"),
+            style::body("请选择如何处理已提交但尚未保存的草稿修改。"),
+            style::muted(notice.unwrap_or("")),
             row![
-                button("保存并继续").on_press(Message::LeaveSave),
-                button("放弃修改并继续").on_press(Message::LeaveDiscard),
-                button("取消").on_press(Message::LeaveCancel),
+                style::primary_action("保存并继续", Some(Message::LeaveSave)),
+                style::action("放弃修改并继续", Some(Message::LeaveDiscard)),
+                style::action("取消", Some(Message::LeaveCancel)),
             ]
             .spacing(8)
             .wrap(),
         ]
-        .spacing(12),
-        LeaveState::Saving(_) => {
-            column![text("正在保存").size(24), text("保存成功后将继续原操作。"),].spacing(12)
-        }
+        .spacing(12)
+        .width(Length::Fill)
+        .align_x(iced::Alignment::Center),
+        LeaveState::Saving(_) => column![
+            style::page_title("正在保存"),
+            style::body("保存成功后将继续原操作。"),
+        ]
+        .spacing(12)
+        .width(Length::Fill)
+        .align_x(iced::Alignment::Center),
     };
     container(
-        scrollable(content).direction(iced::widget::scrollable::Direction::Both {
-            vertical: iced::widget::scrollable::Scrollbar::new(),
-            horizontal: iced::widget::scrollable::Scrollbar::new(),
-        }),
+        style::plain_panel(content)
+            .width(Length::Fill)
+            .max_width(560),
     )
     .padding(24)
+    .width(Length::Fill)
+    .height(Length::Fill)
     .center(Length::Fill)
     .into()
 }

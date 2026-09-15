@@ -32,7 +32,7 @@ pub(super) fn view<'a>(
         .and_then(|stage| stage.parameters.as_ref())
         .is_some_and(valid_target_ignores_hue)
     {
-        content = content.push(text(ACHROMATIC_NOTE));
+        content = content.push(style::muted(ACHROMATIC_NOTE));
     }
     content.into()
 }
@@ -62,35 +62,36 @@ fn target_view<'a>(
     extract_message: Message,
     extract_enabled: bool,
 ) -> iced::widget::Column<'a, Message> {
-    let mut content = column![].spacing(6);
+    let mut content = column![].spacing(6).width(Length::Fill);
     match &shell.color_extraction {
         ColorExtractionState::Idle => {
-            content = content.push(
-                button(extract_label).on_press_maybe(extract_enabled.then_some(extract_message)),
-            );
+            content = content.push(style::action(
+                extract_label,
+                extract_enabled.then_some(extract_message),
+            ));
         }
         ColorExtractionState::Extracting { .. }
             if shell.color_extraction.target_stage_id() == Some(expected_stage_id) =>
         {
-            content = content.push(button("取消提取").on_press(Message::CancelColorTarget));
+            content = content.push(style::action("取消提取", Some(Message::CancelColorTarget)));
         }
         ColorExtractionState::Candidate(candidate) if candidate.stage_id() == expected_stage_id => {
             let source_preview = frames::preview_frame_image(candidate.source_frame());
             content = content
-                .push(text("候选目标颜色（尚未应用）").size(18))
-                .push(text(format!(
+                .push(style::body("候选目标颜色（尚未应用）"))
+                .push(style::muted(format!(
                     "来源 FrameId：{:?}",
                     candidate.token().frame_id()
                 )))
-                .push(text(format!(
+                .push(style::muted(format!(
                     "RGB 均值：({:.3}, {:.3}, {:.3})",
                     candidate.mean_r, candidate.mean_g, candidate.mean_b
                 )))
-                .push(text(format!(
+                .push(style::muted(format!(
                     "HSV：({:.3}°, {:.3}, {:.3})",
                     candidate.target_h_deg, candidate.target_s, candidate.target_v
                 )))
-                .push(text(format!("像素数：{}", candidate.pixel_count)))
+                .push(style::muted(format!("像素数：{}", candidate.pixel_count)))
                 .push(
                     container(roi::preview(
                         Some(source_preview),
@@ -113,7 +114,7 @@ fn target_view<'a>(
                 ));
         }
         ColorExtractionState::Applying(candidate) if candidate.stage_id() == expected_stage_id => {
-            content = content.push(button("正在应用候选…"));
+            content = content.push(style::action("正在应用候选…", None));
         }
         _ => {}
     }

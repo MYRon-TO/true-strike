@@ -64,7 +64,9 @@ pub(crate) fn preview<'a>(
     result: Option<result_views::ResultTone>,
 ) -> Element<'a, Message> {
     let Some(frame) = frame else {
-        return container(text("无可用帧")).center(Length::Fill).into();
+        return container(style::muted("无可用帧"))
+            .center(Length::Fill)
+            .into();
     };
     Element::new(RoiPreview {
         frame,
@@ -415,6 +417,8 @@ fn draw_result_banner(
     tone: result_views::ResultTone,
     viewport: Rectangle,
 ) {
+    // The banner covers live camera pixels, so it keeps the strong result color as
+    // its surface and separates itself from the frame with a light border.
     use iced::advanced::Renderer as _;
 
     let width = (image.width * 0.72).clamp(220.0, 520.0).min(image.width);
@@ -429,14 +433,14 @@ fn draw_result_banner(
         renderer::Quad {
             bounds,
             border: iced::Border {
-                color: Color::WHITE,
+                color: style::SURFACE,
                 width: 4.0,
                 radius: 8.0.into(),
             },
             snap: true,
             ..renderer::Quad::default()
         },
-        tone.background(),
+        tone.mark(),
     );
     renderer.fill_text(
         text::Text {
@@ -451,7 +455,7 @@ fn draw_result_banner(
             wrapping: text::Wrapping::None,
         },
         Point::new(bounds.center_x(), bounds.center_y()),
-        Color::WHITE,
+        style::SURFACE,
         viewport,
     );
 }

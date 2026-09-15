@@ -21,6 +21,7 @@ mod shape_authoring;
 mod shape_authoring_view;
 mod shutdown;
 mod stage_selection;
+mod style;
 mod texts;
 pub mod tolerance;
 mod update;
@@ -66,7 +67,7 @@ use form::{ShapeField, ShapeTemplateMatchForm};
 use frames::PreviewImage;
 use iced::{
     Element, Length, Subscription, Task,
-    widget::{button, container, image, scrollable, text, text_input},
+    widget::{container, image, text, text_input},
     window,
 };
 use leave::LeaveState;
@@ -447,6 +448,8 @@ pub fn run(launcher: Arc<dyn ApplicationLauncher>) -> iced::Result {
         view,
     )
     .title("True Strike")
+    .theme(style::theme())
+    .style(|_shell, _theme| style::window_style())
     .subscription(subscription)
     .exit_on_close_request(false)
     .run()

@@ -76,18 +76,24 @@ fn view<'a>(
     };
     let tolerance_controls = column![
         row![
-            button("简化").on_press_maybe((!locked).then_some(Message::SetShapeToleranceMode(
-                ToleranceEditMode::Simplified
-            ))),
-            button("详细").on_press_maybe(
+            style::compact_action(
+                "简化",
+                (!locked).then_some(Message::SetShapeToleranceMode(
+                    ToleranceEditMode::Simplified
+                ))
+            ),
+            style::compact_action(
+                "详细",
                 (!locked).then_some(Message::SetShapeToleranceMode(ToleranceEditMode::Detailed))
             ),
-            text(match form.tolerance_percent_state {
+            style::muted(match form.tolerance_percent_state {
                 TolerancePercentState::Mapped(percent) => format!("当前容错度：{percent}%"),
                 TolerancePercentState::Custom => "当前容错度：自定义".into(),
-            })
+            }),
         ]
-        .spacing(4)
+        .spacing(6)
+        .width(Length::Fill)
+        .align_y(iced::Alignment::Center)
         .wrap(),
         match form.tolerance_edit_mode {
             ToleranceEditMode::Simplified => {
@@ -101,9 +107,10 @@ fn view<'a>(
                     slider,
                     iced::widget::text_input("整数 0..100", &form.tolerance_percent_input.text)
                         .on_input_maybe((!locked).then_some(Message::EditShapeTolerancePercent)),
-                    text(form.tolerance_percent_input.error.unwrap_or("")),
+                    style::error(form.tolerance_percent_input.error.unwrap_or("")),
                 ]
                 .spacing(4)
+                .width(Length::Fill)
             }
             ToleranceEditMode::Detailed => column![
                 field(
@@ -122,18 +129,17 @@ fn view<'a>(
                     ShapeField::MaximumMissingRatio
                 )
             ]
-            .spacing(4),
+            .spacing(4)
+            .width(Length::Fill),
         }
     ]
-    .spacing(4);
-    let mut panel = column![
-        text(if existing {
-            "轮廓阶段参数与重新提取"
-        } else {
-            "新增轮廓阶段"
-        })
-        .size(18)
-    ];
+    .spacing(4)
+    .width(Length::Fill);
+    let mut panel = column![style::muted(if existing {
+        "轮廓阶段参数与重新提取"
+    } else {
+        "新增轮廓阶段"
+    })];
     if !existing {
         panel = panel.push(operator_editor::labeled_input(
             "阶段显示名称",
@@ -149,6 +155,7 @@ fn view<'a>(
                 field("search_roi.y", &form.search_roi_y, ShapeField::SearchRoiY)
             ]
             .spacing(4)
+            .width(Length::Fill)
             .wrap(),
             row![
                 field(
@@ -163,6 +170,7 @@ fn view<'a>(
                 )
             ]
             .spacing(4)
+            .width(Length::Fill)
             .wrap(),
             row![
                 field(
@@ -177,6 +185,7 @@ fn view<'a>(
                 )
             ]
             .spacing(4)
+            .width(Length::Fill)
             .wrap(),
             row![
                 field(
@@ -191,15 +200,20 @@ fn view<'a>(
                 )
             ]
             .spacing(4)
+            .width(Length::Fill)
             .wrap(),
-            field(
+            row![field(
                 "最大旋转（推荐 5°）",
                 &form.maximum_rotation_deg,
                 ShapeField::MaximumRotation
-            ),
+            )]
+            .spacing(4)
+            .width(Length::Fill)
+            .wrap(),
             tolerance_controls,
             row![
-                button("提取新阶段候选").on_press_maybe(
+                style::primary_action(
+                    "提取新阶段候选",
                     (!existing
                         && can_extract
                         && !shell.command_in_flight
@@ -211,7 +225,8 @@ fn view<'a>(
                         ))
                     .then_some(Message::ExtractNewShape)
                 ),
-                button("重新提取当前轮廓阶段").on_press_maybe(
+                style::action(
+                    "重新提取当前轮廓阶段",
                     (existing
                         && can_extract
                         && !locked
@@ -219,11 +234,13 @@ fn view<'a>(
                         && shell.shape_authoring.is_idle())
                     .then_some(Message::ExtractExistingShape)
                 ),
-                button("更新参数").on_press_maybe(
+                style::primary_action(
+                    "更新参数",
                     (existing && !locked && selected_shape && shell.shape_authoring.is_idle())
                         .then_some(Message::SubmitShapeParameters)
                 ),
-                button("取消提取").on_press_maybe(
+                style::action(
+                    "取消提取",
                     (shell.shape_authoring.extracting_for(if existing {
                         shell.stage_selection.selected()
                     } else {
@@ -231,7 +248,8 @@ fn view<'a>(
                     }))
                     .then_some(Message::CancelShapeAuthoring)
                 ),
-                button("取消新增").on_press_maybe(
+                style::action(
+                    "取消新增",
                     (!existing
                         && matches!(
                             shell.shape_authoring,
@@ -240,10 +258,11 @@ fn view<'a>(
                     .then_some(Message::CancelNewStage)
                 ),
             ]
-            .spacing(4)
+            .spacing(6)
             .wrap(),
         ]
-        .spacing(5),
+        .spacing(8)
+        .width(Length::Fill),
     );
     if let Some(candidate) = shell
         .shape_authoring
@@ -251,34 +270,34 @@ fn view<'a>(
         .filter(|candidate| candidate.token().stage_id().is_some() == existing)
     {
         let summary = &candidate.preview;
-        panel = panel.push(
+        panel = panel.push(style::inset(
             column![
-                text("候选预览（固定使用提取时 source_frame，尚未应用）"),
-                text(format!(
+                style::muted("候选预览（固定使用提取时 source_frame，尚未应用）"),
+                style::muted(format!(
                     "搜索 ROI：x={} y={} width={} height={}",
                     candidate.search_roi.x,
                     candidate.search_roi.y,
                     candidate.search_roi.width,
                     candidate.search_roi.height
                 )),
-                text(format!(
+                style::muted(format!(
                     "候选边缘：{} 点，密度 {:.6}",
                     candidate.preview.edge_count, candidate.preview.edge_density
                 )),
-                text(format!(
+                style::muted(format!(
                     "原始边缘：{} 点，边界过滤：{} 点（{:.2}%）",
                     candidate.preview.raw_edge_count,
                     candidate.preview.border_filtered_edge_count,
                     candidate.preview.border_filtered_edge_ratio * 100.0
                 )),
-                text(format!(
+                style::muted(format!(
                     "模板边界：({}, {}) - ({}, {})",
                     candidate.preview.bounds.min_x,
                     candidate.preview.bounds.min_y,
                     candidate.preview.bounds.max_x,
                     candidate.preview.bounds.max_y
                 )),
-                text(format!(
+                style::muted(format!(
                     "模板摘要：{}×{}，{} 点；模板编码不可手工编辑",
                     summary.canonical_width, summary.canonical_height, summary.edge_count
                 )),
@@ -293,8 +312,9 @@ fn view<'a>(
                     !shell.command_in_flight && shell.modify_observation.is_none(),
                 ),
             ]
-            .spacing(4),
-        );
+            .spacing(6)
+            .width(Length::Fill),
+        ));
     }
-    panel.into()
+    panel.width(Length::Fill).into()
 }

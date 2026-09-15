@@ -29,11 +29,21 @@ impl ResultTone {
         }
     }
 
-    pub(super) const fn background(self) -> Color {
+    /// Color of the result mark: banner text, banner border and preview overlay.
+    pub(super) const fn mark(self) -> Color {
         match self {
-            Self::Pass => Color::from_rgb(0.02, 0.42, 0.16),
-            Self::Fail => Color::from_rgb(0.68, 0.04, 0.06),
-            Self::Failed => Color::from_rgb(0.72, 0.28, 0.02),
+            Self::Pass => style::SUCCESS,
+            Self::Fail => style::DANGER,
+            Self::Failed => style::WARNING,
+        }
+    }
+
+    /// Tinted background of the result banner inside a panel.
+    pub(super) const fn surface(self) -> Color {
+        match self {
+            Self::Pass => style::SUCCESS_SURFACE,
+            Self::Fail => style::DANGER_SURFACE,
+            Self::Failed => style::WARNING_SURFACE,
         }
     }
 }
@@ -88,33 +98,34 @@ pub(super) fn presentation_view<'a>(
     handle: Option<&'a (FrameId, image::Handle)>,
 ) -> Element<'a, Message> {
     let Some(presentation) = presentation else {
-        return text("最近检查：暂无").into();
+        return style::muted("最近检查：暂无").into();
     };
 
     let tone = result_tone(presentation);
     let mut result = column![result_banner(tone)].spacing(10);
 
-    result = result.push(text("检验所使用的帧与结果图元").size(18));
+    result = result.push(style::section_title("检验所使用的帧与结果图元"));
     result = if let Some((_, handle)) = handle {
         result.push(roi::inspection_preview(presentation, handle.clone()))
     } else {
-        result.push(text("检查帧预览正在准备"))
+        result.push(style::muted("检查帧预览正在准备"))
     };
 
     match presentation.outcome() {
         InspectionPresentationOutcome::Completed(output) => {
-            result = result.push(text("阶段结果").size(18));
+            result = result.push(style::section_title("阶段结果"));
             result = result.push(stage_output_table(presentation, &output.stage_outputs));
-            result = result.push(text("关键参数").size(18));
+            result = result.push(style::section_title("关键参数"));
             result = result.push(hsv_table(presentation, &output.measurements));
-            result = result.push(text("其他测量（单位来自检查结果）").size(18));
+            result = result.push(style::section_title("其他测量（单位来自检查结果）"));
             result = result.push(other_measurements(presentation, &output.measurements));
-            result = result.push(match visualization_state(presentation) {
-                VisualizationState::None => text("无结果图元"),
-                VisualizationState::Primitives => text("结果图元见固定检查帧"),
+            let visualization: Element<'_, Message> = match visualization_state(presentation) {
+                VisualizationState::None => style::muted("无结果图元").into(),
+                VisualizationState::Primitives => style::muted("结果图元见固定检查帧").into(),
                 VisualizationState::Failed => unreachable!("completed outcome"),
-            });
-            result = result.push(text(format!(
+            };
+            result = result.push(visualization);
+            result = result.push(style::muted(format!(
                 "检查类型：{}",
                 inspection_kind_text(presentation.metadata().inspection_kind())
             )));
@@ -122,15 +133,15 @@ pub(super) fn presentation_view<'a>(
         InspectionPresentationOutcome::Failed(error) => {
             let (summary, code) = inspection_error_display(error);
             result = result
-                .push(text("关键参数").size(18))
-                .push(text("检查未完成，无测量值或结果图元"))
-                .push(text("其他调试信息").size(18))
-                .push(text(format!(
+                .push(style::section_title("关键参数"))
+                .push(style::muted("检查未完成，无测量值或结果图元"))
+                .push(style::section_title("其他调试信息"))
+                .push(style::muted(format!(
                     "检查类型：{}",
                     inspection_kind_text(presentation.metadata().inspection_kind())
                 )))
-                .push(text(format!("原因：{summary}")))
-                .push(text(format!("错误码：{code}")));
+                .push(style::error(format!("原因：{summary}")))
+                .push(style::body(format!("错误码：{code}")));
         }
     }
 
@@ -143,10 +154,10 @@ fn result_banner(tone: ResultTone) -> Element<'static, Message> {
         .width(Length::Fill)
         .center_x(Length::Fill)
         .style(move |_| container::Style {
-            text_color: Some(Color::WHITE),
-            background: Some(Background::Color(tone.background())),
+            text_color: Some(tone.mark()),
+            background: Some(Background::Color(tone.surface())),
             border: Border {
-                color: Color::WHITE,
+                color: tone.mark(),
                 width: 2.0,
                 radius: 4.0.into(),
             },
@@ -161,13 +172,13 @@ fn hsv_table<'a>(
 ) -> Element<'a, Message> {
     let stages = hsv_stages(measurements);
     if stages.is_empty() {
-        return text("无 HSV 测量数据").into();
+        return style::muted("无 HSV 测量数据").into();
     }
 
     let mut table = column![row![
-        text("阶段").width(Length::FillPortion(3)),
-        text("参数").width(Length::FillPortion(1)),
-        text("值").width(Length::FillPortion(3)),
+        style::muted("阶段").width(Length::FillPortion(3)),
+        style::muted("参数").width(Length::FillPortion(1)),
+        style::muted("值").width(Length::FillPortion(3)),
     ]]
     .spacing(4);
     for stage in stages {
@@ -186,9 +197,9 @@ fn other_measurements<'a>(
     measurements: &'a [Measurement],
 ) -> Element<'a, Message> {
     let mut table = column![row![
-        text("阶段").width(Length::FillPortion(3)),
-        text("字段").width(Length::FillPortion(3)),
-        text("值").width(Length::FillPortion(2)),
+        style::muted("阶段").width(Length::FillPortion(3)),
+        style::muted("字段").width(Length::FillPortion(3)),
+        style::muted("值").width(Length::FillPortion(2)),
     ]]
     .spacing(3);
     let mut count = 0;
@@ -206,7 +217,7 @@ fn other_measurements<'a>(
         ]);
     }
     if count == 0 {
-        text("无其他测量数据").into()
+        style::muted("无其他测量数据").into()
     } else {
         table.into()
     }
@@ -221,7 +232,7 @@ fn stage_output_table<'a>(
         table = table.push(text(format!("{label} · {field}：{value}")));
     }
     if outputs.is_empty() {
-        text("无阶段结果").into()
+        style::muted("无阶段结果").into()
     } else {
         table.into()
     }

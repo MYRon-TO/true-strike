@@ -3,7 +3,7 @@
 use std::fmt;
 
 use iced::{
-    Element,
+    Element, Length,
     widget::{column, pick_list, row, text},
 };
 
@@ -17,6 +17,7 @@ use crate::{
             ReferenceCandidate, ReferenceCandidateError, ReferenceStatus,
             filter_reference_candidates, generate_reference_candidates, reference_status,
         },
+        style,
     },
     scheme::{ExpressionType, OperatorEditorCatalog},
 };
@@ -135,6 +136,7 @@ pub(super) fn stage_output_ref_view<'a>(
         pick_list(stages, selected_stage, |choice: StageChoice| {
             Message::SelectExpressionStage(choice.stage_id)
         })
+        .width(Length::Fill)
         .placeholder("选择阶段")
         .into()
     };
@@ -167,19 +169,24 @@ pub(super) fn stage_output_ref_view<'a>(
         pick_list(fields, selected_field.clone(), |choice: FieldChoice| {
             Message::SelectExpressionField(choice.field_id)
         })
+        .width(Length::Fill)
         .placeholder("选择字段")
         .into()
     };
 
     let mut view = column![
-        row![text("阶段"), stage_picker].spacing(4),
-        row![text("字段"), field_picker].spacing(4),
+        row![style::muted("阶段"), stage_picker]
+            .spacing(6)
+            .width(Length::Fill)
+            .align_y(iced::Alignment::Center),
+        row![style::muted("字段"), field_picker]
+            .spacing(6)
+            .width(Length::Fill)
+            .align_y(iced::Alignment::Center),
     ]
-    .spacing(4);
+    .spacing(6)
+    .width(Length::Fill);
 
-    if let Some(message) = status_message(&status, reference) {
-        view = view.push(text(message));
-    }
     let invalid_reference = matches!(
         status,
         ReferenceStatus::StageMissing { .. }
@@ -187,6 +194,14 @@ pub(super) fn stage_output_ref_view<'a>(
             | ReferenceStatus::FieldMissing { .. }
             | ReferenceStatus::CatalogInconsistent { .. }
     );
+    if let Some(message) = status_message(&status, reference) {
+        let message: Element<'_, Message> = if invalid_reference {
+            style::error(message).into()
+        } else {
+            style::muted(message).into()
+        };
+        view = view.push(message);
+    }
     let empty = (!invalid_reference).then(|| {
         empty_message(
             candidates.as_ref().err(),
@@ -198,7 +213,7 @@ pub(super) fn stage_output_ref_view<'a>(
         )
     });
     if let Some(message) = empty.flatten() {
-        view = view.push(text(message));
+        view = view.push(style::muted(message));
     } else if !invalid_reference
         && reference.stage_id.is_some()
         && filtered.is_some()
@@ -209,7 +224,7 @@ pub(super) fn stage_output_ref_view<'a>(
             })
         })
     {
-        view = view.push(text("当前字段不符合表达式位置的类型约束"));
+        view = view.push(style::error("当前字段不符合表达式位置的类型约束"));
     }
 
     view.into()

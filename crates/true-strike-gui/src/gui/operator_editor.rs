@@ -137,8 +137,8 @@ pub(super) fn candidate_actions<'a>(
     enabled: bool,
 ) -> Element<'a, Message> {
     iced::widget::row![
-        button("应用候选").on_press_maybe(enabled.then_some(apply)),
-        button("取消候选").on_press_maybe(enabled.then_some(cancel)),
+        style::primary_action("应用候选", enabled.then_some(apply)),
+        style::action("取消候选", enabled.then_some(cancel)),
     ]
     .spacing(6)
     .wrap()
@@ -154,15 +154,14 @@ pub(super) fn labeled_input<'a, F>(
 where
     F: Fn(String) -> Message + 'a,
 {
-    let input = text_input("", value);
     let input = if disabled {
-        input
+        text_input("", value).style(style::disabled_input_style)
     } else {
-        input.on_input(on_input)
+        text_input("", value).on_input(on_input)
     };
-    iced::widget::row![text(format!("{label}：")), input]
-        .spacing(4)
-        .wrap()
+    iced::widget::column![style::muted(format!("{label}：")), input]
+        .spacing(2)
+        .width(Length::Fill)
         .into()
 }
 
