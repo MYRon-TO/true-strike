@@ -6,6 +6,44 @@ pub(crate) async fn launch_application(
     Arc::new(Mutex::new(Some(launcher.launch().await)))
 }
 
+fn desktop_directory() -> Option<std::path::PathBuf> {
+    std::env::var_os("HOME").map(|home| std::path::PathBuf::from(home).join("Desktop"))
+}
+
+fn blank_config_bytes(path: &std::path::Path) -> Vec<u8> {
+    let stem = path
+        .file_stem()
+        .map(|stem| stem.to_string_lossy())
+        .unwrap_or_default();
+    let name: String = stem
+        .trim()
+        .chars()
+        .map(|character| {
+            if character.is_control() {
+                '_'
+            } else {
+                character
+            }
+        })
+        .take(128)
+        .collect();
+    let name = if name.is_empty() {
+        "新建方案"
+    } else {
+        &name
+    };
+    let name = serde_json::to_string(name).expect("configuration name is serializable");
+    format!(
+        "{{\n  \"format_version\": 2,\n  \"scheme_id\": \"new_scheme\",\n  \"revision\": 1,\n  \"name\": {name},\n  \"stages\": [],\n  \"decision_rule\": {{\n    \"kind\": \"always_pass\"\n  }}\n}}\n"
+    )
+    .into_bytes()
+}
+
+fn create_blank_config(path: &std::path::Path) -> Result<(), String> {
+    std::fs::write(path, blank_config_bytes(path))
+        .map_err(|error| format!("新建配置文件失败：{error}"))
+}
+
 pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
         Message::Start => {
@@ -60,6 +98,37 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 shell.candidate_path = Some(path);
                 clear_home_camera(shell);
                 shell.notice = None;
+            }
+            Task::none()
+        }
+        Message::CreateFile if !shell.dialog_open => {
+            shell.dialog_open = true;
+            Task::perform(
+                async {
+                    let mut dialog = rfd::AsyncFileDialog::new()
+                        .add_filter("JSON 方案文件", &["json"])
+                        .set_file_name("新建方案.json");
+                    if let Some(desktop) = desktop_directory() {
+                        dialog = dialog.set_directory(desktop);
+                    }
+                    let file = dialog.save_file().await?;
+                    let path = file.path().to_path_buf();
+                    Some(create_blank_config(&path).map(|()| path))
+                },
+                Message::FileCreated,
+            )
+        }
+        Message::CreateFile => Task::none(),
+        Message::FileCreated(result) => {
+            shell.dialog_open = false;
+            match result {
+                Some(Ok(path)) => {
+                    shell.candidate_path = Some(path);
+                    clear_home_camera(shell);
+                    shell.notice = Some("已新建并选择空白配置".into());
+                }
+                Some(Err(error)) => shell.notice = Some(error),
+                None => {}
             }
             Task::none()
         }
@@ -209,4 +278,52 @@ pub(crate) fn clear_home_camera(shell: &mut Shell) {
     shell.camera_device_id = None;
     shell.home_camera_state = HomeCameraState::Unselected;
     shell.home_open_target = None;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scheme::DecisionRule;
+
+    #[test]
+    fn blank_config_is_valid_v2_json_and_uses_the_file_name() {
+        let config =
+            crate::scheme::decode(&blank_config_bytes(std::path::Path::new("待检\"方案.json")))
+                .unwrap();
+
+        assert_eq!(config.scheme_id.as_str(), "new_scheme");
+        assert_eq!(config.revision, 1);
+        assert_eq!(config.name, "待检\"方案");
+        assert!(config.stages.is_empty());
+        assert_eq!(config.decision_rule, DecisionRule::AlwaysPass);
+    }
+
+    #[test]
+    fn creation_result_selects_only_a_successfully_written_file() {
+        let original = std::path::PathBuf::from("original.json");
+        let created = std::path::PathBuf::from("created.json");
+        let mut shell = Shell {
+            candidate_path: Some(original.clone()),
+            camera_device_id: Some("camera".into()),
+            dialog_open: true,
+            ..Shell::default()
+        };
+
+        let _ = update_session(
+            &mut shell,
+            Message::FileCreated(Some(Err("无法写入".into()))),
+        );
+        assert_eq!(shell.candidate_path, Some(original));
+        assert_eq!(shell.camera_device_id.as_deref(), Some("camera"));
+        assert_eq!(shell.notice.as_deref(), Some("无法写入"));
+        assert!(!shell.dialog_open);
+
+        shell.dialog_open = true;
+        let _ = update_session(&mut shell, Message::FileCreated(Some(Ok(created.clone()))));
+        assert_eq!(shell.candidate_path, Some(created));
+        assert!(shell.camera_device_id.is_none());
+        assert_eq!(shell.home_camera_state, HomeCameraState::Unselected);
+        assert_eq!(shell.notice.as_deref(), Some("已新建并选择空白配置"));
+        assert!(!shell.dialog_open);
+    }
 }

@@ -10,6 +10,7 @@ test-support = ["true-strike-application/test-support"]
 [dependencies]
 iced.workspace = true
 rfd.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
 tracing.workspace = true
 true-strike-application.workspace = true

@@ -114,6 +114,8 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::ShutdownFinished(_)
         | Message::ChooseFile
         | Message::FileChosen(_)
+        | Message::CreateFile
+        | Message::FileCreated(_)
         | Message::EnumerateCameras
         | Message::CamerasEnumerated(_)
         | Message::SelectCamera(_)

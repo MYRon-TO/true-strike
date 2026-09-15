@@ -4223,6 +4223,7 @@ version = "0.1.0"
 dependencies = [
  "iced",
  "rfd",
+ "serde_json",
  "tokio",
  "tracing",
  "true-strike-application",

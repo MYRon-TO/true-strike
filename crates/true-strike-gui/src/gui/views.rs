@@ -137,10 +137,19 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
             "当前候选配置文件",
             column![
                 style::body(candidate),
-                row![style::action(
-                    "选择方案",
-                    (!shell.dialog_open && !shell.command_in_flight).then_some(Message::ChooseFile)
-                )],
+                row![
+                    style::action(
+                        "选择方案",
+                        (!shell.dialog_open && !shell.command_in_flight)
+                            .then_some(Message::ChooseFile),
+                    ),
+                    style::primary_action(
+                        "新建",
+                        (!shell.dialog_open && !shell.command_in_flight)
+                            .then_some(Message::CreateFile),
+                    ),
+                ]
+                .spacing(8),
             ]
             .spacing(8)
             .width(Length::Fill),
