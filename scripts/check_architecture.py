@@ -89,13 +89,18 @@ def production_manifest_policy_errors(
                     f"{member}/Cargo.toml: production {table_name} dependency {dependency} must not enable {sorted(forbidden)}"
                 )
 
-    # Defining a local diagnostics feature is valid. Forwarding one of the
-    # qualification features to a dependency is the production boundary breach.
+    # Defining diagnostics is valid; activating it locally or forwarding it is not.
     for feature, values in manifest.get("features", {}).items():
         if not isinstance(values, list):
             continue
         for value in values:
-            if not isinstance(value, str) or "/" not in value:
+            if not isinstance(value, str):
+                continue
+            if value in QUALIFICATION_FEATURES:
+                errors.append(
+                    f"{member}/Cargo.toml: production feature {feature} must not activate {value}"
+                )
+            if "/" not in value:
                 continue
             dependency, forwarded = value.split("/", 1)
             dependency = dependency.removeprefix("dep:").removesuffix("?")
@@ -942,6 +947,16 @@ def self_test() -> list[str]:
             {"features": {"qualification-support": [], "default": []}},
             {},
             False,
+        ),
+        "default activates local diagnostics": (
+            {"features": {"qualification-support": [], "default": ["qualification-support"]}},
+            {},
+            True,
+        ),
+        "local feature chain activates diagnostics": (
+            {"features": {"qualification-support": [], "default": ["local"], "local": ["qualification-support"]}},
+            {},
+            True,
         ),
         "ordinary test support forwarding is legal": (
             {
