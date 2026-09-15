@@ -44,7 +44,7 @@ pub use crate::scheme_config::{
 pub use editor_catalog::{OperatorEditorCatalog, OperatorEditorDecisionField, OperatorEditorEntry};
 pub use manager::{LoadedEditScheme, LoadedProductionScheme, SchemeManager};
 pub use operators::color_mean_match::{
-    ColorMeanMatchExecutable, ColorMeanMatchParameters, HsvTarget, HsvTolerance, NormalizedRoi,
+    ColorMeanMatchParameters, HsvTarget, HsvTolerance, NormalizedRoi,
 };
 pub use plan::{
     BoundArtifactKey, BoundDecisionField, BoundPriorOutput, ExecutableDecisionRule,

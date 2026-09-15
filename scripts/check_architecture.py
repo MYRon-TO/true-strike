@@ -35,6 +35,78 @@ WORKSPACE_PACKAGES = {
 }
 PRODUCTION_PACKAGES = WORKSPACE_PACKAGES - {"true-strike-tools"}
 
+DEPENDENCY_TABLES = ("dependencies", "dev-dependencies", "build-dependencies")
+QUALIFICATION_FEATURES = {"qualification-support"}
+
+
+def dependency_tables(manifest: dict):
+    """Yield every Cargo dependency table, including target-specific tables."""
+    for table_name in DEPENDENCY_TABLES:
+        yield table_name, manifest.get(table_name, {})
+    for target_name, target in manifest.get("target", {}).items():
+        if not isinstance(target, dict):
+            continue
+        for table_name in DEPENDENCY_TABLES:
+            yield f"target.{target_name}.{table_name}", target.get(table_name, {})
+
+
+def merged_dependency_specification(
+    dependency: str, specification: object, workspace_dependencies: dict
+) -> tuple[str, set[str]]:
+    """Resolve package rename/workspace inheritance and collect enabled features."""
+    local = specification if isinstance(specification, dict) else {}
+    inherited = (
+        workspace_dependencies.get(dependency, {})
+        if isinstance(local, dict) and local.get("workspace") is True
+        else {}
+    )
+    inherited = inherited if isinstance(inherited, dict) else {}
+    package = local.get("package", inherited.get("package", dependency))
+    features = set(inherited.get("features", [])) | set(local.get("features", []))
+    return package, features
+
+
+def production_manifest_policy_errors(
+    member: str, manifest: dict, workspace_dependencies: dict
+) -> list[str]:
+    errors = []
+    dependency_aliases: dict[str, str] = {}
+    for table_name, dependencies in dependency_tables(manifest):
+        if not isinstance(dependencies, dict):
+            continue
+        for dependency, specification in dependencies.items():
+            package, features = merged_dependency_specification(
+                dependency, specification, workspace_dependencies
+            )
+            dependency_aliases[dependency] = package
+            if package == "true-strike-tools":
+                errors.append(
+                    f"{member}/Cargo.toml: production {table_name} must not depend on true-strike-tools (dependency {dependency})"
+                )
+            forbidden = features & QUALIFICATION_FEATURES
+            if forbidden:
+                errors.append(
+                    f"{member}/Cargo.toml: production {table_name} dependency {dependency} must not enable {sorted(forbidden)}"
+                )
+
+    # Defining a local diagnostics feature is valid. Forwarding one of the
+    # qualification features to a dependency is the production boundary breach.
+    for feature, values in manifest.get("features", {}).items():
+        if not isinstance(values, list):
+            continue
+        for value in values:
+            if not isinstance(value, str) or "/" not in value:
+                continue
+            dependency, forwarded = value.split("/", 1)
+            dependency = dependency.removeprefix("dep:").removesuffix("?")
+            forwarded = forwarded.removeprefix("dep:")
+            if forwarded in QUALIFICATION_FEATURES:
+                package = dependency_aliases.get(dependency, dependency)
+                errors.append(
+                    f"{member}/Cargo.toml: production feature {feature} must not forward {forwarded} to {package}"
+                )
+    return errors
+
 
 def workspace_manifest_errors(root: Path) -> list[str]:
     manifest_path = root / "Cargo.toml"
@@ -55,6 +127,7 @@ def workspace_manifest_errors(root: Path) -> list[str]:
             errors.append(f"{member}/Cargo.toml: invalid workspace package: {error}")
     if names != WORKSPACE_PACKAGES or len(members) != 8:
         errors.append(f"Cargo.toml: workspace must contain exactly the approved 8 packages, got {sorted(names)}")
+    workspace_dependencies = manifest.get("workspace", {}).get("dependencies", {})
     for member in members:
         package_manifest = root / member / "Cargo.toml"
         if not package_manifest.is_file():
@@ -63,11 +136,9 @@ def workspace_manifest_errors(root: Path) -> list[str]:
         package = parsed.get("package", {})
         if package.get("name") not in PRODUCTION_PACKAGES:
             continue
-        for dependency, specification in parsed.get("dependencies", {}).items():
-            if isinstance(specification, dict) and "qualification-support" in specification.get("features", []):
-                errors.append(
-                    f"{member}/Cargo.toml: production dependency {dependency} must not enable qualification-support"
-                )
+        errors.extend(
+            production_manifest_policy_errors(member, parsed, workspace_dependencies)
+        )
     return errors
 
 MODULE_GROUP = {
@@ -250,6 +321,38 @@ def referenced_modules(text: str) -> set[str]:
     return found
 
 
+INSPECTION_FACADE_MODULES = {
+    "config": "scheme_config",
+    "descriptor": "builtin_operators",
+    "operators": "builtin_operators",
+    "plan": "inspection_plan",
+    "runtime": "inspection",
+}
+
+
+def referenced_inspection_modules(text: str) -> set[str]:
+    """Resolve local and formal-facade spellings used inside the inspection crate."""
+    found = {
+        INSPECTION_FACADE_MODULES.get(module, module)
+        for module in referenced_modules(text)
+    }
+    clean = without_comments_and_literals(text)
+    crate_names = {"true_strike_inspection"}
+    crate_names.update(
+        re.findall(
+            r"\buse\s+true_strike_inspection\s+as\s+([A-Za-z_]\w*)\s*;",
+            clean,
+        )
+    )
+    crate_path = "|".join(re.escape(name) for name in sorted(crate_names))
+    for match in re.finditer(
+        rf"\b(?:{crate_path})\s*::\s*(?:\{{\s*)?([A-Za-z_]\w*)", clean
+    ):
+        module = match.group(1)
+        found.add(INSPECTION_FACADE_MODULES.get(module, module))
+    return found
+
+
 def source_group(relative: Path) -> str | None:
     if relative.name in {"lib.rs", "main.rs"}:
         return "bin"
@@ -401,6 +504,20 @@ def composition_boundary_errors(
             "AppControllerShutdownDependencies",
             "CameraSessionDependencies",
             "spawn_app_controller",
+            "latest_frame_store",
+            "latest_frame_store_with_shutdown",
+            "LatestFrameWriter",
+            "LatestFrameShutdown",
+            "CameraDeviceFactory",
+            "CameraDevice",
+            "CameraActor",
+            "CameraActorClient",
+            "CameraActorShutdown",
+            "spawn_camera_actor",
+            "InspectionActorClient",
+            "InspectionActorHandle",
+            "InspectionWorker",
+            "SchemeManager",
         ):
             if re.search(rf"\b{capability}\b", clean):
                 errors.append(
@@ -509,7 +626,12 @@ def check(root: Path) -> list[str]:
                 errors.extend(gui_camera_boundary_errors(relative, source))
             errors += composition_boundary_errors(relative, owner, source_module, source)
             errors.extend(operator_id_boundary_errors(relative, owner, source))
-            for module in sorted(referenced_modules(source)):
+            referenced = (
+                referenced_inspection_modules(source)
+                if forced_owner == "inspection"
+                else referenced_modules(source)
+            )
+            for module in sorted(referenced):
                 # These are distinct logical boundaries even though both map to the
                 # phase-7 domain crate group. Do not let same-group mapping hide a
                 # reverse dependency from domain into execution contracts.
@@ -547,6 +669,20 @@ def check(root: Path) -> list[str]:
                     errors.append(
                         f"{relative}: scheme config must not depend on {module} "
                         f"(crate::{module})"
+                    )
+                    continue
+                if source_module == "builtin_operators" and module in {
+                    "inspection_plan",
+                    "inspection",
+                }:
+                    errors.append(
+                        f"{relative}: builtin operators must not depend on {module} "
+                        f"(inspection facade {module})"
+                    )
+                    continue
+                if source_module == "inspection_plan" and module == "inspection":
+                    errors.append(
+                        f"{relative}: inspection plan must not depend on inspection runtime"
                     )
                     continue
                 if source_module == "inspection" and module in {
@@ -682,6 +818,48 @@ def self_test() -> list[str]:
             },
             True,
         ),
+        "builtin operators cannot depend on plan through nested facade": (
+            {
+                "crates/true-strike-inspection/src/builtin_operators/color.rs":
+                    "use crate::{plan::{InspectionPlan as Plan}, config::StageConfig};\n"
+            },
+            True,
+        ),
+        "builtin operators cannot depend on runtime through crate alias": (
+            {
+                "crates/true-strike-inspection/src/builtin_operators/color.rs":
+                    "use true_strike_inspection as inspection_crate; use inspection_crate::runtime as execution;\n"
+            },
+            True,
+        ),
+        "inspection plan cannot depend on runtime facade": (
+            {
+                "crates/true-strike-inspection/src/inspection_plan/model.rs":
+                    "use true_strike_inspection::runtime::InspectionActorClient;\n"
+            },
+            True,
+        ),
+        "plan may depend on builtin operators": (
+            {
+                "crates/true-strike-inspection/src/inspection_plan/model.rs":
+                    "use crate::operators::color_mean_match::descriptor;\n"
+            },
+            False,
+        ),
+        "runtime may depend on plan and domain contracts": (
+            {
+                "crates/true-strike-inspection/src/inspection/core.rs":
+                    "use crate::plan::InspectionPlan; use true_strike_domain::{Frame, execution_contracts::OperatorOutcome};\n"
+            },
+            False,
+        ),
+        "runtime cannot depend on builtin operators through crate alias": (
+            {
+                "crates/true-strike-inspection/src/inspection/core.rs":
+                    "use true_strike_inspection as inspection_crate; use inspection_crate::operators::color_mean_match;\n"
+            },
+            True,
+        ),
         "snapshot cannot depend on builtin projectors": (
             {"app_controller/snapshot.rs": "use crate::builtin_operators::color_mean_match;\n"},
             True,
@@ -704,6 +882,22 @@ def self_test() -> list[str]:
         "GUI production camera root nested import": ({"gui.rs": "use crate::{camera::{CameraDeviceSummary, NokhwaCameraFactory}, domain::Frame};"}, True),
         "GUI production camera root qualified reference": ({"gui.rs": "fn run() { crate::camera::NokhwaCameraFactory::new(); }"}, True),
         "GUI camera root read contracts": ({"gui.rs": "use crate::camera::{CameraDeviceSummary, CameraEnumerationError, CameraOpenError};"}, False),
+        "GUI frame store constructor alias rejected": (
+            {"gui.rs": "use true_strike_application::frame_store as frames; use frames::latest_frame_store as make_store;"},
+            True,
+        ),
+        "GUI shutdown handle re-export alias rejected": (
+            {"gui.rs": "pub use true_strike_application::frame_store::LatestFrameShutdown as FrameCleanup;"},
+            True,
+        ),
+        "GUI scheme ownership constructor rejected": (
+            {"gui.rs": "use true_strike_application::scheme::SchemeManager as Schemes;"},
+            True,
+        ),
+        "GUI application port and latest reader allowed": (
+            {"gui.rs": "use true_strike_application::{application::runtime::ApplicationPort, frame_store::LatestFrameReader};"},
+            False,
+        ),
         "lower production bootstrap import": ({"application/service.rs": "use crate::bootstrap::Launcher;"}, True),
         "same-group logging bootstrap import": ({"logging.rs": "use crate::bootstrap::Launcher;"}, True),
         "unknown top-level module": ({"unclassified.rs": "pub struct Value;\n"}, True),
@@ -720,6 +914,51 @@ def self_test() -> list[str]:
         failures.append(
             f"obsolete lifecycle baseline exceptions remain: {lifecycle_exceptions}"
         )
+    manifest_cases = {
+        "renamed tools dev dependency": (
+            {"dev-dependencies": {"fixtures": {"package": "true-strike-tools", "workspace": True}}},
+            {"fixtures": {"package": "true-strike-tools", "path": "tools"}},
+            True,
+        ),
+        "workspace inherited qualification feature in build dependency": (
+            {"build-dependencies": {"vision_alias": {"workspace": True}}},
+            {"vision_alias": {"package": "true-strike-vision", "features": ["qualification-support"]}},
+            True,
+        ),
+        "target dependency qualification feature": (
+            {"target": {"cfg(unix)": {"dependencies": {"true-strike-inspection": {"features": ["qualification-support"]}}}}},
+            {},
+            True,
+        ),
+        "renamed feature forwarding qualification support": (
+            {
+                "dependencies": {"inspect": {"package": "true-strike-inspection"}},
+                "features": {"diagnostics": ["inspect?/qualification-support"]},
+            },
+            {},
+            True,
+        ),
+        "local diagnostics feature definition is legal": (
+            {"features": {"qualification-support": [], "default": []}},
+            {},
+            False,
+        ),
+        "ordinary test support forwarding is legal": (
+            {
+                "dev-dependencies": {"application": {"package": "true-strike-application", "features": ["test-support"]}},
+                "features": {"test-support": ["application/test-support"]},
+            },
+            {},
+            False,
+        ),
+    }
+    for name, (manifest, workspace_dependencies, should_fail) in manifest_cases.items():
+        errors = production_manifest_policy_errors(
+            "crates/production", manifest, workspace_dependencies
+        )
+        if bool(errors) != should_fail:
+            outcome = "failed" if errors else "passed"
+            failures.append(f"manifest {name}: unexpectedly {outcome}: {errors}")
     with tempfile.TemporaryDirectory(prefix="check-architecture-") as directory:
         base = Path(directory)
         for index, (name, (files, should_fail)) in enumerate(cases.items()):

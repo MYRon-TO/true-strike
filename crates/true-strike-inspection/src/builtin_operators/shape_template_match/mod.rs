@@ -60,7 +60,7 @@ pub struct ShapeTemplateMatchParameters {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ShapeTemplateMatchExecutable {
+pub(crate) struct ShapeTemplateMatchExecutable {
     parameters: ShapeTemplateMatchParameters,
 }
 

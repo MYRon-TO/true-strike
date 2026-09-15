@@ -78,7 +78,11 @@ cargo run --bin true-strike
 ```bash
 env -u LD_LIBRARY_PATH nix develop --command cargo fmt --check
 env -u LD_LIBRARY_PATH nix develop --command cargo clippy --all-targets --all-features -- -D warnings
-env -u LD_LIBRARY_PATH nix develop --command cargo test --all-targets --all-features
 env -u LD_LIBRARY_PATH nix develop --command cargo build --all-targets --all-features
+env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-application
+env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-bin --lib --features test-support
+env -u LD_LIBRARY_PATH nix develop --command cargo test -p true-strike-bin --features test-support --test application_workflow --test color_extraction_workflow --test edit_workflow --test edit_workflow_stage2 --test production_workflow --test shutdown_workflow
 git diff --check
 ```
+
+自动门禁显式列出 bin 的非 GUI targets，不执行 GUI 或 `gui_composition`。后者由用户运行 `cargo test -p true-strike-bin --test gui_composition --features test-support`；实施者只对 GUI targets 执行 check/build。

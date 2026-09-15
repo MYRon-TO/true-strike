@@ -74,12 +74,13 @@ pub(crate) enum QualificationCheckpoint {
 }
 
 #[derive(Clone, Debug)]
-pub struct ColorMeanMatchExecutable {
+pub(crate) struct ColorMeanMatchExecutable {
     parameters: ColorMeanMatchParameters,
 }
 
 impl ColorMeanMatchExecutable {
-    pub fn parameters(&self) -> &ColorMeanMatchParameters {
+    #[cfg(test)]
+    fn parameters(&self) -> &ColorMeanMatchParameters {
         &self.parameters
     }
 

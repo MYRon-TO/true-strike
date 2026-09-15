@@ -28,11 +28,24 @@ GUI test 命令:
 
 ## 3. 自动 GUI test target
 
-虽然这些测试不一定打开窗口，但按用户要求仍由用户执行。workspace 建立后使用以下最终 package 命令：
+虽然这些测试不一定打开窗口，但按用户要求仍由用户执行。workspace 建立后使用以下最终 package 命令；`gui_composition` 也属于 GUI target，实施者只编译，用户显式运行：
 
 ```bash
 cargo test -p true-strike-gui --all-targets --all-features
+cargo test -p true-strike-bin --test gui_composition --features test-support
 ```
+
+自动验证不得运行上述目标。bin 的非 GUI 自动回归应显式列出 library 和各非 GUI integration target，例如：
+
+```bash
+cargo test -p true-strike-bin --lib --features test-support
+cargo test -p true-strike-bin --features test-support \
+  --test application_workflow --test color_extraction_workflow \
+  --test edit_workflow --test edit_workflow_stage2 \
+  --test production_workflow --test shutdown_workflow
+```
+
+Cargo 没有 `cargo test --exclude <test-target>` 这种排除测试目标的写法；不要用不存在的命令冒充自动验证。
 
 记录：
 
