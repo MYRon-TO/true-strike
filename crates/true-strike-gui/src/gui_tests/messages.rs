@@ -113,3 +113,15 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
         assert!(!text.contains("private"));
     }
 }
+
+#[test]
+fn production_space_shortcut_ignores_other_keys_and_key_repeat() {
+    use iced::keyboard::{Key, key::Named};
+
+    assert!(matches!(
+        production_shortcut(&Key::Named(Named::Space), false),
+        Some(Message::StartInspection)
+    ));
+    assert!(production_shortcut(&Key::Named(Named::Space), true).is_none());
+    assert!(production_shortcut(&Key::Named(Named::Enter), false).is_none());
+}

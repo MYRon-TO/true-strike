@@ -141,6 +141,10 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             let Some(runtime) = shell.started.as_ref() else {
                 return Task::none();
             };
+            if shell.command_in_flight || !matches!(&runtime.snapshot.screen, Screen::Production(_))
+            {
+                return Task::none();
+            }
             shell.command_in_flight = true;
             let client = runtime.client.clone();
             Task::perform(

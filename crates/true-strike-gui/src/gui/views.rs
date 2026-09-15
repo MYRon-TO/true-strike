@@ -277,7 +277,7 @@ fn production_content<'a>(
                 .spacing(3),
                 row![
                     style::primary_action(
-                        "生产检查",
+                        "生产检查（空格）",
                         (!shell.command_in_flight).then_some(Message::StartInspection),
                     ),
                     style::action(

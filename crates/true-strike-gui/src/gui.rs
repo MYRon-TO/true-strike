@@ -432,11 +432,44 @@ impl fmt::Debug for Message {
     }
 }
 
-fn subscription(_shell: &Shell) -> Subscription<Message> {
-    Subscription::batch([
+fn production_shortcut(key: &iced::keyboard::Key, repeat: bool) -> Option<Message> {
+    (!repeat
+        && matches!(
+            key,
+            iced::keyboard::Key::Named(iced::keyboard::key::Named::Space)
+        ))
+    .then_some(Message::StartInspection)
+}
+
+fn production_key_event(
+    event: iced::Event,
+    _status: iced::event::Status,
+    _window: window::Id,
+) -> Option<Message> {
+    match event {
+        iced::Event::Keyboard(iced::keyboard::Event::KeyPressed { key, repeat, .. }) => {
+            production_shortcut(&key, repeat)
+        }
+        _ => None,
+    }
+}
+
+fn subscription(shell: &Shell) -> Subscription<Message> {
+    let mut subscriptions = vec![
         iced::time::every(REFRESH_INTERVAL).map(|_| Message::Refresh),
         window::close_requests().map(|_| Message::WindowClose),
-    ])
+    ];
+    let production_is_interactive = shell.leave_state.is_none()
+        && !shell.command_in_flight
+        && matches!(shell.shutdown, GuiShutdownState::Running)
+        && shell
+            .started
+            .as_ref()
+            .is_some_and(|runtime| matches!(&runtime.snapshot.screen, Screen::Production(_)));
+    if production_is_interactive {
+        subscriptions.push(iced::event::listen_with(production_key_event));
+    }
+    Subscription::batch(subscriptions)
 }
 
 /// Starts iced; production components are created asynchronously by the first iced task.
