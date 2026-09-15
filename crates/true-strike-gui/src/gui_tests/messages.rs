@@ -125,3 +125,25 @@ fn production_space_shortcut_ignores_other_keys_and_key_repeat() {
     assert!(production_shortcut(&Key::Named(Named::Space), true).is_none());
     assert!(production_shortcut(&Key::Named(Named::Enter), false).is_none());
 }
+
+#[test]
+fn newer_toast_replaces_the_expiration_deadline() {
+    let mut shell = Shell::default();
+    let started_at = Instant::now();
+
+    shell.notice = Some("first".into());
+    shell.reconcile_notice(None, started_at);
+    let first_deadline = shell.notice_expires_at.unwrap();
+
+    shell.notice = Some("second".into());
+    shell.reconcile_notice(Some("first"), started_at + Duration::from_secs(1));
+    let second_deadline = shell.notice_expires_at.unwrap();
+    assert!(second_deadline > first_deadline);
+
+    shell.reconcile_notice(Some("second"), first_deadline);
+    assert_eq!(shell.notice.as_deref(), Some("second"));
+
+    shell.reconcile_notice(Some("second"), second_deadline);
+    assert!(shell.notice.is_none());
+    assert!(shell.notice_expires_at.is_none());
+}

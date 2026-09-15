@@ -47,14 +47,14 @@ pub use update_tests::{
 use frames::{fit_preview_dimensions, frame_image, resize_rgb8_to_rgba};
 #[cfg(test)]
 use texts::{enter_response_text, inspection_response_text};
-use update::update;
+use update::update as update_message;
 use views::view;
 
 use std::{
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use color_extraction::ColorExtractionState;
@@ -113,6 +113,7 @@ use crate::{
 };
 
 const REFRESH_INTERVAL: Duration = Duration::from_millis(100);
+const TOAST_DURATION: Duration = Duration::from_secs(3);
 const PREVIEW_MAX_WIDTH: u32 = 960;
 const PREVIEW_MAX_HEIGHT: u32 = 540;
 
@@ -139,6 +140,7 @@ struct Shell {
     shape_form_provenance: Option<ShapeFormProvenance>,
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
+    notice_expires_at: Option<Instant>,
     preview_slot: PreviewFrameSlot,
     preview: Option<PreviewImage>,
     presentation: Option<(FrameId, image::Handle)>,
@@ -222,6 +224,7 @@ impl Shell {
             shape_form_provenance: None,
             selected_expression_path: vec![],
             notice: None,
+            notice_expires_at: None,
             preview_slot: PreviewFrameSlot::new(),
             preview: None,
             presentation: None,
@@ -235,6 +238,18 @@ impl Shell {
             color_extraction: ColorExtractionState::default(),
             shape_authoring: ShapeAuthoringState::default(),
             shutdown_waiter_started: false,
+        }
+    }
+
+    fn reconcile_notice(&mut self, previous: Option<&str>, now: Instant) {
+        if self.notice.as_deref() != previous {
+            self.notice_expires_at = self.notice.as_ref().map(|_| now + TOAST_DURATION);
+        } else if self
+            .notice_expires_at
+            .is_some_and(|deadline| now >= deadline)
+        {
+            self.notice = None;
+            self.notice_expires_at = None;
         }
     }
 }
@@ -430,6 +445,13 @@ impl fmt::Debug for Message {
         };
         formatter.write_str(name)
     }
+}
+
+fn update(shell: &mut Shell, message: Message) -> Task<Message> {
+    let previous_notice = shell.notice.clone();
+    let task = update_message(shell, message);
+    shell.reconcile_notice(previous_notice.as_deref(), Instant::now());
+    task
 }
 
 fn production_shortcut(key: &iced::keyboard::Key, repeat: bool) -> Option<Message> {
