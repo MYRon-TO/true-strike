@@ -3,6 +3,8 @@ mod support;
 
 use std::sync::{Arc, Condvar, Mutex};
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     app_controller::{
         message::{
@@ -12,7 +14,6 @@ use true_strike::{
         snapshot::Screen,
     },
     application::runtime::ApplicationPort,
-    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -23,6 +24,7 @@ use true_strike::{
     },
     scheme::{DraftMutation, FiniteF64, ParameterValue, decode},
 };
+use true_strike_bin::test_support::start_application_with_camera_factory;
 
 #[derive(Clone)]
 struct FrameSource(Arc<(Mutex<Option<[u8; 3]>>, Condvar)>);

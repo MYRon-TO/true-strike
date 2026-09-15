@@ -4180,8 +4180,6 @@ dependencies = [
  "base64",
  "crc32fast",
  "iced",
- "image",
- "libc",
  "nokhwa",
  "rfd",
  "serde",
@@ -4190,20 +4188,23 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
- "tracing-subscriber",
+ "true-strike-adapters",
  "true-strike-application",
  "true-strike-domain",
  "true-strike-inspection",
  "true-strike-vision",
- "v4l",
 ]
 
 [[package]]
 name = "true-strike-adapters"
 version = "0.1.0"
 dependencies = [
+ "image",
+ "libc",
+ "tracing",
  "true-strike-application",
  "true-strike-domain",
+ "v4l",
 ]
 
 [[package]]
@@ -4222,9 +4223,12 @@ dependencies = [
 name = "true-strike-bin"
 version = "0.1.0"
 dependencies = [
+ "tempfile",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
  "true-strike-adapters",
  "true-strike-application",
- "true-strike-domain",
  "true-strike-gui",
  "true-strike-inspection",
 ]
@@ -4240,6 +4244,10 @@ dependencies = [
 name = "true-strike-gui"
 version = "0.1.0"
 dependencies = [
+ "iced",
+ "rfd",
+ "tokio",
+ "tracing",
  "true-strike-application",
  "true-strike-domain",
 ]

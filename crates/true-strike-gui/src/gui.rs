@@ -24,9 +24,23 @@ mod stage_selection;
 mod texts;
 pub mod tolerance;
 mod update;
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 mod update_tests;
 mod views;
+
+#[cfg(any(test, feature = "test-support"))]
+pub use update_tests::{
+    app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice,
+    begin_new_shape_resets_stale_existing_values_once_to_production_defaults,
+    cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure,
+    cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritative_restore,
+    cancel_new_shape_immediately_restores_selected_authoritative_form_and_provenance,
+    color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id,
+    confirm_shape_candidate_message_dispatches_exactly_one_mutation_task,
+    existing_shape_roi_messages_dispatch_to_local_form_without_mutation,
+    new_color_candidate_is_applied_only_to_the_insert_form,
+    new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything,
+};
 
 #[cfg(test)]
 use frames::{fit_preview_dimensions, frame_image, resize_rgb8_to_rgba};
@@ -62,7 +76,7 @@ use shape_authoring::ShapeAuthoringState;
 use stage_selection::StageSelection;
 use tokio::sync::watch;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 use crate::scheme::DraftMutation;
 use crate::{
     app_controller::{
@@ -224,7 +238,7 @@ impl Shell {
     }
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 impl Default for Shell {
     fn default() -> Self {
         let launcher: Arc<dyn ApplicationLauncher> =
@@ -442,15 +456,58 @@ pub fn run(launcher: Arc<dyn ApplicationLauncher>) -> iced::Result {
 #[path = "gui_tests/mod.rs"]
 mod tests;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 fn project_test_draft(
     mut draft: crate::app_controller::snapshot::DraftConfigSnapshot,
 ) -> crate::app_controller::snapshot::DraftConfigSnapshot {
-    let registry = crate::adapters::presentation::builtin_registry();
+    use crate::application::editing::{
+        ColorEditorValues, EditorValues, ShapeEditorValues, ShapeTemplateSummary,
+    };
+
     draft.editors = draft
         .stages
         .iter()
-        .map(|stage| (stage.stage_id.clone(), registry.editor_values(stage)))
+        .map(|stage| {
+            let values = if stage.operator_id.as_str()
+                == crate::builtin_operators::color_mean_match::OPERATOR_ID
+            {
+                let parsed = crate::builtin_operators::color_mean_match::parse_validated(
+                    &stage.parameters,
+                );
+                EditorValues::Color(ColorEditorValues {
+                    roi: parsed.roi,
+                    target_h_deg: parsed.target.h_deg,
+                    target_s: parsed.target.s,
+                    target_v: parsed.target.v,
+                    tolerance_h_deg: parsed.tolerance.h_deg,
+                    tolerance_s: parsed.tolerance.s,
+                    tolerance_v: parsed.tolerance.v,
+                })
+            } else if let Ok(parsed) = crate::builtin_operators::shape_template_match::authoring::parse_authoring_parameters(&stage.parameters) {
+                let matches = parsed.match_parameters;
+                EditorValues::Shape(
+                    ShapeEditorValues {
+                        search_roi: parsed.search_roi,
+                        low_threshold: parsed.thresholds.low,
+                        high_threshold: parsed.thresholds.high,
+                        maximum_translation_x_px: matches.maximum_translation_x_px,
+                        maximum_translation_y_px: matches.maximum_translation_y_px,
+                        maximum_rotation_deg: matches.maximum_rotation_deg,
+                        maximum_match_distance: matches.maximum_match_distance,
+                        minimum_edge_coverage: matches.minimum_edge_coverage,
+                        maximum_missing_ratio: matches.maximum_missing_ratio,
+                    },
+                    ShapeTemplateSummary {
+                        canonical_width: parsed.template.canonical_width(),
+                        canonical_height: parsed.template.canonical_height(),
+                        edge_count: parsed.template.element_count(),
+                    },
+                )
+            } else {
+                EditorValues::Unsupported
+            };
+            (stage.stage_id.clone(), values)
+        })
         .collect();
     draft
 }

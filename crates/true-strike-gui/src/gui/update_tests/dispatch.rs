@@ -1,8 +1,9 @@
 use super::*;
 
-#[tokio::test]
-async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_task() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_task(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
         panic!()
     };
@@ -34,9 +35,10 @@ async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_task() 
     cleanup_shell(shell, barrier).await;
 }
 
-#[tokio::test]
-async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
         panic!()
     };
@@ -100,10 +102,11 @@ async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_e
     cleanup_shell(shell, barrier).await;
 }
 
-#[tokio::test]
-async fn color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id() {
+pub async fn color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id(
+    launcher: &ScenarioLauncher,
+) {
     for response_first in [true, false] {
-        let (mut shell, _file, barrier) = dispatched_shell().await;
+        let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
         shell.insert_form.roi_x = "0.1".into();
         shell.insert_form.roi_y = "0.1".into();
         shell.insert_form.roi_width = "0.5".into();
@@ -144,9 +147,10 @@ async fn color_insert_actual_modified_and_refresh_orders_select_authoritative_st
     }
 }
 
-#[tokio::test]
-async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     shell.preview = Some(frames::preview_frame_image(
         &shape_candidate(None).source_frame,
     ));

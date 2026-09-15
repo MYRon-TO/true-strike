@@ -1,4 +1,4 @@
-//! Production Video4Linux adapter. The public type name is retained for compatibility.
+//! Production Video4Linux camera adapter.
 
 use std::io;
 
@@ -14,11 +14,11 @@ use v4l::{
     video::Capture,
 };
 
-use super::adapter::{
+use true_strike_application::camera::adapter::{
     CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
     CameraEnumerationError, CameraOpenError, CapturedImage, PixelConversionError,
 };
-use crate::domain::time::UtcClock;
+use true_strike_domain::time::UtcClock;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
@@ -29,16 +29,20 @@ fn mjpeg() -> FourCC {
 }
 
 #[derive(Debug, Default)]
-pub struct NokhwaCameraFactory;
+pub struct V4lCameraFactory;
 
-impl NokhwaCameraFactory {
+impl V4lCameraFactory {
     #[must_use]
     pub const fn new() -> Self {
         Self
     }
 }
 
-impl CameraDeviceFactory for NokhwaCameraFactory {
+/// Deprecated source-compatible name for the former backend-branded factory.
+#[deprecated(since = "0.1.0", note = "use V4lCameraFactory")]
+pub type NokhwaCameraFactory = V4lCameraFactory;
+
+impl CameraDeviceFactory for V4lCameraFactory {
     fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
         let mut devices: Vec<_> = context::enum_devices()
             .into_iter()

@@ -64,6 +64,10 @@ pub mod operators {
                 parse_authoring_parameters, replace_extracted_template,
             };
 
+            pub mod matching {
+                pub use true_strike_vision::matching::MatchParameters;
+            }
+
             pub mod preprocess {
                 pub use true_strike_vision::preprocess::{
                     EdgeThresholds, ExtractionError, ExtractionOutcome, ShapeExtraction,

@@ -1,6 +1,7 @@
 //! Pure string form state for shape-template-match authoring.
 
-pub use crate::application::editing::ShapeTemplateSummary;
+#[cfg(test)]
+use crate::application::editing::ShapeTemplateSummary;
 use crate::application::editing::{
     MAX_COVERAGE_RATIO, MAX_GRADIENT_THRESHOLD, MAX_MATCH_DISTANCE_PX, MAX_ROTATION_DEG,
     MAX_TRANSLATION_PX, RECOMMENDED_HIGH_THRESHOLD, RECOMMENDED_LOW_THRESHOLD,
@@ -9,13 +10,14 @@ use crate::application::editing::{
 };
 use crate::domain::geometry::NormalizedRoi;
 #[cfg(test)]
+use crate::shape::{matching::MatchParameters, preprocess::EdgeThresholds};
+#[cfg(any(test, feature = "test-support"))]
 use crate::{
     builtin_operators::shape_template_match::{
         ShapeTemplateMatchParameters,
         authoring::{AuthoringError, AuthoringValues, parse_authoring_parameters},
     },
     scheme::ParameterValue,
-    shape::{matching::MatchParameters, preprocess::EdgeThresholds},
 };
 
 use crate::gui::tolerance::{
@@ -131,7 +133,7 @@ impl ShapeTemplateMatchForm {
         form
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn from_parameters(parameters: &ParameterValue) -> Result<Self, AuthoringError> {
         let parsed = parse_authoring_parameters(parameters)?;
         Ok(Self::from_parsed(&parsed))
@@ -261,13 +263,27 @@ impl ShapeTemplateMatchForm {
         })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn authoring_values(&self) -> Result<AuthoringValues, ShapeFormError> {
         self.edit_values()
-            .map(crate::adapters::presentation::shape_values)
+            .map(|values| crate::shape::AuthoringValues {
+                search_roi: values.search_roi,
+                thresholds: crate::shape::preprocess::EdgeThresholds {
+                    low: values.low_threshold,
+                    high: values.high_threshold,
+                },
+                match_parameters: crate::shape::matching::MatchParameters {
+                    maximum_translation_x_px: values.maximum_translation_x_px,
+                    maximum_translation_y_px: values.maximum_translation_y_px,
+                    maximum_rotation_deg: values.maximum_rotation_deg,
+                    maximum_match_distance: values.maximum_match_distance,
+                    minimum_edge_coverage: values.minimum_edge_coverage,
+                    maximum_missing_ratio: values.maximum_missing_ratio,
+                },
+            })
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     fn from_parsed(parsed: &ShapeTemplateMatchParameters) -> Self {
         let roi = parsed.search_roi;
         let matches = parsed.match_parameters;

@@ -4,7 +4,6 @@ use crate::{
     app_controller::{message::ModifyDraftResponse, snapshot::DraftConfigSnapshot},
     application::editing::{EditRequest, EditorValues},
     domain::id::StageId,
-    inspection::{message::InspectionKind, presentation::InspectionPresentation},
     scheme::{ConfigLocation, DecisionRuleLocation, StageLocation},
 };
 
@@ -113,9 +112,6 @@ impl ModifyObservation {
     pub fn is_complete(&self) -> bool {
         matches!((self.response_version, self.observed_version), (Some(target), Some(observed)) if observed >= target)
     }
-    pub fn target_version(&self) -> Option<u64> {
-        self.response_version
-    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -180,10 +176,6 @@ pub fn error_target(location: &ConfigLocation) -> ErrorTarget {
             DecisionRuleLocation::Expression(_) => DecisionErrorArea::Expression,
         }),
     }
-}
-
-pub fn presentation_kind(presentation: &InspectionPresentation) -> InspectionKind {
-    presentation.metadata().inspection_kind()
 }
 
 #[cfg(test)]

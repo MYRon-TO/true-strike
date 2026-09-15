@@ -3,6 +3,8 @@ mod support;
 
 use std::sync::{Arc, Condvar, Mutex};
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     app_controller::{
         message::{
@@ -13,7 +15,6 @@ use true_strike::{
         snapshot::Screen,
     },
     application::runtime::ApplicationPort,
-    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -24,6 +25,7 @@ use true_strike::{
     },
     scheme::{DecisionRule, DraftMutation},
 };
+use true_strike_bin::test_support::start_application_with_camera_factory;
 
 #[derive(Clone, Default)]
 struct FrameLatch(Arc<(Mutex<bool>, Condvar)>);
@@ -95,7 +97,7 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
     let path = directory.path().join("application-lifecycle.json");
     support::write_utf8(
         &path,
-        include_str!("fixtures/config/core_documented_v2.json"),
+        include_str!("../../../tests/fixtures/config/core_documented_v2.json"),
     )
     .unwrap();
 

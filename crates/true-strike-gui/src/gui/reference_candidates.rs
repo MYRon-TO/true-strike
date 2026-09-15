@@ -7,8 +7,6 @@ use crate::{
     scheme::{ExpressionType, OperatorEditorCatalog, OperatorEditorEntry},
 };
 
-pub use crate::gui::expression::CandidateTypeConstraint;
-
 /// A typed choice for a decision-expression stage-output reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReferenceCandidate {
@@ -22,6 +20,7 @@ pub struct ReferenceCandidate {
 impl ReferenceCandidate {
     /// Returns a label that remains unambiguous when stages share a display name.
     #[must_use]
+    #[cfg(test)]
     pub fn display_label(&self) -> String {
         format!("{} ({})", self.stage_display_name, self.stage_id.as_str())
     }
@@ -39,6 +38,7 @@ pub fn reference_candidate_for_ids<'a>(
         .find(|candidate| &candidate.stage_id == stage_id && &candidate.field_id == field_id)
 }
 
+#[cfg(test)]
 /// Reasons why a candidate query can legitimately have no choices.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReferenceCandidateEmptyReason {
@@ -67,6 +67,7 @@ pub enum ReferenceCandidateError {
     },
 }
 
+#[cfg(test)]
 impl ReferenceCandidateError {
     #[must_use]
     pub fn empty_reason(&self) -> Option<ReferenceCandidateEmptyReason> {
@@ -117,6 +118,7 @@ pub enum ReferenceStatus {
 /// This function only reads the snapshot and immutable editor catalog. In particular, it does
 /// not run configuration validation, build an inspection plan, or inspect stage output values.
 #[must_use = "use the generated candidates or explicit error"]
+#[cfg(test)]
 pub fn reference_candidates(
     snapshot: &DraftConfigSnapshot,
     catalog: &OperatorEditorCatalog,

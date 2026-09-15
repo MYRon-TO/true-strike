@@ -3,9 +3,54 @@ name = "true-strike-bin"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+test-support = ["true-strike-application/test-support", "true-strike-gui/test-support"]
+
 [dependencies]
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
 true-strike-adapters.workspace = true
 true-strike-application.workspace = true
-true-strike-domain.workspace = true
 true-strike-gui.workspace = true
 true-strike-inspection.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+true-strike-application = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "gui_composition"
+path = "tests/gui_composition.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "application_workflow"
+path = "tests/application_workflow.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "edit_workflow"
+path = "tests/edit_workflow.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "edit_workflow_stage2"
+path = "tests/edit_workflow_stage2.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "production_workflow"
+path = "tests/production_workflow.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "shutdown_workflow"
+path = "tests/shutdown_workflow.rs"
+required-features = ["test-support"]
+
+[[test]]
+name = "color_extraction_workflow"
+path = "tests/color_extraction_workflow.rs"
+required-features = ["test-support"]

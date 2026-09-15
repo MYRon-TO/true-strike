@@ -3,6 +3,8 @@ mod support;
 
 use std::sync::{Arc, Condvar, Mutex};
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     app_controller::{
         message::{
@@ -11,7 +13,6 @@ use true_strike::{
         },
         snapshot::Screen,
     },
-    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -26,6 +27,7 @@ use true_strike::{
         decode, validate_config,
     },
 };
+use true_strike_bin::test_support::start_application_with_camera_factory;
 
 #[derive(Clone)]
 struct FrameGate {

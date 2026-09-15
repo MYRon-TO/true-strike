@@ -4,5 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+image.workspace = true
+libc.workspace = true
+tracing.workspace = true
 true-strike-application.workspace = true
 true-strike-domain.workspace = true
+v4l.workspace = true

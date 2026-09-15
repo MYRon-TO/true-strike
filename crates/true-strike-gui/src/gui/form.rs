@@ -2,23 +2,20 @@
 
 #[path = "shape_form.rs"]
 mod shape_form;
-pub use shape_form::{
-    ShapeField, ShapeFormError, ShapePreprocessingForm, ShapeTemplateMatchForm,
-    ShapeTemplateSummary,
-};
+pub use shape_form::{ShapeField, ShapeTemplateMatchForm};
 
+#[cfg(test)]
+use crate::app_controller::snapshot::DraftConfigSnapshot;
 use crate::gui::tolerance::{
     ColorTolerance, DEFAULT_TOLERANCE_PERCENT, ToleranceEditMode, TolerancePercentInput,
     TolerancePercentState, color_tolerance_from_percent, color_tolerance_percent,
 };
 #[cfg(test)]
-use crate::{
-    app_controller::snapshot::DraftConfigSnapshot,
-    domain::id::OperatorId,
-    scheme::{DraftMutation, ParameterValue, StageConfig},
-};
+use crate::scheme::DraftMutation;
+#[cfg(any(test, feature = "test-support"))]
+use crate::scheme::ParameterValue;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const COLOR_MEAN_MATCH_OPERATOR_ID: &str =
     crate::builtin_operators::color_mean_match::OPERATOR_ID;
 use crate::application::editing::{ColorEditorValues, EditRequest};
@@ -231,7 +228,7 @@ impl ColorMeanMatchForm {
         self.target_v = v.to_string();
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn parameters(&self) -> Result<ParameterValue, FormError> {
         let value = |text: &str, field| parse_finite(text, field).map(ParameterValue::Float64);
         Ok(ParameterValue::Object(vec![
@@ -286,35 +283,6 @@ impl ColorMeanMatchForm {
         Ok(DraftMutation::ReplaceStageParameters {
             stage_id,
             parameters: self.parameters()?,
-        })
-    }
-
-    #[cfg(test)]
-    pub fn replace_definition(&self, stage_id: StageId) -> Result<DraftMutation, FormError> {
-        Ok(DraftMutation::ReplaceStageDefinition {
-            stage_id,
-            operator_id: OperatorId::new(COLOR_MEAN_MATCH_OPERATOR_ID)
-                .expect("the v1 operator id is valid"),
-            parameters: self.parameters()?,
-        })
-    }
-
-    #[cfg(test)]
-    pub fn insert(
-        &self,
-        stage_id: StageId,
-        before_stage_id: Option<StageId>,
-    ) -> Result<DraftMutation, FormError> {
-        Ok(DraftMutation::InsertStage {
-            before_stage_id,
-            stage: StageConfig {
-                stage_id,
-                display_name: "Color mean match".into(),
-                operator_id: OperatorId::new(COLOR_MEAN_MATCH_OPERATOR_ID)
-                    .expect("the v1 operator id is valid"),
-                enabled: true,
-                parameters: self.parameters()?,
-            },
         })
     }
 }

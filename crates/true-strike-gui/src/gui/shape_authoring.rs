@@ -11,7 +11,7 @@ use crate::{
 use super::edit::{ModifyObservation, ModifyOutcome};
 use crate::app_controller::message::ModifyDraftResponse;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) const SHAPE_TEMPLATE_MATCH_OPERATOR_ID: &str =
     crate::builtin_operators::shape_template_match::OPERATOR_ID;
 

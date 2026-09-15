@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::inspection_plan::InspectionPlanBuilder;
 use crate::{
     application::runtime::{ApplicationLauncher, ApplicationPort, ApplicationRuntime},
-    camera::{NokhwaCameraFactory, adapter::CameraDeviceFactory},
+    camera::adapter::CameraDeviceFactory,
     config::AppConfig,
     domain::{
         id::FrameIdGenerator,
@@ -15,6 +15,7 @@ use crate::{
     inspection_runtime::actor::spawn as spawn_inspection,
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
+use true_strike_adapters::V4lCameraFactory;
 use true_strike_application::composition::{
     AppControllerShutdownDependencies, CameraSessionDependencies, spawn_app_controller,
 };
@@ -30,14 +31,14 @@ impl ApplicationLauncher for ProductionApplicationLauncher {
         let config = self.config;
         Box::pin(async move {
             validate_before_resource_creation(config, || ());
-            let camera_factory = Arc::new(NokhwaCameraFactory::new());
+            let camera_factory = Arc::new(V4lCameraFactory::new());
             start_application_with_config(config, camera_factory, None).await
         })
     }
 }
 
 /// Starts iced with the validated fixed production component graph injected as a launcher.
-pub fn run_gui(config: AppConfig) -> iced::Result {
+pub fn run_gui(config: AppConfig) -> true_strike_gui::RunResult {
     validate_before_resource_creation(config, || ());
     let launcher: Arc<dyn ApplicationLauncher> = Arc::new(ProductionApplicationLauncher { config });
     crate::gui::run(launcher)

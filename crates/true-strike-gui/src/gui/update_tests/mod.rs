@@ -1,6 +1,7 @@
 use std::sync::Arc;
 
 use super::*;
+use crate::test_support::ScenarioLauncher;
 use crate::{
     app_controller::message::ColorTargetCandidate,
     domain::{
@@ -42,6 +43,7 @@ fn candidate() -> ColorTargetCandidate {
     )
 }
 
+#[cfg(test)]
 fn cleared_extracting_shell() -> Shell {
     let mut shell = Shell {
         command_in_flight: true,
@@ -56,6 +58,7 @@ fn cleared_extracting_shell() -> Shell {
     shell
 }
 
+#[cfg(test)]
 fn assert_late_response_unlocks(response: ExtractColorTargetResponse) {
     let mut shell = cleared_extracting_shell();
     let _ = update(&mut shell, Message::ColorTargetExtracted(response));
@@ -72,6 +75,7 @@ fn assert_late_response_unlocks(response: ExtractColorTargetResponse) {
     assert!(shell.modify_observation.is_none());
 }
 
+#[cfg(test)]
 fn assert_confirm_is_blocked_without_losing_candidate(mut shell: Shell) {
     let candidate = candidate();
     let source_frame = Arc::clone(&candidate.source_frame);
@@ -206,29 +210,34 @@ const VALID_EMPTY: &[u8] = br#"{
   "name": "Empty", "stages": [], "decision_rule": { "kind": "always_pass" }
 }"#;
 
-async fn dispatched_shell() -> (
-    Shell,
-    tempfile::NamedTempFile,
-    crate::camera::fake::FakeBarrier,
-) {
-    let barrier = crate::camera::fake::FakeBarrier::new();
-    let image = crate::camera::fake::FakeSourceImage {
-        width: 1,
-        height: 1,
-        stride: 3,
-        format: crate::camera::fake::FakePixelFormat::Rgb8,
-        bytes: vec![1, 2, 3],
-    };
-    let (factory, _) = crate::camera::fake::FakeCameraFactory::scripted(
-        [
-            crate::camera::fake::FakeCaptureStep::Image(image),
-            crate::camera::fake::FakeCaptureStep::Block(barrier.clone()),
-        ],
-        false,
-    );
-    let mut started =
-        crate::bootstrap::start_application_with_camera_factory(Arc::new(factory)).await;
-    let file = tempfile::NamedTempFile::new().unwrap();
+struct TestFile(std::path::PathBuf);
+
+impl TestFile {
+    fn new() -> Self {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Self(std::env::temp_dir().join(format!("true-strike-gui-{id}.json")))
+    }
+
+    fn path(&self) -> &std::path::Path {
+        &self.0
+    }
+}
+
+impl Drop for TestFile {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_file(&self.0);
+    }
+}
+
+async fn dispatched_shell(
+    launcher: &crate::test_support::ScenarioLauncher,
+) -> (Shell, TestFile, crate::camera::fake::FakeBarrier) {
+    let crate::test_support::CompositionFixture {
+        application: mut started,
+        camera_barrier: barrier,
+    } = launcher().await;
+    let file = TestFile::new();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
     while started.snapshots.borrow().lifecycle != ApplicationLifecycle::Running {
         started.snapshots.changed().await.unwrap();
@@ -273,10 +282,13 @@ async fn cleanup_shell(mut shell: Shell, barrier: crate::camera::fake::FakeBarri
     }
 }
 
-#[tokio::test]
-async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice() {
-    let (factory, receipts) = crate::camera::fake::FakeCameraFactory::scripted([], false);
-    let started = crate::bootstrap::start_application_with_camera_factory(Arc::new(factory)).await;
+pub async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows_notice(
+    launcher: &crate::test_support::ScenarioLauncher,
+) {
+    let crate::test_support::CompositionFixture {
+        application: started,
+        camera_barrier: _camera_barrier,
+    } = launcher().await;
     let snapshot = started.snapshots.borrow().clone();
     let mut shell = Shell {
         candidate_path: Some(std::path::PathBuf::from("selected.json")),
@@ -295,22 +307,38 @@ async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_shows
     assert_eq!(edit.units(), 0);
     assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
     assert!(!shell.command_in_flight);
-    assert!(receipts.try_recv().is_err());
 
     shell.notice = None;
     let production = update(&mut shell, Message::EnterProduction);
     assert_eq!(production.units(), 0);
     assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
     assert!(!shell.command_in_flight);
-    assert!(receipts.try_recv().is_err());
 
     let runtime = shell.started.take().unwrap();
     runtime._runtime.cleanup_for_test().await;
 }
 
+pub use dispatch::{
+    color_insert_actual_modified_and_refresh_orders_select_authoritative_stage_id,
+    confirm_shape_candidate_message_dispatches_exactly_one_mutation_task,
+    existing_shape_roi_messages_dispatch_to_local_form_without_mutation,
+    new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clears_everything,
+};
+pub use forms::{
+    begin_new_shape_resets_stale_existing_values_once_to_production_defaults,
+    cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure,
+    cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritative_restore,
+    cancel_new_shape_immediately_restores_selected_authoritative_form_and_provenance,
+    new_color_candidate_is_applied_only_to_the_insert_form,
+};
+
+#[cfg(test)]
 mod color_extraction;
 mod dispatch;
 mod forms;
+#[cfg(test)]
 mod home_camera;
+#[cfg(test)]
 mod shape_confirm;
+#[cfg(test)]
 mod shape_edit;

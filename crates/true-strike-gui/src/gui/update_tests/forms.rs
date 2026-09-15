@@ -61,9 +61,10 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
     );
 }
 
-#[tokio::test]
-async fn begin_new_shape_resets_stale_existing_values_once_to_production_defaults() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn begin_new_shape_resets_stale_existing_values_once_to_production_defaults(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     shell.shape_form = shape_form();
     shell.shape_form.maximum_rotation_deg = "99".into();
     shell.shape_display_name = "stale existing name".into();
@@ -90,9 +91,10 @@ async fn begin_new_shape_resets_stale_existing_values_once_to_production_default
     cleanup_shell(shell, barrier).await;
 }
 
-#[tokio::test]
-async fn cancel_new_shape_immediately_restores_selected_authoritative_form_and_provenance() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn cancel_new_shape_immediately_restores_selected_authoritative_form_and_provenance(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
     let stage_id = draft.stages[0].stage_id.clone();
     let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
@@ -160,9 +162,10 @@ async fn cancel_new_shape_immediately_restores_selected_authoritative_form_and_p
     cleanup_shell(shell, barrier).await;
 }
 
-#[tokio::test]
-async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritative_restore() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritative_restore(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
     let stage_id = draft.stages[0].stage_id.clone();
     let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
@@ -212,9 +215,10 @@ async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authoritativ
     cleanup_shell(shell, barrier).await;
 }
 
-#[tokio::test]
-async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_success_and_failure(
+    launcher: &ScenarioLauncher,
+) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
     let stage_id = draft.stages[0].stage_id.clone();
     let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
@@ -541,9 +545,8 @@ fn custom_tolerance_mode_switch_remains_custom_and_preserves_every_field() {
     assert!(!shell.command_in_flight && shell.modify_observation.is_none());
 }
 
-#[tokio::test]
-async fn new_color_candidate_is_applied_only_to_the_insert_form() {
-    let (mut shell, _file, barrier) = dispatched_shell().await;
+pub async fn new_color_candidate_is_applied_only_to_the_insert_form(launcher: &ScenarioLauncher) {
+    let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let Screen::Edit(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
         panic!("expected edit mode")
     };

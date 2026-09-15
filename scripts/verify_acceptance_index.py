@@ -55,6 +55,8 @@ def cargo_tests(target: str, cargo: str = "cargo", cwd: Path | None = None) -> s
         if not package or not cargo_target:
             raise VerificationError(f"invalid package-qualified target {target!r}")
         command.extend(["-p", package])
+        if package == "true-strike-bin" and cargo_target != "lib":
+            command.extend(["--features", "test-support"])
     if cargo_target == "lib":
         command.append("--lib")
     else:

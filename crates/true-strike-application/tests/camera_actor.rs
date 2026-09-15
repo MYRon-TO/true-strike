@@ -1,5 +1,7 @@
 use std::sync::Arc;
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     camera::{
         actor::spawn_camera_actor,

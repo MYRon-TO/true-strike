@@ -3,6 +3,8 @@ mod support;
 
 use std::sync::{Arc, Condvar, Mutex};
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     app_controller::{
         message::{
@@ -10,7 +12,6 @@ use true_strike::{
         },
         snapshot::{InspectionStatus, Screen},
     },
-    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraOpenError, CapturedImage,
     },
@@ -35,6 +36,7 @@ use true_strike::{
         preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
     },
 };
+use true_strike_bin::test_support::start_application_with_camera_factory;
 
 #[derive(Clone, Default)]
 struct FrameGate(Arc<(Mutex<bool>, Condvar)>);
@@ -138,8 +140,10 @@ fn mixed_config() -> InspectionSchemeConfig {
     else {
         panic!("deterministic shape template must extract");
     };
-    let mut config: InspectionSchemeConfig =
-        decode(include_bytes!("fixtures/config/core_documented_v2.json")).unwrap();
+    let mut config: InspectionSchemeConfig = decode(include_bytes!(
+        "../../../tests/fixtures/config/core_documented_v2.json"
+    ))
+    .unwrap();
     config.scheme_id = true_strike::domain::id::SchemeId::new("mixed_plan").unwrap();
     config.name = "Mixed accepted plan".into();
     config.stages[0].display_name = "Accepted color".into();
@@ -209,7 +213,7 @@ async fn production_graph_completes_the_no_gui_workflow() {
     let config_path = directory.path().join("production.json");
     support::write_utf8(
         &config_path,
-        include_str!("fixtures/config/core_documented_v2.json"),
+        include_str!("../../../tests/fixtures/config/core_documented_v2.json"),
     )
     .unwrap();
     assert!(matches!(

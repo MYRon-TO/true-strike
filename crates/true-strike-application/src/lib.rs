@@ -30,7 +30,7 @@ pub mod scheme_config {
 #[doc(hidden)]
 pub mod shape {
     pub use true_strike_inspection::operators::shape_template_match::authoring_shape::{
-        preprocess, template,
+        AuthoringValues, matching, preprocess, template,
     };
 }
 

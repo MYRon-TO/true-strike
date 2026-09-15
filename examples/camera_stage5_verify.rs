@@ -8,11 +8,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+use true_strike_adapters::V4lCameraFactory;
 
 use true_strike::{
     camera::{
-        CameraActorProjection, NokhwaCameraFactory, OpenCameraResponse, StopCameraResponse,
-        actor::spawn_camera_actor,
+        CameraActorProjection, OpenCameraResponse, StopCameraResponse, actor::spawn_camera_actor,
     },
     config::CAMERA_STOP_DEADLINE,
     domain::{id::FrameIdGenerator, time::SystemUtcClock},
@@ -86,7 +86,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (writer, reader) = latest_frame_store();
     let actor = spawn_camera_actor(
         writer,
-        Arc::new(NokhwaCameraFactory::new()),
+        Arc::new(V4lCameraFactory::new()),
         Arc::new(SystemUtcClock),
         FrameIdGenerator::new(),
     );

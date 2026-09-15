@@ -3,6 +3,8 @@ use std::{
     sync::{Arc, Condvar, Mutex, mpsc},
 };
 
+use true_strike_application as true_strike;
+
 use true_strike::{
     app_controller::{
         message::{EnterEditModeResponse, ShutdownCompleted},
@@ -10,13 +12,13 @@ use true_strike::{
         state::ApplicationLifecycle,
     },
     application::runtime::ApplicationPort,
-    bootstrap::start_application_with_camera_factory,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
         CameraEnumerationError, CameraOpenError, CapturedImage,
     },
     domain::time::UtcClock,
 };
+use true_strike_bin::test_support::start_application_with_camera_factory;
 
 const VALID_EMPTY: &str = r#"{
   "format_version": 2,

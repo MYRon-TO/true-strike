@@ -14,10 +14,3 @@ pub mod adapter {
 pub mod message {
     pub use true_strike_application::camera::message::*;
 }
-pub mod nokhwa_adapter;
-pub use nokhwa_adapter::NokhwaCameraFactory;
-
-#[cfg(test)]
-pub(crate) mod fake {
-    pub use true_strike_application::test_support::*;
-}

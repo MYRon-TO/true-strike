@@ -144,16 +144,6 @@ impl ExpressionNodeForm {
         )
     }
 
-    /// Returns the locally known type of this node, if its type can be established without
-    /// validating the surrounding expression.
-    #[must_use]
-    pub fn known_type(
-        &self,
-        reference_type: impl Fn(&StageId, &DecisionFieldId) -> Option<ExpressionType> + Copy,
-    ) -> Option<ExpressionType> {
-        known_type(self, reference_type)
-    }
-
     pub fn from_expression(expression: &Expression) -> Self {
         match expression {
             Expression::Literal(value) => match value {

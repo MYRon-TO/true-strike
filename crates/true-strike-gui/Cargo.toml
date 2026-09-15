@@ -3,6 +3,17 @@ name = "true-strike-gui"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+test-support = ["true-strike-application/test-support"]
+
 [dependencies]
+iced.workspace = true
+rfd.workspace = true
+tokio.workspace = true
+tracing.workspace = true
 true-strike-application.workspace = true
 true-strike-domain.workspace = true
+
+[dev-dependencies]
+true-strike-application = { workspace = true, features = ["test-support"] }

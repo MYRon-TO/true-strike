@@ -206,7 +206,7 @@ def source_group(relative: Path) -> str | None:
     if relative.name in {"lib.rs", "main.rs"}:
         return "bin"
     top = relative.parts[0]
-    if top == "camera" and relative.name == "nokhwa_adapter.rs":
+    if relative.name in {"nokhwa_adapter.rs", "v4l_camera.rs"}:
         return "adapters"
     if top == "adapters" and relative.name == "authoring.rs":
         return "authoring_adapters"
@@ -333,10 +333,31 @@ def composition_boundary_errors(
     if owner == "gui":
         for module in sorted(modules & {"adapters", "bootstrap", "builtin_operators", "lifecycle"}):
             errors.append(f"{relative}: GUI production must not depend on crate::{module}")
-        if re.search(r"\btrue_strike_application\s*::\s*(?:composition|test_support)\b", source):
+        application_names = {"true_strike_application"}
+        application_names.update(
+            re.findall(
+                r"\buse\s+true_strike_application\s+as\s+([A-Za-z_]\w*)\s*;",
+                source,
+            )
+        )
+        application_path = "|".join(re.escape(name) for name in sorted(application_names))
+        clean = without_comments_and_literals(source)
+        if re.search(
+            rf"\b(?:{application_path})\s*::\s*(?:\{{[^;]*\b)?(?:composition|test_support)\b",
+            clean,
+        ):
             errors.append(
                 f"{relative}: GUI production must not depend on application composition/test support"
             )
+        for capability in (
+            "AppControllerShutdownDependencies",
+            "CameraSessionDependencies",
+            "spawn_app_controller",
+        ):
+            if re.search(rf"\b{capability}\b", clean):
+                errors.append(
+                    f"{relative}: GUI must not acquire composition capability '{capability}'"
+                )
     if source_module not in {"bootstrap", "lib", "main"} and "bootstrap" in modules:
         errors.append(f"{relative}: lower production module must not depend on crate::bootstrap")
     return errors
@@ -381,6 +402,30 @@ def check(root: Path) -> list[str]:
             "application",
             None,
             Path("crates/true-strike-application/src"),
+        ),
+        (
+            root / "crates/true-strike-adapters/src",
+            "adapters",
+            None,
+            Path("crates/true-strike-adapters/src"),
+        ),
+        (
+            root / "crates/true-strike-gui/src",
+            "gui",
+            None,
+            Path("crates/true-strike-gui/src"),
+        ),
+        (
+            root / "crates/true-strike-bin/src",
+            None,
+            None,
+            Path("crates/true-strike-bin/src"),
+        ),
+        (
+            root / "crates/true-strike-tools/src",
+            "tools",
+            None,
+            Path("crates/true-strike-tools/src"),
         ),
     ]
     errors: list[str] = []
@@ -506,6 +551,26 @@ def self_test() -> list[str]:
         "GUI algorithm template type": ({"gui/form.rs": 'fn template(value: ShapeTemplate) {}'}, True),
         "GUI DTO consumption": ({"gui/form.rs": 'use crate::application::editing::EditorValues;'}, False),
         "GUI inline test excluded": ({"gui/form.rs": '#[cfg(test)] mod tests { const ID: &str = "color_mean_match"; use crate::builtin_operators::Color; }'}, False),
+        "GUI application alias composition rejected": (
+            {"gui/form.rs": "use true_strike_application as app; fn bad() { app::composition::spawn(); }"},
+            True,
+        ),
+        "GUI grouped composition import rejected": (
+            {"gui/form.rs": "use true_strike_application::{application, composition as wiring};"},
+            True,
+        ),
+        "GUI grouped alias test support import rejected": (
+            {"gui/form.rs": "use true_strike_application as app; use app::{application, test_support as fixtures};"},
+            True,
+        ),
+        "GUI re-exported shutdown capability rejected": (
+            {"gui/form.rs": "use crate::app_controller::actor::{AppControllerShutdownDependencies as Handles};"},
+            True,
+        ),
+        "GUI grouped application ports allowed": (
+            {"gui/form.rs": "use true_strike_application::{application, app_controller};"},
+            False,
+        ),
         "GUI production after test is checked": ({"gui/form.rs": '#[cfg(test)] fn fixture() {} const ID: &str = "shape_template_match";'}, True),
         "lifetime does not hide dependency": (
             {"domain.rs": "fn borrow<'a>(value: &'a crate::gui::View) -> &'a crate::gui::View { value }"},
