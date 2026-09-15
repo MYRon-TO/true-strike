@@ -130,8 +130,8 @@ cargo test --test production_workflow
 ```bash
 cargo test --lib shape::qualification
 cargo test --lib shape::qualification_runtime
-cargo check --example shape_qualification
-cargo check --example shape_report_check
+cargo check -p true-strike-tools --features shape-qualification --bin shape-qualification
+cargo check -p true-strike-tools --features shape-qualification --bin shape-report-check
 ```
 
 **验收条件：**

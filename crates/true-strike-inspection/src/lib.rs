@@ -14,6 +14,9 @@ mod inspection;
 mod inspection_plan;
 mod scheme_config;
 
+#[cfg(feature = "qualification-support")]
+pub mod diagnostics;
+
 /// Declarative inspection configuration and codec boundary.
 pub mod config {
     pub use crate::scheme_config::*;

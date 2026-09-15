@@ -13,6 +13,7 @@ import tempfile
 from typing import Iterable
 
 HEADER = ["target", "test_name", "specification"]
+WORKSPACE_ROOT = Path(__file__).resolve().parents[1]
 
 
 class VerificationError(Exception):
@@ -177,7 +178,11 @@ def main() -> int:
         else:
             if args.index is None:
                 parser.error("an index path is required")
-            count = verify(args.index, cargo=os.environ.get("CARGO", "cargo"))
+            count = verify(
+                args.index,
+                cargo=os.environ.get("CARGO", "cargo"),
+                cwd=WORKSPACE_ROOT,
+            )
             print(f"acceptance index verified: {count} entries")
     except VerificationError as error:
         print(f"acceptance index verification failed: {error}", file=sys.stderr)

@@ -34,7 +34,7 @@ ROI selection used tuning data only. The ordered candidates were insets 4, 8, 16
 
 ## Tuning results
 
-Command: `cargo run --release --example shape_qualification -- --group tuning`
+Command: `cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group tuning`
 
 | Sample | Expected / actual | Score | tx | ty | rotation | coverage | missing | extra | Decision |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |

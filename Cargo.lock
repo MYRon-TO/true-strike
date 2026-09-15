@@ -4173,29 +4173,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "true-strike"
-version = "0.1.0"
-dependencies = [
- "arc-swap",
- "base64",
- "crc32fast",
- "iced",
- "nokhwa",
- "rfd",
- "serde",
- "serde_json",
- "sha2",
- "tempfile",
- "tokio",
- "tracing",
- "true-strike-adapters",
- "true-strike-application",
- "true-strike-domain",
- "true-strike-inspection",
- "true-strike-vision",
-]
-
-[[package]]
 name = "true-strike-adapters"
 version = "0.1.0"
 dependencies = [
@@ -4271,7 +4248,17 @@ dependencies = [
 name = "true-strike-tools"
 version = "0.1.0"
 dependencies = [
+ "iced",
+ "nokhwa",
+ "serde",
+ "serde_json",
+ "sha2",
+ "tempfile",
+ "tokio",
+ "true-strike-adapters",
+ "true-strike-application",
  "true-strike-domain",
+ "true-strike-inspection",
  "true-strike-vision",
 ]
 

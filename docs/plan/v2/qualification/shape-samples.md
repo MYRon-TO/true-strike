@@ -9,7 +9,7 @@ Committed PGM files are deterministic synthetic inputs only. Extraction fixtures
 Reproduce the check with:
 
 ```bash
-cargo run --example shape_qualification -- --check-manifest tests/fixtures/shape/manifest.json
+cargo run -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-manifest tests/fixtures/shape/manifest.json
 ```
 
 ## Step 5 frozen sample sets

@@ -32,8 +32,7 @@ pub enum DistanceOutcome {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc(hidden)]
-pub enum DistanceCheckpoint {
+pub(crate) enum DistanceCheckpoint {
     ForwardRows,
     ReverseRows,
 }
@@ -47,8 +46,7 @@ pub fn distance_transform(
     distance_transform_with_hook(edges, width, height, cancellation, &mut |_| {})
 }
 
-#[doc(hidden)]
-pub fn distance_transform_with_hook(
+pub(crate) fn distance_transform_with_hook(
     edges: &[bool],
     width: usize,
     height: usize,

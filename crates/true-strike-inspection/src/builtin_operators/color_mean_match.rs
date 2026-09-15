@@ -65,7 +65,7 @@ pub struct ColorMeanMatchParameters {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum QualificationCheckpoint {
+pub(crate) enum QualificationCheckpoint {
     BeforeFirstPixel,
     FirstRowInProgress,
     MaximumRowWindow,
@@ -83,14 +83,16 @@ impl ColorMeanMatchExecutable {
         &self.parameters
     }
 
-    pub fn for_qualification(parameters: ColorMeanMatchParameters) -> Self {
+    #[cfg(any(test, feature = "qualification-support"))]
+    pub(crate) fn for_qualification(parameters: ColorMeanMatchParameters) -> Self {
         Self { parameters }
     }
 
     /// Runs the production algorithm while exposing deterministic qualification injection points.
     /// The callback is instrumentation only; cancellation is still observed solely at the
     /// production checkpoints.
-    pub fn execute_for_qualification(
+    #[cfg(any(test, feature = "qualification-support"))]
+    pub(crate) fn execute_for_qualification(
         &self,
         context: OperatorExecutionContext<'_>,
         hook: &mut dyn FnMut(QualificationCheckpoint),

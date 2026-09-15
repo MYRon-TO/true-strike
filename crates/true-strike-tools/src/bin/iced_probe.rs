@@ -4,7 +4,8 @@ use iced::futures::SinkExt;
 use iced::widget::{button, column, text};
 use iced::{Element, Subscription, Task};
 use std::time::Duration;
-use true_strike::runtime;
+use true_strike_application::runtime::{BlockingTaskError, BlockingTaskReport, run_blocking};
+use true_strike_tools as probe_runtime;
 
 #[derive(Default)]
 struct Probe {
@@ -35,15 +36,18 @@ enum BlockingStatus {
 enum Message {
     Latest(u64),
     Request,
-    RequestFinished(Result<u64, runtime::ReliableRequestError>),
+    RequestFinished(Result<u64, probe_runtime::ReliableRequestError>),
     StartBlocking,
-    BlockingFinished(Result<runtime::BlockingTaskReport<u64>, runtime::BlockingTaskError>),
+    BlockingFinished(Result<BlockingTaskReport<u64>, BlockingTaskError>),
 }
 
 fn latest_samples() -> impl iced::futures::Stream<Item = Message> {
     iced::stream::channel(1, async |mut output| {
-        let (sender, mut receiver) = runtime::latest_value_channel(0);
-        tokio::spawn(runtime::produce_samples(sender, Duration::from_millis(50)));
+        let (sender, mut receiver) = probe_runtime::latest_value_channel(0);
+        tokio::spawn(probe_runtime::produce_samples(
+            sender,
+            Duration::from_millis(50),
+        ));
         while receiver.changed().await.is_ok() {
             let value = *receiver.borrow_and_update();
             if output.send(Message::Latest(value)).await.is_err() {
@@ -58,7 +62,10 @@ fn update(probe: &mut Probe, message: Message) -> Task<Message> {
         Message::Latest(value) => probe.latest = value,
         Message::Request => {
             probe.request_status = RequestStatus::Waiting;
-            return Task::perform(runtime::reliable_request(73), Message::RequestFinished);
+            return Task::perform(
+                probe_runtime::reliable_request(73),
+                Message::RequestFinished,
+            );
         }
         Message::RequestFinished(Ok(value)) => {
             probe.request_status = RequestStatus::Received(value);
@@ -67,7 +74,7 @@ fn update(probe: &mut Probe, message: Message) -> Task<Message> {
         Message::StartBlocking => {
             probe.blocking_status = BlockingStatus::Running;
             return Task::perform(
-                runtime::run_blocking(|| {
+                run_blocking(|| {
                     std::thread::sleep(Duration::from_secs(3));
                     99
                 }),

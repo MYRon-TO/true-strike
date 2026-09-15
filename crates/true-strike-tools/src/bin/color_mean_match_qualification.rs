@@ -1,16 +1,18 @@
 use std::time::{Duration, Instant};
 
-use true_strike::config::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
-use true_strike::domain::frame::{Frame, Rgb8Image};
-use true_strike::domain::id::{FrameIdGenerator, StageId};
-use true_strike::domain::time::UtcTimestamp;
-use true_strike::inspection::cancellation::CancellationTrigger;
-use true_strike::inspection::operator::{
-    ArtifactProvider, OperatorExecutionContext, OperatorOutcome,
+use true_strike_domain::{
+    execution_contracts::{
+        ArtifactProvider, CancellationTrigger, OperatorExecutionContext, OperatorOutcome,
+    },
+    frame::{Frame, Rgb8Image},
+    geometry::NormalizedRoi,
+    id::{FrameIdGenerator, StageId},
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
+    time::UtcTimestamp,
 };
-use true_strike::scheme::operators::color_mean_match::{
-    ColorMeanMatchExecutable, ColorMeanMatchParameters, HsvTarget, HsvTolerance, NormalizedRoi,
-    QualificationCheckpoint,
+use true_strike_inspection::{
+    diagnostics::{ColorCheckpoint, execute_color_mean_match_with_checkpoints},
+    operators::color_mean_match::{ColorMeanMatchParameters, HsvTarget, HsvTolerance},
 };
 
 const SAMPLES: usize = 100;
@@ -28,7 +30,7 @@ fn main() {
         UtcTimestamp::new(0, 0).unwrap(),
         image,
     );
-    let executable = ColorMeanMatchExecutable::for_qualification(ColorMeanMatchParameters {
+    let parameters = ColorMeanMatchParameters {
         roi: NormalizedRoi {
             x: 0.0,
             y: 0.0,
@@ -45,7 +47,7 @@ fn main() {
             s: 1.0,
             v: 1.0,
         },
-    });
+    };
 
     println!("color_mean_match cancellation qualification");
     println!(
@@ -59,11 +61,11 @@ fn main() {
     );
 
     let points = [
-        QualificationCheckpoint::BeforeFirstPixel,
-        QualificationCheckpoint::FirstRowInProgress,
-        QualificationCheckpoint::MaximumRowWindow,
-        QualificationCheckpoint::AfterRgbMeans,
-        QualificationCheckpoint::BeforeStageOutput,
+        ColorCheckpoint::BeforeFirstPixel,
+        ColorCheckpoint::FirstRowInProgress,
+        ColorCheckpoint::MaximumRowWindow,
+        ColorCheckpoint::AfterRgbMeans,
+        ColorCheckpoint::BeforeStageOutput,
     ];
     let mut overall = Duration::ZERO;
     for point in points {
@@ -79,7 +81,8 @@ fn main() {
                     started = Some(Instant::now());
                 }
             };
-            let outcome = executable.execute_for_qualification(
+            let outcome = execute_color_mean_match_with_checkpoints(
+                parameters,
                 OperatorExecutionContext {
                     stage_id: &stage_id,
                     frame: Some(&frame),

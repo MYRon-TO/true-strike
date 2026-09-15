@@ -8,7 +8,11 @@ use std::process::Command;
 
 #[test]
 fn acceptance_index_names_tests_exposed_by_cargo() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("tools crate must be nested under workspace crates")
+        .to_owned();
     let output = Command::new("python3")
         .arg(root.join("scripts/verify_acceptance_index.py"))
         .arg(root.join("tests/acceptance/v1_tests.tsv"))

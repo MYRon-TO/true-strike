@@ -45,7 +45,7 @@ v4l2-ctl --device=/dev/video0 --all  # 若系统提供 v4l-utils
 当前用户必须对设备具有读写权限。通常通过发行版的 `video` 组或登录会话 ACL 授权；修改组成员后需要重新登录。不要用长期以 root 运行应用的方式绕过权限。摄像头探针只接受固定设备，并可重复执行：
 
 ```bash
-cargo run --example camera_probe -- /dev/video0
+cargo run -p true-strike-tools --features camera-probe --bin camera-probe -- /dev/video0
 ```
 
 探针会枚举模式、为每个候选检查 30 帧、转换为紧凑 RGB8，并将样本写到 `/tmp/true-strike-camera-probe.ppm`。实际设备资格验证结果见 `docs/plan/v1/exec/01-foundation-verification.md` 和 `data/camera.yaml`。
@@ -55,7 +55,7 @@ cargo run --example camera_probe -- /dev/video0
 阶段 5 的命令行验收工具使用正式 Latest Frame Store、Camera Actor 和固定 nokhwa 生产适配。它默认持续采集 10 分钟，以 500 ms 的慢节奏读取最新帧，报告 frame_id 跳跃和当前帧共享引用计数，测量停止耗时，并把最后一帧无损保存为 PPM：
 
 ```bash
-env -u LD_LIBRARY_PATH nix develop --command cargo run --example camera_stage5_verify
+env -u LD_LIBRARY_PATH nix develop --command cargo run -p true-strike-tools --features camera-verification --bin camera-verification
 ```
 
 `--duration-seconds N` 仅用于缩短本地冒烟运行，不能作为最终硬件验收记录；可用 `--output PATH` 更改默认输出 `/tmp/true-strike-camera-stage5-last.ppm`。最终验收需要用户顺序运行上述默认时长命令两次，并手工查看两次输出及保存图像，确认红、绿、蓝通道、图像方向、停止小于 10 秒，以及首次退出后设备可再次打开。该工具不启动 GUI，构建或自动测试也不会打开 `/dev/video0`；未执行的硬件和图像检查不得视为通过。
@@ -65,7 +65,7 @@ env -u LD_LIBRARY_PATH nix develop --command cargo run --example camera_stage5_v
 在 Wayland 图形会话的终端中运行：
 
 ```bash
-cargo run --example iced_tokio_probe
+cargo run -p true-strike-tools --features iced-probe --bin iced-probe
 cargo run --bin true-strike
 ```
 

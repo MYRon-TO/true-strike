@@ -3,6 +3,10 @@ name = "true-strike-vision"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+qualification-support = []
+
 [dependencies]
 base64.workspace = true
 crc32fast.workspace = true

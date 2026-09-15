@@ -3,6 +3,72 @@ name = "true-strike-tools"
 version.workspace = true
 edition.workspace = true
 
+[features]
+default = []
+shape-qualification = [
+    "dep:serde",
+    "dep:serde_json",
+    "dep:sha2",
+    "dep:true-strike-domain",
+    "dep:true-strike-vision",
+    "true-strike-vision/qualification-support",
+]
+color-qualification = [
+    "dep:true-strike-domain",
+    "dep:true-strike-inspection",
+    "true-strike-inspection/qualification-support",
+]
+camera-probe = ["dep:nokhwa"]
+iced-probe = ["dep:iced", "dep:true-strike-application"]
+camera-verification = [
+    "dep:true-strike-adapters",
+    "dep:true-strike-application",
+    "dep:true-strike-domain",
+]
+
 [dependencies]
+iced = { workspace = true, optional = true }
+nokhwa = { workspace = true, optional = true }
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+tokio.workspace = true
+true-strike-adapters = { workspace = true, optional = true }
+true-strike-application = { workspace = true, optional = true }
+true-strike-domain = { workspace = true, optional = true }
+true-strike-inspection = { workspace = true, optional = true }
+true-strike-vision = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
 true-strike-domain.workspace = true
-true-strike-vision.workspace = true
+
+[[bin]]
+name = "shape-qualification"
+path = "src/bin/shape_qualification.rs"
+required-features = ["shape-qualification"]
+
+[[bin]]
+name = "shape-report-check"
+path = "src/bin/shape_report_check.rs"
+required-features = ["shape-qualification"]
+
+[[bin]]
+name = "color-qualification"
+path = "src/bin/color_mean_match_qualification.rs"
+required-features = ["color-qualification"]
+
+[[bin]]
+name = "camera-probe"
+path = "src/bin/camera_probe.rs"
+required-features = ["camera-probe"]
+
+[[bin]]
+name = "iced-probe"
+path = "src/bin/iced_probe.rs"
+required-features = ["iced-probe"]
+
+[[bin]]
+name = "camera-verification"
+path = "src/bin/camera_verification.rs"
+required-features = ["camera-verification"]

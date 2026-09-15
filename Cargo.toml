@@ -1,6 +1,5 @@
 [workspace]
 members = [
-    ".",
     "crates/true-strike-domain",
     "crates/true-strike-vision",
     "crates/true-strike-inspection",
@@ -40,30 +39,3 @@ true-strike-domain = { path = "crates/true-strike-domain" }
 true-strike-gui = { path = "crates/true-strike-gui" }
 true-strike-inspection = { path = "crates/true-strike-inspection" }
 true-strike-vision = { path = "crates/true-strike-vision" }
-
-[package]
-name = "true-strike"
-version.workspace = true
-edition.workspace = true
-
-[dependencies]
-arc-swap.workspace = true
-iced.workspace = true
-nokhwa.workspace = true
-rfd.workspace = true
-serde.workspace = true
-serde_json.workspace = true
-sha2.workspace = true
-tokio.workspace = true
-tracing.workspace = true
-true-strike-adapters.workspace = true
-true-strike-domain.workspace = true
-true-strike-application.workspace = true
-true-strike-inspection.workspace = true
-true-strike-vision.workspace = true
-
-[dev-dependencies]
-base64.workspace = true
-crc32fast.workspace = true
-tempfile.workspace = true
-true-strike-application = { workspace = true, features = ["test-support"] }

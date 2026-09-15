@@ -281,8 +281,8 @@ cargo clippy --all-targets --all-features -- -D warnings
 cargo fmt --check
 cargo test --lib scheme::registry
 cargo test --lib scheme::operators::color_mean_match
-cargo build --release --example color_mean_match_qualification
-cargo run --release --example color_mean_match_qualification
+cargo build --release -p true-strike-tools --features color-qualification --bin color-qualification
+cargo run --release -p true-strike-tools --features color-qualification --bin color-qualification
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 

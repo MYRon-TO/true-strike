@@ -132,8 +132,7 @@ pub(crate) struct RasterizedEdges {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-#[doc(hidden)]
-pub enum PreprocessCheckpoint {
+pub(crate) enum PreprocessCheckpoint {
     RoiRows,
     HorizontalSmoothRows,
     VerticalSmoothRows,
@@ -151,8 +150,7 @@ pub fn extract_shape_template(
     extract_shape_template_with_hook(frame, roi, thresholds, cancellation, &mut |_| {})
 }
 
-#[doc(hidden)]
-pub fn extract_shape_template_with_hook(
+pub(crate) fn extract_shape_template_with_hook(
     frame: &Frame,
     roi: NormalizedRoi,
     thresholds: EdgeThresholds,

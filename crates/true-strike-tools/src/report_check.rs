@@ -1,15 +1,17 @@
 use std::fs;
 
-use sha2::{Digest, Sha256};
-use true_strike::shape::{
-    codec::MAX_TEMPLATE_PARAMETER_ENCODED_LEN,
-    matching::{EXTRA_EDGE_SCORE_COEFFICIENT, MatchParameters},
-    preprocess::EdgeThresholds,
+use crate::{
     qualification::{
         QUALIFICATION_EXECUTIONS_CONSUMED_ERROR, SampleGroup, SampleManifest,
         group_execution_allowed,
     },
     qualification_runtime::{MAX_ROTATION_DEG, MAX_TRANSLATION, resource_bytes},
+};
+use sha2::{Digest, Sha256};
+use true_strike_vision::{
+    codec::MAX_TEMPLATE_PARAMETER_ENCODED_LEN,
+    matching::{EXTRA_EDGE_SCORE_COEFFICIENT, MatchParameters},
+    preprocess::EdgeThresholds,
 };
 
 const SYNTHETIC_MANIFEST: &str = "tests/fixtures/shape/manifest.json";
@@ -20,19 +22,10 @@ const SAMPLE_REPORT: &str = "docs/plan/v2/qualification/shape-samples.md";
 const LEGACY_SYNTHETIC_MANIFEST_SHA256: &str =
     "d5150730d7b3e9bed90e4998b8549c1e960968517388bf060d8f2bf8f3efe56b";
 
-// Cargo treats every top-level examples file as a standalone target as well as this file being
-// reused by shape_qualification.
-#[allow(dead_code)]
-fn main() {
-    if let Err(error) = check_reports() {
-        eprintln!("shape qualification failed: {error}");
-        std::process::exit(1);
-    }
-}
-
 pub fn check_reports() -> Result<(), String> {
-    let synthetic = read(SYNTHETIC_MANIFEST)?;
-    let local = fs::read(LOCAL_MANIFEST).map_err(|error| {
+    let root = workspace_root();
+    let synthetic = read(&root, SYNTHETIC_MANIFEST)?;
+    let local = fs::read(root.join(LOCAL_MANIFEST)).map_err(|error| {
         format!(
             "required ignored qualification manifest is missing or unreadable: {LOCAL_MANIFEST}: {error}"
         )
@@ -44,9 +37,9 @@ pub fn check_reports() -> Result<(), String> {
 
     check_groups_and_references(&synthetic_manifest, &local_manifest)?;
 
-    let tuning = read_text(TUNING_REPORT)?;
-    let qualification = read_text(QUALIFICATION_REPORT)?;
-    let samples = read_text(SAMPLE_REPORT)?;
+    let tuning = read_text(&root, TUNING_REPORT)?;
+    let qualification = read_text(&root, QUALIFICATION_REPORT)?;
+    let samples = read_text(&root, SAMPLE_REPORT)?;
     require_contains(TUNING_REPORT, &tuning, LEGACY_SYNTHETIC_MANIFEST_SHA256)?;
     require_contains(TUNING_REPORT, &tuning, &local_hash)?;
     require_contains(SAMPLE_REPORT, &samples, &synthetic_hash)?;
@@ -63,12 +56,20 @@ pub fn check_reports() -> Result<(), String> {
     Ok(())
 }
 
-fn read(path: &str) -> Result<Vec<u8>, String> {
-    fs::read(path).map_err(|error| format!("cannot read {path}: {error}"))
+fn workspace_root() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(std::path::Path::parent)
+        .expect("tools crate must be nested under workspace crates")
+        .to_owned()
 }
 
-fn read_text(path: &str) -> Result<String, String> {
-    fs::read_to_string(path).map_err(|error| format!("cannot read {path}: {error}"))
+fn read(root: &std::path::Path, path: &str) -> Result<Vec<u8>, String> {
+    fs::read(root.join(path)).map_err(|error| format!("cannot read {path}: {error}"))
+}
+
+fn read_text(root: &std::path::Path, path: &str) -> Result<String, String> {
+    fs::read_to_string(root.join(path)).map_err(|error| format!("cannot read {path}: {error}"))
 }
 
 fn hash(bytes: &[u8]) -> String {

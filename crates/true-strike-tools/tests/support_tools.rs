@@ -54,7 +54,7 @@ async fn manual_completion_controls_confirmation_and_channel_close() {
 async fn manual_deadline_does_not_complete_before_monotonic_deadline() {
     use std::time::Duration;
 
-    use true_strike::domain::time::{DeadlineTimer, ManualTimeDriver, MonotonicClock};
+    use true_strike_domain::time::{DeadlineTimer, ManualTimeDriver, MonotonicClock};
 
     let time = ManualTimeDriver::new();
     let deadline = time.now().checked_add(Duration::from_secs(5)).unwrap();

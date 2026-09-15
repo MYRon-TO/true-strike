@@ -303,7 +303,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 ```bash
 cargo fmt --check
 cargo test --lib camera::nokhwa_adapter
-cargo check --example camera_probe
+cargo check -p true-strike-tools --features camera-probe --bin camera-probe
 cargo clippy --all-targets --all-features -- -D warnings
 ```
 
@@ -387,8 +387,8 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 ```bash
 cargo fmt --check
-cargo check --example camera_stage5_verify
-cargo clippy --example camera_stage5_verify --all-features -- -D warnings
+cargo check -p true-strike-tools --features camera-verification --bin camera-verification
+cargo clippy -p true-strike-tools --features camera-verification --bin camera-verification -- -D warnings
 cargo test --lib camera
 ```
 
@@ -415,7 +415,7 @@ cargo test --lib camera
 1. 主智能体必须先联系用户，请用户在目标 Wayland/摄像头环境顺序执行两次：
 
 ```bash
-env -u LD_LIBRARY_PATH nix develop --command cargo run --example camera_stage5_verify
+env -u LD_LIBRARY_PATH nix develop --command cargo run -p true-strike-tools --features camera-verification --bin camera-verification
 ```
 
 2. 用户必须返回两次运行的完整输出，并手工查看保存图像，确认已知红、绿、蓝目标通道正确、图像方向正确。若涉及 GUI 窗口或 GUI 预览，必须由用户手工测试；本阶段默认不启动 GUI。

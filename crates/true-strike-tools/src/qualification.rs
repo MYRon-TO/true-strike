@@ -434,7 +434,11 @@ mod tests {
 
     #[test]
     fn committed_manifest_covers_and_hashes_every_synthetic_fixture() {
-        let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/shape");
+        let fixture_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .parent()
+            .and_then(Path::parent)
+            .expect("tools crate must be nested under workspace crates")
+            .join("tests/fixtures/shape");
         let manifest_path = fixture_dir.join("manifest.json");
         let report = check_manifest(&manifest_path).unwrap();
         let manifest: SampleManifest =

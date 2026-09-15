@@ -6,22 +6,23 @@ use std::{
 
 use sha2::{Digest, Sha256};
 
-use true_strike::{
-    domain::{frame::Frame, geometry::NormalizedRoi, id::FrameIdGenerator, time::UtcTimestamp},
-    shape::{
-        matching::{MatchParameters, MatchingOutcome, match_shape_template},
-        netpbm::{parse_netpbm, read_netpbm},
-        preprocess::{EdgeThresholds, ExtractionOutcome, extract_shape_template},
-        qualification::{
-            ExpectedClassification, QUALIFICATION_EXECUTIONS_CONSUMED_ERROR, Sample, SampleGroup,
-            check_manifest, group_execution_allowed, load_manifest_for_group,
-            tuning_roi_candidate_is_valid,
-        },
-        qualification_runtime::{measure_cancellation, resource_bytes, run_max_workload},
-    },
+use true_strike_domain::{
+    frame::Frame, geometry::NormalizedRoi, id::FrameIdGenerator, time::UtcTimestamp,
 };
-
-mod shape_report_check;
+use true_strike_tools::{
+    qualification::{
+        ExpectedClassification, QUALIFICATION_EXECUTIONS_CONSUMED_ERROR, Sample, SampleGroup,
+        check_manifest, group_execution_allowed, load_manifest_for_group,
+        tuning_roi_candidate_is_valid,
+    },
+    qualification_runtime::{measure_cancellation, resource_bytes, run_max_workload},
+};
+use true_strike_vision::{
+    matching::{MatchParameters, MatchingOutcome, match_shape_template},
+    netpbm::{parse_netpbm, read_netpbm},
+    preprocess::{EdgeThresholds, ExtractionError, ExtractionOutcome, extract_shape_template},
+    template::ShapeTemplate,
+};
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -40,7 +41,7 @@ fn main() {
         }
         [flag] if flag == "--max-workload" => run_max_workload_cli(),
         [flag] if flag == "--cancellation" => run_cancellation_cli(),
-        [flag] if flag == "--check-reports" => shape_report_check::check_reports(),
+        [flag] if flag == "--check-reports" => true_strike_tools::report_check::check_reports(),
         _ => Err(
             "usage: shape_qualification (--check-manifest <path> | --group synthetic|tuning | --max-workload | --cancellation | --check-reports)"
                 .into(),
@@ -153,7 +154,7 @@ fn classify_sample(
     frame: &Frame,
     sample: &Sample,
     roi: NormalizedRoi,
-    template: &true_strike::shape::template::ShapeTemplate,
+    template: &ShapeTemplate,
     thresholds: EdgeThresholds,
 ) -> Result<(ExpectedClassification, String), String> {
     if matches!(
@@ -198,10 +199,7 @@ fn classify_sample(
     }
 }
 
-fn classification_for_error(
-    error: true_strike::shape::preprocess::ExtractionError,
-) -> Result<ExpectedClassification, String> {
-    use true_strike::shape::preprocess::ExtractionError;
+fn classification_for_error(error: ExtractionError) -> Result<ExpectedClassification, String> {
     match error {
         ExtractionError::NoEdges => Ok(ExpectedClassification::ExtractionNoEdges),
         ExtractionError::TooFewEdges => Ok(ExpectedClassification::ExtractionTooFewEdges),

@@ -10,14 +10,14 @@ use std::{
 };
 use true_strike_adapters::V4lCameraFactory;
 
-use true_strike::{
+use true_strike_application::{
     camera::{
         CameraActorProjection, OpenCameraResponse, StopCameraResponse, actor::spawn_camera_actor,
     },
     config::CAMERA_STOP_DEADLINE,
-    domain::{id::FrameIdGenerator, time::SystemUtcClock},
     frame_store::{LatestFrameReader, latest_frame_store},
 };
+use true_strike_domain::{frame::Frame, id::FrameIdGenerator, time::SystemUtcClock};
 
 const DEFAULT_DURATION: Duration = Duration::from_secs(10 * 60);
 const READ_INTERVAL: Duration = Duration::from_millis(500);
@@ -58,7 +58,7 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, Stri
             }
             "--help" | "-h" => {
                 return Err(format!(
-                    "usage: camera_stage5_verify [--duration-seconds N] [--output PATH]\n\
+                    "usage: camera-verification [--duration-seconds N] [--output PATH]\n\
                      default duration: {} seconds; default output: {DEFAULT_OUTPUT}",
                     DEFAULT_DURATION.as_secs()
                 ));
@@ -162,15 +162,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
-fn require_latest(
-    reader: &LatestFrameReader,
-) -> io::Result<Arc<true_strike::domain::frame::Frame>> {
+fn require_latest(reader: &LatestFrameReader) -> io::Result<Arc<Frame>> {
     reader
         .latest()
         .ok_or_else(|| io::Error::other("no frame was published during the capture interval"))
 }
 
-fn write_ppm(path: &PathBuf, frame: &true_strike::domain::frame::Frame) -> io::Result<()> {
+fn write_ppm(path: &PathBuf, frame: &Frame) -> io::Result<()> {
     let mut output = BufWriter::new(File::create(path)?);
     writeln!(
         output,

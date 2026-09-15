@@ -181,11 +181,11 @@ cargo clippy --all-targets --all-features -- -D warnings
 **验证**
 
 ```bash
-cargo run --example camera_probe -- /dev/video0
-cargo run --example camera_probe -- /dev/video0
-cargo run --example camera_probe -- /dev/video0
-cargo check --example camera_probe
-cargo clippy --example camera_probe --all-features -- -D warnings
+cargo run -p true-strike-tools --features camera-probe --bin camera-probe -- /dev/video0
+cargo run -p true-strike-tools --features camera-probe --bin camera-probe -- /dev/video0
+cargo run -p true-strike-tools --features camera-probe --bin camera-probe -- /dev/video0
+cargo check -p true-strike-tools --features camera-probe --bin camera-probe
+cargo clippy -p true-strike-tools --features camera-probe --bin camera-probe -- -D warnings
 ```
 
 **手工检查**
@@ -267,7 +267,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 ```bash
 cargo test --lib runtime::
-cargo check --example iced_tokio_probe
+cargo check -p true-strike-tools --features iced-probe --bin iced-probe
 cargo check --bin true-strike
 cargo clippy --all-targets --all-features -- -D warnings
 ```
@@ -275,7 +275,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 **手工验证**
 
 ```bash
-cargo run --example iced_tokio_probe
+cargo run -p true-strike-tools --features iced-probe --bin iced-probe
 cargo run --bin true-strike
 ```
 

@@ -312,7 +312,7 @@ cargo clippy --all-targets --all-features -- -D warnings
 
 ```bash
 cargo test shape::qualification
-cargo run --example shape_qualification -- --check-manifest tests/fixtures/shape/manifest.json
+cargo run -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-manifest tests/fixtures/shape/manifest.json
 cargo tree
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
@@ -477,8 +477,8 @@ git diff --check
 **验证**：
 
 ```bash
-cargo run --release --example shape_qualification -- --group synthetic
-cargo run --release --example shape_qualification -- --group tuning
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group synthetic
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group tuning
 cargo test shape
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
@@ -512,9 +512,9 @@ git diff --check
 **验证**：
 
 ```bash
-cargo run --release --example shape_qualification -- --group qualification
-cargo run --release --example shape_qualification -- --max-workload
-cargo run --release --example shape_qualification -- --cancellation
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group qualification
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --max-workload
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --cancellation
 cargo test shape
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
@@ -589,7 +589,7 @@ git diff --check
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 git diff --check
 git status --short
 ```

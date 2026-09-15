@@ -7,6 +7,7 @@ import argparse
 import re
 import sys
 import tempfile
+import tomllib
 from pathlib import Path
 
 # This is the module form of the Cargo dependency table approved for phase 7.
@@ -21,6 +22,53 @@ ALLOWED = {
     "bin": {"domain", "application", "adapters", "authoring_adapters", "inspection", "gui"},
     "tools": {"domain", "vision", "inspection", "application", "adapters", "gui", "bin"},
 }
+
+WORKSPACE_PACKAGES = {
+    "true-strike-domain",
+    "true-strike-vision",
+    "true-strike-inspection",
+    "true-strike-application",
+    "true-strike-adapters",
+    "true-strike-gui",
+    "true-strike-bin",
+    "true-strike-tools",
+}
+PRODUCTION_PACKAGES = WORKSPACE_PACKAGES - {"true-strike-tools"}
+
+
+def workspace_manifest_errors(root: Path) -> list[str]:
+    manifest_path = root / "Cargo.toml"
+    if not manifest_path.is_file():
+        return []
+    manifest = tomllib.loads(manifest_path.read_text(encoding="utf-8"))
+    errors = []
+    if "package" in manifest:
+        errors.append("Cargo.toml: workspace root must be virtual")
+    members = manifest.get("workspace", {}).get("members", [])
+    names = set()
+    for member in members:
+        package_manifest = root / member / "Cargo.toml"
+        try:
+            package = tomllib.loads(package_manifest.read_text(encoding="utf-8"))["package"]
+            names.add(package["name"])
+        except (OSError, KeyError, tomllib.TOMLDecodeError) as error:
+            errors.append(f"{member}/Cargo.toml: invalid workspace package: {error}")
+    if names != WORKSPACE_PACKAGES or len(members) != 8:
+        errors.append(f"Cargo.toml: workspace must contain exactly the approved 8 packages, got {sorted(names)}")
+    for member in members:
+        package_manifest = root / member / "Cargo.toml"
+        if not package_manifest.is_file():
+            continue
+        parsed = tomllib.loads(package_manifest.read_text(encoding="utf-8"))
+        package = parsed.get("package", {})
+        if package.get("name") not in PRODUCTION_PACKAGES:
+            continue
+        for dependency, specification in parsed.get("dependencies", {}).items():
+            if isinstance(specification, dict) and "qualification-support" in specification.get("features", []):
+                errors.append(
+                    f"{member}/Cargo.toml: production dependency {dependency} must not enable qualification-support"
+                )
+    return errors
 
 MODULE_GROUP = {
     "adapters": "adapters",
@@ -428,9 +476,7 @@ def check(root: Path) -> list[str]:
             Path("crates/true-strike-tools/src"),
         ),
     ]
-    errors: list[str] = []
-    if not source_sets[0][0].is_dir():
-        return [f"source directory does not exist: {source_sets[0][0]}"]
+    errors: list[str] = workspace_manifest_errors(root)
     for src, forced_owner, forced_module, display_prefix in source_sets:
         if not src.is_dir():
             continue

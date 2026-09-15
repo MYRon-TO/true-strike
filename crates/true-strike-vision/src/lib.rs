@@ -1,6 +1,8 @@
 //! Production shape-template codecs and vision algorithms.
 
 pub mod codec;
+#[cfg(feature = "qualification-support")]
+pub mod diagnostics;
 pub mod distance;
 pub mod matching;
 pub mod netpbm;

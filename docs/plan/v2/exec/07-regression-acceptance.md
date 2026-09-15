@@ -44,7 +44,7 @@
 1. 不得运行、恢复、复制或绕过：
 
 ```bash
-cargo run --release --example shape_qualification -- --group qualification
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group qualification
 ```
 
 2. 阶段 7 使用以下证据组合：
@@ -166,7 +166,7 @@ git status --short --branch
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 nix build .#true-strike
 git diff --check
 ```
@@ -305,11 +305,11 @@ git diff --check
 cargo test color
 cargo test shape
 cargo test --test inspection_core
-cargo run --release --example shape_qualification -- --group synthetic
-cargo run --release --example shape_qualification -- --group tuning
-cargo run --release --example shape_qualification -- --max-workload
-cargo run --release --example shape_qualification -- --cancellation
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group synthetic
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group tuning
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --max-workload
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --cancellation
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 git diff --check
@@ -470,11 +470,11 @@ git diff --check
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --group synthetic
-cargo run --release --example shape_qualification -- --group tuning
-cargo run --release --example shape_qualification -- --max-workload
-cargo run --release --example shape_qualification -- --cancellation
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group synthetic
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group tuning
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --max-workload
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --cancellation
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 nix build .#true-strike
 git diff --check
 git status --short
@@ -555,7 +555,7 @@ Reviewer 结论仅作为建议。监督者验证 material finding 后执行接�
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 nix build .#true-strike
 git diff --check
 git status --short

@@ -167,7 +167,7 @@ git status --short --branch
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 ```
 
 要求：
@@ -569,7 +569,7 @@ git diff --check
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 cargo test --all-targets --all-features
-cargo run --release --example shape_qualification -- --check-reports
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 git diff --check
 git status --short
 ```

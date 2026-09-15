@@ -15,7 +15,7 @@
 Command (executed exactly once):
 
 ```bash
-cargo run --release --example shape_qualification -- --group qualification
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group qualification
 ```
 
 | ID | Expected / actual | tx, ty, rotation | score | coverage | missing | extra | ms | result |
@@ -34,7 +34,7 @@ Before this retry, synthetic and tuning regressions both passed with the revised
 Command:
 
 ```bash
-cargo run --release --example shape_qualification -- --group qualification
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --group qualification
 ```
 
 | ID | Expected / actual | tx, ty, rotation | score | coverage | missing | extra | ms | result |
@@ -75,9 +75,9 @@ No reference industrial PC environment or output was supplied. After the local c
 
 ```bash
 # qualification executions consumed; do not rerun (the CLI entry is permanently closed)
-cargo run --release --example shape_qualification -- --max-workload
-cargo run --release --example shape_qualification -- --cancellation
-cargo test shape
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --max-workload
+cargo run --release -p true-strike-tools --features shape-qualification --bin shape-qualification -- --cancellation
+cargo test -p true-strike-vision && cargo test -p true-strike-tools --all-features --lib
 cargo fmt --check
 cargo clippy --all-targets --all-features -- -D warnings
 git diff --check

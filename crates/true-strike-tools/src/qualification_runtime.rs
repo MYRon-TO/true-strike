@@ -2,26 +2,22 @@
 
 use std::time::{Duration, Instant};
 
-use crate::{
-    domain::{
-        frame::{Frame, Rgb8Image},
-        geometry::NormalizedRoi,
-        id::FrameIdGenerator,
-        limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
-        time::UtcTimestamp,
-    },
+use true_strike_domain::{
     execution_contracts::CancellationTrigger,
+    frame::{Frame, Rgb8Image},
+    geometry::NormalizedRoi,
+    id::FrameIdGenerator,
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
+    time::UtcTimestamp,
 };
-
-use super::{
-    distance::{DistanceCheckpoint, DistanceOutcome, distance_transform_with_hook},
-    matching::{
-        MatchParameters, MatchingCheckpoint, MatchingOutcome, match_shape_template,
-        match_shape_template_with_hook,
+use true_strike_vision::{
+    diagnostics::{
+        Checkpoint, distance_transform_with_checkpoints, extract_shape_template_with_checkpoints,
+        match_shape_template_with_checkpoints,
     },
-    preprocess::{
-        EdgeThresholds, ExtractionOutcome, PreprocessCheckpoint, extract_shape_template_with_hook,
-    },
+    distance::DistanceOutcome,
+    matching::{MatchParameters, MatchingOutcome, match_shape_template},
+    preprocess::{EdgeThresholds, ExtractionOutcome},
     template::{EdgePoint, MAX_EDGE_POINTS, ShapeTemplate},
 };
 
@@ -94,16 +90,16 @@ pub fn measure_cancellation() -> Result<Vec<(&'static str, Duration)>, String> {
     let (frame, template) = maximum_fixture()?;
     let mut results = Vec::new();
     for target in [
-        PreprocessCheckpoint::RoiRows,
-        PreprocessCheckpoint::HorizontalSmoothRows,
-        PreprocessCheckpoint::VerticalSmoothRows,
-        PreprocessCheckpoint::SobelNmsRows,
-        PreprocessCheckpoint::HysteresisQueue,
-        PreprocessCheckpoint::BeforeTemplate,
+        Checkpoint::RoiRows,
+        Checkpoint::HorizontalSmoothRows,
+        Checkpoint::VerticalSmoothRows,
+        Checkpoint::SobelNmsRows,
+        Checkpoint::HysteresisQueue,
+        Checkpoint::BeforeTemplate,
     ] {
         let (trigger, observer) = CancellationTrigger::new();
         let mut injected = None;
-        let outcome = extract_shape_template_with_hook(
+        let outcome = extract_shape_template_with_checkpoints(
             &frame,
             full_roi(),
             EdgeThresholds::default(),
@@ -127,12 +123,12 @@ pub fn measure_cancellation() -> Result<Vec<(&'static str, Duration)>, String> {
     }
     let edges = vec![false; MAX_WORKLOAD_WIDTH * MAX_WORKLOAD_HEIGHT];
     for target in [
-        DistanceCheckpoint::ForwardRows,
-        DistanceCheckpoint::ReverseRows,
+        Checkpoint::DistanceForwardRows,
+        Checkpoint::DistanceReverseRows,
     ] {
         let (trigger, observer) = CancellationTrigger::new();
         let mut injected = None;
-        let outcome = distance_transform_with_hook(
+        let outcome = distance_transform_with_checkpoints(
             &edges,
             MAX_WORKLOAD_WIDTH,
             MAX_WORKLOAD_HEIGHT,
@@ -153,13 +149,13 @@ pub fn measure_cancellation() -> Result<Vec<(&'static str, Duration)>, String> {
         ));
     }
     for target in [
-        MatchingCheckpoint::SearchCandidates,
-        MatchingCheckpoint::ReverseCandidate,
-        MatchingCheckpoint::BeforeOutput,
+        Checkpoint::SearchCandidates,
+        Checkpoint::ReverseCandidate,
+        Checkpoint::BeforeOutput,
     ] {
         let (trigger, observer) = CancellationTrigger::new();
         let mut injected = None;
-        let outcome = match_shape_template_with_hook(
+        let outcome = match_shape_template_with_checkpoints(
             &frame,
             full_roi(),
             &template,
@@ -233,27 +229,30 @@ const fn full_roi() -> NormalizedRoi {
         height: 1.0,
     }
 }
-const fn preprocess_name(v: PreprocessCheckpoint) -> &'static str {
+fn preprocess_name(v: Checkpoint) -> &'static str {
     match v {
-        PreprocessCheckpoint::RoiRows => "roi_rows",
-        PreprocessCheckpoint::HorizontalSmoothRows => "horizontal_smooth",
-        PreprocessCheckpoint::VerticalSmoothRows => "vertical_smooth",
-        PreprocessCheckpoint::SobelNmsRows => "sobel_nms",
-        PreprocessCheckpoint::HysteresisQueue => "hysteresis",
-        PreprocessCheckpoint::BeforeTemplate => "before_template",
+        Checkpoint::RoiRows => "roi_rows",
+        Checkpoint::HorizontalSmoothRows => "horizontal_smooth",
+        Checkpoint::VerticalSmoothRows => "vertical_smooth",
+        Checkpoint::SobelNmsRows => "sobel_nms",
+        Checkpoint::HysteresisQueue => "hysteresis",
+        Checkpoint::BeforeTemplate => "before_template",
+        _ => unreachable!("non-preprocess checkpoint"),
     }
 }
-const fn distance_name(v: DistanceCheckpoint) -> &'static str {
+fn distance_name(v: Checkpoint) -> &'static str {
     match v {
-        DistanceCheckpoint::ForwardRows => "distance_forward",
-        DistanceCheckpoint::ReverseRows => "distance_reverse",
+        Checkpoint::DistanceForwardRows => "distance_forward",
+        Checkpoint::DistanceReverseRows => "distance_reverse",
+        _ => unreachable!("non-distance checkpoint"),
     }
 }
-const fn matching_name(v: MatchingCheckpoint) -> &'static str {
+fn matching_name(v: Checkpoint) -> &'static str {
     match v {
-        MatchingCheckpoint::SearchCandidates => "search_batch",
-        MatchingCheckpoint::ReverseCandidate => "reverse_candidate",
-        MatchingCheckpoint::BeforeOutput => "before_output",
+        Checkpoint::SearchCandidates => "search_batch",
+        Checkpoint::ReverseCandidate => "reverse_candidate",
+        Checkpoint::BeforeOutput => "before_output",
+        _ => unreachable!("non-matching checkpoint"),
     }
 }
 
