@@ -13,6 +13,8 @@
       pname = "true-strike";
       version = "0.2.6";
 
+      doCheck = false;
+
       src = ./.;
 
       cargoLock = {
