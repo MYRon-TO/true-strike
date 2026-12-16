@@ -3,6 +3,10 @@ name = "true-strike-bin"
 version.workspace = true
 edition.workspace = true
 
+[[bin]]
+name = "true-strike"
+path = "src/main.rs"
+
 [features]
 default = []
 test-support = ["true-strike-application/test-support", "true-strike-gui/test-support"]

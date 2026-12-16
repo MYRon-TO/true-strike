@@ -13,7 +13,6 @@
       pname = "true-strike";
       version = "0.2.6";
 
-      doCheck = false;
 
       src = ./.;
 
@@ -25,6 +24,7 @@
         makeWrapper
         pkg-config
         cmake
+        python3
 
         rustPlatform.bindgenHook
       ];
