@@ -1,10 +1,10 @@
 //! Production Video4Linux camera adapter.
 
-use std::io;
+use std::{collections::HashSet, io, path::Path};
 
 use image::ImageFormat;
 use v4l::{
-    Device, FourCC,
+    Device, Format, FourCC, Fraction,
     buffer::Type,
     capability::Flags,
     context,
@@ -23,7 +23,8 @@ use true_strike_domain::time::UtcClock;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-const FRAME_RATE: u32 = 30;
+const FRAME_RATE: u32 = 10;
+const BUFFER_COUNT: u32 = 4;
 const MAX_LOGGED_DEVICES: usize = 16;
 fn mjpeg() -> FourCC {
     FourCC::new(b"MJPG")
@@ -46,32 +47,111 @@ pub type NokhwaCameraFactory = V4lCameraFactory;
 fn supports_video_streaming(flags: Flags) -> bool {
     flags.contains(Flags::VIDEO_CAPTURE | Flags::STREAMING)
 }
+
+fn video_index(path: &Path) -> Option<u32> {
+    let suffix = path.to_str()?.strip_prefix("/dev/video")?;
+    if !suffix.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    suffix.parse().ok()
+}
+
+fn open_selected(
+    device_id: &str,
+    open: impl FnOnce(&str) -> io::Result<Device>,
+) -> Result<Device, CameraOpenError> {
+    if video_index(Path::new(device_id)).is_none() {
+        return Err(CameraOpenError::DeviceNotFound);
+    }
+    open(device_id).map_err(|error| classify_initialization_error(error, "open_device"))
+}
+
+fn distinct_devices(
+    mut candidates: Vec<(u32, Option<String>, CameraDeviceSummary)>,
+) -> Vec<CameraDeviceSummary> {
+    candidates.sort_by_key(|(index, _, _)| *index);
+    let mut seen = HashSet::new();
+    candidates
+        .into_iter()
+        .filter_map(|(_, location, summary)| {
+            location
+                .is_none_or(|key| seen.insert(key))
+                .then_some(summary)
+        })
+        .collect()
+}
+
+fn verify_format(format: &Format) -> Result<(), CameraOpenError> {
+    if format.width != WIDTH || format.height != HEIGHT || format.fourcc != mjpeg() {
+        tracing::debug!(?format, "camera negotiated an unsupported format");
+        return Err(CameraOpenError::UnsupportedMode);
+    }
+    Ok(())
+}
+
+fn verify_interval(interval: Fraction) -> Result<(), CameraOpenError> {
+    if interval.numerator == 0
+        || u64::from(interval.numerator) * u64::from(FRAME_RATE) != u64::from(interval.denominator)
+    {
+        tracing::debug!(?interval, "camera negotiated an unsupported frame interval");
+        return Err(CameraOpenError::UnsupportedMode);
+    }
+    Ok(())
+}
+
+fn prime_buffers(mut queue: impl FnMut(usize) -> io::Result<()>) -> Result<(), CameraOpenError> {
+    // v4l 0.14's first next() after explicit start() queues index 0 itself.
+    for index in 1..BUFFER_COUNT as usize {
+        if let Err(error) = queue(index) {
+            // REQBUFS may grant fewer buffers than requested. Require at least one queued.
+            if index > 1 && error.raw_os_error() == Some(libc::EINVAL) {
+                break;
+            }
+            return Err(classify_initialization_error(error, "queue_buffer"));
+        }
+    }
+    Ok(())
+}
+
 impl CameraDeviceFactory for V4lCameraFactory {
     fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
-        let mut devices: Vec<_> = context::enum_devices()
+        let candidates = context::enum_devices()
             .into_iter()
-            .filter(|node| {
+            .filter_map(|node| {
                 let path = node.path();
-                match Device::with_path(path).and_then(|device| device.query_caps()) {
-                    Ok(caps) => supports_video_streaming(caps.capabilities),
-                    Err(error) => {
+                let index = video_index(path)?;
+                let caps = Device::with_path(path)
+                    .and_then(|device| device.query_caps())
+                    .inspect_err(|error| {
                         tracing::warn!(
                             device = %path.display(),
                             %error,
                             "failed to query camera device capabilities"
                         );
-                        false
-                    }
+                    })
+                    .ok()?;
+                if !supports_video_streaming(caps.capabilities) {
+                    return None;
                 }
-            })
-            .map(|node| CameraDeviceSummary {
-                device_id: node.path().to_string_lossy().into_owned(),
-                display_name: node
-                    .name()
-                    .unwrap_or_else(|| node.path().display().to_string()),
+                let location = if caps.bus.trim().is_empty() {
+                    std::fs::canonicalize(format!("/sys/class/video4linux/video{index}/device"))
+                        .ok()
+                        .and_then(|path| path.into_os_string().into_string().ok())
+                } else {
+                    Some(caps.bus)
+                };
+                let device_id = path.to_str()?.to_owned();
+                Some((
+                    index,
+                    location,
+                    CameraDeviceSummary {
+                        display_name: node.name().unwrap_or_else(|| device_id.clone()),
+                        device_id,
+                    },
+                ))
             })
             .collect();
-        devices.sort_by(|left, right| left.device_id.cmp(&right.device_id));
+        let devices = distinct_devices(candidates);
         let summaries: Vec<_> = devices
             .iter()
             .take(MAX_LOGGED_DEVICES)
@@ -87,8 +167,7 @@ impl CameraDeviceFactory for V4lCameraFactory {
     }
 
     fn open(&self, device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
-        let device = Device::with_path(device_id)
-            .map_err(|error| classify_initialization_error(error, "open_device"))?;
+        let device = open_selected(device_id, |path| Device::with_path(path))?;
         let mut format = device
             .format()
             .map_err(|error| classify_format_error(error, "get_format"))?;
@@ -98,9 +177,7 @@ impl CameraDeviceFactory for V4lCameraFactory {
         let applied = device
             .set_format(&format)
             .map_err(|error| classify_format_error(error, "set_format"))?;
-        if applied.width != WIDTH || applied.height != HEIGHT || applied.fourcc != mjpeg() {
-            return Err(CameraOpenError::UnsupportedMode);
-        }
+        verify_format(&applied)?;
         let mut parameters = device
             .params()
             .map_err(|error| classify_format_error(error, "get_params"))?;
@@ -109,14 +186,18 @@ impl CameraDeviceFactory for V4lCameraFactory {
         let applied_parameters = device
             .set_params(&parameters)
             .map_err(|error| classify_format_error(error, "set_params"))?;
-        if applied_parameters.interval.numerator != 1
-            || applied_parameters.interval.denominator != FRAME_RATE
-        {
-            return Err(CameraOpenError::UnsupportedMode);
-        }
+        verify_interval(applied_parameters.interval)?;
+        // Setting the frame interval can also change the negotiated format.
+        verify_format(
+            &device
+                .format()
+                .map_err(|error| classify_format_error(error, "verify_format"))?,
+        )?;
 
-        let mut stream: Stream<'static> = Stream::with_buffers(&device, Type::VideoCapture, 4)
-            .map_err(|error| classify_initialization_error(error, "create_stream"))?;
+        let mut stream: Stream<'static> =
+            Stream::with_buffers(&device, Type::VideoCapture, BUFFER_COUNT)
+                .map_err(|error| classify_initialization_error(error, "create_stream"))?;
+        prime_buffers(|index| CaptureStream::queue(&mut stream, index))?;
         stream
             .start()
             .map_err(|error| classify_initialization_error(error, "start_stream"))?;
@@ -137,10 +218,13 @@ impl CameraDevice for V4lCamera {
             .stream
             .as_mut()
             .ok_or(CameraAdapterError::CaptureFailed)?;
-        let (bytes, _) = stream
+        let (bytes, metadata) = stream
             .next()
             .map_err(|_| CameraAdapterError::CaptureFailed)?;
         let captured_at = clock.now().map_err(CameraAdapterError::ClockFailed)?;
+        let bytes = bytes.get(..metadata.bytesused as usize).ok_or(
+            CameraAdapterError::ConversionFailed(PixelConversionError::InvalidBufferLength),
+        )?;
         let decoded = image::load_from_memory_with_format(bytes, ImageFormat::Jpeg)
             .map_err(|_| {
                 CameraAdapterError::ConversionFailed(PixelConversionError::InvalidBufferLength)
@@ -160,9 +244,9 @@ impl CameraDevice for V4lCamera {
     }
 
     fn close(&mut self) -> Result<(), CameraAdapterError> {
-        if let Some(mut stream) = self.stream.take() {
-            stream.stop().map_err(|_| CameraAdapterError::CloseFailed)?;
-        }
+        // v4l 0.14 Drop issues STREAMOFF and tolerates ENODEV on unplug.
+        // Calling stop here too would issue STREAMOFF twice.
+        drop(self.stream.take());
         Ok(())
     }
 }
@@ -192,6 +276,87 @@ fn classify_format_error(error: io::Error, stage: &'static str) -> CameraOpenErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn same_name_cameras_remain_selectable_once_per_location() {
+        let candidate = |index, bus: &str| {
+            (
+                index,
+                Some(bus.to_owned()),
+                CameraDeviceSummary {
+                    device_id: format!("/dev/video{index}"),
+                    display_name: "USB Camera".into(),
+                },
+            )
+        };
+        let devices = distinct_devices(vec![
+            candidate(10, "usb-1-2"),
+            candidate(4, "usb-1-3"),
+            candidate(2, "usb-1-2"),
+        ]);
+        assert_eq!(
+            devices
+                .iter()
+                .map(|device| device.device_id.as_str())
+                .collect::<Vec<_>>(),
+            ["/dev/video2", "/dev/video4"]
+        );
+    }
+
+    #[test]
+    fn unavailable_selection_does_not_fall_back() {
+        let result = open_selected("/dev/video7", |path| {
+            assert_eq!(path, "/dev/video7");
+            Err(io::Error::from_raw_os_error(libc::ENOENT))
+        });
+        assert!(matches!(result, Err(CameraOpenError::DeviceNotFound)));
+    }
+
+    #[test]
+    fn only_fixed_format_and_equivalent_intervals_are_supported() {
+        assert_eq!(verify_format(&Format::new(1280, 720, mjpeg())), Ok(()));
+        for format in [
+            Format::new(640, 720, mjpeg()),
+            Format::new(1280, 480, mjpeg()),
+            Format::new(1280, 720, FourCC::new(b"YUYV")),
+        ] {
+            assert_eq!(
+                verify_format(&format),
+                Err(CameraOpenError::UnsupportedMode)
+            );
+        }
+        for (n, d) in [(1, 10), (100, 1000)] {
+            assert_eq!(verify_interval(Fraction::new(n, d)), Ok(()));
+        }
+        for (n, d) in [(0, 0), (1, 0), (1, 30), (100, 1001), (u32::MAX, 1)] {
+            assert_eq!(
+                verify_interval(Fraction::new(n, d)),
+                Err(CameraOpenError::UnsupportedMode)
+            );
+        }
+    }
+
+    #[test]
+    fn reduced_buffer_count_requires_a_queued_buffer_before_start() {
+        let queue_until = |count| {
+            prime_buffers(|index| {
+                if index < count {
+                    Ok(())
+                } else {
+                    Err(io::Error::from_raw_os_error(libc::EINVAL))
+                }
+            })
+        };
+        assert_eq!(
+            queue_until(1),
+            Err(CameraOpenError::BackendInitializationFailed)
+        );
+        assert_eq!(queue_until(2), Ok(()));
+        assert_eq!(
+            prime_buffers(|_| Err(io::Error::from_raw_os_error(libc::ENODEV))),
+            Err(CameraOpenError::DeviceNotFound)
+        );
+    }
 
     #[test]
     fn enumeration_requires_streaming_video_capture() {

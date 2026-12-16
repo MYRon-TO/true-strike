@@ -1,4 +1,4 @@
-//! Manual stage 5 hardware verification for the fixed production camera pipeline.
+//! Manual hardware verification for the fixed production camera pipeline.
 
 use std::{
     env,
@@ -25,16 +25,29 @@ const DEFAULT_OUTPUT: &str = "/tmp/true-strike-camera-stage5-last.ppm";
 
 #[derive(Debug, Eq, PartialEq)]
 struct Options {
+    device: String,
     duration: Duration,
     output: PathBuf,
 }
 
 fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, String> {
+    let mut device = None;
     let mut duration = DEFAULT_DURATION;
     let mut output = PathBuf::from(DEFAULT_OUTPUT);
     let mut args = args.into_iter();
     while let Some(argument) = args.next() {
         match argument.as_str() {
+            "--device" => {
+                let path = args.next().ok_or("--device requires /dev/videoN")?;
+                if device.is_some()
+                    || !path.strip_prefix("/dev/video").is_some_and(|index| {
+                        !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit())
+                    })
+                {
+                    return Err("specify exactly one --device /dev/videoN".into());
+                }
+                device = Some(path);
+            }
             "--duration-seconds" => {
                 let value = args
                     .next()
@@ -58,7 +71,7 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, Stri
             }
             "--help" | "-h" => {
                 return Err(format!(
-                    "usage: camera-verification [--duration-seconds N] [--output PATH]\n\
+                    "usage: camera-verification --device /dev/videoN [--duration-seconds N] [--output PATH]\n\
                      default duration: {} seconds; default output: {DEFAULT_OUTPUT}",
                     DEFAULT_DURATION.as_secs()
                 ));
@@ -66,7 +79,11 @@ fn parse_options(args: impl IntoIterator<Item = String>) -> Result<Options, Stri
             _ => return Err(format!("unknown argument: {argument}")),
         }
     }
-    Ok(Options { duration, output })
+    Ok(Options {
+        device: device.ok_or("--device /dev/videoN is required")?,
+        duration,
+        output,
+    })
 }
 
 #[tokio::main]
@@ -76,7 +93,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(2);
     });
 
-    println!("stage 5 verification: /dev/video0, Video4Linux, MJPEG 1280x720 @ 30 fps");
+    println!("opening {} via Video4Linux", options.device);
     println!(
         "capture duration={}s, slow read interval={}ms",
         options.duration.as_secs(),
@@ -91,9 +108,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         FrameIdGenerator::new(),
     );
     let mut projection = actor.client.projection();
-    assert_eq!(
-        actor.client.open("/dev/video0".into()).await,
-        OpenCameraResponse::CameraCapturing
+    let response = actor.client.open(options.device.clone()).await;
+    if response != OpenCameraResponse::CameraCapturing {
+        return Err(format!("failed to open {}: {response:?}", options.device).into());
+    }
+    println!(
+        "verified {}: MJPG 1280x720 @ 10 fps (device)",
+        options.device
     );
     assert_eq!(*projection.borrow(), CameraActorProjection::Capturing);
 
@@ -187,8 +208,9 @@ mod tests {
     #[test]
     fn defaults_to_ten_minutes_and_fixed_output() {
         assert_eq!(
-            parse_options(Vec::new()).unwrap(),
+            parse_options(["--device".into(), "/dev/video3".into()]).unwrap(),
             Options {
+                device: "/dev/video3".into(),
                 duration: DEFAULT_DURATION,
                 output: PathBuf::from(DEFAULT_OUTPUT),
             }
@@ -199,6 +221,8 @@ mod tests {
     fn accepts_smoke_duration_and_output_without_opening_camera() {
         assert_eq!(
             parse_options([
+                "--device".into(),
+                "/dev/video2".into(),
                 "--duration-seconds".to_owned(),
                 "3".to_owned(),
                 "--output".to_owned(),
@@ -206,6 +230,7 @@ mod tests {
             ])
             .unwrap(),
             Options {
+                device: "/dev/video2".into(),
                 duration: Duration::from_secs(3),
                 output: PathBuf::from("/tmp/stage5.ppm"),
             }
@@ -214,13 +239,16 @@ mod tests {
 
     #[test]
     fn rejects_invalid_arguments_without_opening_camera() {
+        assert!(parse_options([]).is_err());
+        assert!(parse_options(["--device".into(), "USB Camera".into()]).is_err());
         for args in [
             vec!["--duration-seconds".to_owned(), "0".to_owned()],
             vec!["--duration-seconds".to_owned(), "bad".to_owned()],
             vec!["--output".to_owned()],
             vec!["--unknown".to_owned()],
         ] {
-            assert!(parse_options(args).is_err());
+            let selected = ["--device".into(), "/dev/video3".into()];
+            assert!(parse_options(selected.into_iter().chain(args)).is_err());
         }
     }
 }
