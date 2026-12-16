@@ -41,8 +41,6 @@ env -u LD_LIBRARY_PATH nix develop --command cargo build --workspace --all-targe
 cargo fmt --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo build --workspace --all-targets --all-features
-python3 scripts/check_architecture.py
-python3 scripts/check_docs.py
 python3 scripts/verify_acceptance_index.py tests/acceptance/v1_tests.tsv
 ```
 
@@ -89,7 +87,7 @@ cargo run -p true-strike-tools --features shape-qualification --bin shape-qualif
 cargo run -p true-strike-tools --features shape-qualification --bin shape-report-check
 ```
 
-样本分组、调优纪律和报告维护见 [qualification 文档](docs/qualification/README.md)。摄像头探针、硬件验证和 iced 探针会访问设备或打开窗口，只能按 [GUI/设备手工清单](docs/plan/v2_5_refactor/execution/09_manual_gui_checklist.md)由用户执行；普通构建、检查和文档门禁不会执行它们。
+样本分组、调优纪律和报告维护见 [qualification 文档](docs/qualification/README.md)。摄像头探针、硬件验证和 iced 探针会访问设备或打开窗口，只能按 [GUI/设备手工清单](docs/plan/v2_5_refactor/execution/09_manual_gui_checklist.md)由用户执行；普通构建和检查不会执行它们。
 
 ## 验收清单维护
 

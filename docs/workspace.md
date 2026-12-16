@@ -15,9 +15,8 @@
 
 生产组合由 `true-strike-bin` 创建内置 registry、编辑目录、presentation projector、V4L adapter、应用 launcher 与 GUI。Shape 生产预览 projector 位于 composition 边界，把已验证参数投影为 `ShapeSearchRoi`；GUI 不解析 `ParameterValue`。qualification 诊断只通过非默认 feature 暴露，生产 crate 不依赖 `true-strike-tools`。
 
-`check_architecture.py` 检查清单依赖和生产源码中的模块引用、GUI、装配及算子标识边界。`cargo metadata` 用于核对包、feature 和 target。
+`cargo metadata` 用于核对包、feature 和 target。
 
 ```bash
-python3 scripts/check_architecture.py
 cargo metadata --no-deps
 ```
