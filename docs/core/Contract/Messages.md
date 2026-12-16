@@ -89,11 +89,11 @@ CancellationReason
 
 ```text
 AppCommand
+├── ListSchemeChannels(config_path)
 ├── EnumerateCameraDevices
-├── SaveBindings(bindings)
-├── OpenEditChannels(channel_ids)
+├── OpenEditChannels(bindings)
 ├── EnterEditMode(config_path)
-├── EnterProductionMode(config_path)
+├── EnterProductionMode(config_path, bindings)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
 ├── EditDraft(expected_draft_version, request: EditRequest)
@@ -105,10 +105,14 @@ AppCommand
 ├── SaveDraft
 ├── StartTestInspection(scope)
 ├── StartProductionInspection
-
-可靠枚举响应返回 `CameraDeviceSummary[]`，每项仅含稳定 `device_id` 和简短 `display_name`。枚举和模式进入不自动重试。摄像头打开业务错误为封闭集合 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；底层 diagnostic 和设备摘要仅写 tracing，GUI 不得解析 diagnostic 或展示原文。模式进入失败保持 Home，响应完成前释放临时 Actor 和设备资源。
 └── Shutdown
 ```
+
+`ListSchemeChannels` 返回按方案顺序排列的 `ChannelSummary { channel_id, display_name }[]`。`EnumerateCameraDevices` 返回按后端顺序排列的 `CameraDeviceSummary { device_id, display_name }[]`。`device_id` 是当前设备定位值，允许使用当前视频节点路径。GUI 展示名称和定位值以区分同名设备。
+
+`bindings` 是本次选择的 `CameraBinding { channel_id: ChannelId, device_id: String }[]`。生产进入要求精确覆盖方案全部通道；编辑打开只涉及指定的草稿通道。校验与复用规则见[设备选择用例](./UseCases.md#11-选择通道和设备)。`BindingInvalid(channel_id, reason)` 区分缺少、未知或重复通道、设备定位值为空、重复使用设备和与活动绑定冲突。
+
+`CameraUnavailable(channel_id, reason)` 区分 `OpenFailed(CameraOpenError)`、`NotOpened` 和 `CaptureInterrupted`。枚举和打开均不自动重试。后端诊断仅写 tracing，GUI 按错误类别展示原因。
 
 `AppCommand` 是公共命令接口。`ModifyDraft` 和 `AppControllerClient::modify_draft` 接受单个 `DraftMutation`。GUI 通过 `EditDraft` 提交编辑 DTO，Controller 调用注入的适配器生成并执行一次 `DraftMutation`。`expected_draft_version` 标识提交所依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。
 
@@ -118,7 +122,8 @@ AppCommand
 
 | 命令 | 成功响应 | 业务失败响应 |
 | --- | --- | --- |
-| `SaveBindings` | `BindingsSaved` | `InvalidMode`、`BindingInvalid`、`ConfigSaveFailed` |
+| `ListSchemeChannels` | `SchemeChannels(channels)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
+| `EnumerateCameraDevices` | `Devices(devices)` | `InvalidMode`、`EnumerationFailed` |
 | `OpenEditChannels` | `ChannelsOpened(channel_ids)` | `InvalidMode`、`BindingInvalid`、`CameraUnavailable` |
 | `EnterEditMode` | `EnteredEditMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
 | `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid`、`BindingInvalid`、`CameraUnavailable` |
@@ -425,13 +430,13 @@ Inspection Actor 在任务状态提交后发布对应投影。App Controller 将
 CameraActorProjection
 ├── NotStarted
 ├── Capturing
-├── Stopping
-└── Stopped
+├── Stopping(reason: Requested | CaptureInterrupted)
+└── Stopped(reason: Requested | CaptureInterrupted)
 ```
 
 GUI 的“打开中”来自 `command_status = Executing(..., OpeningCamera)`，不是 Camera Actor 内部状态；快照只组合已经随活动工作会话提交的 Camera Actor 投影，临时 Actor 的打开失败不进入快照。
 
-投影发送方是 Camera Actor，接收方是 App Controller。
+投影发送方是 Camera Actor，接收方是 App Controller。已提交的通道因采集中断停止时，保留其中断原因直到该路重新打开、被移除或退出模式。该投影只供展示，检查取图以对应会话及帧位置的实际可用性为准。
 
 ### 9.3 AppViewSnapshot
 
@@ -504,7 +509,7 @@ CommandStatus
 
 ForegroundOperation
 ├── EnumeratingCameraDevices
-├── SavingBindings
+├── ListingSchemeChannels
 ├── OpeningCamera
 ├── EnteringEditMode
 ├── EnteringProductionMode
@@ -582,13 +587,15 @@ CameraOpenError
 StopCamera -> CameraStopped
 ```
 
-发送方是 App Controller，接收方是本次工作会话新创建的 Camera Actor。应用启动和 Home 不创建 Actor，也不发送打开消息。
+发送方是 App Controller，接收方是为本次打开创建的 Camera Actor。应用启动、查询通道和枚举设备时均不创建 Actor。
 
-- App Controller 为每个待打开的通道创建新的 Camera Actor，并在独立阻塞执行环境按稳定 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
+- App Controller 为每个待打开的通道创建新的 Camera Actor，并在独立阻塞执行环境按用户所选 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
 - `NotStarted` 收到 `OpenCamera(device_id)` 后临时取得后端资源；成功启动采集循环、提交 `Capturing` 后返回 `CameraCapturing`，不等待首帧。
+- 后端必须设置并核验 MJPG、1280 × 720 和设备端 10 帧/秒。实际协商结果不符时返回 `UnsupportedMode`。
 - 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将错误关联到对应通道，生产进入失败保持 Home，编辑增开失败保留原会话。底层 diagnostic 只写 tracing，不进入响应分类。
 - 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
 - 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。
+- 后端报告采集中断时，Actor 使本路最新帧失效，按 `Stopping → Stopped` 释放资源，保留 `CaptureInterrupted` 原因。与 `StopCamera` 重叠时共用一次停止流程。
 - `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。ReturnHome 的可靠响应必须等待该确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
 - 关机协调方发送停止请求时启动应用级固定 Camera 停止截止；确认与截止按协调方实际处理顺序裁决，截止先处理属于关机内部失败边界。
 

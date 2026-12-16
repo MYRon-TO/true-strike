@@ -84,12 +84,14 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 | 当前状态 | 输入 | 下一状态 | 条件 |
 | --- | --- | --- | --- |
 | Home | 进入编辑模式 | EditMode | 产品方案读取、校验及草稿创建成功，设备按需开启 |
-| Home | 进入生产模式 | ProductionMode | 完整 Plan 构建、全部通道绑定解析和设备打开均成功 |
+| Home | 进入生产模式 | ProductionMode | 完整 Plan 构建、本次全部通道选择校验和设备打开均成功 |
 | Home | 返回主页 | Home | 幂等成功 |
 | EditMode | 返回主页 | Home | 无 |
 | ProductionMode | 返回主页 | Home | 无 |
 
-进入模式时在状态外准备资源，一次提交目标 AppState、绑定快照和会话集合。失败时释放所有临时资源并保持 Home。EditMode 内按需增加通道，打开失败只回收本次新增的资源，保留已提交会话。后端报告设备采集中断时停止该路并清空对应帧位置，其他通道继续采集。
+进入模式时在状态外准备资源，成功后一次提交目标 AppState 和设备会话集合。进入失败时释放所有临时资源并保持 Home。EditMode 从空集合开始，按需追加会话，打开失败只回收本批新增资源。生产按本次选择一次打开全部所需设备。绑定随会话生效，退出模式时清除。
+
+采集中断不切换模式。中断通道停止采集、清空最新帧、释放绑定，其他通道继续采集。编辑时可为中断通道重新选设备，生产时通过返回 Home 后重新进入恢复。检查无需额外的视野确认状态。
 
 ### 3.1 命令与状态矩阵
 
@@ -98,14 +100,16 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 | 进入编辑模式 | 执行 | `InvalidMode` | `InvalidMode` |
 | 进入生产模式 | 执行 | `InvalidMode` | `InvalidMode` |
 | 返回主页 | 幂等成功 | 执行 | 执行 |
-| 枚举摄像头设备 | 执行 | `InvalidMode` | `InvalidMode` |
+| 查询方案通道 | 执行 | `InvalidMode` | `InvalidMode` |
+| 枚举摄像头设备 | 执行 | 执行 | `InvalidMode` |
+| 打开编辑通道 | `InvalidMode` | 执行 | `InvalidMode` |
 | 修改草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 校验草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 保存草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 发起测试检查 | `InvalidMode` | 执行 | `InvalidMode` |
 | 发起生产检查 | `InvalidMode` | `InvalidMode` | 执行 |
 
-表中的“执行”仍可产生对应命令定义的业务错误。`InvalidMode` 至少应包含命令、实际模式和期望模式。ApplicationLifecycle 不是 `Running` 时，先按生命周期规则拒绝命令，不进入本矩阵裁决。
+表中的“执行”仍可产生对应命令定义的业务错误。`InvalidMode` 至少应包含命令、实际模式和允许的模式集合。ApplicationLifecycle 不是 `Running` 时，先按生命周期规则拒绝命令，不进入本矩阵裁决。
 
 ### 3.2 Home 文件选择状态
 
@@ -300,6 +304,6 @@ Worker 对每个任务只产生一个终止输出：`Completed`、`Failed` 或 `
 NotStarted → Capturing → Stopping → Stopped
 ```
 
-`NotStarted` 按稳定设备标识执行一次打开；成功才进入 `Capturing`。打开失败完成内部清理并终止该临时 Actor，以封闭业务错误返回，不能进入活动 AppState。`Stopping` 停止发布并关闭采集循环和 SDK；`Stopped` 表示资源已释放且本 Actor 不可重启。再次进入模式创建新 Actor，因此“Stopped 不可重启”不限制建立新会话。
+`NotStarted` 按本次选择的设备定位值执行一次打开；成功才进入 `Capturing`。打开失败完成内部清理并终止该临时 Actor，以封闭业务错误返回，不能进入活动 AppState。`Stopping` 停止发布并关闭采集循环和 SDK；`Stopped` 表示资源已释放且本 Actor 不可重启。再次进入模式创建新 Actor，因此“Stopped 不可重启”不限制建立新会话。
 
 枚举不是 Actor 状态转换，不创建采集流。打开、枚举、采集和关闭等阻塞后端调用必须位于独立阻塞执行环境。迟到采集结果在 `Stopping/Stopped` 丢弃。打开错误仅为 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；不得解析 diagnostic 分支或自动重试。

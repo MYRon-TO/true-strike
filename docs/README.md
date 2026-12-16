@@ -53,13 +53,13 @@
 - [qualification 维护](./qualification/README.md)：Shape 样本、调优纪律和报告检查；
 - [系统架构](./core/Architecture.md)：多通道工件检查、组件职责、状态所有权和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
-  - [用例与命令](./core/Contract/UseCases.md)：端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
+  - [用例与命令](./core/Contract/UseCases.md)：每次进入工作模式的设备选择、端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
   - [状态机](./core/Contract/StateMachines.md)：应用生命周期、应用模式和 Actor 状态转换；
   - [消息规约](./core/Contract/Messages.md)：异步消息、请求响应、领域事件、投影、只读目录注入和组件控制消息；
   - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界，包括颜色候选固定 Frame；
   - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消、颜色提取阻塞边界和竞争裁决；
   - [配置、方案与算子](./core/Contract/SchemeAndOperators.md)：方案构建边界、所有权和算子规约；
-  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：现场设备绑定、v3 产品方案的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
+  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：v3 产品方案的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
   - [判定表达式](./core/Contract/DecisionExpression.md)：判定表达式的封闭 AST、值类型、操作符、静态类型规则和结构限制；
   - [算子编辑目录与引用候选](./core/Contract/OperatorEditorCatalog.md)：只读目录、引用候选、局部类型过滤、本地表单和失效状态；
   - [算子描述符](./core/Contract/OperatorDescriptor.md)：具体算子的参数、输入输出、构建、执行、错误、取消、派生产物与编辑目录元数据契约；

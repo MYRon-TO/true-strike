@@ -1,6 +1,6 @@
 # 视觉检测系统行为规约
 
-[v3 范围](./Scope/v3.md)与[系统架构](./Architecture.md)定义多通道工件检查的业务目标和职责边界。产品方案与现场绑定独立保存，按逻辑通道关联。一次完整检查固定一组图像，汇总全部所需通道的输出后产生一个工件结论。
+[v3 范围](./Scope/v3.md)与[系统架构](./Architecture.md)定义多通道工件检查的业务目标和职责边界。产品方案保存逻辑通道，操作人员每次进入工作模式重新选择摄像头。绑定只在当前模式会话内有效。一次完整检查固定一组图像，汇总全部所需通道的输出后产生一个工件结论。
 ## 1. 文档目的
 
 本文定义视觉检测系统的跨组件行为，包括：
@@ -207,10 +207,11 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 ```text
 AppCommandError
 ├── Busy(active_metadata)
+├── EnumerationFailed(error)
 ├── BindingInvalid(channel_id, reason)
 ├── CameraUnavailable(channel_id, reason)
 ├── NoFrame(channel_id)
-├── InvalidMode(command, actual_mode, expected_mode)
+├── InvalidMode(command, actual_mode, allowed_modes)
 ├── DraftVersionConflict(expected, actual)
 ├── ConfigLoadFailed(config_path, phase: ConfigLoadPhase, diagnostic)
 ├── ConfigInvalid(location: ConfigLocation, code, diagnostic)
@@ -233,10 +234,11 @@ ConfigSavePhase
 | 错误 | 产生边界 | 状态与资源 | 展示及再次操作 |
 | --- | --- | --- | --- |
 | `Busy` | Inspection Actor 在 `Running` 或 `Cancelling` 中拒绝申请 | 不改变 Actor 状态；释放被拒绝申请持有的引用 | 可以展示活动任务；Actor 回到 `Idle` 后可发起新申请 |
-| `BindingInvalid` | 保存或解析设备绑定 | 保留原绑定和模式 | 修正冲突或缺失的绑定 |
-| `CameraUnavailable` | 打开设备或后端报告采集中断 | 指明通道和原因，不产生工件结论 | 检查设备连接和采集模式 |
+| `EnumerationFailed` | 后端枚举失败 | 保留模式和活动会话 | 允许重新枚举 |
+| `BindingInvalid` | 校验本次设备选择 | 指明通道和原因，本批不打开设备 | 补齐或修正设备选择 |
+| `CameraUnavailable` | 打开失败、提交前断流，或检查取图时通道未打开、已中断 | 指明通道和原因，不提交本次检查；已固定的图像仍有效 | 按[采集中断与恢复](./Contract/UseCases.md#31-采集中断与恢复)重新选择设备 |
 | `NoFrame` | App Controller 从 Latest Frame Store 固定对应通道图像 | 不提交检查申请，不改变状态 | 可以提示暂无完整帧；有帧后可发起新命令 |
-| `InvalidMode` | App Controller 校验命令与当前 AppState | 不执行命令内容，不改变状态 | 可以提示操作已失效；进入期望模式后可发起新命令 |
+| `InvalidMode` | App Controller 校验命令与当前 AppState | 不执行命令内容，不改变状态 | 可以提示操作已失效；进入允许的模式后可发起新命令 |
 | `DraftVersionConflict` | App Controller 在 EditMode 核对草稿修改和候选提取命令的预期版本 | 不执行 mutation，不改变草稿、`draft_version` 或快照 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
 | `ConfigLoadFailed` | Scheme Manager 读取并解析配置文件 | 不形成可提交的内存配置，释放读取和解析临时资源 | 可以展示路径、阶段和诊断；修复外部条件后可重试 |
 | `ConfigInvalid` | App Controller 执行 mutation 字段级校验，或 Scheme Manager 执行完整配置校验 | 不提交修改、模式或方案，释放校验临时资源 | 可以展示结构化位置、稳定错误码和诊断；修改配置后可重试 |
@@ -331,7 +333,7 @@ App Controller 按 ApplicationLifecycle、AppState 和事件中的 `mode_session
 
 以下情况不属于可恢复业务错误，直接 `panic`：
 
-- 任一组件、算子注册表或设备初始化失败；
+- 组件、算子注册表或设备初始化期间未声明的内部失败；
 - SDK 图像转换或缓冲区复制、Frame 构造、采集循环停止或设备关闭失败；
 - 完整校验成功的配置无法构建为完整 Inspection Plan；
 - Worker 任务提交失败，或者 Worker、Inspection Core 或算子发生未声明的 panic；

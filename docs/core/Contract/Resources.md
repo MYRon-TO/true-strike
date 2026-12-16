@@ -39,7 +39,7 @@ Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)�
 
 ### 2.3 Camera SDK 会话资源
 
-- 应用启动及 Home 不创建 Camera Actor、不持有已打开设备；摄像头工厂由应用核心持有。
+- 应用核心持有摄像头工厂。启动、查询方案通道和枚举设备均不创建 Camera Actor。Home 不持有已提交的绑定或设备会话。
 - 枚举在独立阻塞环境进行，不打开流或长期占用设备。
 - 每路设备每次打开都创建新的 Camera Actor。生产模式全部打开成功后一起提交；编辑模式按需追加通道。
 - 打开失败必须关闭部分初始化资源并退出临时 Actor；失败 Actor 不进入活动状态。
@@ -54,7 +54,7 @@ Latest Frame Store 在应用启动时创建，按 `ChannelId` 维护互相隔离
 - 替换不得修改旧帧，也不得等待仍持有旧帧的消费者；
 - 每次读取返回读取边界上最新 Frame 的独立共享引用；尚未发布帧时返回无帧；
 - Camera Actor 进入 `Stopping` 后不得再更新 Store；迟到的采集结果必须丢弃；
-- 新摄像头会话建立前和旧会话结束后必须清空 Store；旧会话最后一帧不得跨会话成为当前帧；
+- 每次打开都分配新的空位置。采集中断或会话结束时使原位置失效，迟到的更新不能写入新位置；
 - 关机资源释放阶段清空并释放 Store。该操作只释放 Store 自己的引用，不使其他合法持有者的 Frame 失效。
 
 ## 4. GUI 预览 Frame
@@ -76,22 +76,24 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 | AppState | 持有的模式资源 |
 | --- | --- |
-| Home | 不持有配置路径、配置、草稿、方案、展示对象、`ModeSessionId` 或摄像头会话 |
-| EditMode | `ModeSessionId`、配置路径、Draft Config、活动 Camera Actor、可选 InspectionPresentation |
-| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、活动 Camera Actor、可选 InspectionPresentation |
+| Home | 不持有配置路径、配置、草稿、方案、展示对象、`ModeSessionId`、绑定或摄像头会话 |
+| EditMode | `ModeSessionId`、配置路径、Draft Config、按需建立的通道绑定和摄像头会话、可选 InspectionPresentation |
+| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、本次通道绑定和摄像头会话、可选 InspectionPresentation |
 
 ### 5.1 进入模式
 
-进入 EditMode 或 ProductionMode 时，配置读取、解析、校验、生产方案构建、新 Camera Actor 按设备打开以及新 `ModeSessionId` 的创建均属于状态外准备：
+两种模式均在状态外读取、解析和校验产品方案，创建新的 `ModeSessionId`。编辑模式只准备草稿；生产模式还须构建完整 Plan、校验所选设备并准备全部采集会话。
 
 - 准备期间 App Controller 保持 Home，并临时持有准备结果；
 - 只有全部步骤成功后，临时资源才随新 AppState 一次性提交为模式资源；
 - 任一步骤失败时释放全部临时资源，Home 及其资源保持不变；
-- GUI Home 中的文件选择对话框状态和候选路径始终属于 GUI 本地资源，只有命令成功后，命令输入的路径值才成为模式资源。
+- 候选路径、通道查询结果、枚举结果和待提交选择属于 GUI 本地资源。离开当前模式时丢弃本次设备选择，迟到响应不得将其带入下一会话。
+
+编辑时增加设备也在状态外准备，成功后追加绑定和会话，失败仅释放新增资源。删除通道或采集中断时释放该路绑定，保留其他路。每次重开都需要新的人工选择。
 
 ### 5.2 离开模式
 
-ReturnHome 先请求活动 Camera Actor 停止并等待设备释放，随后清空 Latest Frame Store，再提交 Home 并释放模式资源，最后发送旧 `ModeSessionId` 的检查取消通知；可靠响应只在设备释放和 Home 提交后完成。关机时存在活动 Camera Actor 才执行同一停止等待，不存在则跳过；之后才取消检查并按既有顺序关闭组件。
+ReturnHome 先请求全部活动 Camera Actor 停止并等待设备释放，随后清空 Latest Frame Store，再提交 Home 并释放本次绑定及其他模式资源，最后发送旧 `ModeSessionId` 的检查取消通知；可靠响应只在设备释放和 Home 提交后完成。关机时存在活动 Camera Actor 才执行同一停止等待，不存在则跳过；之后才取消检查并按既有顺序关闭组件。
 
 模式资源的释放不影响 Inspection Actor 已经为任务固定的 FrameSet 和本次执行方案。Home 中重复返回 Home 不创建或释放模式资源，也不发送取消通知。
 

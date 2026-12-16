@@ -31,7 +31,7 @@
 - `ExtractShapeTemplate` 同样在固定会话、版本、显式来源 ROI/阈值和最新完整 Frame 后，于独立阻塞执行环境调用 `true-strike-inspection` 暴露的生产 Shape authoring API；不得在 GUI、App Controller Actor 处理线程或 Inspection Actor/Worker 遍历像素，也不建立 Authoring Actor；
 - 轮廓提取等待期间保持同一 `Executing(ExtractingShapeTemplate)`，事件与投影可继续处理，后续应用命令保持 FIFO；GUI 取消仅放弃本地请求，不新增取消命令，迟到候选释放；显式提取错误可靠返回，阻塞任务 panic 或 Join 失败直接 `panic`。
 
-- 摄像头设备枚举与按标识打开同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。
+- 摄像头设备枚举与按本次选择打开设备同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。
 
 ### 1.3 顺序定义
 
@@ -131,6 +131,8 @@ WorkerOutcome 产生后，Worker 释放自身持有的 Frame、Inspection Plan�
 | 优雅关机 | CancelCurrentForShutdown | 当前唯一任务 | 立即响应 `InspectionBecameIdle(None)` | 触发取消并附着等待 | 附着等待现有取消流程 |
 
 返回 Home 的取消是无需响应的会话级通知，只匹配 Actor 当前唯一任务，不表示取消一个任务集合。迟到的旧会话取消不得影响新会话任务。
+
+采集中断不触发检查取消。已受理任务使用固定帧组继续执行；之后发生的返回 Home、超时或关机仍按上表裁决。
 
 ## 5. 进入和保持 Cancelling
 

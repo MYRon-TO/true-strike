@@ -4,7 +4,7 @@
 
 App Controller 按命令接收顺序串行处理应用命令。可能阻塞的 Scheme Manager 操作在独立执行环境中完成，App Controller 异步等待期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理后续应用命令；后续命令包括 ReturnHome 和 Shutdown 均保持排队。当前实现不为该等待设置截止时间，操作永久不返回时，当前命令及其后的命令可以永久等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。模式切换仍是不可中断的原子提交：准备期间保持原状态，全部准备成功后一次性提交新状态，失败时释放未提交资源。
 
-除重复关机请求外，ApplicationLifecycle 不是 `Running` 时，应用命令按生命周期规则拒绝。ApplicationLifecycle 为 `Running`、但命令与当前 AppState 不匹配时，统一返回携带命令、实际模式和期望模式的 `InvalidMode`；Home 中的返回主页命令除外，它幂等成功。状态不匹配时不执行命令内容。ApplicationLifecycle 为 `ShuttingDown` 时，重复关机请求附着到当前关机流程。
+除重复关机请求外，ApplicationLifecycle 不是 `Running` 时，应用命令按生命周期规则拒绝。ApplicationLifecycle 为 `Running`、但命令与当前 AppState 不匹配时，统一返回携带命令、实际模式和允许的模式集合的 `InvalidMode`；Home 中的返回主页命令除外，它幂等成功。状态不匹配时不执行命令内容。ApplicationLifecycle 为 `ShuttingDown` 时，重复关机请求附着到当前关机流程。
 
 ApplicationLifecycle 为 `Running` 时，App Controller 开始和结束前台命令必须按消息规约发布 `Executing(command_seq, operation)` 和 `Idle`。该投影只用于 GUI 展示，不改变命令串行顺序，也不替代可靠命令响应。
 
@@ -15,31 +15,41 @@ ApplicationLifecycle 为 `Running` 时，App Controller 开始和结束前台命
 - **失败结果**：非摄像头核心组件初始化的未声明内部失败按通用致命错误规则处理；无设备不影响启动。
 - **资源变化**：Home 不持有摄像头会话。方案路径、设备列表、选择及最近连接错误属于 GUI 本地状态。
 
-### 1.1 枚举摄像头设备
+### 1.1 选择通道和设备
 
-Home 中通过可靠命令枚举设备，维护[现场绑定](./ConfigFileFormat.md)。App Controller 在独立阻塞执行环境调用工厂，返回保持后端顺序的 `CameraDeviceSummary { device_id, display_name }`；枚举不打开采集流、不长期占用设备且不自动重试。一次性结果不得依赖可跳过快照。
+生产前，GUI 在 Home 发送 `ListSchemeChannels(config_path)`。Scheme Manager 读取并校验产品方案，按方案顺序返回通道 ID 和展示名。该查询不构建 Plan、不打开设备，也不在 Home 留存产品数据。失败返回 `ConfigLoadFailed` 或 `ConfigInvalid`。编辑时直接使用草稿快照中的通道。
+
+Home 和 EditMode 可发送 `EnumerateCameraDevices`。App Controller 在独立阻塞执行环境调用工厂，按后端顺序返回 `CameraDeviceSummary { device_id, display_name }`。枚举不启动采集流、不长期占用设备、不自动重试。通道查询和枚举结果均使用可靠响应。
+
+用户为每个要打开的通道明确选择本次枚举中的设备。GUI 在切换方案、刷新设备列表或离开当前模式时清除待提交的选择，不按名称、序号或上次选择自动配对。已打开的会话不受刷新影响。若设备在选择后、打开前发生插拔，操作人员应重新枚举并选择。
+
+Controller 在打开设备前校验整批选择：通道必须属于当前方案或草稿，通道和设备各自唯一，`device_id` 非空，且不能占用其他活动通道的设备。选择无效时返回带通道和原因的 `BindingInvalid`，本批不打开任何设备。
 
 ## 2. 进入编辑模式
 
-App Controller 在 Home 接收 `config_path`，读取并校验产品方案，创建草稿与 `draft_version`，固定当前绑定并提交新的 EditMode 和 `ModeSessionId`。读取或校验失败时返回 `ConfigLoadFailed` 或 `ConfigInvalid`，保持 Home。编辑配置本身不要求设备在线。
+App Controller 在 Home 接收 `EnterEditMode(config_path)`，读取并校验产品方案，创建草稿，提交新的 `ModeSessionId`、`draft_version = 0` 和空设备会话集合。读取或校验失败时返回 `ConfigLoadFailed` 或 `ConfigInvalid`，保持 Home。离线时仍可编辑、校验和保存。
 
-编辑命令以通道或其所属阶段定位操作对象。需要图像时可独立开启该通道的预览，完整测试前开启全部所需通道。已打开的通道复用现有会话。新增设备打开失败时只释放本次新建的会话，原有草稿和可用通道保持不变。
+需要预览、提取或测试时，用户为所需通道选择设备，GUI 提交 `OpenEditChannels(bindings)`。已打开的通道沿用本次会话；重复提交同一配对时复用原会话，为活动通道改选其他设备时返回 `BindingInvalid`。本批新增通道全部打开成功后一起提交新增绑定和会话。失败只回收本批新增资源，保留草稿、版本和已有可用通道。完整测试前须打开全部所需通道。
 
-移除通道时关闭对应采集会话并移除该路最新帧。重新添加同一 `ChannelId` 时使用新的空帧位置。已受理的检查仍持有原来的输入。
+移除通道时关闭对应采集会话，释放绑定和该路最新帧。重新添加同一 `ChannelId` 时须重新选择设备，从空帧位置开始。已受理的检查仍持有原来的输入。
 
 颜色目标和轮廓模板提取只固定目标通道的最新帧。已有阶段按 `StageId` 确定所属通道，新阶段显式指定 `ChannelId`。候选归属包括目标通道，确认时沿用原有会话、草稿版本及候选身份校验，不能把另一通道的候选应用到当前阶段。
 
 ## 3. 进入生产模式
 
-Home 不持有打开的设备。枚举设备和保存绑定不建立采集会话。进入生产模式的输入是产品方案路径，设备由现场绑定确定。
+用户在 Home 为全部方案通道选择设备后，GUI 提交 `EnterProductionMode(config_path, bindings)`。
 
-1. 读取并校验产品方案，构建不可变生产 Plan。
-2. 按方案顺序解析全部通道的绑定。缺少绑定时返回对应 `ChannelId`，不打开设备。
-3. 为每个必需通道准备空的最新帧位置和独立的 Camera Actor。按绑定打开设备并启动持续采集。打开成功与产生首帧是两个不同的时点。
-4. 全部打开成功后，Controller 一次性提交新的 `ModeSessionId`、生产方案和会话集合。进入模式不等待首帧。
-5. 任一路打开失败时，停止本次已启动的所有设备，释放临时帧与 Plan，保留 Home。错误包含失败通道和后端打开错误类别，不自动改用其他设备、分辨率或采集模式。
+1. 重新读取并校验产品方案，构建不可变生产 Plan。以本次读取结果为准。
+2. 校验本次选择与 Plan 的通道集合完全一致。缺少或多出通道时返回 `BindingInvalid`，不打开设备。
+3. 为每个必需通道准备空的最新帧位置和独立的 Camera Actor。按方案顺序打开各路所选设备并启动持续采集。打开成功与产生首帧是两个不同的时点。
+4. 全部打开成功后，Controller 一次性提交新的 `ModeSessionId`、生产方案、临时绑定和会话集合。进入模式不等待首帧。
+5. 任一路打开失败或在提交前已报告采集中断时，停止本次已启动的所有设备，释放临时帧与 Plan，保留 Home。`CameraUnavailable` 指明通道和原因，不自动改用其他设备、分辨率或采集模式。
 
 成功时提交生产快照后返回可靠响应。模式不为 Home 时优先返回 `InvalidMode`；配置读取或校验失败时保持 Home，释放临时资源。
+
+### 3.1 采集中断与恢复
+
+对于已提交的会话，后端报告某路采集中断时，该路立即停止发布，清空最新帧并使绑定失效，关闭设备。模式保持不变，保留通道和中断原因供展示，其他通道继续采集。编辑时可重新选择该路设备并调用 `OpenEditChannels`；生产时须返回 Home，重新选择全部设备后进入。系统不自动重连。
 
 ## 4. 返回主页
 
@@ -47,7 +57,7 @@ Home 不持有打开的设备。枚举设备和保存绑定不建立采集会话
 - **接收方**：App Controller。
 - **前置状态**：任意 AppState。
 - **输入**：无。
-- **处理过程**：活动模式先停止并等待全部 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，随后发送旧 `ModeSessionId` 的检查取消通知。
+- **处理过程**：活动模式先停止并等待全部 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放本次绑定及其他模式资源，随后发送旧 `ModeSessionId` 的检查取消通知。
 - **成功结果/完成边界**：Home 已提交且设备已释放；可靠响应只在该边界后完成，不等待检查取消结束。
 - **并发关系**：检查事件和 ReturnHome 按 App Controller 顺序裁决；Home 后旧会话事件不得更新展示。
 
@@ -209,10 +219,12 @@ StageConfig
 工人通过各路实时预览确认当前工件就位，手动触发检查，并保持工件静止直到检查完成。系统按以下顺序处理：
 
 1. Controller 确认模式并准备本次操作所需的 Plan。预览和检查读取同一组最新帧位置。
-2. 处理命令时，按方案顺序逐路读取一次最新 `Shared<Frame>`，用 `ChannelId` 组成不可变 `FrameSet`。某路尚无图像时返回带通道的 `NoFrame`，释放临时引用，不提交部分任务。
+2. 处理命令时，按方案顺序逐路读取一次最新 `Shared<Frame>`，用 `ChannelId` 组成不可变 `FrameSet`。读取时该路未打开或已中断，返回 `CameraUnavailable(channel_id, reason)`；已开但没有首帧，返回 `NoFrame(channel_id)`。两者均释放已取引用，不提交部分任务。
 3. 将帧组、方案与检查范围一起提交给 Inspection Actor。申请被拒绝时释放本次临时资源；受理后该任务只使用这组图像。
 
 各路读取不要求发生在同一时刻。检查可使用工人已看到的帧，也可使用之后发布的帧。系统不等待触发后的新帧，不比较帧龄、帧序号或通道间时间差。后续预览覆盖最新帧不会改变已固定的输入。
+
+各路以本次取图成功为界。已固定的某路随后中断，仍使用该帧完成本次组帧和检查；中断不取消已受理任务。后续请求必须重新读取所需通道。具备有效输入即可手动触发，系统不要求额外的视野确认。
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
