@@ -23,7 +23,7 @@ pub fn replace_atomically(path: &Path, bytes: &[u8]) -> Result<(), AppCommandErr
 
 fn temporary_path(path: &Path) -> PathBuf {
     let id = NEXT_TEMPORARY_ID
-        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
+        .try_update(Ordering::Relaxed, Ordering::Relaxed, |value| {
             (value != u64::MAX).then_some(value + 1)
         })
         .unwrap_or_else(|_| panic!("scheme temporary-file id space exhausted"));

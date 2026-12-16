@@ -81,7 +81,7 @@ macro_rules! identifier {
             pub fn next(&self) -> $id {
                 let value = self
                     .next
-                    .fetch_update(
+                    .try_update(
                         Ordering::Relaxed,
                         Ordering::Relaxed,
                         |current| match current {
