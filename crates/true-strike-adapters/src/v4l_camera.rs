@@ -6,6 +6,7 @@ use image::ImageFormat;
 use v4l::{
     Device, FourCC,
     buffer::Type,
+    capability::Flags,
     context,
     io::{
         mmap::Stream,
@@ -42,10 +43,27 @@ impl V4lCameraFactory {
 #[deprecated(since = "0.1.0", note = "use V4lCameraFactory")]
 pub type NokhwaCameraFactory = V4lCameraFactory;
 
+fn supports_video_streaming(flags: Flags) -> bool {
+    flags.contains(Flags::VIDEO_CAPTURE | Flags::STREAMING)
+}
 impl CameraDeviceFactory for V4lCameraFactory {
     fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
         let mut devices: Vec<_> = context::enum_devices()
             .into_iter()
+            .filter(|node| {
+                let path = node.path();
+                match Device::with_path(path).and_then(|device| device.query_caps()) {
+                    Ok(caps) => supports_video_streaming(caps.capabilities),
+                    Err(error) => {
+                        tracing::warn!(
+                            device = %path.display(),
+                            %error,
+                            "failed to query camera device capabilities"
+                        );
+                        false
+                    }
+                }
+            })
             .map(|node| CameraDeviceSummary {
                 device_id: node.path().to_string_lossy().into_owned(),
                 display_name: node
@@ -174,6 +192,17 @@ fn classify_format_error(error: io::Error, stage: &'static str) -> CameraOpenErr
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn enumeration_requires_streaming_video_capture() {
+        assert!(supports_video_streaming(
+            Flags::VIDEO_CAPTURE | Flags::STREAMING
+        ));
+        assert!(!supports_video_streaming(
+            Flags::META_CAPTURE | Flags::STREAMING
+        ));
+        assert!(!supports_video_streaming(Flags::VIDEO_CAPTURE));
+    }
 
     #[test]
     fn errno_mapping_is_structural_and_covers_stable_open_errors() {
