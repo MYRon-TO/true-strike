@@ -13,7 +13,3 @@ cargo run -p true-strike-tools --features shape-qualification --bin shape-qualif
 cargo run -p true-strike-tools --features shape-qualification --bin shape-qualification -- --check-reports
 cargo run -p true-strike-tools --features shape-qualification --bin shape-report-check
 ```
-
-**注意事项**：报告检查需要本地清单 `data/git-no-track/shape/manifest.json`。
-
-**免责声明**：清单和报告检查通过不代表设备或算法通过资格验收。

@@ -21,5 +21,3 @@
 python3 scripts/check_architecture.py
 cargo metadata --no-deps
 ```
-
-**注意事项**：架构脚本按清单和源码规则检查依赖。职责表中的业务语义仍需人工核对。

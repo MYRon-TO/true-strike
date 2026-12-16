@@ -10,7 +10,3 @@ cargo run -p true-strike-tools --features shape-qualification --bin shape-report
 ```
 
 检查器核对清单哈希、分组、模板引用、冻结参数、验收结果、性能和资源数据。它只读取清单与报告，不读取留出图像或重新执行验收。
-
-**注意事项**：检查器需要 `data/git-no-track/shape/manifest.json`。缺少这份本地清单时检查失败。
-
-**免责声明**：开发机数据只代表开发环境。参考工控机测试的豁免不代表验收通过。

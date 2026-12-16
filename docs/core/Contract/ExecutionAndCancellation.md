@@ -281,9 +281,6 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 17. Camera 停止、Inspection Worker 关闭和 Actor 关闭必须使用应用级固定截止；确认与截止由关机协调方按实际处理顺序裁决。
 18. 颜色提取像素计算只能在独立阻塞执行环境调用与正式算子共享的纯测量逻辑；不得进入 GUI 或 Inspection Actor/Worker 协议。
 19. 提取等待期间可以处理事件和投影，但后续应用命令不得越过；完成后必须先复核固定会话、版本和阶段，再发布 Idle 并完成可靠响应。
-
 20. `shape_template_match` 必须在 ROI/平滑/Sobel-NMS/距离每 32 行、滞后每 1024 队列元素、搜索每 8 候选、每个最终反向候选及输出前观察取消；其声明上界为 250 ms，观察后不得发布部分结果。
 21. `ExtractShapeTemplate` 的请求守卫为生命周期 → EditMode → `draft_version` → 来源校验 → 最新 Frame；ExistingStage 在 ROI/阈值前校验阶段及算子。提取失败、取消或放弃不得提交草稿或部分候选。
-
-**注意事项**：250 ms 是轮廓算子声明的取消延迟上界，从设置信号算到调用返回。注册表校验声明值与 Core 余量之和。Actor 按执行截止和取消宽限期裁决任务，不对每个检查点单独计时。
 22. Inspection Core 仅在全部阶段与判定成功且最终取消检查通过后，一次提交完整有序 `stage_outputs`、测量、缺陷和可视化；Failed 或 Cancelled 不发布任何部分集合。图元按可执行阶段顺序稳定合并。

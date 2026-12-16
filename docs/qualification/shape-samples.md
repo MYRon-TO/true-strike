@@ -11,5 +11,3 @@ cargo run -p true-strike-tools --features shape-qualification --bin shape-qualif
 ```
 
 `--check-manifest` 校验清单中所有样本的文件和哈希，并按样本 ID 输出结果。该命令不运行匹配算法。执行证据见[资格报告](../plan/v2/qualification/)。
-
-**注意事项**：留出样本仅用于验收。调优时必须保留原始期望标签。

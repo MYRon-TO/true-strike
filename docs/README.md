@@ -48,10 +48,7 @@
 
 - [用户使用指南（Typst）](./tutorial/user-guide.typ)：从双击启动开始，完成方案建立、测试保存与日常生产检查。
 
-- [系统范围（v1）](./core/Scope/v1.md)：v1 目标、功能范围和版本边界；
-- [系统范围（v1.5）](./core/Scope/v1_5.md)：v1.5 GUI、阶段选择、ROI 交互和预览稳定性范围；
 - [系统范围（v2）](./core/Scope/v2.md)：v2 颜色与轮廓检测能力、编辑辅助、优先级和验收边界；
-- [v2.5 refactor 总计划](./plan/v2_5_refactor/README.md)：当前重构阶段、依赖和验收边界（历史执行计划不作为当前命令清单）；
 - [workspace 职责](./workspace.md)：crate、公开边界、bootstrap、adapter 与 tools 隔离；
 - [qualification 维护](./qualification/README.md)：Shape 样本、调优纪律和报告检查；
 - [系统架构](./core/Architecture.md)：组件、状态所有权、依赖方向和执行边界；
