@@ -111,6 +111,7 @@ identifier!(FrameId, FrameIdGenerator);
 identifier!(CommandSeq, CommandSeqGenerator);
 
 text_identifier!(SchemeId);
+text_identifier!(ChannelId);
 text_identifier!(StageId);
 text_identifier!(OperatorId);
 text_identifier!(DecisionFieldId);
@@ -133,6 +134,16 @@ mod tests {
         assert_eq!(inspections.next().get(), 1);
         assert_eq!(frames.next().get(), 1);
         assert_eq!(commands.next().get(), 1);
+    }
+
+    #[test]
+    fn channel_id_requires_a_valid_configuration_identifier() {
+        assert!(ChannelId::new("a").is_ok());
+        assert!(ChannelId::new(format!("a_{}", "0".repeat(62))).is_ok());
+        assert_eq!(ChannelId::new("a".repeat(65)), Err(InvalidTextIdentifier));
+        for invalid in ["", "_left", "1left", "Left", "left-right", "left右"] {
+            assert_eq!(ChannelId::new(invalid), Err(InvalidTextIdentifier));
+        }
     }
 
     #[test]

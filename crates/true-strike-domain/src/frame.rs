@@ -1,10 +1,12 @@
 //! Immutable canonical RGB8 images and captured frames.
 
-use std::{num::NonZeroU32, sync::Arc};
+use std::{collections::BTreeMap, num::NonZeroU32, sync::Arc};
 
-use super::limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH};
-
-use super::{id::FrameId, time::UtcTimestamp};
+use super::{
+    id::{ChannelId, FrameId},
+    limits::{MAX_FRAME_HEIGHT, MAX_FRAME_WIDTH},
+    time::UtcTimestamp,
+};
 
 const RGB_CHANNELS: u64 = 3;
 
@@ -149,9 +151,101 @@ impl Frame {
     }
 }
 
+/// Immutable channel bindings. The inspection request determines the required channels.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrameSet {
+    frames: BTreeMap<ChannelId, Arc<Frame>>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DuplicateChannelId(pub ChannelId);
+
+impl FrameSet {
+    pub fn new(
+        entries: impl IntoIterator<Item = (ChannelId, Arc<Frame>)>,
+    ) -> Result<Self, DuplicateChannelId> {
+        use std::collections::btree_map::Entry;
+
+        let mut frames = BTreeMap::new();
+        for (channel, frame) in entries {
+            match frames.entry(channel) {
+                Entry::Vacant(entry) => {
+                    entry.insert(frame);
+                }
+                Entry::Occupied(entry) => return Err(DuplicateChannelId(entry.key().clone())),
+            }
+        }
+        Ok(Self { frames })
+    }
+
+    #[must_use]
+    pub fn get(&self, channel: &ChannelId) -> Option<&Arc<Frame>> {
+        self.frames.get(channel)
+    }
+
+    /// Key iteration does not define inspection plan order.
+    pub fn channel_ids(&self) -> impl ExactSizeIterator<Item = &ChannelId> {
+        self.frames.keys()
+    }
+
+    #[must_use]
+    pub fn frame_ids(&self) -> BTreeMap<ChannelId, FrameId> {
+        self.frames
+            .iter()
+            .map(|(channel, frame)| (channel.clone(), frame.frame_id()))
+            .collect()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::FrameIdGenerator;
+
+    fn frame(id: FrameId, value: u8) -> Arc<Frame> {
+        Arc::new(Frame::new(
+            id,
+            UtcTimestamp::new(0, 0).unwrap(),
+            Rgb8Image::try_from_packed_bytes(1, 1, vec![value; 3]).unwrap(),
+        ))
+    }
+
+    #[test]
+    fn frame_set_pins_images_and_ids_by_channel() {
+        let ids = FrameIdGenerator::new();
+        let left = ChannelId::new("left").unwrap();
+        let right = ChannelId::new("right").unwrap();
+        let left_id = ids.next();
+        let right_id = ids.next();
+        let mut latest = frame(left_id, 1);
+        let set = FrameSet::new([
+            (right.clone(), frame(right_id, 2)),
+            (left.clone(), Arc::clone(&latest)),
+        ])
+        .unwrap();
+        latest = frame(ids.next(), 3);
+
+        assert_ne!(set.get(&left).unwrap().frame_id(), latest.frame_id());
+        assert_eq!(set.get(&left).unwrap().image().pixels(), &[1; 3]);
+        assert_eq!(set.get(&right).unwrap().image().pixels(), &[2; 3]);
+        assert_eq!(
+            set.frame_ids(),
+            BTreeMap::from([(left, left_id), (right, right_id)])
+        );
+    }
+
+    #[test]
+    fn frame_set_rejects_duplicate_channels() {
+        let ids = FrameIdGenerator::new();
+        let channel = ChannelId::new("left").unwrap();
+        assert_eq!(
+            FrameSet::new([
+                (channel.clone(), frame(ids.next(), 1)),
+                (channel.clone(), frame(ids.next(), 2)),
+            ]),
+            Err(DuplicateChannelId(channel))
+        );
+    }
 
     #[test]
     fn rejects_zero_and_over_limit_dimensions() {
