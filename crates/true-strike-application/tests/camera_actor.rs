@@ -57,3 +57,42 @@ async fn not_started_stop_is_idempotent_without_allocating_camera_resources() {
 
     actor.completion.abort();
 }
+
+#[test]
+fn committed_channels_ignore_stale_writers_and_removal_after_reopen() {
+    use true_strike::{
+        domain::{
+            frame::{Frame, Rgb8Image},
+            id::ChannelId,
+        },
+        frame_store::ChannelFrameStore,
+    };
+    let mut store = ChannelFrameStore::default();
+    let preview = store.reader();
+    let channel = ChannelId::new("left").unwrap();
+    let ids = FrameIdGenerator::new();
+    let frame = || {
+        Arc::new(Frame::new(
+            ids.next(),
+            UtcTimestamp::new(1, 0).unwrap(),
+            Rgb8Image::try_from_packed_bytes(1, 1, vec![1, 2, 3]).unwrap(),
+        ))
+    };
+    let (old_writer, old) = latest_frame_store();
+    old_writer.publish(frame());
+    assert!(preview.latest(&channel).is_none());
+    store.commit([(channel.clone(), old.clone())].into());
+    let pinned = preview.latest(&channel).unwrap();
+
+    let (writer, reopened) = latest_frame_store();
+    store.commit([(channel.clone(), reopened.clone())].into());
+    old_writer.publish(frame());
+    assert!(preview.latest(&channel).is_none());
+    let fresh = frame();
+    writer.publish(fresh.clone());
+    assert!(!store.remove_if_current(&channel, &old));
+    assert!(Arc::ptr_eq(&preview.latest(&channel).unwrap(), &fresh));
+    assert_ne!(fresh.frame_id(), pinned.frame_id());
+    assert!(store.remove_if_current(&channel, &reopened));
+    assert!(preview.latest(&channel).is_none());
+}

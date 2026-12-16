@@ -16,15 +16,17 @@ use tokio::{
 
 use crate::{
     camera::{
-        adapter::{CameraDeviceFactory, CameraOpenError, CapturedImage},
-        message::{CameraActorProjection, OpenCameraResponse, StopCameraResponse},
+        adapter::{CameraAdapterError, CameraDeviceFactory, CameraOpenError, CapturedImage},
+        message::{
+            CameraActorProjection, CameraStopReason, OpenCameraResponse, StopCameraResponse,
+        },
     },
     domain::{
         frame::{Frame, Rgb8Image},
         id::FrameIdGenerator,
         time::UtcClock,
     },
-    frame_store::LatestFrameWriter,
+    frame_store::{LatestFrameReader, LatestFrameShutdown, LatestFrameWriter, latest_frame_store},
 };
 
 const MAILBOX_CAPACITY: usize = 2;
@@ -34,6 +36,7 @@ enum ActorMessage {
     Open(String, oneshot::Sender<OpenCameraResponse>),
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
+    Interrupted(oneshot::Sender<()>),
     CaptureThreadFinished(bool),
     Finish(oneshot::Sender<()>),
 }
@@ -102,7 +105,32 @@ impl CameraActorShutdown {
     }
 }
 
-/// Spawns a Camera Actor in `NotStarted` with unique Store write ownership.
+/// One opening, including its unpublished frame position and reliable stop notice.
+/// After a successful open, keep `stopping` until delivery. It is not a release
+/// acknowledgement: use `client.stop()` to wait for close and join.
+pub struct CameraSession {
+    pub actor: CameraActor,
+    pub frames: LatestFrameReader,
+    pub stopping: oneshot::Receiver<CameraStopReason>,
+}
+
+#[must_use]
+pub fn spawn_camera_session(
+    factory: Arc<dyn CameraDeviceFactory>,
+    clock: Arc<dyn UtcClock>,
+    frame_ids: Arc<FrameIdGenerator>,
+) -> CameraSession {
+    let (writer, frames) = latest_frame_store();
+    let (notify, stopping) = oneshot::channel();
+    let actor = spawn_actor(writer, factory, clock, frame_ids, Some(notify));
+    CameraSession {
+        actor,
+        frames,
+        stopping,
+    }
+}
+
+/// Single-store entry point for the existing Controller and verification tool.
 #[must_use]
 pub fn spawn_camera_actor(
     writer: LatestFrameWriter,
@@ -110,7 +138,16 @@ pub fn spawn_camera_actor(
     clock: Arc<dyn UtcClock>,
     frame_ids: impl Into<Arc<FrameIdGenerator>>,
 ) -> CameraActor {
-    let frame_ids = frame_ids.into();
+    spawn_actor(writer, factory, clock, frame_ids.into(), None)
+}
+
+fn spawn_actor(
+    writer: LatestFrameWriter,
+    factory: Arc<dyn CameraDeviceFactory>,
+    clock: Arc<dyn UtcClock>,
+    frame_ids: Arc<FrameIdGenerator>,
+    notify: Option<oneshot::Sender<CameraStopReason>>,
+) -> CameraActor {
     let (mailbox, receiver) = mpsc::channel(MAILBOX_CAPACITY);
     let (projection, projection_receiver) = watch::channel(CameraActorProjection::NotStarted);
     let client = CameraActorClient {
@@ -121,7 +158,7 @@ pub fn spawn_camera_actor(
         receiver,
         mailbox.clone(),
         projection,
-        writer,
+        (writer, notify),
         factory,
         clock,
         frame_ids,
@@ -138,7 +175,7 @@ async fn run_actor(
     mut receiver: mpsc::Receiver<ActorMessage>,
     mailbox: mpsc::Sender<ActorMessage>,
     projection: watch::Sender<CameraActorProjection>,
-    writer: LatestFrameWriter,
+    (writer, mut notify): (LatestFrameWriter, Option<oneshot::Sender<CameraStopReason>>),
     factory: Arc<dyn CameraDeviceFactory>,
     clock: Arc<dyn UtcClock>,
     frame_ids: Arc<FrameIdGenerator>,
@@ -158,7 +195,11 @@ async fn run_actor(
                         device_id,
                         clock.clone(),
                         mailbox.clone(),
-                        signal.clone(),
+                        CaptureControl {
+                            stop: signal.clone(),
+                            frames: writer.shutdown(),
+                            notify: notify.take(),
+                        },
                         started,
                     ));
                     match started_receiver
@@ -188,10 +229,12 @@ async fn run_actor(
                         }
                     }
                 }
-                CameraActorProjection::Capturing | CameraActorProjection::Stopping => {
+                CameraActorProjection::Capturing | CameraActorProjection::Stopping(_) => {
                     panic!("OpenCamera received while camera active")
                 }
-                CameraActorProjection::Stopped => panic!("stopped camera actor cannot be reopened"),
+                CameraActorProjection::Stopped(_) => {
+                    panic!("stopped camera actor cannot be reopened")
+                }
             },
             ActorMessage::Stop(respond) => match state {
                 CameraActorProjection::NotStarted => respond
@@ -202,14 +245,14 @@ async fn run_actor(
                         .as_ref()
                         .expect("capturing camera has no stop signal")
                         .store(true, Ordering::Release);
-                    state = CameraActorProjection::Stopping;
+                    state = CameraActorProjection::Stopping(CameraStopReason::Requested);
                     projection
                         .send(state)
                         .expect("camera projection receivers closed unexpectedly");
                     stop_waiters.push(respond);
                 }
-                CameraActorProjection::Stopping => stop_waiters.push(respond),
-                CameraActorProjection::Stopped => respond
+                CameraActorProjection::Stopping(_) => stop_waiters.push(respond),
+                CameraActorProjection::Stopped(_) => respond
                     .send(StopCameraResponse::CameraStopped)
                     .expect("StopCamera requester dropped response"),
             },
@@ -228,6 +271,19 @@ async fn run_actor(
                     .send(())
                     .expect("camera capture thread dropped processing handshake");
             }
+            ActorMessage::Interrupted(processed) => {
+                assert!(matches!(
+                    state,
+                    CameraActorProjection::Capturing | CameraActorProjection::Stopping(_)
+                ));
+                state = CameraActorProjection::Stopping(CameraStopReason::CaptureInterrupted);
+                projection
+                    .send(state)
+                    .expect("camera projection receivers closed unexpectedly");
+                processed
+                    .send(())
+                    .expect("camera thread dropped interruption handshake");
+            }
             ActorMessage::CaptureThreadFinished(success) => {
                 let thread = capture_thread
                     .take()
@@ -237,12 +293,11 @@ async fn run_actor(
                     .expect("camera capture join task failed")
                     .expect("camera capture thread panicked");
                 assert!(success, "camera capture thread failed");
-                assert_eq!(
-                    state,
-                    CameraActorProjection::Stopping,
-                    "camera capture thread exited unexpectedly"
-                );
-                state = CameraActorProjection::Stopped;
+                let CameraActorProjection::Stopping(reason) = state else {
+                    panic!("camera capture thread exited unexpectedly");
+                };
+                writer.shutdown().clear();
+                state = CameraActorProjection::Stopped(reason);
                 projection
                     .send(state)
                     .expect("camera projection receivers closed unexpectedly");
@@ -253,9 +308,8 @@ async fn run_actor(
                 }
             }
             ActorMessage::Finish(respond) => {
-                assert_eq!(
-                    state,
-                    CameraActorProjection::Stopped,
+                assert!(
+                    matches!(state, CameraActorProjection::Stopped(_)),
                     "camera actor communication release requires Stopped"
                 );
                 respond
@@ -268,12 +322,18 @@ async fn run_actor(
     panic!("camera actor mailbox closed unexpectedly");
 }
 
+struct CaptureControl {
+    stop: Arc<AtomicBool>,
+    frames: LatestFrameShutdown,
+    notify: Option<oneshot::Sender<CameraStopReason>>,
+}
+
 fn spawn_capture_thread(
     factory: Arc<dyn CameraDeviceFactory>,
     device_id: String,
     clock: Arc<dyn UtcClock>,
     mailbox: mpsc::Sender<ActorMessage>,
-    stop: Arc<AtomicBool>,
+    control: CaptureControl,
     started: oneshot::Sender<Result<(), CameraOpenError>>,
 ) -> ThreadJoinHandle<()> {
     std::thread::Builder::new()
@@ -295,13 +355,25 @@ fn spawn_capture_thread(
                 started
                     .send(Ok(()))
                     .expect("camera actor dropped start boundary");
-                loop {
-                    if stop.load(Ordering::Acquire) {
-                        break;
+                let reason = loop {
+                    if control.stop.load(Ordering::Acquire) {
+                        break CameraStopReason::Requested;
                     }
-                    let captured = device
-                        .capture(clock.as_ref())
-                        .expect("camera capture failed");
+                    let captured = match device.capture(clock.as_ref()) {
+                        Ok(image) => image,
+                        Err(CameraAdapterError::CaptureFailed) => {
+                            // The preceding publish handshake has completed. No frame
+                            // can race this clear, even if the actor mailbox is full.
+                            if control.notify.is_some() {
+                                control.frames.interrupt();
+                            } else {
+                                // The legacy Controller still reuses its single store.
+                                control.frames.clear();
+                            }
+                            break CameraStopReason::CaptureInterrupted;
+                        }
+                        Err(error) => panic!("camera capture failed: {error:?}"),
+                    };
                     let (processed, processing) = oneshot::channel();
                     mailbox
                         .blocking_send(ActorMessage::Captured(captured, processed))
@@ -309,9 +381,20 @@ fn spawn_capture_thread(
                     processing
                         .blocking_recv()
                         .expect("camera actor dropped capture processing handshake");
-                    if stop.load(Ordering::Acquire) {
-                        break;
-                    }
+                };
+                if let Some(notify) = control.notify {
+                    notify
+                        .send(reason)
+                        .expect("camera session dropped stop notice");
+                }
+                if reason == CameraStopReason::CaptureInterrupted {
+                    let (processed, processing) = oneshot::channel();
+                    mailbox
+                        .blocking_send(ActorMessage::Interrupted(processed))
+                        .expect("camera actor mailbox closed during interruption");
+                    processing
+                        .blocking_recv()
+                        .expect("camera actor dropped interruption handshake");
                 }
                 device.close().expect("camera close failed");
             }));

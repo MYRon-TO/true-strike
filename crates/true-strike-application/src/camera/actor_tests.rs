@@ -83,6 +83,18 @@ fn spawn_actor_with_factory(factory: Arc<dyn CameraDeviceFactory>) -> CameraActo
     )
 }
 
+async fn request_stop(actor: &CameraActor) -> JoinHandle<StopCameraResponse> {
+    let client = actor.client.clone();
+    let stop = tokio::spawn(async move { client.stop().await });
+    actor
+        .client
+        .projection()
+        .wait_for(|p| matches!(p, CameraActorProjection::Stopping(_)))
+        .await
+        .unwrap();
+    stop
+}
+
 mod session_model {
     use super::*;
 
@@ -133,10 +145,7 @@ mod session_model {
         competing.completion.await.unwrap();
         assert_eq!(factory.counters().2, 1);
 
-        let stopping = tokio::spawn({
-            let client = first.client.clone();
-            async move { client.stop().await }
-        });
+        let stopping = request_stop(&first).await;
         first_barrier.release();
         for expected in [
             FakeReceipt::Released,
@@ -158,10 +167,7 @@ mod session_model {
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
-        let stopping = tokio::spawn({
-            let client = reopened.client.clone();
-            async move { client.stop().await }
-        });
+        let stopping = request_stop(&reopened).await;
         second_barrier.release();
         for expected in [
             FakeReceipt::Released,
@@ -208,23 +214,13 @@ mod session_model {
             OpenCameraResponse::CameraCapturing
         );
         assert_eq!(factory.counters(), (0, 2, 2));
+        // Neither stop may skip straight to Stopped before its capture is in flight.
+        for _ in 0..2 {
+            while receipts.recv().unwrap() != FakeReceipt::Blocking {}
+        }
 
-        let stop_a = tokio::spawn({
-            let client = actor_a.client.clone();
-            async move { client.stop().await }
-        });
-        let stop_b = tokio::spawn({
-            let client = actor_b.client.clone();
-            async move { client.stop().await }
-        });
-        let mut projection_a = actor_a.client.projection();
-        while *projection_a.borrow_and_update() != CameraActorProjection::Stopping {
-            projection_a.changed().await.unwrap();
-        }
-        let mut projection_b = actor_b.client.projection();
-        while *projection_b.borrow_and_update() != CameraActorProjection::Stopping {
-            projection_b.changed().await.unwrap();
-        }
+        let stop_a = request_stop(&actor_a).await;
+        let stop_b = request_stop(&actor_b).await;
         barrier_a.release();
         barrier_b.release();
         assert_eq!(stop_a.await.unwrap(), StopCameraResponse::CameraStopped);
@@ -274,10 +270,7 @@ mod session_model {
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
-        let stopping = tokio::spawn({
-            let client = retry.client.clone();
-            async move { client.stop().await }
-        });
+        let stopping = request_stop(&retry).await;
         barrier.release();
         for expected in [
             FakeReceipt::Released,
@@ -384,7 +377,9 @@ mod stop {
             async move { client.stop().await }
         });
         let mut projection = actor.client.projection();
-        while *projection.borrow_and_update() != CameraActorProjection::Stopping {
+        while *projection.borrow_and_update()
+            != CameraActorProjection::Stopping(CameraStopReason::Requested)
+        {
             projection.changed().await.unwrap();
         }
         let second = tokio::spawn({
@@ -406,8 +401,11 @@ mod stop {
         }
         assert_eq!(first.await.unwrap(), StopCameraResponse::CameraStopped);
         assert_eq!(second.await.unwrap(), StopCameraResponse::CameraStopped);
-        assert_eq!(*projection.borrow(), CameraActorProjection::Stopped);
-        assert_eq!(reader.latest().unwrap().frame_id(), retained.frame_id());
+        assert_eq!(
+            *projection.borrow(),
+            CameraActorProjection::Stopped(CameraStopReason::Requested)
+        );
+        assert!(reader.latest().is_none());
         assert_eq!(retained.image().pixels(), &[1, 2, 3]);
         assert_eq!(actor.client.stop().await, StopCameraResponse::CameraStopped);
 
@@ -454,7 +452,7 @@ mod failures {
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn capture_failure_is_fatal_and_does_not_publish() {
+    async fn capture_interruption_stops_without_publishing() {
         let (actor, reader, receipts, _) = spawn_test_actor([FakeCaptureStep::Fail], vec![]);
         assert_eq!(
             actor.client.open("camera-0".into()).await,
@@ -462,7 +460,13 @@ mod failures {
         );
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::CaptureFailed);
-        assert!(actor.completion.await.unwrap_err().is_panic());
+        assert_eq!(actor.client.stop().await, StopCameraResponse::CameraStopped);
+        assert_eq!(receipts.recv().unwrap(), FakeReceipt::Closed);
+        assert_eq!(
+            *actor.client.projection().borrow(),
+            CameraActorProjection::Stopped(CameraStopReason::CaptureInterrupted)
+        );
+        actor.shutdown.finish(actor.completion).await;
         assert!(reader.latest().is_none());
     }
 
@@ -615,7 +619,9 @@ mod failures {
             async move { client.stop().await }
         });
         projection
-            .wait_for(|projection| *projection == CameraActorProjection::Stopping)
+            .wait_for(|projection| {
+                *projection == CameraActorProjection::Stopping(CameraStopReason::Requested)
+            })
             .await
             .unwrap();
         barrier.release();
@@ -630,7 +636,10 @@ mod failures {
         }
         assert!(actor.completion.await.unwrap_err().is_panic());
         assert!(stop.await.unwrap_err().is_panic());
-        assert_eq!(*projection.borrow(), CameraActorProjection::Stopping);
+        assert_eq!(
+            *projection.borrow(),
+            CameraActorProjection::Stopping(CameraStopReason::Requested)
+        );
     }
 }
 
@@ -709,7 +718,11 @@ mod capture {
             "camera-0".into(),
             clock,
             mailbox,
-            stop.clone(),
+            CaptureControl {
+                stop: stop.clone(),
+                frames: latest_frame_store().0.shutdown(),
+                notify: None,
+            },
             started,
         );
         assert_eq!(start_result.blocking_recv().unwrap(), Ok(()));
@@ -743,3 +756,6 @@ mod capture {
         thread.join().unwrap();
     }
 }
+
+#[path = "session_tests.rs"]
+mod sessions;

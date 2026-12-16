@@ -38,6 +38,8 @@ pub enum FakeCaptureStep {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FakeReceipt {
+    Opening,
+    Closing,
     Started,
     ImageAcquired,
     ClockRead,
@@ -142,6 +144,7 @@ impl CameraDeviceFactory for FakeCameraFactory {
         Ok(Box::new(FakeCameraDevice {
             steps,
             close_fails: self.close_fails,
+            close_gate: None,
             closed: false,
             receipts: self.receipts.clone(),
             lease: None,
@@ -152,6 +155,7 @@ impl CameraDeviceFactory for FakeCameraFactory {
 struct FakeCameraDevice {
     steps: VecDeque<FakeCaptureStep>,
     close_fails: bool,
+    close_gate: Option<FakeBarrier>,
     closed: bool,
     receipts: mpsc::Sender<FakeReceipt>,
     lease: Option<(Arc<Mutex<MultiDeviceState>>, String)>,
@@ -220,12 +224,16 @@ impl CameraDevice for FakeCameraDevice {
     fn close(&mut self) -> Result<(), CameraAdapterError> {
         assert!(!self.closed, "fake camera closed more than once");
         self.closed = true;
+        if let Some(gate) = self.close_gate.take() {
+            self.receipt(FakeReceipt::Closing);
+            gate.wait();
+        }
         if self.close_fails {
             self.receipt(FakeReceipt::CloseFailed);
             Err(CameraAdapterError::CloseFailed)
         } else {
-            self.receipt(FakeReceipt::Closed);
             self.release_lease();
+            self.receipt(FakeReceipt::Closed);
             Ok(())
         }
     }
@@ -244,9 +252,16 @@ pub struct MultiDeviceFakeFactory {
     receipts: mpsc::Sender<FakeReceipt>,
 }
 
+struct OpenScript {
+    steps: VecDeque<FakeCaptureStep>,
+    open_gate: Option<FakeBarrier>,
+    close_gate: Option<FakeBarrier>,
+    receipts: mpsc::Sender<FakeReceipt>,
+}
+
 struct MultiDeviceState {
     devices: Vec<CameraDeviceSummary>,
-    scripts: HashMap<String, VecDeque<VecDeque<FakeCaptureStep>>>,
+    scripts: HashMap<String, VecDeque<OpenScript>>,
     occupied: HashSet<String>,
     partial_failures: HashMap<String, usize>,
     enumerate_calls: usize,
@@ -286,13 +301,46 @@ impl MultiDeviceFakeFactory {
     }
 
     pub fn push_script(&self, device_id: &str, steps: impl IntoIterator<Item = FakeCaptureStep>) {
+        self.enqueue(
+            device_id,
+            OpenScript {
+                steps: steps.into_iter().collect(),
+                open_gate: None,
+                close_gate: None,
+                receipts: self.receipts.clone(),
+            },
+        );
+    }
+
+    /// Receipts for this opening only, independent of other devices and reopens.
+    pub fn push_controlled_script(
+        &self,
+        device_id: &str,
+        steps: impl IntoIterator<Item = FakeCaptureStep>,
+        open_gate: Option<FakeBarrier>,
+        close_gate: Option<FakeBarrier>,
+    ) -> mpsc::Receiver<FakeReceipt> {
+        let (receipts, receiver) = mpsc::channel();
+        self.enqueue(
+            device_id,
+            OpenScript {
+                steps: steps.into_iter().collect(),
+                open_gate,
+                close_gate,
+                receipts,
+            },
+        );
+        receiver
+    }
+
+    fn enqueue(&self, device_id: &str, script: OpenScript) {
         self.shared
             .lock()
             .expect("multi-device fake mutex poisoned")
             .scripts
             .get_mut(device_id)
             .expect("unknown fake device")
-            .push_back(steps.into_iter().collect());
+            .push_back(script);
     }
 
     pub fn fail_after_acquire_once(&self, device_id: &str) {
@@ -358,19 +406,24 @@ impl CameraDeviceFactory for MultiDeviceFakeFactory {
                 .send(FakeReceipt::PartialInitializationReleased);
             return Err(CameraOpenError::BackendInitializationFailed);
         }
-        let steps = state
+        let script = state
             .scripts
             .get_mut(device_id)
             .expect("device disappeared")
             .pop_front()
             .expect("missing fake open script");
         drop(state);
-        let _ = self.receipts.send(FakeReceipt::Started);
+        if let Some(gate) = script.open_gate {
+            let _ = script.receipts.send(FakeReceipt::Opening);
+            gate.wait();
+        }
+        let _ = script.receipts.send(FakeReceipt::Started);
         Ok(Box::new(FakeCameraDevice {
-            steps,
+            steps: script.steps,
+            close_gate: script.close_gate,
             close_fails: false,
             closed: false,
-            receipts: self.receipts.clone(),
+            receipts: script.receipts,
             lease: Some((self.shared.clone(), device_id.into())),
         }))
     }

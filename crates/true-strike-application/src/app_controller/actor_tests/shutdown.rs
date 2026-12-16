@@ -1,5 +1,6 @@
 use super::super::shutdown::{wait_with_deadline, wait_without_deadline};
 use super::*;
+use crate::camera::CameraStopReason;
 
 fn shutdown_snapshots(
     camera: CameraActorProjection,
@@ -21,7 +22,8 @@ async fn shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_c
     for event_kind in 0..3 {
         let (_commands_tx, mut commands) = mpsc::channel(1);
         let (events_tx, mut events) = mpsc::unbounded_channel();
-        let (_camera_tx, mut camera) = watch::channel(CameraActorProjection::Stopped);
+        let (_camera_tx, mut camera) =
+            watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
         let (_inspection_tx, mut inspection) = watch::channel(InspectionActorProjection::Idle);
         let snapshots = shutdown_snapshots(*camera.borrow(), &inspection.borrow());
         let mut waiters = Vec::new();
@@ -71,7 +73,8 @@ async fn shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_c
 async fn deadline_race(stage: &'static str, confirmation_first: bool) -> (bool, bool) {
     let (_commands_tx, mut commands) = mpsc::channel(1);
     let (_events_tx, mut events) = mpsc::unbounded_channel();
-    let (_camera_tx, mut camera_projection) = watch::channel(CameraActorProjection::Stopped);
+    let (_camera_tx, mut camera_projection) =
+        watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
     let (_inspection_tx, mut inspection_projection) =
         watch::channel(InspectionActorProjection::Idle);
     let snapshots =
@@ -124,7 +127,8 @@ macro_rules! deadline_race_tests {
         async fn $confirmation() {
             let (_commands_tx, mut commands) = mpsc::channel(1);
             let (_events_tx, mut events) = mpsc::unbounded_channel();
-            let (_camera_tx, mut camera) = watch::channel(CameraActorProjection::Stopped);
+            let (_camera_tx, mut camera) =
+                watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
             let (_inspection_tx, mut inspection) = watch::channel(InspectionActorProjection::Idle);
             let snapshots = shutdown_snapshots(*camera.borrow(), &inspection.borrow());
             let mut waiters = Vec::new();

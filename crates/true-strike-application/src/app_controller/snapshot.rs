@@ -218,8 +218,8 @@ const fn compose_camera_status(
     match projection {
         CameraActorProjection::NotStarted => CameraStatus::Starting,
         CameraActorProjection::Capturing => CameraStatus::Capturing,
-        CameraActorProjection::Stopping => CameraStatus::Stopping,
-        CameraActorProjection::Stopped => CameraStatus::Stopped,
+        CameraActorProjection::Stopping(_) => CameraStatus::Stopping,
+        CameraActorProjection::Stopped(_) => CameraStatus::Stopped,
     }
 }
 

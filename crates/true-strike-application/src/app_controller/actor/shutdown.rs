@@ -2,7 +2,7 @@
 
 use super::*;
 
-use crate::camera::message::StopCameraResponse;
+use crate::camera::message::{CameraStopReason, StopCameraResponse};
 use crate::inspection::message::{CancelCurrentForShutdown, CancelCurrentForShutdownResponse};
 use tracing::{error, info};
 
@@ -159,7 +159,7 @@ pub(super) async fn run_shutdown(
     snapshots.send_replace(compose_snapshot(
         ApplicationLifecycle::Terminated,
         None,
-        CameraActorProjection::Stopped,
+        CameraActorProjection::Stopped(CameraStopReason::Requested),
         &InspectionActorProjection::Idle,
         CommandStatus::Idle,
         &crate::application::presentation::OperatorPresentationRegistry::default(),

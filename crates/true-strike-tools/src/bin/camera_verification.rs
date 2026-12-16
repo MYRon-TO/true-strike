@@ -12,7 +12,8 @@ use true_strike_adapters::V4lCameraFactory;
 
 use true_strike_application::{
     camera::{
-        CameraActorProjection, OpenCameraResponse, StopCameraResponse, actor::spawn_camera_actor,
+        CameraActorProjection, CameraStopReason, OpenCameraResponse, StopCameraResponse,
+        actor::spawn_camera_actor,
     },
     config::CAMERA_STOP_DEADLINE,
     frame_store::{LatestFrameReader, latest_frame_store},
@@ -162,7 +163,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let stop_elapsed = stop_started.elapsed();
     assert_eq!(stop_response, StopCameraResponse::CameraStopped);
     projection.changed().await?;
-    assert_eq!(*projection.borrow(), CameraActorProjection::Stopped);
+    assert_eq!(
+        *projection.borrow(),
+        CameraActorProjection::Stopped(CameraStopReason::Requested)
+    );
     println!("CameraStopped after {} ms", stop_elapsed.as_millis());
     assert!(stop_elapsed < CAMERA_STOP_DEADLINE);
 

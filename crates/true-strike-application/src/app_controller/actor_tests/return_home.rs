@@ -1,4 +1,5 @@
 use super::*;
+use crate::camera::CameraStopReason;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn return_home_strict_order_clears_store_cancels_before_response_and_preserves_fifo() {
@@ -101,7 +102,9 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
     let competitor_stop_client = competitor.client.clone();
     let competitor_stop = tokio::spawn(async move { competitor_stop_client.stop().await });
     competitor_projection
-        .wait_for(|projection| *projection == CameraActorProjection::Stopping)
+        .wait_for(|projection| {
+            *projection == CameraActorProjection::Stopping(CameraStopReason::Requested)
+        })
         .await
         .expect("competitor projection closed before Stopping");
     barrier.release();

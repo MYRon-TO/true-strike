@@ -8,4 +8,6 @@ pub mod message;
 pub mod fake;
 
 pub use adapter::{CameraDeviceSummary, CameraEnumerationError, CameraOpenError};
-pub use message::{CameraActorProjection, OpenCameraResponse, StopCameraResponse};
+pub use message::{
+    CameraActorProjection, CameraStopReason, OpenCameraResponse, StopCameraResponse,
+};

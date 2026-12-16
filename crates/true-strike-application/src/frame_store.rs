@@ -1,12 +1,76 @@
 //! Boundary for publishing and reading the latest immutable frame.
 
-use std::sync::Arc;
+use std::{
+    collections::HashMap,
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+};
 
-use arc_swap::ArcSwapOption;
+use arc_swap::{ArcSwap, ArcSwapOption};
 
-use crate::domain::frame::Frame;
+use crate::domain::{frame::Frame, id::ChannelId};
 
-type SharedLatestFrame = Arc<ArcSwapOption<Frame>>;
+type CommittedReaders = Arc<ArcSwap<HashMap<ChannelId, LatestFrameReader>>>;
+
+/// Only the session owner can change which channels are visible to consumers.
+#[derive(Default)]
+pub struct ChannelFrameStore {
+    readers: CommittedReaders,
+}
+
+impl ChannelFrameStore {
+    #[must_use]
+    pub fn reader(&self) -> ChannelFrameReader {
+        ChannelFrameReader {
+            readers: self.readers.clone(),
+        }
+    }
+
+    /// Atomically publishes the complete committed set, never a partial open batch.
+    pub fn commit(&mut self, readers: HashMap<ChannelId, LatestFrameReader>) {
+        self.readers.store(Arc::new(readers));
+    }
+
+    /// A late event from a previous opening must not remove its replacement.
+    pub fn remove_if_current(&mut self, channel: &ChannelId, session: &LatestFrameReader) -> bool {
+        let current = self.readers.load();
+        if !current
+            .get(channel)
+            .is_some_and(|reader| Arc::ptr_eq(&reader.latest, &session.latest))
+        {
+            return false;
+        }
+        let mut remaining = (**current).clone();
+        remaining.remove(channel);
+        self.commit(remaining);
+        true
+    }
+}
+
+#[derive(Clone)]
+pub struct ChannelFrameReader {
+    readers: CommittedReaders,
+}
+
+impl ChannelFrameReader {
+    #[must_use]
+    pub fn latest(&self, channel: &ChannelId) -> Option<Arc<Frame>> {
+        self.readers.load().get(channel)?.latest()
+    }
+}
+
+#[derive(Debug, Default)]
+struct FramePosition {
+    frame: ArcSwapOption<Frame>,
+    interrupted: AtomicBool,
+}
+
+type SharedLatestFrame = Arc<FramePosition>;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct CaptureInterrupted;
 
 /// Creates an initially empty latest-frame store with separated write and read capabilities.
 #[must_use]
@@ -19,7 +83,7 @@ pub fn latest_frame_store() -> (LatestFrameWriter, LatestFrameReader) {
 #[must_use]
 pub fn latest_frame_store_with_shutdown()
 -> (LatestFrameWriter, LatestFrameReader, LatestFrameShutdown) {
-    let latest = Arc::new(ArcSwapOption::empty());
+    let latest = Arc::new(FramePosition::default());
     (
         LatestFrameWriter {
             latest: Arc::clone(&latest),
@@ -38,9 +102,15 @@ pub struct LatestFrameWriter {
 }
 
 impl LatestFrameWriter {
+    pub(crate) fn shutdown(&self) -> LatestFrameShutdown {
+        LatestFrameShutdown {
+            latest: self.latest.clone(),
+        }
+    }
+
     /// Atomically replaces the store's current frame reference.
     pub fn publish(&self, frame: Arc<Frame>) {
-        self.latest.store(Some(frame));
+        self.latest.frame.store(Some(frame));
     }
 }
 
@@ -51,9 +121,15 @@ pub struct LatestFrameShutdown {
 }
 
 impl LatestFrameShutdown {
+    /// A one-shot position cannot become available again after interruption.
+    pub(crate) fn interrupt(&self) {
+        self.latest.interrupted.store(true, Ordering::Release);
+        self.clear();
+    }
+
     /// Releases only the Store's current Frame reference.
     pub fn clear(&self) {
-        self.latest.store(None);
+        self.latest.frame.store(None);
     }
 }
 
@@ -67,7 +143,17 @@ impl LatestFrameReader {
     /// Returns an independent shared reference to the frame current at this read boundary.
     #[must_use]
     pub fn latest(&self) -> Option<Arc<Frame>> {
-        self.latest.load_full()
+        self.try_latest().ok().flatten()
+    }
+
+    /// Pin once, distinguishing a lost session from one awaiting its first frame.
+    pub fn try_latest(&self) -> Result<Option<Arc<Frame>>, CaptureInterrupted> {
+        let frame = self.latest.frame.load_full();
+        if self.latest.interrupted.load(Ordering::Acquire) {
+            Err(CaptureInterrupted)
+        } else {
+            Ok(frame)
+        }
     }
 }
 

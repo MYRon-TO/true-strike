@@ -1,11 +1,17 @@
 //! Pure Camera Actor protocol values.
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CameraStopReason {
+    Requested,
+    CaptureInterrupted,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CameraActorProjection {
     NotStarted,
     Capturing,
-    Stopping,
-    Stopped,
+    Stopping(CameraStopReason),
+    Stopped(CameraStopReason),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -30,14 +36,14 @@ mod tests {
             [
                 CameraActorProjection::NotStarted,
                 CameraActorProjection::Capturing,
-                CameraActorProjection::Stopping,
-                CameraActorProjection::Stopped,
+                CameraActorProjection::Stopping(CameraStopReason::Requested),
+                CameraActorProjection::Stopped(CameraStopReason::Requested),
             ],
             [
                 CameraActorProjection::NotStarted,
                 CameraActorProjection::Capturing,
-                CameraActorProjection::Stopping,
-                CameraActorProjection::Stopped,
+                CameraActorProjection::Stopping(CameraStopReason::Requested),
+                CameraActorProjection::Stopped(CameraStopReason::Requested),
             ]
         );
         assert_eq!(
