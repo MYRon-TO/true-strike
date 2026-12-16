@@ -12,7 +12,7 @@
 - 错误和结果语义；
 - 系统级不变量。
 
-本文不限定线程、通道、锁、智能指针或内部消息序列化格式等实现细节。用户配置文件的磁盘表示由[配置文件格式规约](./Contract/ConfigFileFormat.md)定义。文档术语、规范用语和默认行为见 [文档通用约定](../README.md#通用约定)。组件划分见 [Architecture.md](./Architecture.md)；v1、v1.5 与 v2 scope 是能力来源，本文描述当前 v2.5 实现的统一规约。
+规约定义可观察行为，线程、通道、锁、智能指针和内部消息编码由实现选择。配置文件的磁盘表示见[配置文件格式规约](./Contract/ConfigFileFormat.md)，术语、规范用语和默认行为见[文档通用约定](../README.md#通用约定)，组件划分见[系统架构](./Architecture.md)。
 
 ## 2. 设计方法与基础约束
 
@@ -76,7 +76,7 @@ UtcTimestamp
 2. 进入编辑模式；
 3. 进入生产模式；
 4. 返回主页；
-5. 修改配置草稿；
+5. 修改配置草稿，包括提取、预览和确认颜色目标或轮廓模板候选；
 6. 校验配置草稿；
 7. 保存配置草稿；
 8. 发起测试检查；
@@ -168,7 +168,7 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 
 ## 8. 配置、方案与算子规约
 
-配置文件的磁盘表示见[配置文件格式规约](./Contract/ConfigFileFormat.md)，配置、方案与阶段组合的详细规约见[配置、方案与算子规约](./Contract/SchemeAndOperators.md)，所有具体算子必须遵守的完整描述符结构见[算子描述符规约](./Contract/OperatorDescriptor.md)，v1 图像输入见[规范 Frame 规约](./Contract/FrameFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./Contract/DecisionExpression.md)。已注册的具体算子见文档索引中的算子规约。
+配置文件的磁盘表示见[配置文件格式规约](./Contract/ConfigFileFormat.md)，配置、方案与阶段组合的详细规约见[配置、方案与算子规约](./Contract/SchemeAndOperators.md)，所有具体算子必须遵守的完整描述符结构见[算子描述符规约](./Contract/OperatorDescriptor.md)，图像输入见[规范 Frame 规约](./Contract/FrameFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./Contract/DecisionExpression.md)。已注册的具体算子见文档索引中的算子规约。
 
 这些子文档定义：
 
@@ -225,14 +225,14 @@ ConfigSavePhase
 └── ReplaceOriginal
 ```
 
-上述字段是逻辑上的最小上下文，不限定 Rust 表示。`ConfigLoadPhase`、`ConfigSavePhase`、`ConfigLocation` 及其变体名称和语义是 v1 稳定接口；`ConfigLocation` 的完整封闭类型和产生规则见[配置、方案与算子规约](./Contract/SchemeAndOperators.md#13-字段级校验)。GUI 可以按类型变体展示和定位，但不得解析 `diagnostic` 决定程序行为。`code` 用于稳定分类，`diagnostic` 只用于诊断或展示。
+上述字段是逻辑上的最小上下文，不限定 Rust 表示。`ConfigLoadPhase`、`ConfigSavePhase`、`ConfigLocation` 及其变体名称和语义是稳定接口；`ConfigLocation` 的完整封闭类型和产生规则见[配置、方案与算子规约](./Contract/SchemeAndOperators.md#13-字段级校验)。GUI 可以按类型变体展示和定位，但不得解析 `diagnostic` 决定程序行为。`code` 用于稳定分类，`diagnostic` 只用于诊断或展示。
 
 | 错误 | 产生边界 | 状态与资源 | 展示及再次操作 |
 | --- | --- | --- | --- |
 | `Busy` | Inspection Actor 在 `Running` 或 `Cancelling` 中拒绝申请 | 不改变 Actor 状态；释放被拒绝申请持有的引用 | 可以展示活动任务；Actor 回到 `Idle` 后可发起新申请 |
 | `NoFrame` | App Controller 从 Latest Frame Store 固定检查帧 | 不提交检查申请，不改变状态 | 可以提示暂无完整帧；有帧后可发起新命令 |
 | `InvalidMode` | App Controller 校验命令与当前 AppState | 不执行命令内容，不改变状态 | 可以提示操作已失效；进入期望模式后可发起新命令 |
-| `DraftVersionConflict` | App Controller 在 EditMode 比较 `ModifyDraft` 的预期版本 | 不执行 mutation，不改变草稿、`draft_version` 或快照 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
+| `DraftVersionConflict` | App Controller 在 EditMode 核对草稿修改和候选提取命令的预期版本 | 不执行 mutation，不改变草稿、`draft_version` 或快照 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
 | `ConfigLoadFailed` | Scheme Manager 读取并解析配置文件 | 不形成可提交的内存配置，释放读取和解析临时资源 | 可以展示路径、阶段和诊断；修复外部条件后可重试 |
 | `ConfigInvalid` | App Controller 执行 mutation 字段级校验，或 Scheme Manager 执行完整配置校验 | 不提交修改、模式或方案，释放校验临时资源 | 可以展示结构化位置、稳定错误码和诊断；修改配置后可重试 |
 | `ConfigSaveFailed` | Scheme Manager 保存事务 | 原文件和内存草稿的已提交 `revision` 与 `draft_version` 保持不变 | 可以展示路径、阶段和诊断；用户可以重新发起保存 |

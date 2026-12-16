@@ -117,7 +117,7 @@ WorkerOutcome 产生后，Worker 释放自身持有的 Frame、Inspection Plan�
 
 ## 4. 取消来源与匹配
 
-v1 有三种取消来源：
+以下三种来源可以触发取消：
 
 | 来源 | 输入 | 匹配依据 | `Idle` 中处理 | `Running` 中处理 | `Cancelling` 中处理 |
 | --- | --- | --- | --- | --- | --- |
@@ -277,11 +277,13 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 13. 过期或身份不匹配的输出、计时器和取消通知不得改变当前状态或资源。
 14. 关机必须先停止 Camera Actor，再取消并等待当前检查任务终止。
 15. Inspection Worker 工作线程只在任务已经 `Idle` 后关闭。
-16. 可能阻塞的 Scheme Manager 操作不得阻塞 GUI、Actor 或异步运行时执行线程；v1 不设置其截止时间，后续应用命令不得越过未完成操作。
+16. 可能阻塞的 Scheme Manager 操作不得阻塞 GUI、Actor 或异步运行时执行线程；操作没有截止时间，后续应用命令不得越过未完成操作。
 17. Camera 停止、Inspection Worker 关闭和 Actor 关闭必须使用应用级固定截止；确认与截止由关机协调方按实际处理顺序裁决。
 18. 颜色提取像素计算只能在独立阻塞执行环境调用与正式算子共享的纯测量逻辑；不得进入 GUI 或 Inspection Actor/Worker 协议。
 19. 提取等待期间可以处理事件和投影，但后续应用命令不得越过；完成后必须先复核固定会话、版本和阶段，再发布 Idle 并完成可靠响应。
 
-20. `shape_template_match` 必须在 ROI/平滑/Sobel-NMS/距离每 32 行、滞后每 1024 队列元素、搜索每 8 候选、每个最终反向候选及输出前观察取消；其声明上界为 250 ms，观察后不得发布部分结果。开发机 release 实测最大工作量 271.690 ms、取消观察 0.180 ms 仅是用户对阶段 4 参考工控机门禁的豁免依据，不是参考设备实测，且不改变 30 s、250 ms 和 10 s 门禁。
+20. `shape_template_match` 必须在 ROI/平滑/Sobel-NMS/距离每 32 行、滞后每 1024 队列元素、搜索每 8 候选、每个最终反向候选及输出前观察取消；其声明上界为 250 ms，观察后不得发布部分结果。
 21. `ExtractShapeTemplate` 的请求守卫为生命周期 → EditMode → `draft_version` → 来源校验 → 最新 Frame；ExistingStage 在 ROI/阈值前校验阶段及算子。提取失败、取消或放弃不得提交草稿或部分候选。
+
+**注意事项**：250 ms 是轮廓算子声明的取消延迟上界，从设置信号算到调用返回。注册表校验声明值与 Core 余量之和。Actor 按执行截止和取消宽限期裁决任务，不对每个检查点单独计时。
 22. Inspection Core 仅在全部阶段与判定成功且最终取消检查通过后，一次提交完整有序 `stage_outputs`、测量、缺陷和可视化；Failed 或 Cancelled 不发布任何部分集合。图元按可执行阶段顺序稳定合并。

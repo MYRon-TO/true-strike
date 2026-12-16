@@ -1,6 +1,6 @@
 # 用例与命令规约
 
-本文定义当前 v2.5 实现的端到端用例。整体规约索引见 [行为规约](../Contract.md)。
+本文按触发条件、处理顺序和完成边界描述端到端用例。整体规约索引见[行为规约](../Contract.md)。
 
 App Controller 按命令接收顺序串行处理应用命令。可能阻塞的 Scheme Manager 操作在独立执行环境中完成，App Controller 异步等待期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理后续应用命令；后续命令包括 ReturnHome 和 Shutdown 均保持排队。当前实现不为该等待设置截止时间，操作永久不返回时，当前命令及其后的命令可以永久等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。模式切换仍是不可中断的原子提交：准备期间保持原状态，全部准备成功后一次性提交新状态，失败时释放未提交资源。
 
@@ -39,7 +39,7 @@ GUI 选择方案路径后发送可靠枚举命令。App Controller 在独立阻�
 - **完成边界**：EditMode 和对应编辑屏幕快照发布已经依次提交，成功响应随后完成。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定。
 - **资源变化**：EditMode 取得配置路径和草稿；快照取得完整草稿的不可变值投影；失败时释放全部临时资源。
-- **并发关系**：处理期间不处理后续应用命令；相关命令按 App Controller 的串行顺序执行。
+- **并发关系**：App Controller 按接收顺序串行处理应用命令。
 
 当前实现不允许使用可解析但校验失败的配置进入 EditMode。
 
@@ -63,7 +63,7 @@ GUI 选择方案路径后发送可靠枚举命令。App Controller 在独立阻�
 - **完成边界**：ProductionMode 和对应生产屏幕快照发布已经依次提交，成功响应随后完成。
 - **异步后续**：无。
 - **资源变化**：ProductionMode 取得配置和生产方案；业务失败时释放已读取配置等临时资源。
-- **并发关系**：处理期间不处理后续应用命令；相关命令按 App Controller 的串行顺序执行。
+- **并发关系**：App Controller 按接收顺序串行处理应用命令。
 
 ProductionMode 运行期间不自动重新读取配置文件。配置读取或校验失败属于业务错误；完整校验成功的配置无法构建为完整 Inspection Plan 时表示内部契约被破坏，直接 `panic`。内部通信基础设施失效同样直接 `panic`。
 
@@ -110,12 +110,12 @@ StageConfig
 └── parameters: ParameterValue
 ```
 
-`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。当前阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `ModifyDraft` 在途锁和响应/快照协调。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态，并以当前权威快照重建表单。
+`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。当前阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `EditDraft` 在途锁和响应/快照协调。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态，并以当前权威快照重建表单。
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
 - **前置状态**：EditMode。
-- **输入**：`expected_draft_version` 和一个 DraftMutation 变体。具体变体与字段权限见配置、方案与算子规约。
+- **输入**：GUI 通过 `EditDraft` 发送 `expected_draft_version` 和 `EditRequest`。应用适配器将请求转换为单个 `DraftMutation`。兼容命令 `ModifyDraft` 直接接收版本和单个 `DraftMutation`。
 - **处理过程**：
   1. 确认当前 AppState 为 EditMode；
   2. 比较 `expected_draft_version` 与当前 `draft_version`；不一致时停止并返回 `DraftVersionConflict(expected, actual)`；
@@ -123,14 +123,14 @@ StageConfig
   4. 按 mutation 类型执行字段级校验；目标名称只在成功定位后按阶段展示名称规则校验，并使用 `StageLocation::DisplayName`；该位置由 GUI 映射到独立的 `StageErrorArea::DisplayName`，仅在名称控件附近展示；
   5. 校验成功后，将候选 Draft Config 和递增后的 `draft_version` 原子地提交；
   6. 根据同一提交后的完整草稿和版本生成并提交新的编辑屏幕快照；
-  7. 按命令状态终止边界发布 `Idle`，返回 `DraftModified(draft_version)`。GUI 收到成功响应后必须继续等待目标版本或更高版本的编辑屏幕快照，再标记未保存；若快照版本更高，也视为目标提交已被观察。
+  7. 发布 `Idle`，返回 `DraftModified(draft_version)`。GUI 同时观察到成功响应和版本不低于响应版本的快照后标记未保存。
 - **成功结果**：内存草稿和新编辑屏幕快照均包含新字段值及相同的新 `draft_version`。`SetStageDisplayName` 只替换目标阶段的 `display_name`，并与仅递增一次的 `draft_version` 在单一提交边界提交；StageId、全部引用、阶段顺序、OperatorId、参数、启用状态和 DecisionRule 均保持不变。
 - **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。上述 `DraftVersionConflict`、`ConfigInvalid` 和模式错误均不得由 GUI 自动重试；只有用户修正输入或重新发起操作后才能产生新请求。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照或任何部分草稿快照；GUI 失败后从当前权威快照重建本地表单，清除名称错误、引用选择和表达式本地状态。
 - **状态转换**：成功时保持 EditMode，原子更新其 Draft Config 和 `draft_version`；失败时保持命令处理前的 AppState。
 - **完成边界**：修改后的 Draft Config、`draft_version`、对应编辑屏幕快照和 `Idle` 已经依次提交，`DraftModified(draft_version)` 随后完成。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定；可靠成功响应可以先于或后于对应 `draft_version` 的快照被观察，最新值通道可以跳过中间快照，观察到更高版本也表示目标提交已被观察。GUI 持有旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期或据此绕过版本协议。
 - **资源变化**：不修改配置文件，不创建或修改生产方案，也不清除现有展示对象；新快照持有完整草稿和版本的不可变值投影。
-- **并发关系**：修改、校验、保存和测试命令按 App Controller 的串行顺序执行；单次修改不可被其他命令或事件打断。GUI 同一时间最多允许一个 `ModifyDraft` 在途；成功时须收到可靠响应并观察到 `draft_version` 等于响应版本的快照后才能发起下一次草稿编辑，已经观察到更高版本时也视为目标提交已被观察；失败时收到失败响应即可基于未改变的当前快照恢复编辑。
+- **并发关系**：App Controller 串行处理修改、校验、保存和测试命令。单次修改不可中断。GUI 同时最多有一个 `EditDraft` 在途。成功后，GUI 收到可靠响应和版本不低于响应版本的快照后才恢复编辑。失败后，GUI 收到响应即可继续使用当前快照。
 
 字段级校验允许草稿暂时存在跨阶段引用错误，不替代完整配置校验；每种 mutation 的输入、校验范围、稳定错误码和原子边界由配置、方案与算子规约定义。
 
@@ -138,16 +138,16 @@ StageConfig
 
 - **触发方/接收方**：GUI / App Controller。
 - **前置状态**：ApplicationLifecycle 为 `Running`，AppState 为 EditMode。
-- **输入**：`expected_draft_version`、`stage_id`；只使用权威草稿中该阶段已提交的 ROI，不读取 GUI 尚未提交的 ROI 或参数。
+- **输入**：`expected_draft_version` 和 `ColorExtractionSource`。`ExistingStage` 携带 `stage_id`，`NewStage` 携带候选 `stage_id` 和显式 ROI。
 - **严格处理顺序**：
   1. 检查生命周期；进入 `ShuttingDown` 时返回 `ShuttingDown`；
   2. 检查 EditMode，否则返回 `InvalidMode`；
   3. 比较 `expected_draft_version`，不一致返回 `DraftVersionConflict`；
-  4. 按 StageId 定位阶段，不存在返回 `StageNotFound`；
-  5. 检查 `operator_id == color_mean_match`，否则返回 `OperatorMismatch`；
+  4. 对于 `ExistingStage`，按 StageId 定位阶段，不存在时返回 `StageNotFound`；
+  5. 已有阶段必须使用 `color_mean_match`，否则返回 `OperatorMismatch`。已有阶段使用草稿中已提交的 ROI，新增阶段使用请求 ROI；
   6. 从 Latest Frame Store 固定命令处理边界的最新 `Shared<Frame>`，无帧返回 `NoFrame`；
-  7. 固定当前 `ModeSessionId`、草稿版本、StageId、已提交 ROI 和 Frame，在独立阻塞执行环境调用共享 ROI 颜色测量；显式测量错误返回 `ExtractionFailed`，任务 panic 或 Join 失败直接 `panic`；
-  8. 完成后重新确认生命周期仍为 Running、仍为同一 EditMode 会话，且草稿版本和目标阶段仍匹配；不匹配时释放测量结果和 Frame，并按当前守卫返回对应失败；
+  7. 固定当前 `ModeSessionId`、草稿版本、StageId、来源 ROI 和 Frame，在独立阻塞执行环境调用共享 ROI 颜色测量；显式测量错误返回 `ExtractionFailed`，任务 panic 或 Join 失败直接 `panic`；
+  8. 完成后重新确认生命周期仍为 Running、仍为同一 EditMode 会话，且草稿版本仍匹配。对于已有阶段，还要复核目标阶段和算子；不匹配时释放测量结果和 Frame，并按当前守卫返回对应失败；
   9. 先发布 `Idle`，再通过可靠响应把候选及固定 Frame 引用转移给 GUI。
 - **成功结果**：候选记录来源会话、草稿版本、StageId、ROI、FrameId、固定 Frame、RGB/HSV 均值和像素数；不携带或计算 tolerance。
 - **失败结果**：按上述首个适用分类返回；不得读取失败点之后的输入，也不得修改草稿、`draft_version`、配置文件或 Presentation。
@@ -218,7 +218,7 @@ StageConfig
 
 完整校验成功的草稿无法构建为完整 Inspection Plan 时直接 `panic`，不返回业务错误。构建出的方案在保存命令结束时释放。
 
-保存成功只保证同一运行环境中原子替换后的文件对后续读取可见，并与内存草稿逻辑一致；v1 不承诺掉电或操作系统崩溃后的持久性，不要求额外执行文件或目录同步。
+保存成功后，同一运行环境中的后续读取可见原子替换后的文件，内容与内存草稿一致。
 
 ## 8. 发起测试检查
 

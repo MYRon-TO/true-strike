@@ -4,7 +4,7 @@
 
 本文定义视觉检测系统的组件划分、状态所有权、依赖方向和执行边界。
 
-具体的跨组件行为、状态转换、并发裁决和资源生命周期见 [Contract.md](./Contract.md)。能力来源见 [Scope v1](./Scope/v1.md)、[Scope v1.5](./Scope/v1_5.md) 与 [Scope v2](./Scope/v2.md)；本文描述当前 v2.5 workspace 实现。
+跨组件行为、状态转换、并发裁决和资源生命周期见[行为规约](./Contract.md)。crate 的职责和依赖方向见 [workspace 职责](../workspace.md)。
 
 ## 2. 总体结构
 
@@ -14,7 +14,7 @@ Camera Actor
     ▼
 Latest Frame Store
     ├────────────────────────────→ GUI 预览
-    └────────────────────────────→ App Controller 固定检查帧或颜色提取帧
+    └────────────────────────────→ App Controller 固定检查帧或候选提取帧
 
 GUI
     │ 应用命令
@@ -119,7 +119,7 @@ Frame
 └── image: Rgb8Image
 ```
 
-v1 Frame 只包含由类型系统保证有效的规范 Rgb8Image，不保存运行期 `FrameFormatId` 与裸字节的可错配组合。具体通道、布局、尺寸、构造和 Camera SDK 转换规则见[规范 Frame 规约](./Contract/FrameFormat.md)。Frame 在发布后不可变，通过共享引用在组件之间传递；图像内存归应用所有，不依赖 Camera SDK 缓冲区的后续生命周期。
+Frame 持有应用自有的 `Rgb8Image`，发布后通过不可变共享引用传递。相机复用采集缓冲区不影响已发布的图像。通道、布局、尺寸和采集转换规则见[规范 Frame 规约](./Contract/FrameFormat.md)。
 
 ### 4.2 Camera Actor 与延迟会话
 
@@ -302,9 +302,9 @@ InspectionCoreOutput
 
 Inspection Actor 将核心输出、元数据和固定 Frame 组装为应用层 InspectionPresentation；InspectionResult 和 InspectionError 不重复携带元数据。
 
-### 6.5 颜色提取执行边界
+### 6.5 候选提取执行边界
 
-颜色提取是 App Controller 前台命令，不是检查任务。App Controller 固定 EditMode 会话、草稿版本、StageId、已提交 ROI 和最新 Frame 后，在独立阻塞执行环境调用与 `color_mean_match` 共用的纯 ROI 颜色测量。它不联系或改变 Inspection Actor/Worker 协议，不创建长期 Authoring Actor，也不生成 InspectionMetadata 或 InspectionPresentation。成功候选只通过可靠响应转移给 GUI，不进入应用快照。
+颜色与轮廓提取是 App Controller 的前台命令。Controller 固定编辑会话、草稿版本、来源参数和最新 Frame，在独立阻塞环境中调用生产测量或提取函数。已有颜色阶段使用草稿 ROI，新增颜色阶段使用请求 ROI。轮廓提取使用请求中的 ROI 和阈值。候选只通过可靠响应转移给 GUI，不占用 Inspection Worker。
 
 ## 7. GUI
 
@@ -319,7 +319,7 @@ GUI 使用 iced 实现，负责：
 - 展示和编辑配置草稿（包括受版本约束的阶段名称编辑）；
 - 发起测试或生产检查；
 - 显示检查状态、结果和错误；
-- 本地预览颜色候选，并在适用性确认后通过一次既有 `ReplaceStageParameters` 只提交 target。
+- 本地预览颜色和轮廓候选。GUI 提交确认令牌，由应用层生成草稿修改。新增颜色的确认只填写表单，插入时才提交修改。
 
 GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor，也不执行 Inspection Core、ROI 像素遍历或 RGB→HSV 计算；只读算子编辑目录由 App Controller 同源注入，但 GUI 仍不得取得注册表或执行能力。
 
@@ -345,6 +345,6 @@ GUI 不持有或长期借用 AppState。各 Actor 以替换式最新值语义发
 
 ## 9. Crate、bootstrap 与 adapter 边界
 
-workspace 职责依次为 `true-strike-domain`（基础值与执行契约）、`true-strike-vision`（Shape 算法）、`true-strike-inspection`（配置、描述符、Plan 与检查运行时）、`true-strike-application`（用例与稳定 ports）、`true-strike-gui`（iced 展示）。`true-strike-adapters` 提供具体生产 V4L adapter；`true-strike-bin` 是唯一生产 bootstrap/composition root，创建 registry、编辑目录、presentation projector、adapter、应用 launcher 和 GUI。`true-strike-tools` 只承载 feature 隔离的 qualification、报告检查和探针，不进入生产依赖图。完整清单见 [workspace 职责](../workspace.md)。
+`true-strike-bin` 是唯一生产入口。它创建算子注册表、编辑目录、展示投影器、相机适配器、应用启动器和 GUI。各 crate 的依赖与公开接口见 [workspace 职责](../workspace.md)。
 
 内层 crate 不依赖 GUI、bin 或 tools。GUI 不取得 composition 模块、设备 factory、registry、Plan 或可执行算子。生产摄像头由 `V4lCameraFactory` 装配；可选 nokhwa 探针只属于 tools，不是生产 adapter。

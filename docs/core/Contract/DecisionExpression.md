@@ -1,12 +1,12 @@
 # 判定表达式语法与类型规约
 
-本文定义 v1 `DecisionRule.Expression` 的封闭抽象语法、值类型、操作符、静态类型规则和结构限制。表达式可读取的业务输入、阶段输出引用有效性、配置校验边界、方案构建和运行期求值由[配置、方案与算子规约](./SchemeAndOperators.md)定义；Expression AST 的配置文件表示由[配置文件格式规约](./ConfigFileFormat.md)定义。
+本文定义 `DecisionRule.Expression` 的封闭抽象语法、值类型、操作符、静态类型规则和结构限制。表达式可读取的业务输入、阶段输出引用有效性、配置校验边界、方案构建和运行期求值由[配置、方案与算子规约](./SchemeAndOperators.md)定义；Expression AST 的配置文件表示由[配置文件格式规约](./ConfigFileFormat.md)定义。
 
 ## 1. 设计边界
 
 Expression 是结构化声明式数据，不是文本脚本。解析器、校验器、编辑器和方案构建器必须使用同一封闭语法模型，不得各自解释未纳入本规约的字符串语法。v2 的 GUI 仅据此语法和方案/算子规约中的局部类型环境过滤候选，不扩展 AST、操作符或隐式转换。
 
-v1 Expression：
+Expression：
 
 - 只包含本文列出的节点、值类型和操作符；
 - 不包含可执行代码、函数调用、变量赋值或用户自定义操作符；
@@ -131,7 +131,7 @@ T ∈ {Bool, Int64, Float64, String}
 Γ ⊢ Compare(Eq | Ne, left, right) : Bool
 ```
 
-`Float64` 相等比较使用值的精确相等关系，不提供容差比较；正零和负零相等。需要容差时必须显式组合范围比较，v1 不提供隐式容差。
+`Float64` 按值精确比较，正零和负零相等。容差判断必须显式组合范围比较。
 
 ### 5.4 顺序比较
 
@@ -144,7 +144,7 @@ T ∈ {Int64, Float64}
 Γ ⊢ Compare(Lt | Le | Gt | Ge, left, right) : Bool
 ```
 
-v1 不定义 Bool 或 String 的顺序关系。
+不定义 Bool 或 String 的顺序关系。
 
 ### 5.5 根节点
 
@@ -158,7 +158,7 @@ Expression(expression) 类型有效
 
 任何操作数类型不匹配、引用无法在 `Γ` 中取得类型或根节点不是 `Bool` 的表达式均为类型无效。
 
-## 6. v1 语法不变量
+## 6. 语法不变量
 
 1. Expression 是封闭的结构化 AST，不是文本 DSL。
 2. Expression 只有 `Bool`、`Int64`、`Float64` 和 `String` 四种值类型。

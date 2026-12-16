@@ -107,7 +107,7 @@ AppCommand
 └── Shutdown
 ```
 
-`AppCommand` 作为现有调用方的公共命令 API 保留；新增应用 DTO 路径不移除或收窄该兼容入口。`ModifyDraft` 及 `AppControllerClient::modify_draft` 同样作为单个 `DraftMutation` 的兼容应用端口保留。GUI 新流程使用 `EditDraft` 提交应用编辑 DTO，不构造 mutation 或配置参数树；Controller 经注入适配器转换后执行一次 `DraftMutation`。`expected_draft_version` 固定提交依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。
+`AppCommand` 是公共命令接口。`ModifyDraft` 和 `AppControllerClient::modify_draft` 接受单个 `DraftMutation`。GUI 通过 `EditDraft` 提交编辑 DTO，Controller 调用注入的适配器生成并执行一次 `DraftMutation`。`expected_draft_version` 标识提交所依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。
 
 `AppCommand::kind()` 沿用稳定的操作分类：`ConfirmColorForInsert` 映射为 `ExtractColorTarget`，`EditDraft` 与 `CancelAuthoring` 映射为 `ModifyDraft`。其余命令映射到同名 `AppCommandKind`。GUI 使用除兼容 `ModifyDraft` 外的上述应用命令；`Shutdown` 也可由应用运行环境发送。接收方均为 App Controller，每条命令都携带第 1.2 节定义的一次性响应句柄。
 
@@ -136,7 +136,7 @@ AppCommand
 
 `DraftVersionConflict` 表示命令依据的草稿版本已经过期，不属于配置内容错误；App Controller 不执行 mutation，也不改变草稿、`draft_version` 或快照。`DraftModified` 和 `DraftSaved` 返回的 `draft_version` 标识各自已经提交的草稿版本。
 
-`ModifyDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
+`EditDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
 
 `ColorExtractionSource` 区分 `ExistingStage { stage_id }` 与 `NewStage { stage_id, roi }`。现有阶段来源由 App Controller 从权威草稿读取 ROI；新增阶段来源携带 GUI 本地表单中的显式 ROI，`stage_id` 用于候选关联，不表示该阶段已进入草稿。
 
@@ -217,7 +217,7 @@ GUI 必须将每个结构化失败显示为明确中文原因，至少分别为�
 - `AuthoringToken` 固定候选代次、session、draft version、Frame、stage 和 operator identity；令牌关联的不可变载荷固定 ROI、阈值和计算结果。同一 Frame 重复提取也产生不同代次。
 - `EditRequest::ConfirmColor` 和 `ConfirmShape` 提交令牌，不携带可变模板或参数树。Controller 校验当前登记、session 和版本；重复、已取消及旧会话令牌不得提交。
 - 现有颜色确认仅替换目标值；现有轮廓确认仅替换候选模板、ROI 和阈值，保留权威草稿中的六个匹配值。新增轮廓确认校验 ROI/阈值未变，并执行一次插入。
-- 新增颜色保持原有两步语义：`ConfirmColorForInsert` 确认后只填写本地新增表单，不改变草稿；明确点击插入时，`EditDraft` 执行一次插入。
+- 新增颜色分两步：`ConfirmColorForInsert` 确认后只填写本地新增表单，不改变草稿；明确点击插入时，`EditDraft` 执行一次插入。
 - `CancelAuthoring` 只撤销匹配令牌，不修改草稿。成功提交、保存和离开会话清除登记；旧令牌不能取消后续候选。最后一个候选或令牌引用释放后，固定 Frame 和模板资源随之释放。
 - GUI 的 ROI 与参数表单读取 `DraftConfigSnapshot.editors`，生产预览继续读取应用展示 DTO；具体参数解析和编码由注入适配器负责。
 
@@ -513,7 +513,7 @@ App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前�
 
 命令成功或业务失败时，App Controller 必须先提交该命令规定的领域状态、资源和草稿快照变化，再提交并发布 `Idle`，最后完成可靠命令响应。连续命令之间的 `Idle` 快照可以被最新值通道合并，因此 GUI 可以直接观察到两个不同 `command_seq` 的 `Executing`。`command_status` 只用于展示当前前台命令，不证明命令成功、失败或完成；GUI 必须以可靠命令响应作为完成依据。
 
-v1 不为 Scheme Manager 操作提供进度回报，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
+Scheme Manager 不报告进度，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
 App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。v2 不把只读算子编辑目录放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
 
@@ -549,9 +549,9 @@ StageConfig
 
 其中 `display_name` 是完整 StageConfig 的必填展示值；身份、引用和执行仍只使用 `stage_id`。快照不得借用 AppState，也不得提供修改 App Controller 所持草稿的能力；实现可以使用不可变共享引用或结构共享。GUI 只持有这种不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者。
 
-进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序：成功响应可能先于或后于对应版本快照被 GUI 观察到；观察到更高版本也表示该提交已被覆盖并已观察。旧快照中的 `display_name` 值可以因 GUI 引用而继续物理存活，但这不延长旧草稿版本的逻辑有效期，也不得用于提交基于旧版本的修改。
+进入 EditMode 时发布 `draft_version = 0` 的草稿快照；`EditDraft` 或 `ModifyDraft` 成功，或 `SaveDraft` 成功并更新 `revision` 时，App Controller 必须递增 `draft_version`，根据同一提交后的完整草稿生成并提交新的 AppViewSnapshot，再按上述命令状态终止边界发布 `Idle` 并完成成功响应。最新值通道可以合并中间快照，且响应通道与快照通道不保证 GUI 的观察顺序：成功响应可能先于或后于对应版本快照被 GUI 观察到；观察到更高版本也表示该提交已被覆盖并已观察。旧快照中的 `display_name` 值可以因 GUI 引用而继续物理存活，但这不延长旧草稿版本的逻辑有效期，也不得用于提交基于旧版本的修改。
 
-一次性命令响应和颜色目标候选不得放入可跳过的快照；高频预览 Frame 也不进入快照，GUI 按刷新节奏从 Latest Frame Store 读取。v1 的 GUI 在一个 `ModifyDraft` 完成可靠响应，并观察到 `draft_version` 等于该响应版本的草稿快照前，不得发起下一次草稿编辑；如果已经观察到更高版本，表示目标提交也已被后续提交覆盖，可以视为已观察。
+一次性响应和提取候选通过可靠通道传递。GUI 按刷新节奏从 Latest Frame Store 读取预览 Frame。`EditDraft` 成功后，GUI 收到可靠响应和版本不低于响应版本的草稿快照后才恢复编辑。
 
 ## 10. Camera Actor 会话控制消息
 

@@ -1,6 +1,6 @@
 # ROI 颜色均值匹配算子规约
 
-本文定义 v2 具体算子 `color_mean_match`。通用描述符结构见[算子描述符规约](../Contract/OperatorDescriptor.md)，Frame 图像语义见[规范 Frame 规约](../Contract/FrameFormat.md)，配置和阶段执行公共规则见[配置、方案与算子规约](../Contract/SchemeAndOperators.md)。
+本文规定 ROI 颜色均值匹配算子 `color_mean_match`。通用描述符结构见[算子描述符规约](../Contract/OperatorDescriptor.md)，Frame 图像语义见[规范 Frame 规约](../Contract/FrameFormat.md)，配置和阶段执行公共规则见[配置、方案与算子规约](../Contract/SchemeAndOperators.md)。
 
 ## 1. 功能与身份
 
@@ -225,7 +225,7 @@ mean_h_deg =
 0 <= mean_v <= 1
 ```
 
-当 `delta == 0` 时没有可区分色相，v2 固定输出 `mean_h_deg = 0`，不引入空值或未定义值。若多个通道同时等于 `c_max` 且 `delta != 0`，按 R、G、B 的上述分支顺序选择；实现不得依赖图像库分支规则。
+`delta == 0` 时，算子固定输出 `mean_h_deg = 0`。`delta != 0` 且多个通道达到 `c_max` 时，算子按 R、G、B 的顺序选择第一个匹配分支。
 
 ### 6.1 共享 ROI 颜色测量契约
 
@@ -309,7 +309,7 @@ pixel_count > 0
 | `delta_s` | `delta_s` | Float64 |
 | `delta_v` | `delta_v` | Float64 |
 
-`mean_r`、`mean_g`、`mean_b` 和 `pixel_count` 是 StageOutput 字段，但 v2 不向 DecisionRule 公开。
+`mean_r`、`mean_g`、`mean_b` 和 `pixel_count` 是 StageOutput 字段，但不向 DecisionRule 公开。
 
 典型 DecisionRule 直接使用：
 
@@ -330,7 +330,7 @@ delta_h_deg, delta_s, delta_v,
 pixel_count
 ```
 
-每项测量关联当前 StageId；H 使用度，S、V 和 RGB 均值无单位，pixel_count 使用像素。v2 本算子不产生 Defect，也不产生可视化图元，分别使用空数组和明确的无可视化表示。`matched = false` 仍正常提交全部测量。
+每项测量关联当前 StageId。H 的单位为度，S、V 和 RGB 均值无单位，`pixel_count` 的单位为像素。算子返回空缺陷数组和 `Visualization::None`。`matched = false` 时仍提交全部测量。
 
 ## 9. 构建契约
 
@@ -345,7 +345,7 @@ Scheme Manager 在完整配置校验后将参数解析为不可变 `ColorMeanMat
 - 一致时返回 `Completed(output)` 且 `matched = true`；
 - 不一致时返回 `Completed(output)` 且 `matched = false`；
 - 观察到取消时返回 `Cancelled`；
-- v2 不声明可恢复的 `operator.color_mean_match.execution.*` 错误码。
+- 算子不声明可恢复的 `operator.color_mean_match.execution.*` 错误码。
 
 以下情况是内部不变量破坏，直接 `panic`：
 

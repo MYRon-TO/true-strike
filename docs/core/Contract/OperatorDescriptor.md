@@ -62,7 +62,7 @@ StageOutputReferenceValue
 - 不执行隐式类型转换；
 - Float64 只接受有限值；
 - 必填字段不得由实现隐式补默认值；
-- v1 不定义通用 `null`，非必填字段以字段缺失表示未提供；
+- 可选字段缺失表示未提供。参数模式不接受显式 `null`；
 - Enum 只接受描述符列出的稳定值；
 - 数组顺序具有业务意义，元素数量必须有有限上界；
 - StageOutputReference 必须声明预期 StageOutput 类型和字段类型；对应参数值必须显式包含目标 `stage_id` 和公开顶层 `field_id`。
@@ -90,7 +90,7 @@ InputContract
 └── derived_artifacts: DerivedArtifactRequirement[]
 ```
 
-v1 的 Frame 只含规范 `Rgb8Image`，因此不使用运行期 `FrameFormatId`。`frame_access = Required` 表示算子可以借用当前任务的不可变 Frame；`None` 表示不得读取 Frame。
+Frame 只含规范 `Rgb8Image`，因此不使用运行期 `FrameFormatId`。`frame_access = Required` 表示算子可以借用当前任务的不可变 Frame；`None` 表示不得读取 Frame。
 
 ### 3.1 前序阶段输出
 
@@ -294,7 +294,7 @@ Provider 负责查找、计算协调、成功发布和生命周期管理。算�
 - 首次请求中的生产失败归入当前请求阶段的 OperatorExecutionFailed，使用请求算子已声明的稳定包装错误码，并在诊断上下文中保留派生产物种类和原因码；
 - Core 完成、失败或取消后释放缓存及其共享引用。
 
-当前实现按阶段线性执行，不要求并发初始化。未来允许并发请求时，仍必须保证同一键只发布一个确定结果。
+阶段按顺序执行。Provider 对同一键只发布一个确定结果。
 
 ## 9. 描述符初始化不变量
 
@@ -313,4 +313,4 @@ Provider 负责查找、计算协调、成功发布和生命周期管理。算�
 
 `shape_template_match` 描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测有效边缘、边界保护带过滤、破损及超限均是 `Completed`。
 
-其 `VisualizationDescriptor` 按稳定顺序恰好声明四项：`SearchRegion / PixelRect / frame_pixel_top_left_v1 / 1`、`ExpectedTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`BestMatch / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`MissingTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`。注册表初始化必须验证 semantic 唯一性、顺序、geometry、坐标系及有界最大元素数；运行期验证 StageId 归属和实际贡献。颜色算子 descriptor 继续为空且贡献 `Visualization::None`。
+其 `VisualizationDescriptor` 按稳定顺序恰好声明四项：`SearchRegion / PixelRect / frame_pixel_top_left_v1 / 1`、`ExpectedTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`BestMatch / PixelPointSet / frame_pixel_top_left_v1 / 8192`、`MissingTemplate / PixelPointSet / frame_pixel_top_left_v1 / 8192`。注册表初始化必须验证 semantic 唯一性、顺序、geometry、坐标系及有界最大元素数；运行期验证 StageId 归属和实际贡献。颜色算子的可视化描述符为空且贡献 `Visualization::None`。

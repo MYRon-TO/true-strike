@@ -1,6 +1,6 @@
 # 轮廓模板匹配算子规约
 
-本文固定当前 v2.5 `shape_template_match` 的正式业务契约，覆盖生产执行、编辑提取、生产 ROI 预览和结果可视化的共同语义。
+`shape_template_match` 在生产检查、编辑提取、ROI 预览和结果可视化中共用以下规则。
 
 ## 1. 身份、输入与参数
 
@@ -84,7 +84,7 @@ DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_r
 
 取消模式为 Cooperative，至少在 ROI 每 32 行；横/纵平滑、Sobel/NMS 每 32 行；滞后每 1024 队列元素；距离变换每 32 行；搜索每 8 候选；每个最终反向候选；输出构造前观察同一信号。观察后释放未提交缓冲区并返回 `Cancelled`，不得发布部分输出。声明 `max_cancel_latency = 250 ms`，与 Core 余量之和必须小于 10 s。
 
-最大 1280×720、8192 点、±16 px、±8°的保守临时内存为 18,624,512 bytes：`P + 2P + 5P + P*(1+sizeof(usize)) + P + 16384*64 + (P+8N)`（资格机 `usize=8`）。开发机 release 最大工作量为 271.690 ms，最大取消观察 0.180 ms；这只是用户对阶段 4 参考工控机门禁的明确豁免依据，不是参考设备实测，也不改变 30 s、250 ms、10 s 门禁或 v2 最终参考设备验收。
+设 `P` 为 ROI 像素数，`N` 为模板点数。临时内存上界为 `P + 2P + 5P + P*(1+sizeof(usize)) + P + 16384*64 + (P+8N)` 字节。在 `usize` 为 8 字节、ROI 为 1280×720、模板为 8192 点、搜索范围为 ±16 px 和 ±8° 时，上界为 18,624,512 字节。
 
 解码后的模板不可变且不保留原文本、Frame、GUI 对象或路径。Scheme Manager 构建的不可变 Plan 持有模板；任务只经固定 Plan 共享引用读取，任务结束释放 Worker/Actor 的 Plan 引用，最后一个 Plan 引用释放时模板销毁。临时图像、距离、候选和反向标记仅属于当前调用，不跨任务缓存。
 
@@ -95,3 +95,7 @@ DecisionField 为 `matched` Bool，以及 `score`、`edge_coverage`、`missing_r
 生产 composition 为 `shape_template_match` 登记 presentation projector，只从已验证参数投影 `ShapeSearchRoi`。GUI 在固定最新 Frame 上绘制该 ROI；它不解析模板或任意 `ParameterValue`。检查完成后的四类图元由算子/Core 生成并绑定 Presentation 固定 Frame，GUI 只进行坐标投影和绘制。
 
 编辑提取由 App Controller 固定会话、草稿版本、显式 ROI/阈值和 Frame，经 application/inspection 的有界 authoring facade 在独立阻塞环境执行；候选确认最终只形成一次草稿 mutation，不建立 Authoring Actor。本实现不支持尺度、透视、非刚性形变、GPU 或外部模板文件。
+
+**注意事项**：执行截止为 30 s，算子声明的取消延迟上界为 250 ms，取消宽限期为 10 s。三者的起算点和用途见[执行、并发与取消规约](../Contract/ExecutionAndCancellation.md)。
+
+**免责声明**：参考工控机测试的豁免不代表设备验收通过。开发机 release 实测的最大工作量耗时为 271.690 ms，最大取消观察延迟为 0.180 ms。这些数据仅适用于该测试环境。

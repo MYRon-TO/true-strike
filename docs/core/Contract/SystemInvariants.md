@@ -1,6 +1,6 @@
 # 系统级不变量规约
 
-本文按 [系统级不变量整理与维护指南](./SystemInvariantsGuide.md) 的性质轴，汇总视觉检测系统 v1 必须跨组件共同保持的核心不变量。整体规约索引见 [行为规约](../Contract.md)。
+本文按 [系统级不变量整理与维护指南](./SystemInvariantsGuide.md) 的性质轴，汇总跨组件的核心不变量。整体规约索引见 [行为规约](../Contract.md)。
 
 本文只保留跨组件结论。组件内部约束及具体行为以对应状态、消息、资源和执行规约为准。
 
@@ -50,7 +50,7 @@ GUI 只读算子目录只能作为查询视图存在，不得反向取得注册�
 12. **SI-A4-12 草稿投影提交一致性**：进入 EditMode 时必须发布 `draft_version = 0` 的完整草稿；成功修改 Draft Config，或成功保存并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整草稿和版本生成编辑屏幕投影，并在对应成功响应完成前提交新的 `AppViewSnapshot`；失败不得发布包含未提交草稿值或版本的快照。
 
 只读算子编辑目录不进入快照，也不改变草稿版本协议。
-13. **SI-A4-13 单次草稿修改原子性**：一次 `ModifyDraft` 只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
+13. **SI-A4-13 单次草稿修改原子性**：一次草稿修改（`EditDraft` 或 `ModifyDraft`）只能应用一个 DraftMutation 变体；候选 Draft Config 与递增后的 `draft_version` 必须全有或全无地提交。版本冲突或字段级校验失败不得改变草稿、版本或草稿快照。
 14. **SI-A4-14 阶段名称修改原子性**：`SetStageDisplayName` 必须先定位目标阶段，再校验新名称；成功只能替换目标 `display_name` 并使 `draft_version` 递增一次，不得改变 StageId、任何 StageId 引用、阶段顺序、OperatorId、参数、启用状态或 DecisionRule。目标不存在、名称校验失败或其他业务失败时，草稿与版本必须保持不变，且不得发布部分草稿快照。
 15. **SI-A4-15 GUI-only 百分比**：百分比不得进入 ParameterValue、配置、描述符、Plan 或输出；模式切换和反向识别不得修改权威参数，主动修改仍只产生一次既有 mutation。
 16. **SI-A4-16 目录驱动新增**：新增候选完全来自只读 OperatorEditorCatalog；未知专用表单项可见但禁用，成功只在观察目标草稿版本后按新 StageId 选择。
@@ -66,7 +66,7 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 5. **SI-A5-05 返回 Home 与事件竞争**：检查事件和 ReturnHome 必须按 App Controller 的实际处理顺序裁决；Home 提交后处理的旧会话事件不得恢复原模式或更新展示。
 6. **SI-A5-06 投影顺序不可作为协议依据**：领域事件、请求响应、WorkerOutcome、关闭确认与状态投影之间不得假定观察顺序；投影不得用于证明请求完成、任务终止或组件关闭。
 7. **SI-A5-07 Scheme Manager 操作顺序**：可能阻塞的 Scheme Manager 操作必须在独立执行环境中完成；App Controller 异步等待期间可以处理 InspectionEvent 和维持 GUI 状态发布，但不得开始处理后续应用命令，ReturnHome 和 Shutdown 也不得越过当前命令。
-8. **SI-A5-08 v1 编辑串行观察**：GUI 同一时间最多允许一个 `ModifyDraft` 在途，命令必须携带当前 `draft_version`。提交后必须禁止下一次草稿编辑；成功时必须同时观察到可靠响应和版本等于响应版本的编辑屏幕快照后才能继续，观察到更高版本时也视为目标提交已被观察，且不得假定响应与快照的到达顺序；失败时在收到失败响应后继续使用未改变的当前快照。
+8. **SI-A5-08 编辑串行观察**：GUI 一次只提交一条携带当前 `draft_version` 的 `EditDraft`。成功后，GUI 收到可靠响应和版本不低于响应版本的编辑屏幕快照后才允许再次编辑。两者可按任意顺序到达。失败后，GUI 收到响应即可继续使用当前快照。
 9. **SI-A5-09 命令状态投影边界**：App Controller 开始处理前台命令时必须先发布 `Executing(command_seq, operation)`；等待期间发布的快照保持同一执行状态；命令成功或业务失败时必须先提交领域变化，再发布 `Idle`，最后完成可靠响应。排队命令不得改变当前投影，最新值通道可以跳过短暂状态。
 10. **SI-A5-10 命令状态非协议依据**：`command_status` 和 `command_seq` 只用于观察当前前台命令及区分投影世代，不得用于证明命令成功、失败或完成，也不提供取消、截止或恢复能力。
 11. **SI-A5-11 名称修改乱序观察**：`SetStageDisplayName` 的可靠成功响应与对应 `draft_version` 的完整不可变草稿快照不规定 GUI 观察顺序；观察到更高版本也表示目标提交已被观察。旧快照仍物理存活不得使旧版本重新取得逻辑有效性。
@@ -123,13 +123,13 @@ GUI 只读算子目录不是任务资源，也不携带执行能力。
 6. **SI-A9-06 关机依赖顺序**：优雅关机必须先等待 Camera Actor 确认 `Stopped`，再取消并等待当前检查实际回到 `Idle`，随后关闭 Inspection Worker 和各 Actor，最后释放应用状态、Store 和发布边界。
 7. **SI-A9-07 Terminated 完成条件**：ApplicationLifecycle 只有在核心运行组件已停止，任务入口、执行线程和通信资源已关闭，AppState、Latest Frame Store、状态发布边界及核心所有者持有的其他运行期资源已按依赖顺序释放后，才能进入 `Terminated`。`Terminated` 不等待 GUI 本地不可变共享引用物理销毁，但这些引用从 `ShuttingDown` 起不得再作为业务操作依据。
 8. **SI-A9-08 致命错误不得降级**：内部契约、协议、不变量或基础设施失效不得转换为业务错误、InspectionError、伪造的 InspectionEvent 或 `Terminated`；`panic` 不保证业务级回滚或优雅资源释放。
-9. **SI-A9-09 Scheme Manager 操作无截止**：v1 不为配置读取、解析、校验、方案构建和保存设置截止时间，也不保证其有界完成；操作及后续排队命令可以无限等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。
+9. **SI-A9-09 Scheme Manager 操作无截止**：不为配置读取、解析、校验、方案构建和保存设置截止时间，也不保证其有界完成；操作及后续排队命令可以无限等待，但不得阻塞 GUI、Actor 或异步运行时执行线程。
 10. **SI-A9-10 组件关闭截止**：Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须分别使用应用级固定截止；对应确认与截止以关机协调方的实际处理顺序裁决，截止先被处理时直接 `panic`，且不得伪造 `Stopped`、`Closed` 或 `Terminated`。
 
 
 ## 10. v2 轮廓契约不变量
 
-1. **SI-SHAPE-01 单一模板语义**：匹配与未来提取候选必须复用同一固定预处理、4 px ROI 边界保护带和模板构造/编码语义；轮廓接触或穿过 ROI 不构成失败；模板构建后不可变并由 Plan 持有。
+1. **SI-SHAPE-01 单一模板语义**：匹配与候选提取必须复用同一固定预处理、4 px ROI 边界保护带和模板构造/编码语义；轮廓接触或穿过 ROI 不构成失败；模板构建后不可变并由 Plan 持有。
 2. **SI-SHAPE-02 有界确定性**：模板点数、尺寸、解码分配、搜索范围、候选顺序、数值量化、临时内存和取消响应均必须满足[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)的固定上限；不得以随机、哈希或并行归并改变结果。
 3. **SI-SHAPE-03 业务结果边界**：普通不匹配、无待测有效边缘、边界保护带过滤、破损、额外边缘及超限必须产生完整 `Completed` 测量，不得降格为执行错误；配置/模板无效必须在构建前成为 `ConfigInvalid`。
 4. **SI-SHAPE-04 提取候选隔离**：`ExtractShapeTemplate` 必须固定显式 ROI/阈值与最新 Frame，并共享生产 shape 语义；候选只经可靠响应转移给 GUI，不进入草稿或任何快照/Presentation。失败或取消发送零个草稿 mutation。

@@ -1,10 +1,10 @@
 # 规范 Frame 规约
 
-本文定义 v1 Frame 的图像类型、内存布局、构造约束和采集边界转换。Frame 的所有权与发布生命周期见[资源生命周期规约](./Resources.md)，组件职责见[系统架构](../Architecture.md)。
+本文定义 Frame 的图像类型、内存布局、构造约束和采集边界转换。Frame 的所有权与发布生命周期见[资源生命周期规约](./Resources.md)，组件职责见[系统架构](../Architecture.md)。
 
 ## 1. 类型模型
 
-v1 只发布一种规范图像类型，不在 Frame 中保存运行期 `FrameFormatId`：
+Camera Actor 发布的 Frame 使用固定的图像类型：
 
 ```text
 Frame
@@ -99,7 +99,7 @@ Camera Actor 必须在 Camera SDK 允许复用或释放原始缓冲区前完成�
 
 SDK 原始格式可以是 Bayer、BGR、带行填充格式或其他设备格式，但这些格式不得越过 Camera Actor 的 Frame 构造边界。GUI、Inspection Core 和算子只接收规范 Rgb8Image，不重复执行 Bayer 解码、通道重排、位深转换或行填充处理。
 
-v1 不支持在已发布 Frame 中混合多种图像格式。若设备无法产生可转换为规范 Rgb8Image 的完整图像，采集失败并按摄像头致命错误处理。
+设备图像不完整或无法转换为规范 `Rgb8Image` 时，Camera Actor 按摄像头致命错误处理。
 
 ## 5. 颜色数值语义
 
@@ -131,7 +131,7 @@ b = B / 255
 - 派生图像不是 Frame 的可变附属字段，必须进入当前检查的任务级派生产物缓存；
 - Camera Actor 停止或发布后续 Frame 不影响已固定 Frame 的逻辑内容。
 
-## 7. v1 不变量
+## 7. 不变量
 
 1. 每个已发布 Frame 恰好包含一个合法、不可变的 Rgb8Image 和一个合法 UtcTimestamp。
 2. `captured_at` 表示应用取得完整采集结果的业务 UTC 时间，不用于帧排序、超时或竞争裁决。

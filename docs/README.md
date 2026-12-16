@@ -14,7 +14,7 @@
 
 ### 规范用语
 
-- **必须、不得**：强制约束；
+- **必须、不得**：规约要求遵守的约束。具体检查方式以实现、测试和检查脚本为准；
 - **应当**：无特殊理由时必须遵守；
 - **可以**：允许但不要求；
 - **待定义**：仅为预留项，不构成有效约定。
@@ -62,14 +62,14 @@
   - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界，包括颜色候选固定 Frame；
   - [执行、并发与取消](./core/Contract/ExecutionAndCancellation.md)：执行边界、时间语义、协作式取消、颜色提取阻塞边界和竞争裁决；
   - [配置、方案与算子](./core/Contract/SchemeAndOperators.md)：方案构建边界、所有权和算子规约；
-  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：当前 v2 配置文件的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
+  - [配置文件格式](./core/Contract/ConfigFileFormat.md)：v2 配置文件的 JSON 表示、AST 与引用编码、读写错误边界和格式演进；
   - [判定表达式](./core/Contract/DecisionExpression.md)：判定表达式的封闭 AST、值类型、操作符、静态类型规则和结构限制；
   - [算子编辑目录与引用候选](./core/Contract/OperatorEditorCatalog.md)：只读目录、引用候选、局部类型过滤、本地表单和失效状态；
   - [算子描述符](./core/Contract/OperatorDescriptor.md)：具体算子的参数、输入输出、构建、执行、错误、取消、派生产物与编辑目录元数据契约；
-  - [规范 Frame](./core/Contract/FrameFormat.md)：v1 图像类型、内存布局、构造和采集边界转换；
+  - [规范 Frame](./core/Contract/FrameFormat.md)：图像类型、内存布局、构造和采集边界转换；
   - [系统级不变量](./core/Contract/SystemInvariants.md)：按正确性性质分类的跨组件核心不变量；
   - [系统级不变量整理与维护指南](./core/Contract/SystemInvariantsGuide.md)：双轴检查框架、覆盖矩阵和维护方法。
 - 现有算子：文档统一位于 `./core/Operators/` 目录；
-  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的 v2 阈值、共享颜色测量和完整具体算子规约；
+  - [ROI 颜色均值匹配算子](./core/Operators/ColorMeanMatch.md)：`color_mean_match` 的阈值、共享颜色测量和判定规则；
   - [轮廓模板匹配算子](./core/Operators/ShapeTemplateMatch.md)：`shape_template_match` 的模板编码、固定预处理、搜索评分、输出、取消、资源与所有权正式规约（包括生产执行、编辑提取、生产 ROI 预览和结果可视化）；
 

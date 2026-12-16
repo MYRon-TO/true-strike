@@ -1,6 +1,6 @@
 # 配置、方案与算子规约
 
-本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。当前编辑实现仅在此处固定算子目录、候选和过滤边界，不引入新的语法或执行能力。
+本文定义视觉检测配置的有效性、不可变 Inspection Plan 的构建边界，以及不依赖具体算子类型的通用执行契约。配置文件的磁盘表示、读取解析边界和格式演进见[配置文件格式规约](./ConfigFileFormat.md)，DecisionRule.Expression 的封闭抽象语法和静态类型系统见[判定表达式语法与类型规约](./DecisionExpression.md)。整体规约索引见[行为规约](../Contract.md)，方案和任务资源的完整生命周期见[资源生命周期规约](./Resources.md)，Inspection Core 的取消检查点和终止语义见[执行、并发与取消规约](./ExecutionAndCancellation.md)。GUI 的引用候选和类型过滤见[算子编辑目录](./OperatorEditorCatalog.md)。
 
 本文规定所有算子必须遵守的公共契约；完整 `OperatorDescriptor`、稳定错误码和派生产物声明见[算子描述符规约](./OperatorDescriptor.md)。当前注册的 `color_mean_match` 与 `shape_template_match` 由独立算子文档定义。
 
@@ -57,9 +57,9 @@ DecisionRule
 
 EditMode 中只有 `name`、`stages` 和 `decision_rule` 可以通过 `ModifyDraft` 修改。`scheme_id` 和 `revision` 是只读字段：`scheme_id` 在整个编辑会话中保持不变；`revision` 只能由成功的 `SaveDraft` 按保存用例递增。当前实现不支持克隆方案、另存为或改变方案身份。
 
-EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交 `ModifyDraft`，以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
+EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交草稿修改（`EditDraft` 或 `ModifyDraft`），以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
 
-`name` 必须包含 1 至 128 个 Unicode 标量值，不得包含 Unicode 控制字符，且首尾不得为空白字符；系统不得隐式裁剪或规范化名称。SchemeId 的词法有效性由对应标识类型的构造契约定义。v1 StageId 必须匹配 `[a-z][a-z0-9_]{0,63}`。
+`name` 必须包含 1 至 128 个 Unicode 标量值，不得包含 Unicode 控制字符，且首尾不得为空白字符；系统不得隐式裁剪或规范化名称。SchemeId 的词法有效性由对应标识类型的构造契约定义。StageId 必须匹配 `[a-z][a-z0-9_]{0,63}`。
 
 ### 1.2 DraftMutation
 
@@ -91,7 +91,7 @@ DraftMutation
 └── SetDecisionRule(decision_rule)
 ```
 
-`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、展示名称修改、算子替换和参数替换均不得改变目标 StageId。`SetStageDisplayName { stage_id, display_name }` 必须先定位目标阶段；目标不存在时返回既有 `stage.not_found` 及最近的结构化父位置，即使新名称本身无效也不得先校验名称。找到阶段后才按本章规则校验 `display_name`。成功时只替换目标阶段名称，并与新的 `draft_version` 全有或全无地提交一次；失败不得改变草稿、版本或快照。该修改不得改变 StageId、阶段顺序、OperatorId、启用状态、参数、DecisionRule 或任何 StageId 引用。其他阶段 mutation 必须保留已有 `display_name`。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，v1 不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
+`before_stage_id = None` 表示追加到阶段列表末尾。插入阶段的 StageId 由命令调用方提供；App Controller 必须校验其有效性和在当前草稿中的唯一性。移动、启用状态修改、展示名称修改、算子替换和参数替换均不得改变目标 StageId。`SetStageDisplayName { stage_id, display_name }` 必须先定位目标阶段；目标不存在时返回既有 `stage.not_found` 及最近的结构化父位置，即使新名称本身无效也不得先校验名称。找到阶段后才按本章规则校验 `display_name`。成功时只替换目标阶段名称，并与新的 `draft_version` 全有或全无地提交一次；失败不得改变草稿、版本或快照。该修改不得改变 StageId、阶段顺序、OperatorId、启用状态、参数、DecisionRule 或任何 StageId 引用。其他阶段 mutation 必须保留已有 `display_name`。算子类型和参数可以通过 `ReplaceStageDefinition` 原子地一起替换；参数单独修改使用 `ReplaceStageParameters`，不提供任意字符串字段路径、通用 JSON Patch、mutation 数组或整表 `ReplaceAllStages`。
 
 一次 `ModifyDraft` 只能携带一个 DraftMutation 变体。App Controller 必须先基于当前草稿形成候选值并完成该变体规定的字段级校验，再全有或全无地提交 Draft Config 和新的 `draft_version`。失败时必须丢弃候选值，不得改变草稿、`draft_version` 或草稿快照。
 
@@ -166,7 +166,7 @@ ExpressionPathSegment
 
 空 `ParameterPath.segments` 表示参数根，空 `ExpressionPath.segments` 表示 Expression 根。Stage 的 `index` 是从零开始的数组位置，并以产生错误时正在校验的候选配置为准；不得只用 StageId 定位，因为重复或词法无效的 StageId 仍必须能够被唯一定位。错误发生在不存在的 mutation 目标、锚点或无法进一步定位的配置级关系时，必须返回能够表达该问题的最近现有父位置，例如 `Stages`、`Stage(index, Self)` 或 `DecisionRule(Self)`。
 
-`ConfigLocation` 及其子类型的变体名称、字段和语义是 v1 稳定接口。GUI 必须按类型变体定位界面控件，不得解析格式化路径或 `diagnostic` 决定行为。实现可以将位置格式化为 `stages[2].parameters.roi.x` 等诊断文本，但该文本不是接口表示。
+`ConfigLocation` 及其子类型的变体名称、字段和语义是稳定接口。GUI 必须按类型变体定位界面控件，不得解析格式化路径或 `diagnostic` 决定行为。实现可以将位置格式化为 `stages[2].parameters.roi.x` 等诊断文本，但该文本不是接口表示。
 
 字段级校验失败统一返回 `ConfigInvalid(location: ConfigLocation, code, diagnostic)`；完整配置校验使用同一位置类型。每个错误都必须携带位置，无法细化时使用 `Root` 或最近的父位置。稳定错误码至少包括：
 
@@ -240,7 +240,7 @@ Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行
 - `AlwaysPass` 是始终产生 `Pass` 的规则；
 - `AlwaysFail` 是始终产生 `Fail` 的规则。
 
-v1 Expression 只能读取字面量和启用阶段输出契约显式声明的判定字段，不得直接读取 Frame、图像像素、InspectionMetadata、当前时间、随机数、AppState、GUI 状态、配置文件、派生产物缓存，或者测量、缺陷和可视化对象的未声明内部字段。算子需要让某项结果参与判定时，必须在输出契约中将其声明为稳定类型的判定字段。
+Expression 只能读取字面量和启用阶段在输出契约中显式声明的判定字段。每个判定字段必须具有稳定类型。
 
 完整配置校验必须根据全部启用阶段的判定字段声明建立引用类型环境，并按表达式语法规约检查每个引用、操作数和根节点。每个 StageOutputRef 必须满足：
 
@@ -455,7 +455,7 @@ ArtifactKey<T>
 - 首次生产失败归入当前请求阶段的 OperatorExecutionFailed；
 - Core 调用完成、失败或取消后释放整个缓存及其中间资源。
 
-v1 的线性执行不要求并发初始化。未来允许并发请求时，也必须保证同一键只发布一个确定结果。
+阶段按顺序执行。Provider 对同一键只发布一个确定结果。
 
 ## 8. 判定规则执行
 
@@ -475,7 +475,7 @@ Expression 按 AST 递归求值。`Compare` 先求值左操作数，再求值右
 
 Expression 求值必须是确定性的且无外部业务副作用。相同表达式和相同累计阶段输出必须产生相同结果。Scheme Manager 可以将 Expression 构建为内部可执行表示，但该表示必须保持原 AST 的可检查结构、类型、引用、求值顺序和结果语义。
 
-通过完整校验并成功构建后，所有 StageOutputRef 均已绑定到具体启用阶段和判定字段。运行期缺少已绑定阶段输出或判定字段，或者实际字段类型不符合 OutputContract，表示阶段输出或 Plan 内部不变量被破坏，直接 `panic`，不得转换为 `Fail` 或 `ConfigInvalid`。v1 表达式节点本身均为全函数；`DecisionEvaluationFailed` 保留用于判定执行无法正常完成的其他已声明错误，不得用于掩盖内部不变量破坏。
+通过完整校验并成功构建后，所有 StageOutputRef 均已绑定到具体启用阶段和判定字段。运行期缺少已绑定阶段输出或判定字段，或者实际字段类型不符合 OutputContract，表示阶段输出或 Plan 内部不变量被破坏，直接 `panic`，不得转换为 `Fail` 或 `ConfigInvalid`。表达式节点本身均为全函数；`DecisionEvaluationFailed` 保留用于判定执行无法正常完成的其他已声明错误，不得用于掩盖内部不变量破坏。
 
 ## 9. 阶段输出与可视化公共契约
 
@@ -548,7 +548,7 @@ Inspection Plan 的详细资源规则以 [资源生命周期规约](./Resources.
 1. 配置不包含可执行代码、任意函数地址或未注册算子。
 2. StageId 在同一配置中唯一，且独立于阶段顺序和 OperatorId。
 3. 禁用阶段完整校验但不构建、不执行、不产生输出且不得被引用。
-4. 启用阶段只能引用执行顺序中更早的启用阶段，v1 不自动重排。
+4. 启用阶段只能引用执行顺序中更早的启用阶段。
 5. DecisionRule 始终存在，并且只能是 Expression、AlwaysPass 或 AlwaysFail；Expression 必须符合独立语法规约并且根节点类型为 Bool。
 6. 空执行方案仍执行其已声明的 DecisionRule，不存在隐式默认判定。
 7. Inspection Plan 只有完整构建成功后才能发布，发布后始终不可变。

@@ -65,9 +65,9 @@ Starting → Running → ShuttingDown → Terminated
 
 Camera 停止、Worker 关闭或 Actor 关闭的确认与对应截止以关机协调方的实际处理顺序裁决；先处理确认则该阶段完成，先处理适用截止则直接 `panic`。不设置独立的整体关机截止。
 
-如果关机取消首次触发 `Running → Cancelling`，取消宽限期从 Actor 实际处理 `CancelCurrentForShutdown` 时开始，不包含等待 Camera Actor 停止的时间；如果 Actor 已在取消中，关机等待附着到原流程且不重置截止时间。进入 `ShuttingDown` 后，正常命令接收边界必须继续能够立即拒绝后续命令，不得等到关机完成后才返回。
+关机首次触发 `Running → Cancelling` 时，取消宽限期从 Actor 处理 `CancelCurrentForShutdown` 起算。若 Actor 已在取消中，关机沿用原截止时间。进入 `ShuttingDown` 后，命令接收方立即拒绝后续正常命令。
 
-`ShuttingDown` 不属于 GUI 业务模式，进入后不可返回 `Running`。原 `AppState` 不再是有效业务状态，不再接受观察或操作；App Controller 只为完成关机而持有并释放其资源，不需要先转换为 Home。
+`ShuttingDown` 是不可逆的生命周期状态。原 `AppState` 失去业务效力，App Controller 仅为关机持有并释放其资源，无需先切换到 Home。
 
 ## 3. AppState
 
@@ -159,8 +159,8 @@ AppViewSnapshot
 - 高频预览帧不放入完整快照，GUI 按刷新节奏从 Latest Frame Store 取得不可变 Frame 的共享引用；
 - `inspection_status` 的完整类型及组合规则由[消息规约](./Messages.md#93-appviewsnapshot)定义；从旧模式返回 Home 后仍在取消的任务，以及随后进入新模式时遗留任务造成的占用，必须投影为携带原任务 metadata 和实际活动种类的 `BusyWithPreviousSession`，不得错误显示为可发起检查；
 - ApplicationLifecycle 为 `Starting`、`ShuttingDown` 或 `Terminated` 时，不提供可操作的业务模式界面，且 `command_status` 为 `Idle`；
-- 进入 EditMode 时以 `draft_version = 0` 发布完整草稿；成功执行 `ModifyDraft`，或成功执行 `SaveDraft` 并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整 Draft Config 生成新编辑屏幕投影，并在对应成功响应完成前提交快照发布；GUI 不得假定快照与响应的到达顺序；
-- GUI 同一时间最多允许一个 `ModifyDraft` 在途；提交后必须禁止下一次草稿编辑，成功时只有在收到可靠响应并观察到 `draft_version` 等于响应版本的编辑屏幕快照后才能继续，观察到更高版本时也视为目标提交已被观察；失败时在收到失败响应后继续使用未改变的当前快照；
+- 进入 EditMode 时以 `draft_version = 0` 发布完整草稿；成功执行 `EditDraft` 或 `ModifyDraft`，或成功执行 `SaveDraft` 并更新 `revision` 时，App Controller 必须递增 `draft_version`，从同一提交后的完整 Draft Config 生成新编辑屏幕投影，并在对应成功响应完成前提交快照发布；GUI 不得假定快照与响应的到达顺序；
+- GUI 同时最多有一个 `EditDraft` 在途。成功后，GUI 收到可靠响应和版本不低于响应版本的编辑屏幕快照后才恢复编辑。失败后，GUI 收到响应即可继续使用当前快照；
 - App Controller 开始处理前台命令时先发布 `Executing(command_seq, operation)`；命令等待期间由 InspectionEvent 触发的新快照保持相同状态；成功或业务失败时先提交命令的领域变化，再发布 `Idle`，最后完成可靠响应；排队命令不改变当前状态；
 - 最新值通道可以跳过短暂的 `Executing` 或连续命令之间的 `Idle`。`command_seq` 只区分投影世代，不是请求关联 ID；永久不返回的 Scheme Manager 操作可以使对应 `Executing` 永久保持，且该投影不提供取消或恢复能力。
 
