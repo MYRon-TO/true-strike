@@ -46,7 +46,7 @@
 Inspection Actor 在 `Idle` 中处理合法的 SubmitInspection 时：
 
 1. 生成 `inspection_id`，读取行为规约定义的 `UtcTimestamp` 作为 `started_at`，构造完整的 InspectionMetadata；
-2. 创建单任务 CancellationSignal，并准备固定 Frame 和 Inspection Plan 的任务上下文；
+2. 创建单任务 CancellationSignal，并准备固定 FrameSet 和执行方案 的任务上下文；
 3. 向 Inspection Worker 提交 ExecuteInspection；
 4. Worker 任务成功提交到任务入口即视为 Worker 已接受；
 5. Actor 随即读取单调时间，设置 `execution_started` 和 `execution_deadline`，启动对应执行计时器并提交 `Running`；
@@ -73,10 +73,10 @@ ExecutionDeadlineElapsed 和 CancellationDeadlineElapsed 必须携带 `inspectio
 
 ### 3.1 显式输入与输出
 
-Inspection Worker 将固定的 Frame、Inspection Plan 和 CancellationSignal 的观察端显式传给 Inspection Core：
+Inspection Worker 将固定的 FrameSet、执行方案 和 CancellationSignal 的观察端显式传给 Inspection Core：
 
 ```text
-inspect(frame, inspection_plan, cancellation) -> InspectionCoreOutcome
+inspect(frame_set, plan, cancellation) -> InspectionCoreOutcome
 
 InspectionCoreOutcome
 ├── Completed(InspectionCoreOutput)
@@ -87,16 +87,21 @@ InspectionCoreOutcome
 Inspection Core：
 
 - 只使用本次调用的显式输入；
-- 按 Inspection Plan 的线性顺序执行已启用阶段；
+- 各路以自身固定帧执行本通道的有序阶段，任务范围决定使用 ChannelPlan 还是完整 InspectionPlan；
 - 不读取 AppState、Latest Frame Store、配置文件、GUI 或其他外部业务状态；
 - 不执行持久化、设备控制或修改全局业务状态等外部业务副作用；
 - 阶段中间值和算子临时资源只存在于当前调用中。
+
+1. 每个 `ChannelPlan` 只消费同一 `ChannelId` 的固定帧。启用阶段按本通道顺序执行，局部引用只读取本路已产生的输出。
+2. 各路独立执行。若并行执行，Worker 仍须等本任务启动的全部工作终止后才返回一个终止输出。结果按方案通道顺序和各路阶段顺序组织。
+3. 单通道测试到此完成。完整检查汇总全部通道的阶段输出，按 `StageId` 解析引用，求值一次全局规则。表达式短路只影响求值，不免除任何通道的检测。
+4. 某路执行失败时，结束本任务剩余工作并报告失败通道及可定位的阶段。全局表达式执行错误归属于工件规则。失败和取消都不提交部分成功结果。
 
 ### 3.2 协作式取消检查点
 
 Inspection Core 必须至少在以下边界观察 CancellationSignal：
 
-1. 开始执行第一个阶段前；
+1. 各通道开始执行第一个阶段前；
 2. 每个阶段返回后、开始下一阶段前；
 3. 全部阶段完成后、执行最终判定前；
 4. 构造 Completed 输出前。
@@ -135,7 +140,7 @@ Inspection Actor 在 `Running` 中处理首个匹配且有效的取消输入时�
 
 1. 固定取消原因为 `Timeout`、`ReturnHome` 或 `Shutdown`；
 2. 读取单调时间，设置 `cancellation_deadline` 并启动对应取消计时器；
-3. 保留完整任务上下文，不替换固定 Frame、Inspection Plan 或 CancellationSignal；
+3. 保留完整任务上下文，不替换固定 FrameSet、执行方案 或 CancellationSignal；
 4. 设置现有 CancellationSignal；
 5. 撤销或失效执行计时器；
 6. 提交 `Cancelling` 并发布对应状态投影；
@@ -165,7 +170,7 @@ Inspection Actor 在 `Running` 中处理首个匹配且有效的取消输入时�
 
 正常完成或执行失败的提交顺序为：
 
-1. 使用 WorkerOutcome 载荷、InspectionMetadata 和固定 Frame 构造可独立存活的领域事件；
+1. 使用 WorkerOutcome 载荷、InspectionMetadata 和固定 FrameSet 构造可独立存活的领域事件；
 2. 撤销或失效全部任务计时器；
 3. 释放 Actor 持有的完整任务上下文并提交 `Idle`；
 4. 发布 `Idle` 投影；
@@ -237,7 +242,7 @@ Inspection Actor 在 `Cancelling` 中：
 
 ## 8. 返回 Home 的并发规则
 
-App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，停止并等待活动 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，最后发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待检查取消完成。ReturnHome 可靠响应仅在设备释放与 Home 提交后完成。
+App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，停止并等待全部活动 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，最后发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待检查取消完成。ReturnHome 可靠响应仅在设备释放与 Home 提交后完成。
 
 检查事件和 ReturnHome 由 App Controller 按实际处理顺序裁决：
 
@@ -252,7 +257,7 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 
 关机严格按以下顺序推进：
 
-1. 若存在活动 Camera Actor，则请求停止、启动应用级固定截止并异步等待 `CameraStopped`；不存在则跳过；
+1. 对所有活动 Camera Actor 发出停止请求，在同一应用级固定截止前等待全部 `CameraStopped`；无活动设备则跳过；
 2. 摄像头停止后发送 CancelCurrentForShutdown，异步等待 `InspectionBecameIdle`；
 3. Actor 已为 `Idle` 后关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同阶段无依赖的关闭可以并行发起并统一等待；
 4. 释放 AppState、Latest Frame Store、状态发布边界及核心所有者持有的其他运行期资源；

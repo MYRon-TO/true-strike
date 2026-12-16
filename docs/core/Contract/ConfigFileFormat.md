@@ -1,14 +1,32 @@
 # 配置文件格式规约
 
-本文规定 v2 配置文件的字段、表达式、阶段输出引用、读写错误和版本规则。内存配置的有效性、方案构建和算子公共契约见[配置、方案与算子规约](./SchemeAndOperators.md)，判定表达式的抽象语法和类型规则见[判定表达式语法与类型规约](./DecisionExpression.md)，具体算子的参数结构见对应算子规约。
+产品方案和现场绑定独立保存。阶段有效性与方案构建见[配置、方案与算子](./SchemeAndOperators.md)，表达式类型见[判定表达式](./DecisionExpression.md)。
 
-## 1. 格式边界
+## 现场设备绑定
 
-v2 配置文件使用严格 JSON，必须满足：
+现场维护一份当前绑定表，供所有产品共用。以下设备标识仅为示例。
+
+```json
+{
+  "bindings": [
+    { "channel_id": "left", "device_id": "camera_001" },
+    { "channel_id": "right", "device_id": "camera_002" }
+  ]
+}
+```
+
+- 每项将一个逻辑位置绑定到一个物理设备。`channel_id` 和 `device_id` 各自唯一。交换两路设备时，按修改后的整张表校验和提交。
+- `device_id` 是摄像头后端用于枚举和打开同一设备的稳定标识。显示名称和枚举序号不参与匹配。标识缺失或有歧义时报告对应通道，不能按枚举顺序补位。
+- 维护人员在 Home 更新绑定。保存失败保留原表。进入工作模式时固定当前绑定，退出后释放。设备是否在线由打开操作确认。
+- 绑定表可以覆盖多种产品所需的通道。未被当前方案使用的设备离线不影响该方案。现场只保留一种当前映射，不管理多套工位布局。
+
+## 1. 产品方案格式边界
+
+v3 配置文件使用严格 JSON，必须满足：
 
 - 文件编码为 UTF-8，不得包含字节顺序标记；
 - 顶层值必须是 Object；
-- `format_version` 只接受 JSON 整数 `2`。字段缺失、类型错误或版本不符时，读取在 Decode 阶段失败；
+- `format_version` 只接受 JSON 整数 `3`。字段缺失、类型错误或版本不符时，读取在 Decode 阶段失败；
 - Object 中不得出现重复字段；
 - 除算子 `parameters` 中由 ParameterSchema 解释的字段外，各结构不得出现未声明字段；
 - 读取不得依赖 Object 字段顺序；
@@ -19,75 +37,64 @@ v2 配置文件使用严格 JSON，必须满足：
 
 ## 2. 顶层结构
 
-v2 顶层结构为：
+一个产品对应一份方案。所有字段均为必填。`revision` 使用无小数部分、无指数部分的非负 JSON 整数，必须能精确表示为 `u64`，领域有效范围从 `1` 开始。
 
-```text
-ConfigFileV2
-├── format_version: 2
-├── scheme_id: SchemeId
-├── revision: u64
-├── name: String
-├── stages: StageConfigV2[]
-└── decision_rule: DecisionRule
-
-StageConfigV2
-├── stage_id: StageId
-├── display_name: String
-├── operator_id: OperatorId
-├── enabled: Bool
-└── parameters: ParameterValue
-```
-
-所有字段均为必填字段。`revision` 必须使用无小数部分、无指数部分的非负 JSON 整数词法表示，并且能够精确表示为 `u64`。`revision` 的领域有效范围从 `1` 开始，由配置有效性规约检查。
-
-示例：
+示例：两端各有独立的颜色检测阶段，两路均完成后，任一标记匹配即可通过。
 
 ```json
 {
-  "format_version": 2,
-  "scheme_id": "scheme_a",
+  "format_version": 3,
+  "scheme_id": "marked_part",
   "revision": 1,
-  "name": "颜色检查",
-  "stages": [
+  "name": "端部标记检查",
+  "channels": [
     {
-      "stage_id": "color_check",
-      "display_name": "颜色检查阶段",
-      "operator_id": "color_mean_match",
-      "enabled": true,
-      "parameters": {
-        "roi": {
-          "x": 0.1,
-          "y": 0.1,
-          "width": 0.8,
-          "height": 0.8
-        },
-        "target": {
-          "h_deg": 120.0,
-          "s": 0.5,
-          "v": 0.5
-        },
-        "tolerance": {
-          "h_deg": 10.0,
-          "s": 0.1,
-          "v": 0.1
+      "channel_id": "left",
+      "display_name": "左端",
+      "stages": [{
+        "stage_id": "left_mark",
+        "display_name": "标记",
+        "operator_id": "color_mean_match",
+        "enabled": true,
+        "parameters": {
+          "roi": { "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4 },
+          "target": { "h_deg": 120.0, "s": 0.5, "v": 0.5 },
+          "tolerance": { "h_deg": 10.0, "s": 0.1, "v": 0.1 }
         }
-      }
+      }]
+    },
+    {
+      "channel_id": "right",
+      "display_name": "右端",
+      "stages": [{
+        "stage_id": "right_mark",
+        "display_name": "标记",
+        "operator_id": "color_mean_match",
+        "enabled": true,
+        "parameters": {
+          "roi": { "x": 0.6, "y": 0.2, "width": 0.3, "height": 0.4 },
+          "target": { "h_deg": 125.0, "s": 0.5, "v": 0.5 },
+          "tolerance": { "h_deg": 10.0, "s": 0.1, "v": 0.1 }
+        }
+      }]
     }
   ],
   "decision_rule": {
     "kind": "expression",
     "expression": {
-      "kind": "stage_output_ref",
-      "stage_id": "color_check",
-      "field_id": "matched"
+      "kind": "or",
+      "operands": [
+        { "kind": "stage_output_ref", "stage_id": "left_mark", "field_id": "matched" },
+        { "kind": "stage_output_ref", "stage_id": "right_mark", "field_id": "matched" }
+      ]
     }
   }
 }
 ```
 
-数组顺序具有业务意义。`stages` 的顺序就是配置阶段顺序，不得由读取器或保存器重排。
+`channels` 是非空数组。读取和保存保持通道顺序及各通道内的 `stages` 顺序。
 
-`display_name` 是必填展示字段，只用于展示，不参与身份、唯一性、引用或执行裁决；同一方案内允许重复。其领域约束为 1～128 个 Unicode 标量值、不得包含 Unicode 控制字符、允许首尾空白，且不执行裁剪、大小写折叠或 Unicode 规范化。违反约束在完整配置校验阶段分别返回 `stage.display_name.empty`、`stage.display_name.too_long` 或 `stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`；完整配置按阶段数组顺序检查名称。详细首错和 mutation 语义见[配置、方案与算子规约](./SchemeAndOperators.md#1-配置模型与术语)。
+通道和阶段均以 `display_name` 展示，名称可以重复。阶段身份由整份方案内唯一的 `stage_id` 确定。命名约束、错误位置和引用范围见[配置、方案与算子规约](./SchemeAndOperators.md#1-配置模型与术语)。
 
 ## 3. 参数值表示
 
@@ -296,7 +303,7 @@ ConfigLoadPhase
 | 文件读取失败 | `ConfigLoadFailed(..., Read, ...)` |
 | UTF-8 无效、存在 BOM 或 JSON 语法无效 | `ConfigLoadFailed(..., Decode, ...)` |
 | 重复字段、外围未知字段、外围必填字段缺失或类型错误 | `ConfigLoadFailed(..., Decode, ...)` |
-| `format_version` 缺失、非 JSON 整数或不是 `2` | `ConfigLoadFailed(..., Decode, ...)` |
+| `format_version` 缺失、非 JSON 整数或不是 `3` | `ConfigLoadFailed(..., Decode, ...)` |
 | 未知 DecisionRule、Expression 节点或比较操作符 | `ConfigLoadFailed(..., Decode, ...)` |
 | `revision` 或显式字面量数值无法表示为声明的基础数值类型 | `ConfigLoadFailed(..., Decode, ...)` |
 | SchemeId、StageId 或 OperatorId 词法无效 | `ConfigInvalid` |
@@ -325,10 +332,11 @@ ConfigSavePhase
 
 `Serialize` 表示无法按本文格式生成完整待写入字节；`WriteTemporaryFile` 包括临时文件创建、打开、写入和关闭失败；`ReplaceOriginal` 表示临时文件无法原子替换原文件。`ConfigSavePhase` 的变体名称和语义是稳定接口。保存失败必须返回 `ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)`，且不得改变原文件或内存草稿已经提交的 `revision` 和 `draft_version`。
 
-保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v2 输出必须满足：
+保存器必须只序列化已经通过完整配置校验并按保存用例取得新 `revision` 的配置。v3 输出必须满足：
 
-- 写出 `format_version = 2`；
-- 顶层字段依次为 `format_version`、`scheme_id`、`revision`、`name`、`stages`、`decision_rule`；
+- 写出 `format_version = 3`；
+- 顶层字段依次为 `format_version`、`scheme_id`、`revision`、`name`、`channels`、`decision_rule`；
+- 每个通道依次写出 `channel_id`、`display_name`、`stages`；
 - Stage 字段依次为 `stage_id`、`display_name`、`operator_id`、`enabled`、`parameters`；
 - DecisionRule 和 Expression 节点以本规约各示例及字段表的顺序写出字段；
 - 参数 Object 按对应 ParameterSchema 的字段声明顺序写出，数组保持配置顺序；
@@ -343,14 +351,14 @@ ConfigSavePhase
 
 当前格式演进遵循：
 
-- 当前读取器只接受 JSON 整数 `format_version = 2`；
+- 当前读取器只接受 JSON 整数 `format_version = 3`；
 - 其他格式版本返回 `ConfigLoadFailed(..., Decode, ...)`，不得尝试猜测解析；
 - 当前格式不保留未知字段；
 - 改变字段名称、字段类型、嵌套结构、DecisionRule 表示、Expression AST 表示、StageOutputReference 表示或数值编码时，必须使用新的 `format_version`；
 - 保存器只写出当前实现支持的唯一格式版本；
 - 算子参数模式的业务演进由算子身份和算子规约管理，不得通过改变同一 `format_version` 的外围 JSON 解释绕过算子兼容性要求。
 
-## 10. v2 格式不变量
+## 10. v3 格式不变量
 
 1. 一份配置文件只表示一份 InspectionSchemeConfig。
 2. `format_version` 与方案 `revision` 相互独立。
@@ -358,7 +366,7 @@ ConfigSavePhase
 4. Int64 和 Float64 在磁盘上可区分，且不执行隐式数值转换。
 5. 外围结构解码失败与完整配置校验失败分别归入 `ConfigLoadFailed` 和 `ConfigInvalid`。
 6. 保存器不得补默认值、重排阶段或表达式操作数，读取器不得接受未声明的外围扩展。
-7. v2 不保留未知格式版本或未知字段。
+7. v3 不保留未知格式版本或未知字段。
 
 
 ## 11. 轮廓模板参数编码

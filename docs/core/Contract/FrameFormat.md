@@ -1,5 +1,7 @@
 # 规范 Frame 规约
 
+规范 Frame 表示单路图像。`FrameSet` 是从 `ChannelId` 到不可变 `Shared<Frame>` 的映射，通道身份由映射键确定。各路独立完成像素转换。单个算子的尺寸、ROI 和像素坐标始终以本路 Frame 为准。`frame_id` 在所有摄像头之间共享同一应用级唯一性范围。
+
 本文定义 Frame 的图像类型、内存布局、构造约束和采集边界转换。Frame 的所有权与发布生命周期见[资源生命周期规约](./Resources.md)，组件职责见[系统架构](../Architecture.md)。
 
 ## 1. 类型模型

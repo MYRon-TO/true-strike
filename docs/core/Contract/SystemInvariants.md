@@ -9,7 +9,7 @@
 1. **SI-A1-01 应用状态单一权威**：App Controller 必须是 `ApplicationLifecycle`、`AppState` 及模式资源的唯一领域所有者，并串行裁决其转换；GUI、Scheme Manager 和各 Actor 不得持有或独立转换 `AppState`。
 2. **SI-A1-02 检查状态单一权威**：Inspection Actor 必须是 InspectionTaskState 的唯一所有者，并串行裁决检查申请、取消请求、计时器消息和 WorkerOutcome；App Controller 不得以申请响应或状态投影维护第二份检查运行状态。
 3. **SI-A1-03 摄像头状态与能力单一权威**：Camera Actor 必须是摄像头、Camera SDK 及其采集缓冲区的唯一访问者，并唯一裁决摄像头状态；GUI 和 App Controller 不得直接访问摄像头。
-4. **SI-A1-04 最新帧单一写入者**：Camera Actor 必须是 Latest Frame Store 的唯一写入者；GUI 和 App Controller 只能读取 Store。
+4. **SI-A1-04 最新帧单一写入者**：每个通道的 Camera Actor 是该通道最新帧位置的唯一写入者；GUI 和 App Controller 只能读取 Store。
 5. **SI-A1-05 展示对象单一领域真值**：App Controller 当前模式的 `optional_presentation` 必须是最近一次 InspectionPresentation 的唯一领域真值；GUI 只能持有不可变最新快照，不得成为第二状态所有者。
 6. **SI-A1-06 取消信号单一控制者**：只有 Inspection Actor 可以设置当前任务的 CancellationSignal；Worker、Inspection Core 和算子只能观察，不得复位或替换该信号。
 7. **SI-A1-07 草稿提交单一权威**：App Controller 必须是 Draft Config 与编辑会话 `draft_version` 的唯一提交者；GUI 只能持有包含完整 StageConfig（包括 `display_name`）的不可变快照，不得直接修改草稿或成为第二提交者。
@@ -38,7 +38,7 @@ GUI 只读算子目录只能作为查询视图存在，不得反向取得注册�
 
 1. **SI-A4-01 状态与资源同边界提交**：状态转换及其资源取得或释放必须由状态所有者在同一逻辑提交边界保持一致；状态外准备只有在操作成功后才能成为领域状态资源。
 2. **SI-A4-02 失败不产生部分提交**：业务失败、申请拒绝、消息丢弃和事件过滤不得改变原状态或已提交资源，并必须释放未提交资源及被丢弃载荷。
-3. **SI-A4-03 模式进入全有或全无**：配置读取/解析/校验、草稿或生产 Plan 构建、创建并按设备标识打开 Camera Actor 均须在目标 AppState 前完成；成功一次性提交模式和活动会话，任一步失败释放临时资源、清空 Store 并保留 Home。
+3. **SI-A4-03 模式进入全有或全无**：编辑模式提交已校验的草稿；生产模式同时提交完整方案和所需的全部设备会话。进入失败时释放所有临时资源并保留 Home。
 4. **SI-A4-04 方案发布全有或全无**：Inspection Plan 只有在所有可执行阶段和判定规则完整构建成功后才能跨组件发布；部分构建结果不得进入模式状态或检查申请。
 5. **SI-A4-05 检查接受提交边界**：Worker 接受任务之前，Inspection Actor 不得提交 `Running` 或返回 `Accepted`；`Accepted` 返回时，Actor 必须已经处于 `Running`，Worker 必须已经接受任务并开始执行超时计时。
 6. **SI-A4-06 检查终止提交边界**：Inspection Actor 必须先构造可独立存活的终止事件所需载荷，再释放任务上下文并提交 `Idle`；关机等待响应只能在任务资源已释放且 `Idle` 已提交后完成。
@@ -77,14 +77,14 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 1. **SI-A6-01 SDK 缓冲区隔离**：Frame 发布前必须完整复制图像数据和摄像头元数据，不得保存对 Camera SDK 缓冲区的借用；SDK 缓冲区复用或释放不得影响已发布 Frame。
 2. **SI-A6-02 共享资源独立存活**：Frame、Inspection Plan、InspectionPresentation 和状态快照跨组件传递时不得借用发送方内部状态；释放一个持有者的共享引用不得使其他合法持有者的对象失效。
 3. **SI-A6-03 最新值不积压**：Camera Actor 不得等待 Frame 消费者或建立待处理帧队列；Latest Frame Store 和 GUI 预览必须采用替换式最新值语义，不得积压 Frame。
-4. **SI-A6-04 检查输入固定**：每个被接受的检查在 WorkerOutcome 产生前必须固定 Frame、Inspection Plan 和完整任务上下文；后续 Frame、配置文件、草稿、生产方案或应用模式变化不得改变任务输入。
+4. **SI-A6-04 检查输入固定**：每个被接受的检查在 WorkerOutcome 产生前必须固定 FrameSet、执行方案和完整任务上下文。方案所需通道、帧组和元数据的通道集合完全一致；后续 Frame、配置文件、草稿、生产方案或应用模式变化不得改变任务输入。
 5. **SI-A6-05 取消期间保留上下文**：`Cancelling` 必须继续持有完整任务上下文，直至当前任务匹配的 WorkerOutcome 被 Inspection Actor 处理；系统不得通过释放任务资源伪造取消完成。
-6. **SI-A6-06 任务资源终止**：每个任务终止时，Inspection Actor 必须撤销或失效任务计时器，Actor 和 Worker 必须释放各自持有的 Frame、Inspection Plan、CancellationSignal 和执行临时资源；进程因致命错误终止时除外。
+6. **SI-A6-06 任务资源终止**：每个任务终止时，Inspection Actor 必须撤销或失效任务计时器，Actor 和 Worker 必须释放各自持有的 FrameSet、执行方案、CancellationSignal 和执行临时资源；进程因致命错误终止时除外。
 7. **SI-A6-07 过滤与丢弃释放**：申请被拒绝、WorkerOutcome 过期、消息被丢弃或 InspectionEvent 被过滤时，接收边界必须释放该申请或消息持有的全部载荷，不得恢复已经释放的领域资源。
 8. **SI-A6-08 Presentation 独立存活**：InspectionPresentation 必须持有关联 Frame，并能独立于 Inspection Actor 的任务上下文继续存活；超时、返回 Home 和关机取消不得构造 Presentation。
 9. **SI-A6-09 Plan 展示身份固定**：Inspection Plan 的每个可执行阶段必须保留构建时的 `display_name`；任务接受后，后续草稿名称修改或配置文件变化不得改变该任务的展示身份。`display_name` 不得参与阶段身份、引用、输出关联或执行裁决。
 10. **SI-A6-10 颜色候选来源固定**：提取命令固定的 Frame 和 ROI 必须贯穿测量及候选预览；Latest Frame 后续更新不得改变候选来源。候选 Frame 只从 App Controller 成功响应转移给 GUI，并在取消、应用完成或失败、适用性变化及关机时释放。
-11. **SI-A6-11 摄像头会话隔离**：活动模式最多一个 Camera Actor；新会话前与旧会话后 Store 为空，旧帧不得成为新会话当前帧；打开失败 Actor 必须清理且不提交。
+11. **SI-A6-11 摄像头会话隔离**：每个通道最多一个活动采集者，每台设备至多归一个活动通道所有。新会话从空帧位置开始，旧帧不能成为新会话的当前帧。
 12. **SI-A6-12 条件化关机**：关机只在活动 Camera Actor 存在时先停止摄像头，不存在则跳过；检查取消及其后关闭顺序不变。
 
 ## 7. A7 协议基数与交付语义
@@ -100,11 +100,13 @@ Stage 的 display_name 只影响展示，不改变引用或执行身份。
 
 ## 8. A8 不可变性、确定性与副作用边界
 
+每个阶段在整份方案中只有一个身份和一个所属通道。只有工件规则可以组合不同通道的输出。仅当完整检查的全部必需通道都执行成功时，系统才求值工件规则。
+
 1. **SI-A8-01 跨组件对象不可变**：已发布的 Frame、Inspection Plan、InspectionPresentation、InspectionMetadata、组件状态投影和 AppViewSnapshot 必须保持业务不可变。
-2. **SI-A8-02 Core 显式输入**：Inspection Core 只能在 Inspection Worker 中执行，并且只能使用当前任务显式提供的 Frame、Inspection Plan、CancellationSignal 及执行上下文。
+2. **SI-A8-02 Core 显式输入**：Inspection Core 只能在 Inspection Worker 中执行，并且只能使用当前任务显式提供的 FrameSet、执行方案、CancellationSignal 及执行上下文。
 3. **SI-A8-03 Core 与算子副作用隔离**：Inspection Core 及其算子不得访问 AppState、Latest Frame Store、配置文件、GUI 或未声明的全局业务状态，不得执行设备控制、持久化或应用消息等外部业务副作用。
 4. **SI-A8-04 方案执行稳定**：Inspection Actor、Inspection Worker 和 Inspection Core 不得构建或修改 Inspection Plan；完整校验成功后实际构建的方案必须完整成功，否则直接 `panic`。
-5. **SI-A8-05 空执行方案显式判定**：生产方案和测试方案均不得以空引用表示缺少方案；可执行阶段列表可以为空，但判定规则必须存在，空执行方案不得采用隐式默认判定。
+5. **SI-A8-05 空执行方案显式判定**：完整方案即使没有可执行阶段，也必须执行显式工件规则。单通道测试不产生判定。
 6. **SI-A8-06 阶段输出与派生产物隔离**：已提交阶段输出和已发布派生产物不得修改；阶段失败或取消不得提交部分输出；同一 ArtifactKind 只能有一个注册生产语义，算子只能通过 Provider 按构建期绑定的键请求产物，任务级缓存不得跨检查共享。
 
 GUI 只读算子目录不是任务资源，也不携带执行能力。
@@ -127,7 +129,7 @@ GUI 只读算子目录不是任务资源，也不携带执行能力。
 10. **SI-A9-10 组件关闭截止**：Camera 停止、Inspection Worker 关闭和各 Actor 关闭必须分别使用应用级固定截止；对应确认与截止以关机协调方的实际处理顺序裁决，截止先被处理时直接 `panic`，且不得伪造 `Stopped`、`Closed` 或 `Terminated`。
 
 
-## 10. v2 轮廓契约不变量
+## 10. 轮廓契约不变量
 
 1. **SI-SHAPE-01 单一模板语义**：匹配与候选提取必须复用同一固定预处理、4 px ROI 边界保护带和模板构造/编码语义；轮廓接触或穿过 ROI 不构成失败；模板构建后不可变并由 Plan 持有。
 2. **SI-SHAPE-02 有界确定性**：模板点数、尺寸、解码分配、搜索范围、候选顺序、数值量化、临时内存和取消响应均必须满足[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)的固定上限；不得以随机、哈希或并行归并改变结果。
@@ -135,5 +137,5 @@ GUI 只读算子目录不是任务资源，也不携带执行能力。
 4. **SI-SHAPE-04 提取候选隔离**：`ExtractShapeTemplate` 必须固定显式 ROI/阈值与最新 Frame，并共享生产 shape 语义；候选只经可靠响应转移给 GUI，不进入草稿或任何快照/Presentation。失败或取消发送零个草稿 mutation。
 5. **SI-SHAPE-05 ExistingStage 保留**：重提取确认只用一次 `ReplaceStageParameters` 替换 ROI、两阈值和 template；六项搜索/容差、display_name、StageId、OperatorId、enabled 保持当前权威值，版本冲突不自动重试。
 6. **SI-SHAPE-06 固定结果身份**：有序 `stage_outputs` 与 `PresentationStageIdentity` 均来自任务固定 Plan；名称只用于显示，唯一关联键是 StageId，后续草稿、生产快照或文件变化不得改写。
-7. **SI-SHAPE-07 固定 Frame 图元**：可视化坐标只属于 Presentation 固定 Frame；shape 四类 semantic 按 descriptor 和阶段顺序稳定合并，颜色保持 None，GUI 不重算算法图元。
+7. **SI-SHAPE-07 固定 Frame 图元**：可视化坐标只属于 Presentation 中对应通道的固定 Frame；shape 四类 semantic 按 descriptor 和阶段顺序稳定合并，颜色保持 None，GUI 不重算算法图元。
 8. **SI-SHAPE-08 原子结果**：Core 仅在全部阶段、判定和最终取消检查成功后一次提交完整 stage_outputs、测量、缺陷和图元；Failed 或 Cancelled 不得泄露部分结果。

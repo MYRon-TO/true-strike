@@ -1,5 +1,6 @@
 # 视觉检测系统行为规约
 
+[v3 范围](./Scope/v3.md)与[系统架构](./Architecture.md)定义多通道工件检查的业务目标和职责边界。产品方案与现场绑定独立保存，按逻辑通道关联。一次完整检查固定一组图像，汇总全部所需通道的输出后产生一个工件结论。
 ## 1. 文档目的
 
 本文定义视觉检测系统的跨组件行为，包括：
@@ -138,7 +139,7 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 - 状态外准备只有在操作成功提交后才能成为领域状态资源，失败、拒绝或过滤必须释放未提交资源；
 - App Controller 当前模式的 `optional_presentation` 是最近一次 InspectionPresentation 的唯一领域真值，GUI 只持有其最新状态快照；
 - EditMode 的 Draft Config 是唯一权威可变草稿；编辑屏幕只发布完整、不可变且可独立存活的草稿值投影；
-- 每个被接受的检查在 Worker 终止前固定 Frame 和 Inspection Plan，并持有完整任务上下文；
+- 每个被接受的检查在 Worker 终止前固定 FrameSet 和本次检查方案，并持有完整任务上下文；
 - 优雅关机必须按 Camera、当前检查、Worker 与 Actor、应用状态和 Store 的依赖顺序释放资源。
 
 ## 7. 执行、并发与取消规约
@@ -206,7 +207,9 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 ```text
 AppCommandError
 ├── Busy(active_metadata)
-├── NoFrame
+├── BindingInvalid(channel_id, reason)
+├── CameraUnavailable(channel_id, reason)
+├── NoFrame(channel_id)
 ├── InvalidMode(command, actual_mode, expected_mode)
 ├── DraftVersionConflict(expected, actual)
 ├── ConfigLoadFailed(config_path, phase: ConfigLoadPhase, diagnostic)
@@ -230,7 +233,9 @@ ConfigSavePhase
 | 错误 | 产生边界 | 状态与资源 | 展示及再次操作 |
 | --- | --- | --- | --- |
 | `Busy` | Inspection Actor 在 `Running` 或 `Cancelling` 中拒绝申请 | 不改变 Actor 状态；释放被拒绝申请持有的引用 | 可以展示活动任务；Actor 回到 `Idle` 后可发起新申请 |
-| `NoFrame` | App Controller 从 Latest Frame Store 固定检查帧 | 不提交检查申请，不改变状态 | 可以提示暂无完整帧；有帧后可发起新命令 |
+| `BindingInvalid` | 保存或解析设备绑定 | 保留原绑定和模式 | 修正冲突或缺失的绑定 |
+| `CameraUnavailable` | 打开设备或后端报告采集中断 | 指明通道和原因，不产生工件结论 | 检查设备连接和采集模式 |
+| `NoFrame` | App Controller 从 Latest Frame Store 固定对应通道图像 | 不提交检查申请，不改变状态 | 可以提示暂无完整帧；有帧后可发起新命令 |
 | `InvalidMode` | App Controller 校验命令与当前 AppState | 不执行命令内容，不改变状态 | 可以提示操作已失效；进入期望模式后可发起新命令 |
 | `DraftVersionConflict` | App Controller 在 EditMode 核对草稿修改和候选提取命令的预期版本 | 不执行 mutation，不改变草稿、`draft_version` 或快照 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
 | `ConfigLoadFailed` | Scheme Manager 读取并解析配置文件 | 不形成可提交的内存配置，释放读取和解析临时资源 | 可以展示路径、阶段和诊断；修复外部条件后可重试 |
@@ -263,6 +268,7 @@ InspectionCoreOutcome
 ```text
 InspectionError
 ├── OperatorExecutionFailed
+│   ├── channel_id
 │   ├── stage_id
 │   ├── operator_id
 │   ├── code
@@ -279,10 +285,8 @@ Inspection Actor 只在 `Running` 中处理匹配的 `Completed` 时构造：
 
 ```text
 InspectionResult
-├── decision: Pass | Fail
-├── measurements
-├── defects
-└── optional_visualization
+├── scope_result: ChannelTest | Workpiece(Pass | Fail)
+└── channels[]: channel_id, stage_outputs, measurements, defects, optional_visualization
 ```
 
 测量、缺陷和可视化数据必须按 StageId 关联来源；多阶段数据按可执行阶段顺序稳定排列。没有可视化数据使用明确的缺省表示。InspectionResult 不携带 InspectionMetadata 或 Frame。`InspectionResult` 与 `InspectionCoreOutput` 中 `Completed` 载荷的字段和语义一致，分别属于 Core 输出层和应用结果层；实现可以复用同一类型，二者不是相互冲突的结果模型。
@@ -294,7 +298,8 @@ InspectionResult
 ```text
 InspectionPresentation
 ├── metadata: InspectionMetadata
-├── frame: Shared<Frame>
+├── frame_set: FrameSet
+├── stage_identities: PresentationStageIdentity[]
 └── outcome
     ├── Completed(InspectionResult)
     └── Failed(InspectionError)
@@ -312,7 +317,7 @@ InspectionEvent
 终止语义：
 
 - `InspectionCompleted` 只由 `Running` 中匹配的 `Completed` 产生，包含 `Pass` 或 `Fail`；
-- `InspectionFailed` 只由 `Running` 中匹配的 `Failed` 产生，并通过 Presentation 持有关联 Frame；
+- `InspectionFailed` 只由 `Running` 中匹配的 `Failed` 产生，并通过 Presentation 持有关联 FrameSet；
 - `InspectionTimedOut` 只在执行超时首先触发 `Cancelling`、固定原因为 `Timeout`，且 Actor 在适用取消截止消息前处理到匹配 WorkerOutcome、释放任务资源并提交 `Idle` 后产生；
 - `InspectionTimedOut` 只携带 metadata，不携带 Frame 或 Presentation，也不替换最近一次 Presentation；
 - Actor 进入 `Cancelling` 后，匹配的 Completed 或 Failed 业务载荷必须丢弃，不得生成正常结果或失败展示；
@@ -327,7 +332,7 @@ App Controller 按 ApplicationLifecycle、AppState 和事件中的 `mode_session
 以下情况不属于可恢复业务错误，直接 `panic`：
 
 - 任一组件、算子注册表或设备初始化失败；
-- 摄像头采集、SDK 图像转换或缓冲区复制、Frame 构造、采集循环停止或设备关闭失败；
+- SDK 图像转换或缓冲区复制、Frame 构造、采集循环停止或设备关闭失败；
 - 完整校验成功的配置无法构建为完整 Inspection Plan；
 - Worker 任务提交失败，或者 Worker、Inspection Core 或算子发生未声明的 panic；
 - `Running` 中收到当前任务匹配的 `Cancelled`；

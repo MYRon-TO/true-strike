@@ -57,7 +57,7 @@ Starting → Running → ShuttingDown → Terminated
 
 关机采用异步、严格分阶段的协调流程。等待是逻辑异步等待，不得阻塞 GUI、Actor 或异步运行时的执行线程：
 
-1. 若存在活动 Camera Actor，请求其停止采集并关闭摄像头，启动应用级固定停止截止并等待 `Stopped`；不存在则跳过；
+1. 请求全部活动 Camera Actor 停止采集并关闭设备，使用同一应用级固定截止等待全部 `Stopped`；无设备则跳过；
 2. Camera Actor 停止后，发送 `CancelCurrentForShutdown` 并等待 `InspectionBecameIdle`；Actor 已为 `Idle` 时立即响应，检查取消继续使用既定取消宽限期；
 3. 关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同一阶段内无依赖的关闭操作可以并行发起并统一等待；
 4. 释放原 AppState、Latest Frame Store、状态发布边界及其他核心应用资源；
@@ -83,13 +83,13 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 
 | 当前状态 | 输入 | 下一状态 | 条件 |
 | --- | --- | --- | --- |
-| Home | 进入编辑模式 | EditMode | 配置读取、解析、校验及按设备打开新 Camera Actor 均成功 |
-| Home | 进入生产模式 | ProductionMode | 配置读取、校验、方案构建及按设备打开新 Camera Actor 均成功 |
+| Home | 进入编辑模式 | EditMode | 产品方案读取、校验及草稿创建成功，设备按需开启 |
+| Home | 进入生产模式 | ProductionMode | 完整 Plan 构建、全部通道绑定解析和设备打开均成功 |
 | Home | 返回主页 | Home | 幂等成功 |
 | EditMode | 返回主页 | Home | 无 |
 | ProductionMode | 返回主页 | Home | 无 |
 
-模式进入采用状态外准备和单点提交，不增加显式过渡状态。顺序固定为配置读取/解析/校验、生产 Plan 构建、创建并按稳定设备标识打开新 Camera Actor、一次性提交目标 AppState 与活动会话。阻塞方案和设备调用均离开异步执行线程。任一步失败释放临时资源、清空 Store 并保留 Home。GUI 使用 `command_status` 展示枚举/打开进度，但可靠响应才裁决结果。
+进入模式时在状态外准备资源，一次提交目标 AppState、绑定快照和会话集合。失败时释放所有临时资源并保持 Home。EditMode 内按需增加通道，打开失败只回收本次新增的资源，保留已提交会话。后端报告设备采集中断时停止该路并清空对应帧位置，其他通道继续采集。
 
 ### 3.1 命令与状态矩阵
 
@@ -129,7 +129,7 @@ AppViewSnapshot
 │   │   │   ├── scheme_id
 │   │   │   ├── revision
 │   │   │   ├── name
-│   │   │   ├── stages: StageConfig[]
+│   │   │   ├── channels: ChannelConfig[]
 │   │   │   │   ├── stage_id
 │   │   │   │   ├── operator_id
 │   │   │   │   ├── enabled
@@ -143,7 +143,7 @@ AppViewSnapshot
 │       ├── scheme_revision
 │       ├── scheme_name
 │       └── optional_presentation
-├── camera_status
+├── camera_status: ChannelId → CameraActorProjection
 ├── inspection_status: InspectionStatus
 └── command_status
 ```
@@ -180,7 +180,7 @@ Running
 ├── execution_started
 ├── execution_deadline
 ├── cancellation
-├── pinned_frame
+├── pinned_frame_set
 └── pinned_plan
 
 Cancelling
@@ -235,7 +235,7 @@ CancelInspectionForSession(mode_session_id, ReturnHome)
 
 该通知不携带 `inspection_id`，也不要求响应。Inspection Actor 只将 `mode_session_id` 与当前唯一任务的 metadata 比较；它不维护会话任务集合，不使用“取消该会话及以前任务”的范围语义。
 
-优雅关机在 Camera Actor 已停止后发送：
+优雅关机在全部 Camera Actor 已停止后发送：
 
 ```text
 CancelCurrentForShutdown -> InspectionBecameIdle
@@ -294,7 +294,7 @@ Worker 对每个任务只产生一个终止输出：`Completed`、`Failed` 或 `
 
 ## 5. Camera Actor
 
-每个工作模式会话创建独立 Camera Actor：
+模式会话内每个活动通道创建独立 Camera Actor：
 
 ```text
 NotStarted → Capturing → Stopping → Stopped

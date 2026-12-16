@@ -17,55 +17,29 @@ ApplicationLifecycle 为 `Running` 时，App Controller 开始和结束前台命
 
 ### 1.1 枚举摄像头设备
 
-GUI 选择方案路径后发送可靠枚举命令。App Controller 在独立阻塞执行环境调用工厂，返回保持后端顺序的 `CameraDeviceSummary { device_id, display_name }`；枚举不打开采集流、不长期占用设备且不自动重试。一次性结果不得依赖可跳过快照。
+Home 中通过可靠命令枚举设备，维护[现场绑定](./ConfigFileFormat.md)。App Controller 在独立阻塞执行环境调用工厂，返回保持后端顺序的 `CameraDeviceSummary { device_id, display_name }`；枚举不打开采集流、不长期占用设备且不自动重试。一次性结果不得依赖可跳过快照。
 
 ## 2. 进入编辑模式
 
-- **触发方**：GUI。
-- **接收方**：App Controller。
-- **前置状态**：Home。
-- **输入**：用户选择的 `config_path` 与稳定 `camera_device_id`。
-- **处理过程**：
-  1. Scheme Manager 读取并解析配置文件；
-  2. Scheme Manager 校验配置；
-  3. App Controller 根据有效配置创建 Draft Config，并将编辑会话 `draft_version` 初始化为 `0`；
-  4. 创建本次会话的 Camera Actor，并按设备标识打开设备；
-  5. App Controller 生成新的 `ModeSessionId`，一次性提交 EditMode 与活动摄像头会话；
-  6. App Controller 根据已提交的完整 Draft Config 和 `draft_version = 0` 生成并提交编辑屏幕快照发布；
-  7. 按命令状态终止边界发布 `Idle`，返回 `EnteredEditMode(mode_session_id)`。
-- **成功结果**：进入 EditMode，并持有配置路径、Draft Config 和 `draft_version = 0`；完整草稿及其版本通过编辑屏幕快照对 GUI 可观察。
-- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则返回 `ConfigLoadFailed`、`ConfigInvalid` 或封闭的摄像头打开错误，并保留 Home、清空 Latest Frame Store、释放全部临时资源。
-- **状态转换**：Home → EditMode；失败时保持命令处理前的 AppState。
-- **完成边界**：EditMode 和对应编辑屏幕快照发布已经依次提交，成功响应随后完成。
-- **异步后续**：GUI 对快照与响应的观察顺序不确定。
-- **资源变化**：EditMode 取得配置路径和草稿；快照取得完整草稿的不可变值投影；失败时释放全部临时资源。
-- **并发关系**：App Controller 按接收顺序串行处理应用命令。
+App Controller 在 Home 接收 `config_path`，读取并校验产品方案，创建草稿与 `draft_version`，固定当前绑定并提交新的 EditMode 和 `ModeSessionId`。读取或校验失败时返回 `ConfigLoadFailed` 或 `ConfigInvalid`，保持 Home。编辑配置本身不要求设备在线。
 
-当前实现不允许使用可解析但校验失败的配置进入 EditMode。
+编辑命令以通道或其所属阶段定位操作对象。需要图像时可独立开启该通道的预览，完整测试前开启全部所需通道。已打开的通道复用现有会话。新增设备打开失败时只释放本次新建的会话，原有草稿和可用通道保持不变。
+
+移除通道时关闭对应采集会话并移除该路最新帧。重新添加同一 `ChannelId` 时使用新的空帧位置。已受理的检查仍持有原来的输入。
+
+颜色目标和轮廓模板提取只固定目标通道的最新帧。已有阶段按 `StageId` 确定所属通道，新阶段显式指定 `ChannelId`。候选归属包括目标通道，确认时沿用原有会话、草稿版本及候选身份校验，不能把另一通道的候选应用到当前阶段。
 
 ## 3. 进入生产模式
 
-- **触发方**：GUI。
-- **接收方**：App Controller。
-- **前置状态**：Home。
-- **输入**：用户选择的 `config_path` 与稳定 `camera_device_id`。
-- **处理过程**：
-  1. Scheme Manager 读取并解析配置文件；
-  2. Scheme Manager 校验配置；
-  3. Scheme Manager 构建不可变可执行 Inspection Plan；
-  4. 创建本次会话的 Camera Actor，并按设备标识打开设备；
-  5. App Controller 生成新的 `ModeSessionId`，一次性提交 ProductionMode 与活动摄像头会话；
-  6. App Controller 根据已提交的 ProductionMode 生成并提交生产屏幕快照发布；
-  7. 按命令状态终止边界发布 `Idle`，返回 `EnteredProductionMode(mode_session_id)`。
-- **成功结果**：进入 ProductionMode，并持有配置、配置路径和有效生产方案；生产信息通过生产屏幕快照对 GUI 可观察。
-- **失败结果**：AppState 不是 Home 时返回 `InvalidMode`；否则按阶段返回 `ConfigLoadFailed`、`ConfigInvalid` 或封闭的摄像头打开错误，并保留 Home、清空 Store、释放临时资源。
-- **状态转换**：Home → ProductionMode；失败时保持命令处理前的 AppState。
-- **完成边界**：ProductionMode 和对应生产屏幕快照发布已经依次提交，成功响应随后完成。
-- **异步后续**：无。
-- **资源变化**：ProductionMode 取得配置和生产方案；业务失败时释放已读取配置等临时资源。
-- **并发关系**：App Controller 按接收顺序串行处理应用命令。
+Home 不持有打开的设备。枚举设备和保存绑定不建立采集会话。进入生产模式的输入是产品方案路径，设备由现场绑定确定。
 
-ProductionMode 运行期间不自动重新读取配置文件。配置读取或校验失败属于业务错误；完整校验成功的配置无法构建为完整 Inspection Plan 时表示内部契约被破坏，直接 `panic`。内部通信基础设施失效同样直接 `panic`。
+1. 读取并校验产品方案，构建不可变生产 Plan。
+2. 按方案顺序解析全部通道的绑定。缺少绑定时返回对应 `ChannelId`，不打开设备。
+3. 为每个必需通道准备空的最新帧位置和独立的 Camera Actor。按绑定打开设备并启动持续采集。打开成功与产生首帧是两个不同的时点。
+4. 全部打开成功后，Controller 一次性提交新的 `ModeSessionId`、生产方案和会话集合。进入模式不等待首帧。
+5. 任一路打开失败时，停止本次已启动的所有设备，释放临时帧与 Plan，保留 Home。错误包含失败通道和后端打开错误类别，不自动改用其他设备、分辨率或采集模式。
+
+成功时提交生产快照后返回可靠响应。模式不为 Home 时优先返回 `InvalidMode`；配置读取或校验失败时保持 Home，释放临时资源。
 
 ## 4. 返回主页
 
@@ -73,7 +47,7 @@ ProductionMode 运行期间不自动重新读取配置文件。配置读取或�
 - **接收方**：App Controller。
 - **前置状态**：任意 AppState。
 - **输入**：无。
-- **处理过程**：活动模式先停止并等待 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，随后发送旧 `ModeSessionId` 的检查取消通知。
+- **处理过程**：活动模式先停止并等待全部 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，随后发送旧 `ModeSessionId` 的检查取消通知。
 - **成功结果/完成边界**：Home 已提交且设备已释放；可靠响应只在该边界后完成，不等待检查取消结束。
 - **并发关系**：检查事件和 ReturnHome 按 App Controller 顺序裁决；Home 后旧会话事件不得更新展示。
 
@@ -88,7 +62,7 @@ Draft Config
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 └── decision_rule: DecisionRule
 
@@ -97,7 +71,7 @@ DraftConfigSnapshot
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 ├── editors: Map<StageId, EditorValues>
 └── decision_rule: DecisionRule
@@ -145,11 +119,11 @@ StageConfig
   3. 比较 `expected_draft_version`，不一致返回 `DraftVersionConflict`；
   4. 对于 `ExistingStage`，按 StageId 定位阶段，不存在时返回 `StageNotFound`；
   5. 已有阶段必须使用 `color_mean_match`，否则返回 `OperatorMismatch`。已有阶段使用草稿中已提交的 ROI，新增阶段使用请求 ROI；
-  6. 从 Latest Frame Store 固定命令处理边界的最新 `Shared<Frame>`，无帧返回 `NoFrame`；
-  7. 固定当前 `ModeSessionId`、草稿版本、StageId、来源 ROI 和 Frame，在独立阻塞执行环境调用共享 ROI 颜色测量；显式测量错误返回 `ExtractionFailed`，任务 panic 或 Join 失败直接 `panic`；
+  6. 从 Latest Frame Store 固定目标通道在命令处理边界的最新 `Shared<Frame>`，无帧返回 `NoFrame`；
+  7. 固定当前 `ModeSessionId`、草稿版本、ChannelId、StageId、来源 ROI 和 Frame，在独立阻塞执行环境调用共享 ROI 颜色测量；显式测量错误返回 `ExtractionFailed`，任务 panic 或 Join 失败直接 `panic`；
   8. 完成后重新确认生命周期仍为 Running、仍为同一 EditMode 会话，且草稿版本仍匹配。对于已有阶段，还要复核目标阶段和算子；不匹配时释放测量结果和 Frame，并按当前守卫返回对应失败；
   9. 先发布 `Idle`，再通过可靠响应把候选及固定 Frame 引用转移给 GUI。
-- **成功结果**：候选记录来源会话、草稿版本、StageId、ROI、FrameId、固定 Frame、RGB/HSV 均值和像素数；不携带或计算 tolerance。
+- **成功结果**：候选记录来源会话、草稿版本、ChannelId、StageId、ROI、FrameId、固定 Frame、RGB/HSV 均值和像素数；不携带或计算 tolerance。
 - **失败结果**：按上述首个适用分类返回；不得读取失败点之后的输入，也不得修改草稿、`draft_version`、配置文件或 Presentation。
 - **并发关系**：该命令是 `ForegroundOperation::ExtractingColorTarget`。等待阻塞测量时 App Controller 可以继续处理 InspectionEvent、Camera/Inspection 投影并发布保持同一 Executing 状态的快照，但不得开始后续应用命令；ReturnHome 和 Shutdown 保持 FIFO 排队。本功能不请求或修改 Inspection Actor/Worker 协议，也不强制终止已经开始且有界的测量。
 
@@ -160,7 +134,7 @@ StageConfig
 ## 5.2 提取轮廓模板候选
 
 - **输入**：`expected_draft_version` 和 `ShapeExtractionSource`；`NewStage` 与 `ExistingStage` 均显式携带用户当前选择的 `search_roi`、`low_threshold`、`high_threshold`。
-- **处理顺序**：生命周期 → EditMode → `draft_version` → 来源校验 → 最新 Frame。ExistingStage 先确认阶段存在且算子为 `shape_template_match`，再校验显式 ROI/阈值；NewStage 不生成 StageId 或半成品 StageConfig。固定 Frame 后在独立阻塞环境调用共享生产提取 API。
+- **处理顺序**：生命周期 → EditMode → `draft_version` → 来源校验 → 目标通道最新 Frame。ExistingStage 先确认阶段存在且算子为 `shape_template_match`，再校验显式 ROI/阈值；NewStage 不生成 StageId 或半成品 StageConfig。固定 Frame 后在独立阻塞环境调用共享生产提取 API。
 - **成功**：返回自包含 `ShapeTemplateCandidate`，包含固定 Frame、模板、模板/栅格化 ROI 左上角坐标系中的闭区间 `ShapeTemplateBounds`、过滤后 `edge_count`、按栅格 ROI 像素数计算的 `edge_density`、原始边缘数、4 px 边界保护带过滤数和过滤比例；该 bounds 不是 inspection Visualization PixelRect；不修改草稿或 Presentation。轮廓接触或穿过 ROI 不构成失败。
 - **失败**：无帧、版本冲突、阶段不存在、算子不匹配、ROI/阈值无效、过滤后无有效边缘、有效边缘少于 32、有效边缘超过 8192、尺寸/容量超限和内部提取失败均是可靠结构化响应；GUI 必须显示对应明确中文原因，不得只显示“提取失败”。边界过滤比例只展示，不作为失败门限。
 - **并发/取消**：命令投影为 `ForegroundOperation::ExtractingShapeTemplate`；等待时可处理 InspectionEvent 和投影，后续应用命令 FIFO。GUI 取消只放弃本地请求，已开始的有界计算继续完成，迟到候选立即释放。
@@ -220,24 +194,42 @@ StageConfig
 
 保存成功后，同一运行环境中的后续读取可见原子替换后的文件，内容与内存草稿一致。
 
-## 8. 发起测试检查
+## 8. 检查范围与测试检查
+
+| 操作 | 模式 | 固定的方案 | 所需图像 | 成功输出 |
+| --- | --- | --- | --- | --- |
+| 测试指定通道 | 编辑 | 当前草稿中指定的 `ChannelPlan` | 指定通道 | 本路阶段输出和图元 |
+| 测试完整工件 | 编辑 | 从当前草稿构建的完整 Plan | 全部方案通道 | 各路输出和工件结论 |
+| 生产检查 | 生产 | 进入生产时固定的完整 Plan | 全部方案通道 | 各路输出和工件结论 |
+
+单通道测试和只有一条通道的完整检查是两种操作。后者仍执行工件判定规则。
+
+### 取图时点
+
+工人通过各路实时预览确认当前工件就位，手动触发检查，并保持工件静止直到检查完成。系统按以下顺序处理：
+
+1. Controller 确认模式并准备本次操作所需的 Plan。预览和检查读取同一组最新帧位置。
+2. 处理命令时，按方案顺序逐路读取一次最新 `Shared<Frame>`，用 `ChannelId` 组成不可变 `FrameSet`。某路尚无图像时返回带通道的 `NoFrame`，释放临时引用，不提交部分任务。
+3. 将帧组、方案与检查范围一起提交给 Inspection Actor。申请被拒绝时释放本次临时资源；受理后该任务只使用这组图像。
+
+各路读取不要求发生在同一时刻。检查可使用工人已看到的帧，也可使用之后发布的帧。系统不等待触发后的新帧，不比较帧龄、帧序号或通道间时间差。后续预览覆盖最新帧不会改变已固定的输入。
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
 - **前置状态**：ApplicationLifecycle 为 `Running`，且 AppState 为 EditMode。
-- **输入**：无；使用命令处理时的当前 Draft Config。
+- **输入**：`Channel(channel_id)` 或 `Workpiece`，使用当前 Draft Config。
 - **处理过程**：
-  1. Scheme Manager 校验当前草稿；
-  2. Scheme Manager 构建临时的不可变可执行 Inspection Plan；
+  1. Scheme Manager 按测试范围校验草稿；
+  2. 构建临时 ChannelPlan 或完整 Inspection Plan；
   3. App Controller 固定当前 `ModeSessionId`；
-  4. App Controller 从 Latest Frame Store 固定最新 Frame；
+  4. App Controller 按检查范围固定 FrameSet；
   5. App Controller 向 Inspection Actor 提交检查申请。
 - **成功结果**：Inspection Actor 接受申请、进入 `Running`，并成功将任务提交给 Inspection Worker。
-- **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `ConfigInvalid`、`NoFrame` 或 `Busy`。
+- **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `ConfigInvalid`、`CameraUnavailable`、`NoFrame` 或 `Busy`。
 - **状态转换**：成功时 AppState 保持 EditMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
 - **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
-- **资源变化**：临时方案只属于本次命令和对应任务，不进入 EditMode；申请被拒绝时，申请携带的 Frame 和 Inspection Plan 共享引用随申请销毁而释放。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续草稿名称修改或配置文件变化不改变该任务的展示身份。
+- **资源变化**：临时方案只属于本次命令和对应任务，不进入 EditMode；申请被拒绝时，申请携带的 FrameSet 和方案 共享引用随申请销毁而释放。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续草稿名称修改或配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不校验草稿、不构建方案、不读取帧，也不联系 Inspection Actor。模式匹配时，方案构建完成后才申请检查并判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。
 
 完整校验成功的草稿无法构建为完整 Inspection Plan 时直接 `panic`。内部任务提交失败属于内部基础设施失效，同样直接 `panic`。
@@ -251,17 +243,28 @@ StageConfig
 - **处理过程**：
   1. App Controller 固定当前 `ModeSessionId`；
   2. 取得当前不可变生产方案的共享引用；
-  3. 从 Latest Frame Store 固定最新 Frame；
+  3. 按检查范围固定 FrameSet；
   4. 向 Inspection Actor 提交检查申请。
 - **成功结果**：Inspection Actor 接受申请、进入 `Running`，并成功将任务提交给 Inspection Worker。
-- **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `NoFrame` 或 `Busy`。
+- **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `CameraUnavailable`、`NoFrame` 或 `Busy`。
 - **状态转换**：成功时 AppState 保持 ProductionMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
 - **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
-- **资源变化**：任务获得 Frame 和生产方案的独立共享引用；申请被拒绝时只释放本次申请持有的引用，ProductionMode 继续持有生产方案。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续配置文件变化不改变该任务的展示身份。
+- **资源变化**：任务获得 FrameSet 和生产方案的独立共享引用；申请被拒绝时只释放本次申请持有的引用，ProductionMode 继续持有生产方案。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不取得方案、不读取帧，也不联系 Inspection Actor。模式匹配时，检查申请到达 Inspection Actor 后才判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。
 
 模式匹配检查以 App Controller 开始处理命令时的 AppState 为准。“立即返回 `InvalidMode`”不越过此前排队的命令。
+
+### 9.1 工件检查示例
+
+以[两端标记方案](./ConfigFileFormat.md)为例，规则要求至少一端匹配。
+
+| 左端 | 右端 | 操作结果 |
+| --- | --- | --- |
+| 匹配 | 未匹配 | 检查完成，工件合格。 |
+| 未匹配 | 未匹配 | 检查完成，工件不合格。 |
+| 已有图像 | 无帧 | 申请前返回右端 `NoFrame`，没有工件结论。 |
+| 匹配 | 算子执行失败 | 整次检查失败，报告右端阶段，没有工件结论。 |
 
 ## 10. 优雅关机
 
@@ -273,7 +276,7 @@ StageConfig
   1. ApplicationLifecycle 已为 `ShuttingDown` 时，将请求附着到当前关机流程并跳过后续启动步骤；
   2. ApplicationLifecycle 为 `Running` 时，App Controller 将其原子地切换为 `ShuttingDown`，异步启动唯一的关机协调流程；
   3. 拒绝队列中排在首次关机命令之后及之后新到达的普通应用命令；
-  4. 请求 Camera Actor 停止采集并关闭摄像头，启动应用级固定 Camera 停止截止，异步等待其确认 `Stopped`；
+  4. 请求所有 Camera Actor 停止采集并关闭设备，使用同一应用级停止截止，异步等待全部确认 `Stopped`；
   5. Camera Actor 停止后发送 `CancelCurrentForShutdown`，异步等待 `InspectionBecameIdle`；Actor 已为 `Idle` 时立即响应；
   6. 关闭 Inspection Worker 和各 Actor，并为每个关闭操作启动应用级固定截止；同一阶段内无依赖的关闭操作可以并行发起并统一等待；
   7. 释放原 AppState、Latest Frame Store、状态发布边界及其他核心应用资源；

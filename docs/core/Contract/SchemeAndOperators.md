@@ -6,6 +6,22 @@
 
 ## 1. 配置模型与术语
 
+### 身份和顺序
+
+1. 完整方案至少声明一个通道。每个通道必须包含 `channel_id`、`display_name` 和 `stages`。数组顺序决定结果排列顺序，不决定物理设备归属。
+2. `ChannelId` 在方案内唯一，采用与 `StageId` 相同的词法 `[a-z][a-z0-9_]{0,63}`，绑定表使用相同规则。通道展示名称沿用阶段展示名称约束。改名或调整顺序保留身份。
+3. `StageId` 在整个产品方案内唯一，禁用阶段也占用标识。阶段只属于一个通道，ROI、颜色目标和轮廓模板都以该通道图像为基准。
+4. 即使某路暂时没有启用阶段，声明该通道仍表示完整检查需要它的图像。
+
+### 引用边界
+
+| 引用位置 | 可引用的输出 |
+| --- | --- |
+| 算子参数 | 同一通道内、排在当前阶段之前的启用阶段公开的兼容输出。 |
+| 工件判定表达式 | 任意通道启用阶段声明的判定字段。表达式根必须为布尔类型。 |
+
+引用仍以 `stage_id` 和 `field_id` 定位。候选生成与完整校验使用相同的作用域；按通道组织候选不会改变引用编码。沿用[判定表达式](./DecisionExpression.md)的类型、运算符与求值规则。跨通道组合只发生在工件判定层，通道之间没有算子执行依赖。
+
 配置的宏观结构为：
 
 ```text
@@ -13,7 +29,10 @@ InspectionSchemeConfig
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
+│   ├── channel_id: ChannelId
+│   ├── display_name: String
+│   └── stages: StageConfig[]
 └── decision_rule: DecisionRule
 
 StageConfig
@@ -35,9 +54,9 @@ DecisionRule
 - **启用阶段**：`enabled = true` 的配置阶段；
 - **禁用阶段**：`enabled = false` 的配置阶段；
 - **可执行阶段**：Scheme Manager 根据一个启用阶段完整构建的 Executable Stage；
-- **无配置阶段**：配置的 `stages` 为空；
+- **无配置阶段**：全部通道的 `stages` 均为空；
 - **无启用阶段**：配置中不存在启用阶段；
-- **空执行方案**：Inspection Plan 的 `executable_stages` 为空。
+- **空执行方案**：所有 ChannelPlan 的 `executable_stages` 均为空。
 
 “无配置阶段”“无启用阶段”和“空执行方案”不得简称为含义不清的“空阶段”。判定规则不是阶段；`AlwaysPass` 或 `AlwaysFail` 不改变方案是否为空执行方案。
 
@@ -49,13 +68,13 @@ DecisionRule
 - 阶段输出、执行错误和可视化数据使用 StageId 关联其来源；
 - StageId 标识配置中的阶段实例，OperatorId 标识算子类型，二者不得互相替代。
 
-`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。`OperatorDescriptor.editor_display_name` 的展示目录来源于已验证且不可变的算子注册表，不属于配置数据。
+`display_name` 只用于展示，不参与阶段身份、唯一性、引用或执行裁决。同一方案内允许重复。其值必须包含 1 至 128 个 Unicode 标量值且不得包含 Unicode 控制字符；允许首尾空白，不执行裁剪、大小写折叠或 Unicode 规范化。名称无效时分别使用稳定错误码 `stage.display_name.empty`、`stage.display_name.too_long`、`stage.display_name.invalid_character`，位置为 `ConfigLocation::Stage(channel_index, index, StageLocation::DisplayName)`。完整配置按 `stages` 数组顺序校验各阶段的 `display_name`，并在 StageId、OperatorId 及参数校验之前返回首个名称错误。Scheme 的 `name` 继续遵守第 1.1 节既有规则，不受阶段展示名称规则影响。`OperatorDescriptor.editor_display_name` 的展示目录来源于已验证且不可变的算子注册表，不属于配置数据。
 
-配置数组顺序定义启用阶段的执行顺序。当前实现不根据阶段引用自动重排阶段。
+每个通道的阶段数组顺序定义本通道启用阶段的执行顺序。当前实现不根据阶段引用自动重排阶段。
 
 ### 1.1 草稿字段权限与版本
 
-EditMode 中只有 `name`、`stages` 和 `decision_rule` 可以通过 `ModifyDraft` 修改。`scheme_id` 和 `revision` 是只读字段：`scheme_id` 在整个编辑会话中保持不变；`revision` 只能由成功的 `SaveDraft` 按保存用例递增。当前实现不支持克隆方案、另存为或改变方案身份。
+EditMode 中只有 `name`、`channels` 和 `decision_rule` 可以通过 `ModifyDraft` 修改。`scheme_id` 和 `revision` 是只读字段：`scheme_id` 在整个编辑会话中保持不变；`revision` 只能由成功的 `SaveDraft` 按保存用例递增。当前实现不支持克隆方案、另存为或改变方案身份。
 
 EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交草稿修改（`EditDraft` 或 `ModifyDraft`），以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
 
@@ -68,7 +87,12 @@ EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 Edit
 ```text
 DraftMutation
 ├── SetName(name)
+├── InsertChannel(channel_id, display_name, before_channel_id?)
+├── RemoveChannel(channel_id)
+├── MoveChannel(channel_id, before_channel_id?)
+├── SetChannelDisplayName(channel_id, display_name)
 ├── InsertStage
+│   ├── channel_id: ChannelId
 │   ├── before_stage_id: Optional<StageId>
 │   └── stage: StageConfig
 ├── RemoveStage(stage_id)
@@ -102,9 +126,13 @@ DraftMutation
 | Mutation | 必须执行的字段级校验 | 延迟到完整配置校验的事项 |
 | --- | --- | --- |
 | `SetName` | 名称满足第 1.1 节约束 | 无跨字段事项 |
-| `InsertStage` | 插入锚点存在；StageId 有效且唯一；OperatorId 已注册；参数符合该算子的参数模式 | 阶段引用、执行顺序和判定规则引用 |
+| `InsertChannel` | 身份有效且唯一，名称合法，指定的锚点存在；创建空阶段列表 | 设备绑定 |
+| `RemoveChannel` | 目标存在；同时移除所属阶段 | 剩余通道数量和判定引用 |
+| `MoveChannel` | 目标存在，指定的锚点存在且不是目标自身 | 设备绑定 |
+| `SetChannelDisplayName` | 目标存在且新名称合法 | 设备绑定 |
+| `InsertStage` | 目标通道存在，指定的锚点属于目标通道；StageId 有效且唯一；OperatorId 已注册；参数符合该算子的参数模式 | 阶段引用、执行顺序和判定规则引用 |
 | `RemoveStage` | 目标阶段存在 | 其他阶段或判定规则是否仍引用该阶段 |
-| `MoveStage` | 目标和锚点存在，且锚点不是目标自身 | 移动后的阶段引用顺序 |
+| `MoveStage` | 目标存在，指定的锚点与目标同通道且不是目标自身 | 移动后的阶段引用顺序 |
 | `SetStageEnabled` | 目标阶段存在 | 启用状态变化造成的跨阶段引用有效性 |
 | `SetStageDisplayName` | 先确认目标阶段存在，再校验新名称；位置使用 `StageLocation::DisplayName`，GUI 映射到独立 `StageErrorArea::DisplayName` | 无跨字段事项 |
 | `ReplaceStageDefinition` | 目标存在；新 OperatorId 已注册；参数符合新算子的参数模式 | 后续阶段和判定规则的输出引用兼容性 |
@@ -113,7 +141,7 @@ DraftMutation
 
 字段级类型校验必须拒绝不需要解析 StageOutputRef 即可确定的类型错误，例如以 `Int64` 字面量作为 `Not` 的操作数。只要类型判断依赖 StageOutputRef 的实际字段类型，就延迟到完整配置校验；字段级校验不得猜测引用类型。
 
-因此，字段修改成功后草稿可以暂时包含悬空引用、对禁用阶段的引用、前向引用或输出类型不匹配。`ValidateDraft`、`SaveDraft` 和 `StartTestInspection` 必须通过完整配置校验发现这些问题。禁用阶段在字段级修改中仍执行与启用阶段相同的 StageId、OperatorId 和参数自身校验。
+因此，字段修改成功后草稿可以暂时包含悬空引用、对禁用阶段的引用、前向引用或输出类型不匹配。`ValidateDraft`、`SaveDraft` 和 `StartTestInspection(Workpiece)` 必须通过完整配置校验发现这些问题。单通道测试只校验目标通道、涉及它的身份冲突和本路依赖，允许其他通道或工件规则尚未完成。禁用阶段在字段级修改中仍执行与启用阶段相同的 StageId、OperatorId 和参数自身校验。
 
 `ConfigInvalid.location` 使用以下封闭类型：
 
@@ -123,8 +151,9 @@ ConfigLocation
 ├── SchemeId
 ├── Revision
 ├── Name
-├── Stages
-├── Stage(index: u64, location: StageLocation)
+├── Channels
+├── Channel(index: u64, field: Self | ChannelId | DisplayName | Stages)
+├── Stage(channel_index: u64, index: u64, location: StageLocation)
 └── DecisionRule(location: DecisionRuleLocation)
 
 StageLocation
@@ -164,9 +193,9 @@ ExpressionPathSegment
 └── ReferenceFieldId
 ```
 
-空 `ParameterPath.segments` 表示参数根，空 `ExpressionPath.segments` 表示 Expression 根。Stage 的 `index` 是从零开始的数组位置，并以产生错误时正在校验的候选配置为准；不得只用 StageId 定位，因为重复或词法无效的 StageId 仍必须能够被唯一定位。错误发生在不存在的 mutation 目标、锚点或无法进一步定位的配置级关系时，必须返回能够表达该问题的最近现有父位置，例如 `Stages`、`Stage(index, Self)` 或 `DecisionRule(Self)`。
+空 `ParameterPath.segments` 表示参数根，空 `ExpressionPath.segments` 表示 Expression 根。Stage 的 `index` 是从零开始的数组位置，并以产生错误时正在校验的候选配置为准；不得只用 StageId 定位，因为重复或词法无效的 StageId 仍必须能够被唯一定位。错误发生在不存在的 mutation 目标、锚点或无法进一步定位的配置级关系时，必须返回能够表达该问题的最近现有父位置，例如 `Channels`、`Channel(channel_index, Stages)`、`Stage(channel_index, index, Self)` 或 `DecisionRule(Self)`。
 
-`ConfigLocation` 及其子类型的变体名称、字段和语义是稳定接口。GUI 必须按类型变体定位界面控件，不得解析格式化路径或 `diagnostic` 决定行为。实现可以将位置格式化为 `stages[2].parameters.roi.x` 等诊断文本，但该文本不是接口表示。
+`ConfigLocation` 及其子类型的变体名称、字段和语义是稳定接口。GUI 必须按类型变体定位界面控件，不得解析格式化路径或 `diagnostic` 决定行为。实现可以将位置格式化为 `channels[0].stages[2].parameters.roi.x` 等诊断文本，但该文本不是接口表示。
 
 字段级校验失败统一返回 `ConfigInvalid(location: ConfigLocation, code, diagnostic)`；完整配置校验使用同一位置类型。每个错误都必须携带位置，无法细化时使用 `Root` 或最近的父位置。稳定错误码至少包括：
 
@@ -230,11 +259,11 @@ Scheme Manager 只对已经完整形成的内存 `InspectionSchemeConfig` 执行
 - 不得被启用阶段或 DecisionRule 引用；
 - 不得因为当前禁用而掩盖未知算子、无效参数或重复 StageId。
 
-启用阶段只允许引用执行顺序中更早的启用阶段。前向引用和循环依赖均为 `ConfigInvalid`；Scheme Manager 不通过自动重排修复引用顺序。
+启用阶段只允许引用同通道内执行顺序更早的启用阶段。前向引用和循环依赖均为 `ConfigInvalid`；Scheme Manager 不通过自动重排修复引用顺序。
 
 ### 2.3 判定规则有效性
 
-`decision_rule` 是必填字段，不存在空值或隐式默认规则；v2 仅固定 GUI 候选过滤所需的局部类型约束，不扩展表达式语法；目录、候选、过滤、表单和失效状态的完整封闭模型见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
+`decision_rule` 是必填字段，不存在空值或隐式默认规则；目录、候选、过滤、表单和失效状态的完整封闭模型见[算子编辑目录与引用候选规约](./OperatorEditorCatalog.md)：
 
 - `Expression(expression)` 是符合[判定表达式语法与类型规约](./DecisionExpression.md)的类型化声明式表达式；
 - `AlwaysPass` 是始终产生 `Pass` 的规则；
@@ -303,12 +332,14 @@ Inspection Plan 的宏观结构至少包含：
 InspectionPlan
 ├── scheme_id: SchemeId
 ├── revision: u64
-├── executable_stages: ExecutableStage[]
-│   └── stage_id + display_name + executable definition
+├── channels: ChannelPlan[]
+│   ├── channel_id + display_name
+│   └── executable_stages: ExecutableStage[]
+│       └── stage_id + display_name + executable definition
 └── decision_rule: ExecutableDecisionRule
 ```
 
-构建必须是全有或全无的：
+单通道测试独立构建一个 ChannelPlan，不构建或执行工件判定。以下完整方案的构建必须是全有或全无的：
 
 - 只有所有可执行阶段和判定规则均构建成功后，才能发布 Inspection Plan；
 - 部分阶段、部分解析参数或部分判定结构不得作为 Inspection Plan 返回；
@@ -345,7 +376,7 @@ Inspection Actor 和 Inspection Worker 不构建或组装方案；Inspection Cor
 
 ## 5. 空执行方案与判定
 
-生产方案和测试方案都允许 `executable_stages` 为空，但 DecisionRule 始终存在。
+完整测试与生产方案允许各路 `executable_stages` 均为空，仍需固定所有通道图像并执行 DecisionRule。
 
 空执行方案的执行语义为：
 
@@ -399,7 +430,7 @@ OperatorInput
 
 ### 6.2 不可变累计输出
 
-Inspection Core 按 Plan 的线性顺序执行阶段，并维护逻辑上不可变的累计上下文：
+Inspection Core 为每个通道的固定帧独立建立累计上下文和派生产物缓存。以下阶段组合和缓存规则均限于一个 ChannelPlan，按通道内顺序执行，跨通道不得复用帧派生产物：
 
 ```text
 InspectionExecutionContext
@@ -432,7 +463,7 @@ initial_context
 
 ## 7. 通用派生产物缓存
 
-多个算子需要相同通用中间产物时，例如使用相同转换参数的灰度图，不应重复计算。Inspection Core 为单次检查提供任务级 Provider 和派生产物缓存；完整描述符和类型规则见[算子描述符规约](./OperatorDescriptor.md#8-任务级派生产物)。
+多个算子需要相同通用中间产物时，例如使用相同转换参数的灰度图，不应重复计算。Inspection Core 为任务中的每个通道独立提供 Provider 和派生产物缓存；完整描述符和类型规则见[算子描述符规约](./OperatorDescriptor.md#8-任务级派生产物)。
 
 ```text
 ArtifactKey<T>
@@ -447,7 +478,7 @@ ArtifactKey<T>
 - 缓存只属于当前一次 Inspection Core 调用，不跨检查任务或 Frame 共享；
 - ArtifactKey 必须包含所有影响计算结果的参数；
 - 同一 ArtifactKind 只能有一个稳定生产语义，改变语义必须更换 ArtifactKind；
-- 同一键在一次检查中至多成功计算一次；
+- 每路固定帧的同一键在一次检查中至多成功计算一次；
 - 成功发布的派生产物不可变，多个算子可以共享读取；
 - 计算失败或观察到取消时，不得发布部分产物或失败缓存项；
 - 算子只能请求描述符已声明并在构建期绑定的类型化键，不得直接删除、覆盖、修改缓存项或自行发布共享产物；
@@ -455,11 +486,11 @@ ArtifactKey<T>
 - 首次生产失败归入当前请求阶段的 OperatorExecutionFailed；
 - Core 调用完成、失败或取消后释放整个缓存及其中间资源。
 
-阶段按顺序执行。Provider 对同一键只发布一个确定结果。
+通道内阶段按顺序执行。Provider 对同一键只发布一个确定结果。
 
 ## 8. 判定规则执行
 
-DecisionRule 在所有可执行阶段成功后求值：
+完整检查在所有通道的可执行阶段成功后求值一次 DecisionRule。单通道测试只返回阶段数据。工件规则的行为如下：
 
 - `Expression` 只读取字面量和已静态解析的累计阶段输出判定字段；
 - `AlwaysPass` 产生 `Pass`；
@@ -500,19 +531,21 @@ Expression 求值必须是确定性的且无外部业务副作用。相同表达
 
 ```text
 InspectionCoreOutput
-├── decision
-├── stage_outputs: OrderedStageOutput[]
-├── measurements
-├── defects
-└── visualization
+├── scope_result: ChannelTest | Workpiece(Pass | Fail)
+└── channels[]
+    ├── channel_id
+    ├── stage_outputs: OrderedStageOutput[]
+    ├── measurements
+    ├── defects
+    └── optional_visualization
 
 OrderedStageOutput { stage_id: StageId, output: StageOutput }
 
 InspectionPresentation
 ├── metadata
-├── frame: Shared<Frame>
+├── frame_set: FrameSet
 ├── stage_identities: PresentationStageIdentity[]
-│   └── { stage_id: StageId, display_name: String }
+│   └── { channel_id: ChannelId, stage_id: StageId, display_name: String }
 └── outcome
 
 Visualization
@@ -525,11 +558,11 @@ VisualizationPrimitive
 └── geometry: PixelRect | PixelPointSet
 ```
 
-`stage_outputs` 仅含正常完成的已启用阶段，顺序与固定 Plan 可执行阶段一致；Core 在全部阶段和判定成功并通过输出前取消检查后一次提交。`PresentationStageIdentity` 只能从当前任务固定 Plan 克隆，顺序与 Plan 一致，display_name 可重复，关联只用唯一 StageId。
+`stage_outputs` 仅含正常完成的已启用阶段，顺序与固定 Plan 可执行阶段一致；Core 在所选范围执行完成、通过输出前取消检查后一次提交。`PresentationStageIdentity` 只能从当前任务固定 Plan 克隆，顺序与 Plan 一致，display_name 可重复，关联只用唯一 StageId。
 
-图元坐标为 Presentation 固定 Frame 左上角像素坐标，X 向右、Y 向下，全部有限且在 Frame 内。SearchRegion 只能使用 PixelRect，其他三类只能使用最多 8192 点的 PixelPointSet。shape 阶段正常完成时严格按 SearchRegion → ExpectedTemplate → BestMatch → MissingTemplate 贡献四项；缺失点为空时仍贡献稳定空集合。ExpectedTemplate 是 ROI 原点加原始模板点，BestMatch 是正式旋转/平移和量化后的模板点，MissingTemplate 是最终候选中未满足覆盖距离阈值的变换点。GUI 不重算旋转、量化、距离或缺失判定。
+图元坐标为 Presentation 中对应通道的固定 Frame 左上角像素坐标，X 向右、Y 向下，全部有限且在 Frame 内。SearchRegion 只能使用 PixelRect，其他三类只能使用最多 8192 点的 PixelPointSet。shape 阶段正常完成时严格按 SearchRegion → ExpectedTemplate → BestMatch → MissingTemplate 贡献四项；缺失点为空时仍贡献稳定空集合。ExpectedTemplate 是 ROI 原点加原始模板点，BestMatch 是正式旋转/平移和量化后的模板点，MissingTemplate 是最终候选中未满足覆盖距离阈值的变换点。GUI 不重算旋转、量化、距离或缺失判定。
 
-Core 按 descriptor 校验 semantic、geometry、StageId 归属和上限，再按阶段顺序稳定合并；全部为空为 `Visualization::None`，否则为 `Primitives`。`color_mean_match` 保持 `Visualization::None`。Failed 或 Cancelled 不提交部分输出或图元；GUI 只在 Presentation 固定 Frame 上绘制，实时预览只绘制当前配置 ROI。
+Core 按 descriptor 校验 semantic、geometry、StageId 归属和上限，再在各通道内按阶段顺序稳定合并；全部为空为 `Visualization::None`，否则为 `Primitives`。`color_mean_match` 保持 `Visualization::None`。Failed 或 Cancelled 不提交部分输出或图元；GUI 只在 Presentation 固定 Frame 上绘制，实时预览只绘制当前配置 ROI。
 
 ## 10. 方案所有权摘要
 
@@ -541,7 +574,7 @@ Inspection Plan 的详细资源规则以 [资源生命周期规约](./Resources.
 - Worker 接受任务后，Actor 和 Worker 分别持有执行所需引用，Actor 随后提交 `Running`；
 - 申请返回 `Busy` 时释放申请持有的 Frame 和 Plan 引用；
 - 被拒绝的生产申请不影响 ProductionMode 持有的生产方案；
-- Plan 不使用空引用表示缺少方案，但其 executable_stages 可以为空。
+- Plan 不使用空引用表示缺少方案，但各通道的 executable_stages 可以为空。
 
 ## 11. 本章不变量
 
@@ -563,8 +596,8 @@ Inspection Plan 的详细资源规则以 [资源生命周期规约](./Resources.
 16. DecisionRule 只能读取启用阶段显式声明的判定字段；运行期判定字段缺失或类型不符属于内部不变量破坏。
 
 
-## 12. v2 标准算子集合
+## 12. 标准算子集合
 
-v2 标准算子契约集合为 `color_mean_match` 与 `shape_template_match`。后者的正式语义见[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)；本次文档冻结不表示代码已注册，`OperatorRegistry::formal()` 仍保持不变，配置在正式注册前引用它仍按 `operator.unknown` 返回 `ConfigInvalid`。
+各通道共用[颜色均值匹配](../Operators/ColorMeanMatch.md)和[轮廓模板匹配](../Operators/ShapeTemplateMatch.md)算子契约。模板和参数归各阶段所有。
 
 `shape_template_match` 的完整参数校验在 Plan 构建前完成，模板解码后不可变并由 Plan 持有；搜索 ROI 与模板尺寸关系错误不得延迟为执行错误。未来轮廓提取候选必须复用同一预处理和模板构造语义。

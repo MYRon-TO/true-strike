@@ -1,53 +1,47 @@
 # 视觉检测系统架构
 
-## 1. 文档目的
+[v3 产品范围](./Scope/v3.md)定义使用场景，[行为规约](./Contract.md)定义系统的可观察行为。本文描述多通道工件检查的目标结构。
 
-本文定义视觉检测系统的组件划分、状态所有权、依赖方向和执行边界。
+## 1. 以工件为检查单位
 
-跨组件行为、状态转换、并发裁决和资源生命周期见[行为规约](./Contract.md)。crate 的职责和依赖方向见 [workspace 职责](../workspace.md)。
-
-## 2. 总体结构
+**一份产品方案描述一个工件，一条视觉通道描述一个局部视野，一次完整检查产生一个工件结论。** 单摄像头方案只有一条通道，采用相同的执行路径。
 
 ```text
-Camera Actor
-    │ 发布不可变帧
-    ▼
-Latest Frame Store
-    ├────────────────────────────→ GUI 预览
-    └────────────────────────────→ App Controller 固定检查帧或候选提取帧
-
-GUI
-    │ 应用命令
-    ▼
-App Controller
-    ├────────────────────────────→ Scheme Manager ──→ 配置文件
-    └────────────────────────────→ Inspection Actor
-                                       │ 固定的帧与检查方案
-                                       ▼
-                                Inspection Worker
-                                       │
-                                       ▼
-                                Inspection Core
-                                       │
-                                       ▼
-                                Inspection Actor
-                                       │ 检查事件
-                                       ▼
-                                App Controller
-                                       │ 当前模式的展示状态
-                                       ▼
-                                      GUI
+产品方案 ──→ Scheme Manager ──→ Inspection Plan
+   │                            ├─ 各通道的 ChannelPlan
+   │ 所需 ChannelId             └─ 一份工件判定规则
+   ▼                                      │
+App Controller ←── 现场设备绑定             │
+   │                                      │
+   ├─ left  → Camera Actor → 最新帧 ─┐     │
+   └─ right → Camera Actor → 最新帧 ─┤     │
+                                    ▼     ▼
+                          固定 FrameSet 和 Plan
+                                    │
+                             Inspection Actor
+                                    │
+                            Worker / Inspection Core
+                            ├─ left  阶段输出
+                            ├─ right 阶段输出
+                            └─ 汇总后执行工件判定
+                                    │
+                           一次检查的终止事件
 ```
 
-组件分工：
+`ChannelId` 连接三类数据：方案里的通道、现场绑定的设备、检查时固定的图像。设备枚举顺序、通道排列顺序和任务完成顺序都不能替代该标识。例如交换两个 USB 接口后，左端模板仍须处理绑定到 `left` 的图像；设备身份无法确认时由维护人员重新绑定。
 
-- App Controller 唯一持有应用模式状态，串行处理模式相关命令；
-- Actor 管理设备或检查执行状态及其副作用；
-- Latest Frame Store 发布最新的不可变帧；
-- Scheme Manager 提供配置文件和方案构建操作；
-- Inspection Worker 隔离同步检查计算；
-- Inspection Core 执行无外部业务副作用的图像处理；
-- GUI 发送应用命令并展示状态和结果。
+## 2. 组件与所有权
+
+| 组件 | 持有或负责的资源 | 边界 |
+| --- | --- | --- |
+| App Controller | 模式、草稿、生产 Plan、当前模式的摄像头会话集合 | 解析绑定，协调进入和退出，固定检查输入。设备操作与方案构建在独立阻塞环境中执行。 |
+| Camera Actor | 一台设备、采集循环、设备缓冲区和对应通道的写入权 | 每路独立采集和停止。设备工厂与后端仅处理物理设备。 |
+| Latest Frame Store | 当前会话按 `ChannelId` 索引的最新 `Shared<Frame>` | 每路保留一个最新值。预览、模板提取和检查读取同一来源。 |
+| Scheme Manager | 方案校验、编译和保存过程中的临时资源 | 只处理产品数据，构建方案不打开摄像头。 |
+| Inspection Actor | 唯一在途检查的元数据、固定帧组、Plan、取消与截止状态 | 统一受理、取消和提交终止事件。每路不另设检查会话。 |
+| Worker / Inspection Core | 本次任务的执行上下文、各通道输出和工件判定 | 只使用固定输入，不回读实时画面、草稿或设备。 |
+
+通道标识和帧归属属于共享领域数据。方案、引用解析和判定属于 inspection；现场绑定、会话协调和命令属于 application；设备协议和采集参数设置属于 adapter。算子只处理本通道的单张规范 Frame。
 
 ## 3. 应用状态与控制
 
@@ -99,7 +93,8 @@ App Controller 的职责：
 - 调用 Scheme Manager 完成配置操作；
 - 校验并原子提交单个 DraftMutation，维护编辑会话 `draft_version`；
 - 维护并发布当前前台命令的 `command_status` 纯值投影；
-- 从 Latest Frame Store 固定检查使用的帧；
+- 按通道解析现场绑定并管理设备会话；
+- 从 Latest Frame Store 按检查范围固定帧组；提取命令只固定目标通道的帧；
 - 处理 `ExtractColorTarget`：严格守卫后固定现有阶段的权威 ROI 或新增阶段请求的显式 ROI，以及最新 Frame；在独立阻塞执行环境调用共享颜色测量，并以可靠响应把候选转移给 GUI；
 - 处理 `ExtractShapeTemplate`：严格守卫后固定请求显式 ROI/阈值和最新 Frame，在独立阻塞执行环境调用共享 shape 生产提取，并以可靠响应把候选转移给 GUI；不建立 Authoring Actor；
 - 向 Inspection Actor 提交已经完成模式级准备的检查请求；
@@ -125,7 +120,7 @@ Frame 持有应用自有的 `Rgb8Image`，发布后通过不可变共享引用�
 
 应用核心启动不创建 Camera Actor、不打开摄像头，也不等待首帧。摄像头工厂由应用核心持有且不向 GUI 暴露；GUI 仅通过 App Controller 的可靠命令枚举设备和建立模式会话。
 
-每次成功进入 EditMode 或 ProductionMode 都创建一个新的单次会话 Camera Actor。该 Actor 是本会话设备、Camera SDK、采集循环和缓冲区的唯一所有者，负责按稳定 `camera_device_id` 打开设备、在独立阻塞执行环境采集、构造不可变 Frame、更新 Latest Frame Store，并在停止时关闭设备。枚举同样在独立阻塞执行环境完成，但不打开采集流或长期占用设备。
+每个打开的通道都创建一个单次会话 Camera Actor。该 Actor 是本会话设备、Camera SDK、采集循环和缓冲区的唯一所有者，负责按稳定 `device_id` 打开设备、在独立阻塞执行环境采集、构造不可变 Frame、更新 Latest Frame Store，并在停止时关闭设备。枚举同样在独立阻塞执行环境完成，但不打开采集流或长期占用设备。
 
 单个会话 Actor 的状态为：
 
@@ -135,18 +130,18 @@ NotStarted → Capturing → Stopping → Stopped
 
 `Stopping` 后不再发布 Frame，`Stopped` 后该 Actor 不可重启；再次进入工作模式必须创建新 Actor，而不是复用旧 Actor。打开失败时 Actor 清理临时 SDK 资源并退出，不进入活动应用状态；这是可恢复业务失败而非 `panic`。内部通信破坏等未声明内部错误仍按通用致命错误规则处理。
 
-App Controller 按“配置读取、解析和校验 → 生产模式额外构建 Inspection Plan → 创建并打开会话 Actor → 一次性提交目标 AppState 和活动会话”执行模式事务。任一步失败释放全部临时资源并保持 Home。活动模式最多持有一个摄像头会话。
+生产模式只打开产品方案声明的设备，全部成功后一起提交模式与会话集合。编辑模式按需开启目标通道。各路默认以 1280 × 720、MJPG、10 帧/秒持续采集，逐帧解码；预览和检查共用采集模式。
 
 ### 4.3 Latest Frame Store
 
-Latest Frame Store 是当前最新帧的唯一可信入口：
+Latest Frame Store 按 `ChannelId` 组织，每个通道的存储位置遵循以下规则：
 
 - Camera Actor 是唯一写入者；
 - GUI 和 App Controller 可以读取；
 - Store 只保存一个最新帧共享引用；
 - 替换不修改旧帧，也不等待消费者。
 
-GUI 用其预览，App Controller 用其固定检查输入。
+GUI 用其预览。App Controller 处理检查命令时逐路固定最新引用，组成 `FrameSet<ChannelId, Shared<Frame>>`。帧组不要求同时曝光，后续预览更新不改变检查输入。
 
 Latest Frame Store 在应用核心启动时创建且初始为空。每次新会话建立前及旧会话结束后都必须清空，旧会话最后一帧不得成为新会话的当前帧。
 
@@ -159,7 +154,10 @@ InspectionSchemeConfig
 ├── scheme_id
 ├── revision
 ├── name
-├── stages[]
+├── channels[]
+│   ├── channel_id
+│   ├── display_name
+│   └── stages[]
 └── decision_rule
 
 StageConfig
@@ -174,11 +172,11 @@ StageConfig
 
 ### 5.2 Inspection Plan
 
-Inspection Plan 是从有效配置构建的不可变执行方案。它按线性顺序描述要执行的算子及最终判定规则。每个可执行阶段保留构建时的 `stage_id` 和 `display_name`：前者是引用、输出关联、内部选择和执行裁决的唯一阶段身份，后者只用于展示且允许重复；后续草稿或文件变化不改变既有 Plan 的展示身份。
+Inspection Plan 是从有效配置构建的不可变执行方案。它包含按通道排列的 ChannelPlan 和一份工件判定规则。每个 ChannelPlan 只描述本通道的有序阶段。每个可执行阶段保留构建时的 `stage_id` 和 `display_name`：前者是引用、输出关联、内部选择和执行裁决的唯一阶段身份，后者只用于展示且允许重复；后续草稿或文件变化不改变既有 Plan 的展示身份。
 
 生产方案由 ProductionMode 持有；测试方案只由对应的单次检查任务持有。两者均不使用空值表示缺少方案，但阶段列表可以为空。
 
-生产模式向 GUI 发布的阶段预览采用封闭结构，不泄漏任意参数值或可执行对象：
+生产模式按 `ChannelId` 组织阶段预览，每项采用封闭结构，不泄漏任意参数值或可执行对象：
 
 ```text
 ProductionStagePreview
@@ -231,7 +229,7 @@ Running
 ├── execution_started
 ├── execution_deadline
 ├── cancellation
-├── pinned_frame
+├── pinned_frame_set
 └── pinned_plan
 
 Cancelling
@@ -251,7 +249,8 @@ InspectionMetadata
 ├── inspection_id
 ├── mode_session_id
 ├── inspection_kind
-├── frame_id
+├── scope: Channel(ChannelId) | Workpiece
+├── frame_ids: ChannelId → FrameId
 ├── scheme_id
 ├── scheme_revision
 └── started_at
@@ -263,25 +262,25 @@ InspectionMetadata
 
 Inspection Worker 在独立工作线程中同步执行 Inspection Core，同一时间只执行一个任务。
 
-它接收 Actor 固定的帧、方案和取消信号，每个任务只返回一个终止输出：核心输出、检查错误或取消结果。任务成功提交到 Worker 任务入口即定义为 Worker 已接受。Worker 不管理应用状态，不访问帧存储、GUI 或配置文件，也不强制终止工作线程。
+它接收 Actor 固定的帧组、方案和取消信号，每个任务只返回一个终止输出：核心输出、检查错误或取消结果。任务成功提交到 Worker 任务入口即定义为 Worker 已接受。Worker 不管理应用状态，不访问帧存储、GUI 或配置文件，也不强制终止工作线程。
 
 ### 6.4 Inspection Core
 
 概念接口：
 
 ```text
-inspect(frame, inspection_plan, cancellation) -> inspection_core_outcome
+inspect(frame_set, plan, cancellation) -> inspection_core_outcome
 ```
 
 Inspection Core：
 
-- 按 Inspection Plan 的线性顺序执行算子；
+- 各通道独立执行，通道内按阶段顺序执行，完整检查汇总后求值一次工件规则；
 - 只使用显式输入；
 - 不访问摄像头、帧存储、配置文件或 GUI；
 - 不执行持久化或修改全局业务状态；
 - 通过显式取消信号协作取消。
 
-当前完整成功输出携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(StageId, display_name)`，并与固定 Frame、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
+当前完整成功输出携带按固定 Plan 顺序排列的 `stage_outputs`。Inspection Actor 仅从当前任务固定 Plan 构造 `PresentationStageIdentity(ChannelId, StageId, display_name)`，并与固定 FrameSet、outcome 一起形成自包含 Presentation；不得从当前草稿、生产快照或文件补查名称。
 
 可视化是封闭 CPU 纯值：`Visualization::None | Primitives`。轮廓算子按 SearchRegion、ExpectedTemplate、BestMatch、MissingTemplate 顺序贡献 Frame 左上像素坐标图元，Core 验证 descriptor 与 StageId 归属并按阶段顺序合并；颜色算子仍贡献 `None`。Failed/Cancelled 无部分 stage_outputs 或图元，GUI 只在 Presentation 固定 Frame 上绘制。
 
@@ -294,13 +293,11 @@ InspectionCoreOutcome
 └── Failed(InspectionError)
 
 InspectionCoreOutput
-├── decision
-├── measurements
-├── defects
-└── optional_visualization
+├── scope_result: ChannelTest | Workpiece(decision)
+└── channels[]: channel_id, stage_outputs, measurements, defects, optional_visualization
 ```
 
-Inspection Actor 将核心输出、元数据和固定 Frame 组装为应用层 InspectionPresentation；InspectionResult 和 InspectionError 不重复携带元数据。
+Inspection Actor 将核心输出、元数据和固定 FrameSet 组装为应用层 InspectionPresentation；InspectionResult 和 InspectionError 不重复携带元数据。
 
 ### 6.5 候选提取执行边界
 
@@ -329,14 +326,14 @@ GUI 不持有或长期借用 AppState。各 Actor 以替换式最新值语义发
 
 ## 8. 依赖与所有权约束
 
-1. Camera Actor 是摄像头的唯一访问者，也是 Latest Frame Store 的唯一写入者。
+1. 每个 Camera Actor 独占本路设备及对应最新帧位置的写入权。
 2. 已发布的 Frame 和已构建的 Inspection Plan 始终不可变。
 3. App Controller 是 AppState 的唯一所有者。
 4. Scheme Manager 不持有模式状态或当前方案。
 5. Inspection Actor 不读取 AppState、Latest Frame Store 或配置文件。
 6. Inspection Core 只在 Inspection Worker 中运行。
 7. 同一时间最多运行一个检查任务。
-8. 检查任务持有自身固定的帧和方案。
+8. 检查任务持有自身固定的帧组和方案。
 9. Inspection Core 及其算子不执行外部业务副作用。
 10. GUI 不积压预览帧，也不承载检查计算。
 11. GUI 不持有或长期借用 AppState，只持有不可变的最新状态快照。

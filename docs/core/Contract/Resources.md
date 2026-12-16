@@ -41,15 +41,15 @@ Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)�
 
 - 应用启动及 Home 不创建 Camera Actor、不持有已打开设备；摄像头工厂由应用核心持有。
 - 枚举在独立阻塞环境进行，不打开流或长期占用设备。
-- 每次模式进入创建新 Camera Actor；`NotStarted` 临时取得按设备标识打开所需资源，成功后才随 AppState 一次性提交活动会话。
+- 每路设备每次打开都创建新的 Camera Actor。生产模式全部打开成功后一起提交；编辑模式按需追加通道。
 - 打开失败必须关闭部分初始化资源并退出临时 Actor；失败 Actor 不进入活动状态。
 - `Capturing` 中 Actor 唯一持有设备和采集循环；`Stopping` 只关闭一次；`Stopped` 已释放资源且该 Actor 不可重启，新会话使用新 Actor。
 
 ## 3. Latest Frame Store
 
-Latest Frame Store 在 Camera Actor 启动前创建，初始为空。Camera Actor 是唯一写入者；GUI 和 App Controller 只能读取。
+Latest Frame Store 在应用启动时创建，按 `ChannelId` 维护互相隔离的最新值。每个位置初始为空，对应 Camera Actor 是唯一写入者；GUI 和 App Controller 只能读取。以下替换和清空规则针对单个位置。
 
-- Store 只持有一个最新 Frame 的共享引用；
+- 每个位置只持有一个最新 Frame 的共享引用；
 - 发布新帧时，以新引用原子替换旧引用，并释放 Store 对旧帧的引用；
 - 替换不得修改旧帧，也不得等待仍持有旧帧的消费者；
 - 每次读取返回读取边界上最新 Frame 的独立共享引用；尚未发布帧时返回无帧；
@@ -63,7 +63,7 @@ Latest Frame Store 在 Camera Actor 启动前创建，初始为空。Camera Acto
 
 当前只读算子编辑目录也不进入快照，只作为 GUI 查询资源：
 
-- GUI 最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
+- GUI 每个通道最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
 - 读取到新的 `frame_id` 时，以新引用替换旧引用并释放旧引用；
 - `frame_id` 未变化时可以继续使用已有引用；
 - Store 为空时，GUI 释放本地预览引用并展示无预览帧；
@@ -93,7 +93,7 @@ App Controller 是 AppState 及其模式资源的唯一领域所有者。
 
 ReturnHome 先请求活动 Camera Actor 停止并等待设备释放，随后清空 Latest Frame Store，再提交 Home 并释放模式资源，最后发送旧 `ModeSessionId` 的检查取消通知；可靠响应只在设备释放和 Home 提交后完成。关机时存在活动 Camera Actor 才执行同一停止等待，不存在则跳过；之后才取消检查并按既有顺序关闭组件。
 
-模式资源的释放不影响 Inspection Actor 已经为任务固定的 Frame 和 Inspection Plan。Home 中重复返回 Home 不创建或释放模式资源，也不发送取消通知。
+模式资源的释放不影响 Inspection Actor 已经为任务固定的 FrameSet 和本次执行方案。Home 中重复返回 Home 不创建或释放模式资源，也不发送取消通知。
 
 进入 `ShuttingDown` 后，原 AppState 不再是有效业务状态。App Controller 只为推进关机而暂时持有其资源，并在关机资源释放阶段统一释放，不必先转换为 Home。
 
@@ -106,7 +106,7 @@ Draft Config
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 └── decision_rule: DecisionRule
 
@@ -115,7 +115,7 @@ DraftConfigSnapshot
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 └── decision_rule: DecisionRule
 
@@ -151,7 +151,7 @@ StageConfig
 
 ### 6.1 颜色目标候选与固定 Frame
 
-`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从 Latest Frame Store 取得独立 Frame 共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
+`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从目标通道的最新帧位置取得独立 Frame 共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
 
 - App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
 - 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；
@@ -164,12 +164,12 @@ StageConfig
 
 ### 6.2 轮廓模板候选与固定 Frame
 
-`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、显式来源 ROI/阈值和最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、有效边缘摘要和边界过滤统计）转移给 GUI 且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
+`ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、目标通道、显式来源 ROI/阈值和该通道最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、有效边缘摘要和边界过滤统计）转移给 GUI 且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
 候选的 `ShapeTemplateBounds` 是模板/栅格化 ROI 左上角为原点的闭区间 u16 min/max 摘要，随候选值持有；它不是固定 Frame 坐标或 inspection Visualization PixelRect，不进入检查图元资源。
 
 GUI 本地取消、迟到响应、模式/会话/版本/来源阶段变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。
 
-检查成功 Presentation 持有固定 Frame、完整 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 StageId/display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
+检查成功 Presentation 持有固定 FrameSet、完整 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 ChannelId、StageId 和 display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
 
 ## 7. Inspection Plan
 
@@ -197,12 +197,12 @@ Plan 的每个可执行阶段克隆并固定构建时的 `stage_id` 与 `display
 
 ### 8.1 提交前
 
-App Controller 完成模式级准备后，从 Latest Frame Store 读取最新 Frame，并将其固定为申请输入：
+App Controller 完成模式级准备后，逐路读取本次操作所需的最新 Frame，按 `ChannelId` 固定为不可变 FrameSet：
 
-- 没有可用 Frame 时返回 `NoFrame`，不构造或提交检查申请；
+- 任一路无帧时释放已取得的引用并返回 `NoFrame(channel_id)`，不构造或提交检查申请；
 - Inspection Actor 不再次读取 Latest Frame Store；
 - 后续发布的新帧不影响该申请或已接受任务；
-- SubmitInspection 独立持有 Frame 和 Inspection Plan 的共享引用；
+- SubmitInspection 独立持有 FrameSet 和本次执行方案 的共享引用；
 - 申请返回 `Busy` 时，申请及其共享引用随响应处理结束而释放。
 
 ### 8.2 接受与运行
@@ -212,15 +212,15 @@ Inspection Actor 在 `Idle` 接受申请后创建完整任务上下文：
 ```text
 InspectionTaskContext
 ├── InspectionMetadata
-├── pinned_frame: Shared<Frame>
-├── pinned_plan: Shared<InspectionPlan>
+├── pinned_frame_set: FrameSet
+├── pinned_plan: Shared<ChannelPlan> | Shared<InspectionPlan>
 ├── CancellationSignal
 ├── execution timer
 ├── optional cancellation timer
 └── attached shutdown waiters
 ```
 
-- Actor 向 Worker 提交 metadata、Frame、Inspection Plan 和取消信号；Actor 与 Worker 分别持有执行期间所需的独立引用；
+- Actor 向 Worker 提交 metadata、FrameSet、执行方案和取消信号；Actor 与 Worker 分别持有执行期间所需的独立引用；
 - Worker 成功接受任务后，Actor 才将任务上下文提交为 `Running`；
 - 申请成功响应中的 InspectionMetadata 是不可变值，不向 App Controller 转移任务资源，也不得被用作任务状态的第二可信来源；
 - Worker 提交失败属于内部通信基础设施失效，直接 `panic`，不定义业务级回滚。
@@ -237,13 +237,13 @@ CancellationSignal 是单任务、协作式同步资源：
 进入 `Cancelling` 时保留完整运行上下文，并增加固定取消原因和取消截止时间：
 
 - 首次取消设置现有 CancellationSignal，不创建第二个任务上下文；
-- 重复取消不覆盖原因、不延长截止时间，也不增加 Frame 或 Inspection Plan 的持有副本；
+- 重复取消不覆盖原因、不延长截止时间，也不增加 FrameSet 或执行方案 的持有副本；
 - 关机等待者只附着到当前取消流程，不取得任务资源所有权；
 - `Cancelling` 持续到收到当前 `inspection_id` 匹配的 Worker 终止输出；系统不强制终止 Worker 线程。
 
 ### 8.4 任务终止
 
-Worker 对每个已接受任务只产生一个终止输出，并在执行结束后释放自身持有的 Frame、Inspection Plan 和执行资源。Inspection Actor 处理输出时：
+Worker 对每个已接受任务只产生一个终止输出，并在执行结束后释放自身持有的 FrameSet、执行方案和执行资源。Inspection Actor 处理输出时：
 
 - 不匹配、过期或 Actor 已为 `Idle` 的输出整体丢弃，并释放其中的核心输出或错误载荷；
 - `Running` 中匹配的 `Completed` 或 `Failed` 先构造独立的领域事件，再撤销或失效任务计时器、释放 Actor 的任务上下文并进入 `Idle`；
@@ -253,7 +253,7 @@ Worker 对每个已接受任务只产生一个终止输出，并在执行结束�
 - 因 Timeout 取消时，只发布不携带 Frame 或 InspectionPresentation 的 InspectionTimedOut；ReturnHome 或 Shutdown 取消不发布领域事件；
 - Actor 在匹配 WorkerOutcome 之前先处理适用的取消截止消息时直接 `panic`。
 
-过期计时器消息只携带标识，不持有任务 Frame 或 Inspection Plan；撤销失败但可通过标识判定为过期的计时器消息必须被忽略。
+过期计时器消息只携带标识，不持有任务 FrameSet 或执行方案；撤销失败但可通过标识判定为过期的计时器消息必须被忽略。
 
 Inspection Core 的阶段中间值和算子临时资源只由当前 Worker 调用持有，不进入 Actor、AppState 或全局缓存。正常完成时只有 InspectionCoreOutput 随终止输出转移；失败或取消时释放全部中间值。
 
@@ -273,7 +273,8 @@ InspectionPresentation 是不可变展示对象，其结构为：
 ```text
 InspectionPresentation
 ├── metadata: InspectionMetadata
-├── frame: Shared<Frame>
+├── frame_set: FrameSet
+├── stage_identities: PresentationStageIdentity[]
 └── outcome
     ├── Completed(InspectionResult)
     └── Failed(InspectionError)
@@ -284,7 +285,7 @@ Presentation 是正常完成或执行失败的检查身份、关联 Frame 和展
 ### 10.1 创建与转移
 
 - Inspection Actor 只在 `Running` 中处理匹配的 Completed 或 Failed 输出时构造 InspectionPresentation；
-- Presentation 取得关联 Frame 的独立共享引用，因此 Actor 随后释放任务引用不会使展示帧失效；
+- Presentation 取得关联 FrameSet 的独立共享引用，因此 Actor 随后释放任务引用不会使展示帧失效；
 - Actor 通过领域事件将 Presentation 转移给 App Controller，不在 Actor 状态中保留副本；
 - 超时、返回 Home 或关机取消均不构造 Presentation。
 
@@ -293,7 +294,7 @@ Presentation 是正常完成或执行失败的检查身份、关联 Frame 和展
 App Controller 当前模式的 `optional_presentation` 是最近一次检查展示的唯一领域真值：
 
 - 会话匹配的完成或失败事件使用 `presentation.metadata.mode_session_id` 过滤，并使 App Controller 原子替换当前 Presentation；
-- 替换时释放 AppState 对旧 Presentation 及关联 Frame 的共享引用；其他旧快照仍可使对象继续存活；
+- 替换时释放 AppState 对旧 Presentation 及关联 FrameSet 的共享引用；其他旧快照仍可使对象继续存活；
 - 会话不匹配、当前为 Home 或 ApplicationLifecycle 不是 `Running` 时，事件被丢弃，不改变当前 Presentation；
 - InspectionTimedOut 不替换现有 Presentation；
 - 发起新检查、修改草稿、校验草稿或保存草稿不清除现有 Presentation；
@@ -311,11 +312,11 @@ Actor Projection 和 AppViewSnapshot 是不可变最新值资源：
 只读算子编辑目录不属于 AppViewSnapshot。
 - AppViewSnapshot 不得借用 AppState，可以持有独立值或不可变共享引用；编辑屏幕中的 DraftConfigSnapshot 必须是包含 `draft_version` 的完整草稿值投影；
 
-v2 的 OperatorEditorCatalog 必须由已验证注册表纯构造，并只能以只读共享引用交给 GUI，不得回流为注册表或执行对象；
+OperatorEditorCatalog 必须由已验证注册表纯构造，并只能以只读共享引用交给 GUI，不得回流为注册表或执行对象；
 - App Controller 的发布边界只保留最新快照，被替换或被跳过的快照释放其引用；
 - GUI 收到快照后以替换方式更新本地值，不积压快照历史；
 - GUI 只在单次 `view` 构造中借用本地快照；
-- GUI 持有旧快照可以延长 DraftConfigSnapshot、InspectionPresentation 和其关联 Frame 的物理生命周期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期；
+- GUI 持有旧快照可以延长 DraftConfigSnapshot、InspectionPresentation 和其关联 FrameSet 的物理生命周期，但不得延长旧草稿、旧模式或旧会话的逻辑有效期；
 
 只读算子编辑目录也必须保持不可变，且不得含执行能力。
 - 一次性命令响应不进入可跳过的快照，高频预览 Frame 也不进入完整快照；
@@ -346,9 +347,9 @@ Camera 停止、Inspection Worker 关闭和各 Actor 关闭分别使用应用级
 4. Latest Frame Store 和 GUI 均不积压 Frame。
 5. App Controller 是 AppState 及模式资源的唯一领域所有者。
 6. 状态外准备失败不得改变原状态或其已提交资源。
-7. 每个被接受的检查在 Worker 终止前固定 Frame 和 Inspection Plan。
+7. 每个被接受的检查在 Worker 终止前固定 FrameSet 和本次执行方案。
 8. `Running` 和 `Cancelling` 均持有完整任务上下文并拒绝新任务。
-9. 每个被接受的任务最终必须释放 Actor 和 Worker 持有的 Frame、Inspection Plan、取消及计时器资源，或因致命错误终止进程。
+9. 每个被接受的任务最终必须释放 Actor 和 Worker 持有的 FrameSet、执行方案、取消及计时器资源，或因致命错误终止进程。
 10. InspectionPresentation 的领域真值只存在于当前模式状态；GUI 快照不是第二状态所有者。
 11. 过期 Worker 输出、计时器消息和领域事件不得恢复已释放资源或改变当前资源所有权。
 12. ApplicationLifecycle 只有在核心运行组件停止且核心应用所有者已按关机顺序释放其运行期资源后才能进入 `Terminated`；GUI 本地不可变共享引用的物理存活不阻止该转换。

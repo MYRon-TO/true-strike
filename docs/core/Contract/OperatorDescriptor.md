@@ -102,7 +102,7 @@ PriorOutputInputDescriptor
 └── required: bool
 ```
 
-每个前序输出输入必须通过参数中的 StageOutputReference 显式绑定。Scheme Manager 必须在构建期验证目标阶段存在、已启用、位于当前阶段之前且输出类型匹配。算子执行时只能取得已经绑定的输入，不得按任意 StageId 查询累计上下文。
+每个前序输出输入必须通过参数中的 StageOutputReference 显式绑定。Scheme Manager 必须在构建期验证目标阶段存在、已启用、属于同一通道、位于当前阶段之前且输出类型匹配。算子执行时只能取得已经绑定的输入，不得按任意 StageId 查询累计上下文。
 
 ### 3.2 派生产物需求
 
@@ -288,13 +288,13 @@ Provider 负责查找、计算协调、成功发布和生命周期管理。算�
 
 - 只属于当前一次 Inspection Core 调用，不跨检查任务或 Frame 共享；
 - ArtifactKey 包含所有影响结果的参数；Frame 不进入键，因为一个 Provider 只对应一个固定 Frame；
-- 同一键在一次检查中至多成功计算一次；
+- 每路固定帧的同一键在一次检查中至多成功计算一次；
 - 成功产物不可变，多个阶段可以共享读取；
 - 计算失败或取消时不发布部分产物，也不缓存失败项；
 - 首次请求中的生产失败归入当前请求阶段的 OperatorExecutionFailed，使用请求算子已声明的稳定包装错误码，并在诊断上下文中保留派生产物种类和原因码；
 - Core 完成、失败或取消后释放缓存及其共享引用。
 
-阶段按顺序执行。Provider 对同一键只发布一个确定结果。
+每个通道独立持有 Provider，通道内阶段按顺序执行。Provider 对同一键只发布一个确定结果。
 
 ## 9. 描述符初始化不变量
 
@@ -309,7 +309,7 @@ Provider 负责查找、计算协调、成功发布和生命周期管理。算�
 7. 描述符没有依赖注册表发布后的可变状态。
 
 
-## 10. v2 轮廓算子描述符冻结项
+## 10. 轮廓算子描述符冻结项
 
 `shape_template_match` 描述符必须逐项实现[轮廓模板匹配算子规约](../Operators/ShapeTemplateMatch.md)：固定参数顺序及稳定错误码、`shape_template_match_output_v1` 七个必填字段、四个 DecisionField、六项数值测量（稳定顺序为 `score`、`translation_x`、`translation_y`、`rotation_deg`、`edge_coverage`、`missing_ratio`）、空缺陷、规范 Frame 显式输入、Cooperative 取消与 250 ms 上界、18,624,512 bytes 保守临时内存上界。`matched: Bool` 是 StageOutput 和 DecisionField，但不进入数值测量数组。普通不匹配、无待测有效边缘、边界保护带过滤、破损及超限均是 `Completed`。
 

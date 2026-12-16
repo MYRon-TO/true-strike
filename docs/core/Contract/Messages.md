@@ -65,7 +65,8 @@ InspectionMetadata
 ├── inspection_id: InspectionId
 ├── mode_session_id: ModeSessionId
 ├── inspection_kind: Test | Production
-├── frame_id: FrameId
+├── scope: Channel(ChannelId) | Workpiece
+├── frame_ids: ChannelId → FrameId
 ├── scheme_id: SchemeId
 ├── scheme_revision: u64
 └── started_at: UtcTimestamp
@@ -89,8 +90,10 @@ CancellationReason
 ```text
 AppCommand
 ├── EnumerateCameraDevices
-├── EnterEditMode(config_path, camera_device_id)
-├── EnterProductionMode(config_path, camera_device_id)
+├── SaveBindings(bindings)
+├── OpenEditChannels(channel_ids)
+├── EnterEditMode(config_path)
+├── EnterProductionMode(config_path)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
 ├── EditDraft(expected_draft_version, request: EditRequest)
@@ -100,7 +103,7 @@ AppCommand
 ├── ExtractShapeTemplate(expected_draft_version, source)
 ├── ValidateDraft
 ├── SaveDraft
-├── StartTestInspection
+├── StartTestInspection(scope)
 ├── StartProductionInspection
 
 可靠枚举响应返回 `CameraDeviceSummary[]`，每项仅含稳定 `device_id` 和简短 `display_name`。枚举和模式进入不自动重试。摄像头打开业务错误为封闭集合 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；底层 diagnostic 和设备摘要仅写 tracing，GUI 不得解析 diagnostic 或展示原文。模式进入失败保持 Home，响应完成前释放临时 Actor 和设备资源。
@@ -115,8 +118,10 @@ AppCommand
 
 | 命令 | 成功响应 | 业务失败响应 |
 | --- | --- | --- |
+| `SaveBindings` | `BindingsSaved` | `InvalidMode`、`BindingInvalid`、`ConfigSaveFailed` |
+| `OpenEditChannels` | `ChannelsOpened(channel_ids)` | `InvalidMode`、`BindingInvalid`、`CameraUnavailable` |
 | `EnterEditMode` | `EnteredEditMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
-| `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
+| `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid`、`BindingInvalid`、`CameraUnavailable` |
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
 | `EditDraft` | `DraftModified(draft_version)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`ConfigInvalid` |
@@ -126,8 +131,8 @@ AppCommand
 | `ExtractShapeTemplate` | `Candidate(ShapeTemplateCandidate)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`StageNotFound`、`OperatorMismatch`、`InvalidRoi`、`InvalidThresholds`、`NoFrame`、`NoEdges`、`TooFewEdges`、`TooManyEdges`、`ResourceLimitExceeded`、`ExtractionFailed` |
 | `ValidateDraft` | `DraftValid` | `InvalidMode`、`ConfigInvalid` |
 | `SaveDraft` | `DraftSaved(scheme_id, revision, draft_version)` | `InvalidMode`、`ConfigInvalid`、`ConfigSaveFailed` |
-| `StartTestInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`ConfigInvalid`、`NoFrame`、`Busy(active_metadata)` |
-| `StartProductionInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`NoFrame`、`Busy(active_metadata)` |
+| `StartTestInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`ConfigInvalid`、`CameraUnavailable`、`NoFrame`、`Busy(active_metadata)` |
+| `StartProductionInspection` | `InspectionAccepted(metadata)` | `InvalidMode`、`CameraUnavailable`、`NoFrame`、`Busy(active_metadata)` |
 | `Shutdown` | `ShutdownCompleted` | 无 |
 
 除 `Shutdown` 外，ApplicationLifecycle 不是 `Running` 时先按生命周期规则处理；进入 `ShuttingDown` 后统一返回 `ShuttingDown`，不执行命令内容。首次 `Shutdown` 异步启动唯一关机流程，重复请求附着等待同一个 `ShutdownCompleted`。
@@ -138,13 +143,14 @@ AppCommand
 
 `EditDraft` 的本地 GUI 观察状态由 `ModifyObservation` 维护：它记录当前是否存在单次在途草稿修改、目标 `draft_version`、以及是否已观察到满足提交条件的快照。该观察状态只用于 GUI 去抖和未保存提示，不影响 App Controller 的权威草稿状态。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态。
 
-`ColorExtractionSource` 区分 `ExistingStage { stage_id }` 与 `NewStage { stage_id, roi }`。现有阶段来源由 App Controller 从权威草稿读取 ROI；新增阶段来源携带 GUI 本地表单中的显式 ROI，`stage_id` 用于候选关联，不表示该阶段已进入草稿。
+`ColorExtractionSource` 区分 `ExistingStage { stage_id }` 与 `NewStage { channel_id, stage_id, roi }`。现有阶段来源由 App Controller 从权威草稿读取 ROI；新增阶段来源携带 GUI 本地表单中的显式 ROI，`stage_id` 用于候选关联，不表示该阶段已进入草稿。
 
 ### 3.3 颜色目标提取响应
 
 ```text
 ColorTargetCandidate
 ├── token: AuthoringToken
+├── channel_id: ChannelId
 ├── 固定 Frame 的只读预览访问
 ├── source_roi: NormalizedRoi
 ├── mean_r, mean_g, mean_b: Float64
@@ -172,11 +178,12 @@ ShapePreprocessing
 └── high_threshold: Int64
 
 ShapeExtractionSource
-├── NewStage { search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
+├── NewStage { channel_id: ChannelId, search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
 └── ExistingStage { stage_id: StageId, search_roi: NormalizedRoi, preprocessing: ShapePreprocessing }
 
 ShapeTemplateCandidate
 ├── token: AuthoringToken
+├── channel_id: ChannelId
 ├── 固定 Frame 的只读预览访问
 ├── search_roi: NormalizedRoi
 ├── preprocessing: ShapePreprocessing
@@ -206,7 +213,7 @@ ExtractShapeTemplateResponse
 └── ExtractionFailed
 ```
 
-该命令使用一次性可靠响应。守卫和读取顺序严格为：生命周期 → EditMode → `draft_version` → 来源校验 → 固定最新完整 Frame。`ExistingStage` 在 ROI/阈值校验前定位 StageId 并确认 `operator_id == shape_template_match`；两个来源都显式携带当前所选 ROI 和阈值。App Controller 独立校验请求并在独立阻塞边界调用生产 shape 提取 API；panic 或 Join 失败直接 `panic`。成功候选仅经响应转移给 GUI，不进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或草稿。`edge_count` 和 `edge_density` 基于过滤后的有效边缘；候选同时携带原始边缘数、边界过滤数和过滤比例。过滤比例只用于展示和验证，不作为候选失败门限。
+该命令使用一次性可靠响应。守卫和读取顺序严格为：生命周期 → EditMode → `draft_version` → 来源校验 → 固定目标通道的最新完整 Frame。`ExistingStage` 在 ROI/阈值校验前定位 StageId 并确认 `operator_id == shape_template_match`；两个来源都显式携带当前所选 ROI 和阈值。App Controller 独立校验请求并在独立阻塞边界调用生产 shape 提取 API；panic 或 Join 失败直接 `panic`。成功候选仅经响应转移给 GUI，不进入 AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation 或草稿。`edge_count` 和 `edge_density` 基于过滤后的有效边缘；候选同时携带原始边缘数、边界过滤数和过滤比例。过滤比例只用于展示和验证，不作为候选失败门限。
 
 GUI 必须将每个结构化失败显示为明确中文原因，至少分别为“当前没有可用画面”“草稿版本已变化”“阶段不存在”“所选阶段不是轮廓匹配算子”“搜索区域无效”“阈值无效”“未检测到有效边缘”“有效边缘少于 32 个”“有效边缘超过 8192 个”“尺寸或容量超限”“轮廓提取内部失败”；不得统一显示“提取失败”。
 
@@ -223,14 +230,17 @@ GUI 必须将每个结构化失败显示为明确中文原因，至少分别为�
 
 ## 4. 检查申请
 
+`FrameSet` 是按 `ChannelId` 索引的不可变帧引用集合。`Production` 只允许 `Workpiece`。申请、Worker 任务和结果使用同一范围与帧组；`frame_ids` 从固定帧组取得。`Channel(id)` 携带单个 ChannelPlan，`Workpiece` 携带完整 InspectionPlan。两种方案都保留来源 `scheme_id` 和 `revision`，以便生成检查元数据。
+
 ### 4.1 SubmitInspection
 
 ```text
 SubmitInspection
 ├── mode_session_id: ModeSessionId
 ├── inspection_kind: Test | Production
-├── frame: Shared<Frame>
-└── plan: Shared<InspectionPlan>
+├── scope: Channel(ChannelId) | Workpiece
+├── frame_set: FrameSet
+└── plan: Shared<ChannelPlan> | Shared<InspectionPlan>
 
 SubmitInspectionResponse
 ├── Accepted(metadata: InspectionMetadata)
@@ -248,7 +258,7 @@ SubmitInspectionResponse
 - `Accepted` 返回时 Actor 已处于 `Running`，Worker 已接受任务；
 - Worker 任务提交失败属于内部通信基础设施失效，直接 `panic`。
 
-Actor 接受申请后，固定 Frame 和 Inspection Plan 的后续外部变化均不影响任务。申请被拒绝时，申请持有的共享引用随申请销毁而释放。
+Actor 接受申请后，后续采集和方案修改均不改变任务的固定帧组与执行方案。申请被拒绝时，申请持有的共享引用随申请销毁而释放。
 
 ## 5. Worker 消息
 
@@ -257,8 +267,8 @@ Actor 接受申请后，固定 Frame 和 Inspection Plan 的后续外部变化�
 ```text
 ExecuteInspection
 ├── metadata: InspectionMetadata
-├── frame: Shared<Frame>
-├── plan: Shared<InspectionPlan>
+├── frame_set: FrameSet
+├── plan: Shared<ChannelPlan> | Shared<InspectionPlan>
 └── cancellation: CancellationSignal
 ```
 
@@ -320,7 +330,7 @@ TerminatedTask
 └── fixed_cancellation_reason: CancellationReason
 ```
 
-该控制请求由关机协调流程在 Camera Actor 确认 `Stopped` 后发送：
+该控制请求由关机协调流程在全部 Camera Actor 确认 `Stopped` 后发送：
 
 - Actor 为 `Idle` 时立即响应 `InspectionBecameIdle(None)`；
 - Actor 为 `Running` 时进入 `Cancelling`，固定原因为 `Shutdown`，在任务终止并释放资源后响应；
@@ -439,7 +449,7 @@ AppViewSnapshot
 │   │   │   ├── scheme_id: SchemeId
 │   │   │   ├── revision: u64
 │   │   │   ├── name
-│   │   │   ├── stages: StageConfig[]
+│   │   │   ├── channels: ChannelConfig[]
 │   │   │   │   └── stage_id + display_name + operator_id + enabled + parameters
 │   │   │   └── decision_rule: DecisionRule
 │   │   └── optional_presentation
@@ -450,7 +460,7 @@ AppViewSnapshot
 │       ├── scheme_revision: u64
 │       ├── scheme_name
 │       └── optional_presentation
-├── camera_status
+├── camera_status: ChannelId → CameraActorProjection
 ├── inspection_status: InspectionStatus
 └── command_status
 ```
@@ -494,6 +504,7 @@ CommandStatus
 
 ForegroundOperation
 ├── EnumeratingCameraDevices
+├── SavingBindings
 ├── OpeningCamera
 ├── EnteringEditMode
 ├── EnteringProductionMode
@@ -515,9 +526,9 @@ App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前�
 
 Scheme Manager 不报告进度，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
-App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。v2 不把只读算子编辑目录放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
+App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。只读算子编辑目录不放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
 
-GUI 设备选择的未选择、枚举中、可选择、打开中、已连接和失败由 GUI 本地状态、可靠响应、`command_status` 与当前已提交摄像头投影组合；一次性枚举/打开错误不得放入可跳过快照。
+每路采集状态通过 `ChannelId` 关联到已提交的设备会话；一次性枚举/打开错误不得放入可跳过快照。
 
 `DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 
@@ -526,7 +537,7 @@ Draft Config
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 └── decision_rule: DecisionRule
 
@@ -535,7 +546,7 @@ DraftConfigSnapshot
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
-├── stages: StageConfig[]
+├── channels: ChannelConfig[]
 │   └── stage_id + display_name + operator_id + enabled + parameters
 └── decision_rule: DecisionRule
 
@@ -573,9 +584,9 @@ StopCamera -> CameraStopped
 
 发送方是 App Controller，接收方是本次工作会话新创建的 Camera Actor。应用启动和 Home 不创建 Actor，也不发送打开消息。
 
-- App Controller 每次准备 EditMode 或 ProductionMode 时创建新的 Camera Actor，并在独立阻塞执行环境按稳定 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
+- App Controller 为每个待打开的通道创建新的 Camera Actor，并在独立阻塞执行环境按稳定 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
 - `NotStarted` 收到 `OpenCamera(device_id)` 后临时取得后端资源；成功启动采集循环、提交 `Capturing` 后返回 `CameraCapturing`，不等待首帧。
-- 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 保持 Home。底层 diagnostic 只写 tracing，不进入响应分类。
+- 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将错误关联到对应通道，生产进入失败保持 Home，编辑增开失败保留原会话。底层 diagnostic 只写 tracing，不进入响应分类。
 - 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
 - 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。
 - `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。ReturnHome 的可靠响应必须等待该确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
