@@ -1,0 +1,48 @@
+{
+  "format_version": 3,
+  "scheme_id": "marked_part",
+  "revision": 1,
+  "name": "端部标记检查",
+  "channels": [
+    {
+      "channel_id": "left",
+      "display_name": "左端",
+      "stages": [{
+        "stage_id": "left_mark",
+        "display_name": "标记",
+        "operator_id": "color_mean_match",
+        "enabled": true,
+        "parameters": {
+          "roi": { "x": 0.1, "y": 0.2, "width": 0.3, "height": 0.4 },
+          "target": { "h_deg": 120.0, "s": 0.5, "v": 0.5 },
+          "tolerance": { "h_deg": 10.0, "s": 0.1, "v": 0.1 }
+        }
+      }]
+    },
+    {
+      "channel_id": "right",
+      "display_name": "右端",
+      "stages": [{
+        "stage_id": "right_mark",
+        "display_name": "标记",
+        "operator_id": "color_mean_match",
+        "enabled": true,
+        "parameters": {
+          "roi": { "x": 0.6, "y": 0.2, "width": 0.3, "height": 0.4 },
+          "target": { "h_deg": 125.0, "s": 0.5, "v": 0.5 },
+          "tolerance": { "h_deg": 10.0, "s": 0.1, "v": 0.1 }
+        }
+      }]
+    }
+  ],
+  "decision_rule": {
+    "kind": "expression",
+    "expression": {
+      "kind": "or",
+      "operands": [
+        { "kind": "stage_output_ref", "stage_id": "left_mark", "field_id": "matched" },
+        { "kind": "stage_output_ref", "stage_id": "right_mark", "field_id": "matched" }
+      ]
+    }
+  }
+}
