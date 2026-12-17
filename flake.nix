@@ -11,7 +11,7 @@
 
     true-strike = pkgs.rustPlatform.buildRustPackage {
       pname = "true-strike";
-      version = "0.2.6";
+      version = "0.3.0";
 
 
       src = ./.;

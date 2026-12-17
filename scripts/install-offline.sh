@@ -2,7 +2,7 @@
 set -Eeuo pipefail
 
 APP_NAME="true-strike"
-VERSION="0.2.6"
+VERSION="0.3.0"
 INSTALL_DIR="$HOME"
 ARCHIVE="$INSTALL_DIR/${APP_NAME}-${VERSION}-x86_64-linux.nar"
 CHECKSUM="$ARCHIVE.sha256"
