@@ -158,6 +158,7 @@ pub(super) enum PendingCommand {
         respond: oneshot::Sender<SaveDraftResponse>,
     },
     Test {
+        timer: RequestTimer,
         command_seq: CommandSeq,
         respond: oneshot::Sender<StartTestInspectionResponse>,
         mode_session_id: crate::domain::id::ModeSessionId,

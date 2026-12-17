@@ -4,9 +4,10 @@ use std::{
     panic::{AssertUnwindSafe, catch_unwind},
     sync::{
         Arc,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     thread::JoinHandle as ThreadJoinHandle,
+    time::{Duration, Instant},
 };
 
 use tokio::{
@@ -23,7 +24,7 @@ use crate::{
     },
     domain::{
         frame::{Frame, Rgb8Image},
-        id::FrameIdGenerator,
+        id::{ChannelId, FrameIdGenerator},
         time::UtcClock,
     },
     frame_store::{LatestFrameReader, LatestFrameShutdown, LatestFrameWriter, latest_frame_store},
@@ -33,7 +34,11 @@ const MAILBOX_CAPACITY: usize = 2;
 const CAPTURE_THREAD_NAME: &str = "camera-capture";
 
 enum ActorMessage {
-    Open(String, oneshot::Sender<OpenCameraResponse>),
+    Open(
+        String,
+        Option<ChannelId>,
+        oneshot::Sender<OpenCameraResponse>,
+    ),
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
     Interrupted(oneshot::Sender<()>),
@@ -51,9 +56,17 @@ pub struct CameraActorClient {
 impl CameraActorClient {
     /// Opens the selected stable device ID for this one-shot session.
     pub async fn open(&self, device_id: String) -> OpenCameraResponse {
+        self.open_for_channel(device_id, None).await
+    }
+
+    pub(crate) async fn open_for_channel(
+        &self,
+        device_id: String,
+        channel: Option<ChannelId>,
+    ) -> OpenCameraResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox
-            .send(ActorMessage::Open(device_id, respond))
+            .send(ActorMessage::Open(device_id, channel, respond))
             .await
             .expect("camera actor mailbox closed unexpectedly");
         response.await.expect("camera actor dropped Open response")
@@ -186,7 +199,7 @@ async fn run_actor(
     let mut stop_waiters = Vec::new();
     while let Some(message) = receiver.recv().await {
         match message {
-            ActorMessage::Open(device_id, respond) => match state {
+            ActorMessage::Open(device_id, channel, respond) => match state {
                 CameraActorProjection::NotStarted => {
                     let (started, started_receiver) = oneshot::channel();
                     let signal = Arc::new(AtomicBool::new(false));
@@ -196,6 +209,7 @@ async fn run_actor(
                         clock.clone(),
                         mailbox.clone(),
                         CaptureControl {
+                            channel,
                             stop: signal.clone(),
                             frames: writer.shutdown(),
                             notify: notify.take(),
@@ -323,6 +337,7 @@ async fn run_actor(
 }
 
 struct CaptureControl {
+    channel: Option<ChannelId>,
     stop: Arc<AtomicBool>,
     frames: LatestFrameShutdown,
     notify: Option<oneshot::Sender<CameraStopReason>>,
@@ -339,12 +354,20 @@ fn spawn_capture_thread(
     std::thread::Builder::new()
         .name(CAPTURE_THREAD_NAME.into())
         .spawn(move || {
+            static NEXT_OPENING: AtomicU64 = AtomicU64::new(1);
+            let _opening = tracing::info_span!("capture",
+                opening = NEXT_OPENING.fetch_add(1, Ordering::Relaxed),
+                channel = control.channel.as_ref().map(ChannelId::as_str),
+                device = %device_id,
+            )
+            .entered();
             let mut initialization_failed = false;
             let result = catch_unwind(AssertUnwindSafe(|| {
                 let opened = factory.open(&device_id);
                 let mut device = match opened {
                     Ok(device) => device,
                     Err(error) => {
+                        tracing::warn!(?error, "camera open failed");
                         initialization_failed = true;
                         started
                             .send(Err(error))
@@ -355,6 +378,9 @@ fn spawn_capture_thread(
                 started
                     .send(Ok(()))
                     .expect("camera actor dropped start boundary");
+                let start = Instant::now();
+                let mut last_report = start;
+                let mut frames = 0_u64;
                 let reason = loop {
                     if control.stop.load(Ordering::Acquire) {
                         break CameraStopReason::Requested;
@@ -374,6 +400,16 @@ fn spawn_capture_thread(
                         }
                         Err(error) => panic!("camera capture failed: {error:?}"),
                     };
+                    frames += 1;
+                    let now = Instant::now();
+                    if now.duration_since(last_report) >= Duration::from_secs(10) {
+                        tracing::info!(
+                            frames,
+                            elapsed_ms = now.duration_since(start).as_millis(),
+                            "capture progress"
+                        );
+                        last_report = now;
+                    }
                     let (processed, processing) = oneshot::channel();
                     mailbox
                         .blocking_send(ActorMessage::Captured(captured, processed))
@@ -382,6 +418,7 @@ fn spawn_capture_thread(
                         .blocking_recv()
                         .expect("camera actor dropped capture processing handshake");
                 };
+                let elapsed_ms = start.elapsed().as_millis();
                 if let Some(notify) = control.notify {
                     notify
                         .send(reason)
@@ -397,6 +434,7 @@ fn spawn_capture_thread(
                         .expect("camera actor dropped interruption handshake");
                 }
                 device.close().expect("camera close failed");
+                tracing::info!(frames, elapsed_ms, ?reason, "capture stopped");
             }));
             if !initialization_failed {
                 mailbox

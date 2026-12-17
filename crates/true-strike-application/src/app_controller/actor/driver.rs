@@ -254,6 +254,7 @@ pub(super) async fn run_driver(
 ) {
     let mut shutdown = shutdown;
     let mut sessions = Sessions::default();
+    let mut timings = Timings::default();
     let latest_frame = store.reader();
 
     // Home and Running become valid together; no AppState exists before this boundary.
@@ -296,11 +297,12 @@ pub(super) async fn run_driver(
                 publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow_and_update().clone(), &inspection_projection.borrow(), command_status);
             }
             command = commands.recv(), if pending_command.is_none() => {
+                let started = std::time::Instant::now();
                 let command = command.expect("app controller command mailbox closed unexpectedly");
                 if let Command::Shutdown(respond) = command {
                     let dependencies = shutdown.take().expect("app controller has no formal shutdown ownership");
                     run_shutdown(
-                        sessions, store, status,
+                        sessions, store, status, timings,
                         commands,
                         camera_projection,
                         inspection_projection,
@@ -501,16 +503,18 @@ pub(super) async fn run_driver(
                         }
                     }
                     Command::StartTestInspection(scope, respond) => {
+                        let timer = RequestTimer::test(started, scope.clone());
                         if let AppState::EditMode(edit) = &app_state {
                             let mode_session_id = edit.mode_session_id;
                             let config = edit.draft_config.clone();
-                            pending_command = Some(PendingCommand::Test { command_seq, respond, mode_session_id });
+                            pending_command = Some(PendingCommand::Test { command_seq, respond, mode_session_id, timer });
                             let manager = scheme_manager.clone();
                             scheme_task = Some(tokio::spawn(async move {
                                 InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config, scope).await }
                             }));
                         } else {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            timer.reject(app_state.mode_session_id(), "InvalidMode");
                             respond.send(StartTestInspectionResponse::InvalidMode(invalid_mode(AppCommandKind::StartTestInspection, app_state.mode(), AppMode::EditMode))).expect("StartTestInspection requester dropped response");
                         }
                     }
@@ -530,6 +534,7 @@ pub(super) async fn run_driver(
                             StartProductionInspectionResponse::InvalidMode(invalid_mode(AppCommandKind::StartProductionInspection, app_state.mode(), AppMode::ProductionMode))
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        timings.production_response(started, app_state.mode_session_id(), &result);
                         respond.send(result).expect("StartProductionInspection requester dropped response");
                     }
                     Command::ReturnHome(respond) => {
@@ -662,7 +667,7 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("SaveDraft requester dropped response");
                     }
-                    (PendingCommand::Test { respond, mode_session_id, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
+                    (PendingCommand::Test { respond, mode_session_id, timer, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
                         let response = match result {
                             Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => StartTestInspectionResponse::ConfigInvalid { location, code, diagnostic },
                             Err(error) => panic!("test plan returned unrelated error: {error:?}"),
@@ -676,6 +681,7 @@ pub(super) async fn run_driver(
                             },
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        timings.test_response(timer, mode_session_id, &response);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
                     (PendingCommand::ExtractColor { respond, channel_id, mode_session_id, draft_version, existing_stage_id, expected_operator_id, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
@@ -724,6 +730,7 @@ pub(super) async fn run_driver(
                             &inspection_projection.borrow(),
                             command_status,
                         );
+                        std::mem::take(&mut timings).cancel("ReturnHome");
                         inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
@@ -742,11 +749,14 @@ pub(super) async fn run_driver(
             event = inspection_events.recv() => {
                 let event = event.expect("inspection event channel closed unexpectedly");
                 let presentation = match event {
-                    InspectionEvent::InspectionCompleted { presentation }
-                    | InspectionEvent::InspectionFailed { presentation } => Some(presentation),
-                    InspectionEvent::InspectionTimedOut { .. } => None,
+                    InspectionEvent::InspectionCompleted { presentation } => Some((presentation, "success")),
+                    InspectionEvent::InspectionFailed { presentation } => Some((presentation, "failed")),
+                    InspectionEvent::InspectionTimedOut { metadata } => {
+                        timings.finish(metadata.mode_session_id(), metadata.inspection_id(), "timeout");
+                        None
+                    }
                 };
-                if lifecycle == ApplicationLifecycle::Running && let Some(presentation) = presentation {
+                if lifecycle == ApplicationLifecycle::Running && let Some((presentation, outcome)) = presentation {
                     let session = presentation.metadata().mode_session_id();
                     let slot = match &mut app_state {
                         AppState::EditMode(edit) if edit.mode_session_id == session => Some(&mut edit.presentation),
@@ -754,8 +764,10 @@ pub(super) async fn run_driver(
                         _ => None,
                     };
                     if let Some(slot) = slot {
+                        let id = presentation.metadata().inspection_id();
                         *slot = Some(Arc::new(presentation));
                         publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
+                        timings.finish(session, id, outcome);
                     }
                 }
             }

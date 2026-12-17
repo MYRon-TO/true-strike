@@ -719,6 +719,7 @@ mod capture {
             clock,
             mailbox,
             CaptureControl {
+                channel: None,
                 stop: stop.clone(),
                 frames: latest_frame_store().0.shutdown(),
                 notify: None,

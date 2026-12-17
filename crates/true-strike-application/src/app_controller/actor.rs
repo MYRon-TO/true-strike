@@ -69,7 +69,9 @@ mod driver;
 mod editing;
 mod sessions;
 mod shutdown;
+mod timing;
 use sessions::{ModePreparationError, OpenBatch, Sessions};
+use timing::{RequestTimer, Timings};
 
 pub use client::AppControllerClient;
 use client::{Command, InternalMessage, PendingCommand};

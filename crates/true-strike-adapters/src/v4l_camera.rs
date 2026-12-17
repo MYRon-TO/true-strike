@@ -188,11 +188,10 @@ impl CameraDeviceFactory for V4lCameraFactory {
             .map_err(|error| classify_format_error(error, "set_params"))?;
         verify_interval(applied_parameters.interval)?;
         // Setting the frame interval can also change the negotiated format.
-        verify_format(
-            &device
-                .format()
-                .map_err(|error| classify_format_error(error, "verify_format"))?,
-        )?;
+        let negotiated = device
+            .format()
+            .map_err(|error| classify_format_error(error, "verify_format"))?;
+        verify_format(&negotiated)?;
 
         let mut stream: Stream<'static> =
             Stream::with_buffers(&device, Type::VideoCapture, BUFFER_COUNT)
@@ -201,6 +200,15 @@ impl CameraDeviceFactory for V4lCameraFactory {
         stream
             .start()
             .map_err(|error| classify_initialization_error(error, "start_stream"))?;
+        tracing::info!(
+            device_id,
+            format = %negotiated.fourcc,
+            width = negotiated.width,
+            height = negotiated.height,
+            interval_num = applied_parameters.interval.numerator,
+            interval_den = applied_parameters.interval.denominator,
+            "V4L stream started"
+        );
         drop(device);
         Ok(Box::new(V4lCamera {
             stream: Some(stream),

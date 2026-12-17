@@ -63,7 +63,12 @@ impl OpenBatch {
                 camera.clock.clone(),
                 camera.frame_ids.clone(),
             );
-            match session.actor.client.open(binding.device_id.clone()).await {
+            match session
+                .actor
+                .client
+                .open_for_channel(binding.device_id.clone(), Some(binding.channel_id.clone()))
+                .await
+            {
                 OpenCameraResponse::CameraCapturing => {
                     batch.opened.push(Opening { binding, session })
                 }

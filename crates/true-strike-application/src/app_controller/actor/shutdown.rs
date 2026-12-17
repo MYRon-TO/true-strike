@@ -22,6 +22,7 @@ pub(super) async fn run_shutdown(
     mut cameras: Sessions,
     mut store: ChannelFrameStore,
     status: watch::Sender<CameraStatus>,
+    timings: Timings,
     mut commands: mpsc::Receiver<Command>,
     mut camera_projection: watch::Receiver<CameraStatus>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
@@ -34,6 +35,7 @@ pub(super) async fn run_shutdown(
     #[cfg(any(test, feature = "test-support"))]
     let stage_receipts = shutdown.stage_receipts.clone();
     publish_shutdown_snapshot(&snapshots, &camera_projection, &inspection_projection);
+    timings.cancel("Shutdown");
     info!("shutdown: ShuttingDown committed");
     let mut waiters = vec![first_waiter];
 
@@ -255,6 +257,7 @@ pub(super) fn reject_during_shutdown(
     command: Option<Command>,
     waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
 ) {
+    let started = std::time::Instant::now();
     let command = command.expect("app controller command mailbox closed during shutdown");
     match command {
         Command::ConfirmColorForInsert { respond, .. } => respond
@@ -296,12 +299,18 @@ pub(super) fn reject_during_shutdown(
         Command::SaveDraft(respond) => respond
             .send(SaveDraftResponse::ShuttingDown)
             .expect("SaveDraft requester dropped response"),
-        Command::StartTestInspection(_, respond) => respond
-            .send(StartTestInspectionResponse::ShuttingDown)
-            .expect("StartTestInspection requester dropped response"),
-        Command::StartProductionInspection(respond) => respond
-            .send(StartProductionInspectionResponse::ShuttingDown)
-            .expect("StartProductionInspection requester dropped response"),
+        Command::StartTestInspection(scope, respond) => {
+            RequestTimer::test(started, scope).reject(None, "ShuttingDown");
+            respond
+                .send(StartTestInspectionResponse::ShuttingDown)
+                .expect("StartTestInspection requester dropped response");
+        }
+        Command::StartProductionInspection(respond) => {
+            RequestTimer::production(started).reject(None, "ShuttingDown");
+            respond
+                .send(StartProductionInspectionResponse::ShuttingDown)
+                .expect("StartProductionInspection requester dropped response");
+        }
         Command::ReturnHome(respond) => respond
             .send(ReturnHomeResponse::ShuttingDown)
             .expect("ReturnHome requester dropped response"),
