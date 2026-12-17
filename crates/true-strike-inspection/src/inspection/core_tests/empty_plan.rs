@@ -6,18 +6,21 @@ fn empty_plan_executes_its_explicit_rule_deterministically() {
     let pass_plan = empty_plan(DecisionRule::AlwaysPass);
     let fail_plan = empty_plan(DecisionRule::AlwaysFail);
     let expected_pass = InspectionCoreOutcome::Completed(InspectionCoreOutput {
-        decision: InspectionDecision::Pass,
-        stage_outputs: vec![],
-        measurements: vec![],
-        defects: vec![],
-        visualization: Visualization::None,
+        scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+        channels: vec![ChannelOutput {
+            channel_id: ChannelId::new("main").unwrap(),
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }],
     });
     assert_eq!(inspect(&frame(), &pass_plan, &cancellation), expected_pass);
     assert_eq!(inspect(&frame(), &pass_plan, &cancellation), expected_pass);
     assert!(matches!(
         inspect(&frame(), &fail_plan, &cancellation),
         InspectionCoreOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Fail,
+            scope_result: ScopeResult::Workpiece(InspectionDecision::Fail),
             ..
         })
     ));
@@ -59,7 +62,7 @@ fn expression_comparison_and_boolean_short_circuit_follow_ast_order() {
             &cancellation
         ),
         InspectionCoreOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
+            scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
             ..
         })
     ));

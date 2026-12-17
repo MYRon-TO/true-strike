@@ -1,10 +1,10 @@
 //! Pure protocol values shared by the Inspection Actor and Worker.
 
-use std::sync::Arc;
+use std::collections::BTreeMap;
 
 use crate::domain::{
-    frame::Frame,
-    id::{FrameId, InspectionId, ModeSessionId, SchemeId},
+    frame::FrameSet,
+    id::{ChannelId, FrameId, InspectionId, ModeSessionId, SchemeId},
     time::UtcTimestamp,
 };
 use crate::inspection::{
@@ -12,7 +12,7 @@ use crate::inspection::{
     presentation::InspectionPresentation,
     result::{InspectionCoreOutput, InspectionError},
 };
-use crate::inspection_plan::InspectionPlan;
+use crate::inspection_plan::InspectionTaskPlan;
 
 /// The application workflow that requested an inspection.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -21,13 +21,20 @@ pub enum InspectionKind {
     Production,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum InspectionScope {
+    Channel(ChannelId),
+    Workpiece,
+}
+
 /// Immutable business identity and provenance for one accepted inspection.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct InspectionMetadata {
     inspection_id: InspectionId,
     mode_session_id: ModeSessionId,
     inspection_kind: InspectionKind,
-    frame_id: FrameId,
+    scope: InspectionScope,
+    frame_ids: BTreeMap<ChannelId, FrameId>,
     scheme_id: SchemeId,
     scheme_revision: u64,
     started_at: UtcTimestamp,
@@ -39,7 +46,8 @@ impl InspectionMetadata {
         inspection_id: InspectionId,
         mode_session_id: ModeSessionId,
         inspection_kind: InspectionKind,
-        frame_id: FrameId,
+        scope: InspectionScope,
+        frame_ids: BTreeMap<ChannelId, FrameId>,
         scheme_id: SchemeId,
         scheme_revision: u64,
         started_at: UtcTimestamp,
@@ -48,7 +56,8 @@ impl InspectionMetadata {
             inspection_id,
             mode_session_id,
             inspection_kind,
-            frame_id,
+            scope,
+            frame_ids,
             scheme_id,
             scheme_revision,
             started_at,
@@ -64,8 +73,11 @@ impl InspectionMetadata {
     pub const fn inspection_kind(&self) -> InspectionKind {
         self.inspection_kind
     }
-    pub const fn frame_id(&self) -> FrameId {
-        self.frame_id
+    pub fn scope(&self) -> &InspectionScope {
+        &self.scope
+    }
+    pub fn frame_ids(&self) -> &BTreeMap<ChannelId, FrameId> {
+        &self.frame_ids
     }
     pub fn scheme_id(&self) -> &SchemeId {
         &self.scheme_id
@@ -89,8 +101,34 @@ pub enum CancellationReason {
 pub struct SubmitInspection {
     pub mode_session_id: ModeSessionId,
     pub inspection_kind: InspectionKind,
-    pub frame: Arc<Frame>,
-    pub plan: Arc<InspectionPlan>,
+    pub scope: InspectionScope,
+    pub frame_set: FrameSet,
+    pub plan: InspectionTaskPlan,
+}
+
+impl SubmitInspection {
+    pub(super) fn assert_valid(&self) {
+        match (&self.scope, &self.plan) {
+            (InspectionScope::Channel(id), InspectionTaskPlan::Channel(plan)) => {
+                assert_eq!(
+                    self.inspection_kind,
+                    InspectionKind::Test,
+                    "production requires a workpiece"
+                );
+                assert_eq!(id, plan.channel_id(), "channel scope does not match plan");
+            }
+            (InspectionScope::Workpiece, InspectionTaskPlan::Workpiece(_)) => {}
+            _ => panic!("inspection scope does not match plan"),
+        }
+        let channels = self.plan.channels();
+        assert!(
+            self.frame_set.channel_ids().len() == channels.len()
+                && channels
+                    .iter()
+                    .all(|channel| self.frame_set.get(channel.channel_id()).is_some()),
+            "frame set does not match plan"
+        );
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -102,8 +140,8 @@ pub enum SubmitInspectionResponse {
 #[derive(Debug)]
 pub struct ExecuteInspection {
     pub metadata: InspectionMetadata,
-    pub frame: Arc<Frame>,
-    pub plan: Arc<InspectionPlan>,
+    pub frame_set: FrameSet,
+    pub plan: InspectionTaskPlan,
     pub cancellation: CancellationObserver,
 }
 
@@ -172,14 +210,20 @@ pub enum InspectionActorProjection {
 mod tests {
     use super::*;
     use crate::domain::id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator};
-    use crate::inspection::result::{DecisionRuleKind, InspectionDecision, Visualization};
+    use crate::inspection::result::{
+        ChannelOutput, DecisionRuleKind, InspectionDecision, ScopeResult, Visualization,
+    };
 
     fn metadata() -> InspectionMetadata {
         InspectionMetadata::new(
             InspectionIdGenerator::new().next(),
             ModeSessionIdGenerator::new().next(),
             InspectionKind::Test,
-            FrameIdGenerator::new().next(),
+            InspectionScope::Workpiece,
+            BTreeMap::from([(
+                ChannelId::new("left").unwrap(),
+                FrameIdGenerator::new().next(),
+            )]),
             SchemeId::new("scheme").unwrap(),
             7,
             UtcTimestamp::new(123, 456).unwrap(),
@@ -192,7 +236,8 @@ mod tests {
         assert_eq!(value.inspection_id().get(), 1);
         assert_eq!(value.mode_session_id().get(), 1);
         assert_eq!(value.inspection_kind(), InspectionKind::Test);
-        assert_eq!(value.frame_id().get(), 1);
+        assert_eq!(value.scope(), &InspectionScope::Workpiece);
+        assert_eq!(value.frame_ids()[&ChannelId::new("left").unwrap()].get(), 1);
         assert_eq!(value.scheme_id().as_str(), "scheme");
         assert_eq!(value.scheme_revision(), 7);
         assert_eq!(value.started_at(), UtcTimestamp::new(123, 456).unwrap());
@@ -214,11 +259,14 @@ mod tests {
     fn worker_outcomes_retain_the_correlating_inspection_id() {
         let id = metadata().inspection_id();
         let output = InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
+            scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+            channels: vec![ChannelOutput {
+                channel_id: ChannelId::new("left").unwrap(),
+                stage_outputs: vec![],
+                measurements: vec![],
+                defects: vec![],
+                visualization: Visualization::None,
+            }],
         };
         let outcomes = [
             WorkerOutcome::Completed(id, output),

@@ -1,17 +1,19 @@
 use std::{sync::Arc, time::Duration};
 
 use true_strike_domain::{
-    frame::{Frame, Rgb8Image},
-    id::{DecisionFieldId, FrameIdGenerator, OperatorId, SchemeId, StageId},
+    frame::{Frame, FrameSet, Rgb8Image},
+    id::{ChannelId, DecisionFieldId, FrameIdGenerator, OperatorId, SchemeId, StageId},
     time::UtcTimestamp,
 };
 use true_strike_inspection::runtime::{
-    cancellation::CancellationTrigger,
+    cancellation::{CancellationObserver, CancellationTrigger},
     core::inspect,
     operator::{
         ExecutableOperator, OperatorExecutionContext, OperatorExecutionError, OperatorOutcome,
     },
-    result::{InspectionCoreOutcome, InspectionDecision, InspectionError, MeasurementUnit},
+    result::{
+        InspectionCoreOutcome, InspectionDecision, InspectionError, MeasurementUnit, ScopeResult,
+    },
 };
 use true_strike_inspection::{
     config::{
@@ -20,7 +22,7 @@ use true_strike_inspection::{
     },
     descriptor::OperatorRegistry,
     operators::color_mean_match,
-    plan::build_inspection_plan,
+    plan::{InspectionPlan, InspectionTaskPlan, build_inspection_plan},
 };
 
 fn cancellation_grace_period_fixture() -> Duration {
@@ -41,9 +43,23 @@ fn frame(rgb: [u8; 3]) -> Frame {
 
 fn documented_config() -> InspectionSchemeConfig {
     decode(include_bytes!(
-        "../../../tests/fixtures/config/core_documented_v2.json"
+        "../../../tests/fixtures/config/core_documented_v3.json"
     ))
     .unwrap()
+}
+
+fn inspect_main(
+    frame: &Frame,
+    plan: &InspectionPlan,
+    cancellation: &CancellationObserver,
+) -> InspectionCoreOutcome {
+    let frames =
+        FrameSet::new([(ChannelId::new("main").unwrap(), Arc::new(frame.clone()))]).unwrap();
+    inspect(
+        &frames,
+        &InspectionTaskPlan::Workpiece(Arc::new(plan.clone())),
+        cancellation,
+    )
 }
 
 fn inspect_config(
@@ -53,7 +69,7 @@ fn inspect_config(
 ) -> InspectionCoreOutcome {
     let plan = build_inspection_plan(config, registry).unwrap();
     let (_, cancellation) = CancellationTrigger::new();
-    inspect(frame, &plan, &cancellation)
+    inspect_main(frame, &plan, &cancellation)
 }
 
 #[test]
@@ -69,7 +85,11 @@ fn documented_example_strictly_decodes_builds_and_passes_deterministically() {
     let InspectionCoreOutcome::Completed(output) = first else {
         panic!("documented example did not complete");
     };
-    assert_eq!(output.decision, InspectionDecision::Pass);
+    assert_eq!(
+        output.scope_result,
+        ScopeResult::Workpiece(InspectionDecision::Pass)
+    );
+    let output = &output.channels[0];
     assert_eq!(
         output.visualization,
         true_strike_inspection::runtime::result::Visualization::None
@@ -77,7 +97,10 @@ fn documented_example_strictly_decodes_builds_and_passes_deterministically() {
     let InspectionCoreOutcome::Completed(repeated_output) = second else {
         unreachable!()
     };
-    assert_eq!(output.stage_outputs, repeated_output.stage_outputs);
+    assert_eq!(
+        output.stage_outputs,
+        repeated_output.channels[0].stage_outputs
+    );
     assert_eq!(output.stage_outputs.len(), 1);
     assert_eq!(output.stage_outputs[0].stage_id.as_str(), "color_check");
     assert_eq!(output.measurements.len(), 10);
@@ -113,7 +136,7 @@ fn business_fail_is_completed_and_not_execution_failed() {
     );
     assert!(matches!(
         outcome,
-        InspectionCoreOutcome::Completed(output) if output.decision == InspectionDecision::Fail
+        InspectionCoreOutcome::Completed(output) if output.scope_result == ScopeResult::Workpiece(InspectionDecision::Fail)
     ));
 }
 
@@ -121,37 +144,42 @@ fn business_fail_is_completed_and_not_execution_failed() {
 fn empty_disabled_expression_and_multistage_order_are_end_to_end() {
     let registry = OperatorRegistry::formal(cancellation_grace_period_fixture());
     let mut empty = documented_config();
-    empty.stages.clear();
+    empty.channels[0].stages.clear();
     empty.decision_rule = DecisionRule::AlwaysPass;
     assert!(matches!(
         inspect_config(&empty, &frame([0, 0, 0]), &registry),
-        InspectionCoreOutcome::Completed(output) if output.decision == InspectionDecision::Pass
+        InspectionCoreOutcome::Completed(output) if output.scope_result == ScopeResult::Workpiece(InspectionDecision::Pass)
     ));
     empty.decision_rule = DecisionRule::AlwaysFail;
     assert!(matches!(
         inspect_config(&empty, &frame([0, 0, 0]), &registry),
-        InspectionCoreOutcome::Completed(output) if output.decision == InspectionDecision::Fail
+        InspectionCoreOutcome::Completed(output) if output.scope_result == ScopeResult::Workpiece(InspectionDecision::Fail)
     ));
 
     let mut disabled = documented_config();
-    disabled.stages[0].enabled = false;
+    disabled.channels[0].stages[0].enabled = false;
     disabled.decision_rule = DecisionRule::AlwaysPass;
     let InspectionCoreOutcome::Completed(output) =
         inspect_config(&disabled, &frame([64, 128, 64]), &registry)
     else {
         panic!("disabled-stage plan did not complete");
     };
-    assert!(output.measurements.is_empty());
+    assert_eq!(
+        output.scope_result,
+        ScopeResult::Workpiece(InspectionDecision::Pass)
+    );
+    assert!(output.channels[0].measurements.is_empty());
 
     let mut multiple = documented_config();
-    let mut second = multiple.stages[0].clone();
+    let mut second = multiple.channels[0].stages[0].clone();
     second.stage_id = true_strike_domain::id::StageId::new("color_check_second").unwrap();
-    multiple.stages.push(second);
+    multiple.channels[0].stages.push(second);
     let InspectionCoreOutcome::Completed(output) =
         inspect_config(&multiple, &frame([64, 128, 64]), &registry)
     else {
         panic!("multi-stage plan did not complete");
     };
+    let output = &output.channels[0];
     assert_eq!(output.measurements.len(), 20);
     assert!(
         output.measurements[..10]
@@ -196,18 +224,21 @@ fn failure_registry() -> OperatorRegistry {
             .code
             .replace("operator.color_mean_match", "operator.synthetic_failure");
     }
-    OperatorRegistry::new(vec![descriptor], Duration::from_secs(10))
+    OperatorRegistry::new(
+        vec![color_mean_match::descriptor(), descriptor],
+        Duration::from_secs(10),
+    )
 }
 
 #[test]
 fn failed_and_cancelled_are_distinct_end_to_end_and_release_inputs() {
     let mut config = documented_config();
-    config.stages[0].operator_id = OperatorId::new("synthetic_failure").unwrap();
+    config.channels[0].stages[0].operator_id = OperatorId::new("synthetic_failure").unwrap();
     config.decision_rule = DecisionRule::AlwaysPass;
     let image = frame([64, 128, 64]);
     let plan = build_inspection_plan(&config, &failure_registry()).unwrap();
     let (_, observer) = CancellationTrigger::new();
-    let failed = inspect(&image, &plan, &observer);
+    let failed = inspect_main(&image, &plan, &observer);
     assert!(matches!(
         failed,
         InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed { ref code, .. })
@@ -216,7 +247,7 @@ fn failed_and_cancelled_are_distinct_end_to_end_and_release_inputs() {
 
     let (trigger, observer) = CancellationTrigger::new();
     trigger.cancel();
-    let cancelled = inspect(&image, &plan, &observer);
+    let cancelled = inspect_main(&image, &plan, &observer);
     assert_eq!(cancelled, InspectionCoreOutcome::Cancelled);
     assert_ne!(failed, cancelled);
 
@@ -252,80 +283,9 @@ fn formal_registry_contains_the_qualified_operators_with_bounded_cancellation() 
     }));
 }
 
-fn shape_frame(width: u32, height: u32, blank: bool) -> Frame {
-    let mut pixels = vec![0; width as usize * height as usize * 3];
-    if !blank {
-        for y in 200..500_u32.min(height) {
-            for x in 400..800_u32.min(width) {
-                let offset = (y as usize * width as usize + x as usize) * 3;
-                pixels[offset..offset + 3].fill(255);
-            }
-        }
-    }
-    Frame::new(
-        FrameIdGenerator::new().next(),
-        UtcTimestamp::new(0, 0).unwrap(),
-        Rgb8Image::try_from_packed_bytes(width, height, pixels).unwrap(),
-    )
-}
-
-fn shape_config(rule: DecisionRule) -> InspectionSchemeConfig {
-    use true_strike_inspection::operators::color_mean_match::NormalizedRoi;
-    use true_strike_vision::preprocess::{
-        EdgeThresholds, ExtractionOutcome, extract_shape_template,
-    };
-
-    let standard = shape_frame(1280, 720, false);
-    let ExtractionOutcome::Completed(template) = extract_shape_template(
-        &standard,
-        NormalizedRoi {
-            x: 0.0,
-            y: 0.0,
-            width: 1.0,
-            height: 1.0,
-        },
-        EdgeThresholds::default(),
-        None,
-    ) else {
-        panic!("deterministic shape template must extract")
-    };
-    let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
-    InspectionSchemeConfig {
-        scheme_id: SchemeId::new("shape_core").unwrap(),
-        revision: 1,
-        name: "Shape core".into(),
-        stages: vec![StageConfig {
-            stage_id: StageId::new("shape").unwrap(),
-            display_name: "Shape".into(),
-            operator_id: OperatorId::new("shape_template_match").unwrap(),
-            enabled: true,
-            parameters: ParameterValue::Object(vec![
-                (
-                    "search_roi".into(),
-                    ParameterValue::Object(vec![
-                        ("x".into(), f(0.0)),
-                        ("y".into(), f(0.0)),
-                        ("width".into(), f(1.0)),
-                        ("height".into(), f(1.0)),
-                    ]),
-                ),
-                (
-                    "template".into(),
-                    true_strike_inspection::operators::shape_template_match::encode_template_parameter(&template.template).unwrap(),
-                ),
-                ("low_threshold".into(), ParameterValue::Int64(112)),
-                ("high_threshold".into(), ParameterValue::Int64(224)),
-                ("maximum_translation_x_px".into(), ParameterValue::Int64(15)),
-                ("maximum_translation_y_px".into(), ParameterValue::Int64(15)),
-                ("maximum_rotation_deg".into(), f(5.0)),
-                ("maximum_match_distance".into(), f(3.0)),
-                ("minimum_edge_coverage".into(), f(0.77)),
-                ("maximum_missing_ratio".into(), f(0.23)),
-            ]),
-        }],
-        decision_rule: rule,
-    }
-}
+#[path = "common/shape.rs"]
+mod shape;
+use shape::{shape_config, shape_frame};
 
 fn shape_ref(field: &str) -> Expression {
     Expression::StageOutputRef {
@@ -356,14 +316,18 @@ fn formal_shape_plan_accumulates_complete_output_measurements_and_decides_determ
     let plan = build_inspection_plan(&shape_config(rule), &registry).unwrap();
     let image = shape_frame(1280, 720, false);
     let (_, cancellation) = CancellationTrigger::new();
-    let first = inspect(&image, &plan, &cancellation);
-    let second = inspect(&image, &plan, &cancellation);
+    let first = inspect_main(&image, &plan, &cancellation);
+    let second = inspect_main(&image, &plan, &cancellation);
     assert_eq!(first, second);
 
     let InspectionCoreOutcome::Completed(output) = first else {
         panic!("shape inspection must complete")
     };
-    assert_eq!(output.decision, InspectionDecision::Pass);
+    assert_eq!(
+        output.scope_result,
+        ScopeResult::Workpiece(InspectionDecision::Pass)
+    );
+    let output = &output.channels[0];
     let true_strike_inspection::runtime::result::Visualization::Primitives(primitives) =
         &output.visualization
     else {
@@ -430,7 +394,7 @@ fn formal_shape_plan_evaluates_matched_false_as_business_fail() {
     assert!(matches!(
         outcome,
         InspectionCoreOutcome::Completed(output)
-            if output.decision == InspectionDecision::Fail && output.measurements.len() == 6
+            if output.scope_result == ScopeResult::Workpiece(InspectionDecision::Fail) && output.channels[0].measurements.len() == 6
     ));
 }
 
@@ -443,7 +407,7 @@ fn formal_shape_failure_and_cancellation_short_circuit_without_completed_output(
     .unwrap();
     let (_, observer) = CancellationTrigger::new();
     assert!(matches!(
-        inspect(&shape_frame(640, 360, false), &plan, &observer),
+        inspect_main(&shape_frame(640, 360, false), &plan, &observer),
         InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed { ref code, .. })
             if code == "operator.shape_template_match.execution.preprocessing_failed"
     ));
@@ -451,10 +415,13 @@ fn formal_shape_failure_and_cancellation_short_circuit_without_completed_output(
     let (trigger, observer) = CancellationTrigger::new();
     trigger.cancel();
     assert_eq!(
-        inspect(&shape_frame(1280, 720, false), &plan, &observer),
+        inspect_main(&shape_frame(1280, 720, false), &plan, &observer),
         InspectionCoreOutcome::Cancelled
     );
 }
 
 #[path = "inspection_core/shape_combinations.rs"]
 mod shape_combinations;
+
+#[path = "inspection_core/channels.rs"]
+mod channels;

@@ -1,4 +1,4 @@
-//! Task-scoped, typed derived-artifact production and successful-result caching.
+//! Channel-scoped, typed derived-artifact production and successful-result caching.
 
 use std::any::Any;
 use std::collections::HashMap;
@@ -40,7 +40,7 @@ impl From<&ErasedArtifactRequest> for ArtifactCacheKey {
     }
 }
 
-/// A capability restricted to one stage's statically bound keys and one Core invocation.
+/// A capability restricted to one channel and one fixed frame.
 pub struct TaskArtifactProvider<'a> {
     frame: &'a Frame,
     cancellation: &'a CancellationObserver,
@@ -68,7 +68,7 @@ impl<'a> TaskArtifactProvider<'a> {
         }
     }
 
-    /// Restricts access for one stage without rebuilding or clearing the task cache.
+    /// Restricts access for one stage without rebuilding or clearing the channel cache.
     pub fn stage_view<'provider>(
         &'provider mut self,
         allowed_keys: &[BoundArtifactKey],

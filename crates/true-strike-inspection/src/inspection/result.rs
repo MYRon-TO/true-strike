@@ -1,6 +1,6 @@
 //! Pure values returned by inspection execution.
 
-use crate::domain::id::{OperatorId, StageId};
+use crate::domain::id::{ChannelId, OperatorId, StageId};
 
 pub use crate::execution_contracts::{
     Defect, FiniteF64, MAX_PIXEL_POINT_SET_ELEMENTS, Measurement, MeasurementUnit,
@@ -21,7 +21,19 @@ pub enum InspectionCoreOutcome {
 /// Business output produced only by a completed inspection.
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectionCoreOutput {
-    pub decision: InspectionDecision,
+    pub scope_result: ScopeResult,
+    pub channels: Vec<ChannelOutput>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ScopeResult {
+    ChannelTest,
+    Workpiece(InspectionDecision),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelOutput {
+    pub channel_id: ChannelId,
     pub stage_outputs: Vec<OrderedStageOutput>,
     pub measurements: Vec<Measurement>,
     pub defects: Vec<Defect>,
@@ -46,6 +58,7 @@ pub enum DecisionRuleKind {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum InspectionError {
     OperatorExecutionFailed {
+        channel_id: ChannelId,
         stage_id: StageId,
         operator_id: OperatorId,
         code: String,
@@ -69,11 +82,14 @@ mod tests {
 
     fn output(decision: InspectionDecision) -> InspectionCoreOutput {
         InspectionCoreOutput {
-            decision,
-            stage_outputs: Vec::new(),
-            measurements: Vec::new(),
-            defects: Vec::new(),
-            visualization: Visualization::None,
+            scope_result: ScopeResult::Workpiece(decision),
+            channels: vec![ChannelOutput {
+                channel_id: ChannelId::new("main").unwrap(),
+                stage_outputs: Vec::new(),
+                measurements: Vec::new(),
+                defects: Vec::new(),
+                visualization: Visualization::None,
+            }],
         }
     }
 
@@ -82,6 +98,7 @@ mod tests {
         let pass = InspectionCoreOutcome::Completed(output(InspectionDecision::Pass));
         let fail = InspectionCoreOutcome::Completed(output(InspectionDecision::Fail));
         let failed = InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed {
+            channel_id: ChannelId::new("main").unwrap(),
             stage_id: stage_id("color"),
             operator_id: OperatorId::new("color_mean_match").unwrap(),
             code: "operator.color_mean_match.execution.invalid_frame".into(),

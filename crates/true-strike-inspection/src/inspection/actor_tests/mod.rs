@@ -3,18 +3,21 @@ use super::*;
 use std::sync::Mutex;
 
 use crate::{
-    config::model::{DecisionRule, InspectionSchemeConfig},
+    config::model::{ChannelConfig, DecisionRule, InspectionSchemeConfig},
     descriptor::OperatorRegistry,
     domain::{
-        frame::{Frame, Rgb8Image},
-        id::{FrameIdGenerator, ModeSessionIdGenerator, SchemeId},
+        frame::{Frame, FrameSet, Rgb8Image},
+        id::{ChannelId, FrameIdGenerator, ModeSessionIdGenerator, SchemeId},
         time::{ManualTimeDriver, UtcClockError, UtcTimestamp},
     },
     inspection::{
-        message::InspectionKind,
-        result::{InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, Visualization},
+        message::{InspectionKind, InspectionScope},
+        result::{
+            ChannelOutput, InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision,
+            ScopeResult, Visualization,
+        },
     },
-    plan::build_inspection_plan,
+    plan::{InspectionTaskPlan, build_inspection_plan},
 };
 
 struct FixedUtc(UtcTimestamp);
@@ -36,6 +39,16 @@ fn request(session: crate::domain::id::ModeSessionId) -> SubmitInspection {
     request_with_rule(session, DecisionRule::AlwaysPass)
 }
 
+fn channel_request(session: crate::domain::id::ModeSessionId) -> SubmitInspection {
+    let mut submitted = request(session);
+    let [channel] = submitted.plan.channels() else {
+        unreachable!()
+    };
+    submitted.scope = InspectionScope::Channel(channel.channel_id().clone());
+    submitted.plan = InspectionTaskPlan::Channel(Arc::new(channel.clone()));
+    submitted
+}
+
 fn request_with_rule(
     session: crate::domain::id::ModeSessionId,
     decision_rule: DecisionRule,
@@ -45,11 +58,16 @@ fn request_with_rule(
         UtcTimestamp::new(1, 0).unwrap(),
         Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
     ));
+    let frame_set = FrameSet::new([(ChannelId::new("left").unwrap(), frame)]).unwrap();
     let config = InspectionSchemeConfig {
         scheme_id: SchemeId::new("actor_test").unwrap(),
         revision: 9,
         name: "Actor test".into(),
-        stages: vec![],
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("left").unwrap(),
+            display_name: "Left".into(),
+            stages: vec![],
+        }],
         decision_rule,
     };
     let plan = Arc::new(
@@ -62,8 +80,9 @@ fn request_with_rule(
     SubmitInspection {
         mode_session_id: session,
         inspection_kind: InspectionKind::Test,
-        frame,
-        plan,
+        scope: InspectionScope::Workpiece,
+        frame_set,
+        plan: InspectionTaskPlan::Workpiece(plan),
     }
 }
 
@@ -103,9 +122,17 @@ async fn yield_until_projection(
 
 #[tokio::test]
 async fn production_worker_core_outputs_flow_directly_into_actor_mailbox() {
-    for (rule, expected_decision) in [
-        (DecisionRule::AlwaysPass, InspectionDecision::Pass),
-        (DecisionRule::AlwaysFail, InspectionDecision::Fail),
+    let session = ModeSessionIdGenerator::new().next();
+    for (submitted, expected_result) in [
+        (
+            request_with_rule(session, DecisionRule::AlwaysPass),
+            ScopeResult::Workpiece(InspectionDecision::Pass),
+        ),
+        (
+            request_with_rule(session, DecisionRule::AlwaysFail),
+            ScopeResult::Workpiece(InspectionDecision::Fail),
+        ),
+        (channel_request(session), ScopeResult::ChannelTest),
     ] {
         let time = Arc::new(ManualTimeDriver::new());
         let (mut handle, worker) = spawn(
@@ -115,14 +142,8 @@ async fn production_worker_core_outputs_flow_directly_into_actor_mailbox() {
             std::time::Duration::from_secs(5),
             std::time::Duration::from_secs(1),
         );
-        let metadata = match handle
-            .client
-            .submit(request_with_rule(
-                ModeSessionIdGenerator::new().next(),
-                rule,
-            ))
-            .await
-        {
+        let scope = submitted.scope.clone();
+        let metadata = match handle.client.submit(submitted).await {
             SubmitInspectionResponse::Accepted(metadata) => metadata,
             other => panic!("unexpected response: {other:?}"),
         };
@@ -132,14 +153,18 @@ async fn production_worker_core_outputs_flow_directly_into_actor_mailbox() {
             other => panic!("unexpected event: {other:?}"),
         };
         assert_eq!(presentation.metadata(), &metadata);
+        assert_eq!(metadata.scope(), &scope);
         assert_eq!(
             presentation.outcome(),
             &InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-                decision: expected_decision,
-                stage_outputs: vec![],
-                measurements: vec![],
-                defects: vec![],
-                visualization: Visualization::None,
+                scope_result: expected_result,
+                channels: vec![ChannelOutput {
+                    channel_id: ChannelId::new("left").unwrap(),
+                    stage_outputs: vec![],
+                    measurements: vec![],
+                    defects: vec![],
+                    visualization: Visualization::None
+                }],
             })
         );
         assert_eq!(

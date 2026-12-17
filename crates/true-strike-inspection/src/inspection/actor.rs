@@ -51,8 +51,8 @@ pub struct RunningContext {
     execution_started: crate::domain::time::MonotonicInstant,
     execution_deadline: crate::domain::time::MonotonicInstant,
     cancellation: CancellationTrigger,
-    frame: Arc<crate::domain::frame::Frame>,
-    plan: Arc<crate::inspection_plan::InspectionPlan>,
+    frame_set: crate::domain::frame::FrameSet,
+    plan: crate::inspection_plan::InspectionTaskPlan,
     execution_timer: JoinHandle<()>,
 }
 

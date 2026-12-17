@@ -66,7 +66,7 @@ fn probe_registry() -> OperatorRegistry {
 }
 
 fn color_stage(id: &str) -> StageConfig {
-    let mut stage = documented_config().stages.remove(0);
+    let mut stage = documented_config().channels[0].stages.remove(0);
     stage.stage_id = StageId::new(id).unwrap();
     stage
 }
@@ -76,9 +76,9 @@ fn mixed_config(shape_first: bool) -> InspectionSchemeConfig {
     config.scheme_id = SchemeId::new("mixed_shape_color").unwrap();
     let color = color_stage("color");
     if shape_first {
-        config.stages.push(color);
+        config.channels[0].stages.push(color);
     } else {
-        config.stages.insert(0, color);
+        config.channels[0].stages.insert(0, color);
     }
     config.decision_rule = DecisionRule::Expression(Expression::And(vec![
         Expression::StageOutputRef {
@@ -101,7 +101,7 @@ fn probe_log() -> Vec<&'static str> {
 fn execute(config: &InspectionSchemeConfig, registry: &OperatorRegistry) -> InspectionCoreOutcome {
     let plan = build_inspection_plan(config, registry).unwrap();
     let (_, cancellation) = CancellationTrigger::new();
-    inspect(&shape_frame(1280, 720, false), &plan, &cancellation)
+    inspect_main(&shape_frame(1280, 720, false), &plan, &cancellation)
 }
 
 #[test]
@@ -162,7 +162,11 @@ fn mixed_operators_preserve_order_measurements_decision_and_short_circuiting() {
             panic!("mixed plan must complete")
         };
         assert_eq!(probe_log(), expected_order);
-        assert_eq!(output.decision, InspectionDecision::Fail);
+        assert_eq!(
+            output.scope_result,
+            ScopeResult::Workpiece(InspectionDecision::Fail)
+        );
+        let output = &output.channels[0];
         assert_eq!(
             output
                 .measurements
@@ -223,15 +227,16 @@ fn mixed_operators_preserve_order_measurements_decision_and_short_circuiting() {
 #[test]
 fn two_shape_stages_contribute_eight_primitives_and_outputs_in_plan_order() {
     let mut config = shape_config(DecisionRule::AlwaysPass);
-    let mut second = config.stages[0].clone();
+    let mut second = config.channels[0].stages[0].clone();
     second.stage_id = StageId::new("shape_second").unwrap();
-    config.stages.push(second);
+    config.channels[0].stages.push(second);
     let InspectionCoreOutcome::Completed(output) = execute(
         &config,
         &OperatorRegistry::formal(cancellation_grace_period_fixture()),
     ) else {
         panic!("two-shape plan must complete")
     };
+    let output = &output.channels[0];
     assert_eq!(
         output
             .stage_outputs
@@ -241,7 +246,7 @@ fn two_shape_stages_contribute_eight_primitives_and_outputs_in_plan_order() {
         ["shape", "shape_second"]
     );
     let true_strike_inspection::runtime::result::Visualization::Primitives(primitives) =
-        output.visualization
+        &output.visualization
     else {
         panic!("two-shape visualization expected")
     };
@@ -283,13 +288,14 @@ fn disabled_shape_is_neither_executed_nor_referenceable() {
     let _guard = TEST_LOCK.lock().unwrap();
     let registry = probe_registry();
     let mut config = mixed_config(false);
-    config.stages[1].enabled = false;
+    config.channels[0].stages[1].enabled = false;
     config.decision_rule = DecisionRule::AlwaysPass;
     set_probe(ProbeAction::Run, ProbeAction::Fail);
     let InspectionCoreOutcome::Completed(output) = execute(&config, &registry) else {
         panic!("disabled shape must not affect execution")
     };
     assert_eq!(probe_log(), ["color"]);
+    let output = &output.channels[0];
     assert_eq!(output.measurements.len(), 10);
     assert_eq!(
         output.visualization,
@@ -316,7 +322,7 @@ fn shape_template_round_trip_builds_identical_test_and_production_plans() {
     let image = shape_frame(1280, 720, false);
     let (_, cancellation) = CancellationTrigger::new();
     assert_eq!(
-        inspect(&image, &test_plan, &cancellation),
-        inspect(&image, &production_plan, &cancellation)
+        inspect_main(&image, &test_plan, &cancellation),
+        inspect_main(&image, &production_plan, &cancellation)
     );
 }

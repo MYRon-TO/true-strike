@@ -6,7 +6,7 @@ use crate::descriptor::{
 };
 use crate::domain::frame::Rgb8Image;
 use crate::domain::id::{
-    DecisionFieldId, FrameIdGenerator, OperatorId, SchemeId, StageId, StageOutputFieldId,
+    ChannelId, DecisionFieldId, FrameIdGenerator, OperatorId, SchemeId, StageId, StageOutputFieldId,
 };
 use crate::domain::time::UtcTimestamp;
 use crate::inspection::cancellation::CancellationTrigger;
@@ -129,6 +129,8 @@ fn synthetic_stage(
 }
 fn bound_decision(index: usize, field: &str, value_type: ExpressionType) -> BoundDecisionField {
     BoundDecisionField {
+        channel_id: ChannelId::new("main").unwrap(),
+        channel_index: 0,
         executable_stage_index: index,
         stage_id: StageId::new("source").unwrap(),
         decision_field_id: DecisionFieldId::new("value").unwrap(),
@@ -137,26 +139,36 @@ fn bound_decision(index: usize, field: &str, value_type: ExpressionType) -> Boun
     }
 }
 
-fn frame() -> Frame {
-    Frame::new(
-        FrameIdGenerator::new().next(),
-        UtcTimestamp::new(0, 0).unwrap(),
-        Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
-    )
+fn frame() -> FrameSet {
+    FrameSet::new([(
+        ChannelId::new("main").unwrap(),
+        Arc::new(Frame::new(
+            FrameIdGenerator::new().next(),
+            UtcTimestamp::new(0, 0).unwrap(),
+            Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
+        )),
+    )])
+    .unwrap()
 }
 
-fn empty_plan(rule: DecisionRule) -> InspectionPlan {
-    build_inspection_plan(
-        &InspectionSchemeConfig {
-            scheme_id: SchemeId::new("core_test").unwrap(),
-            revision: 1,
-            name: "Core test".into(),
-            stages: vec![],
-            decision_rule: rule,
-        },
-        &OperatorRegistry::formal(crate::inspection_cancellation_grace_period_fixture()),
-    )
-    .unwrap()
+fn empty_plan(rule: DecisionRule) -> InspectionTaskPlan {
+    InspectionTaskPlan::Workpiece(Arc::new(
+        build_inspection_plan(
+            &InspectionSchemeConfig {
+                scheme_id: SchemeId::new("core_test").unwrap(),
+                revision: 1,
+                name: "Core test".into(),
+                channels: vec![crate::config::ChannelConfig {
+                    channel_id: ChannelId::new("main").unwrap(),
+                    display_name: "Main".into(),
+                    stages: vec![],
+                }],
+                decision_rule: rule,
+            },
+            &OperatorRegistry::formal(crate::inspection_cancellation_grace_period_fixture()),
+        )
+        .unwrap(),
+    ))
 }
 
 struct VisualizationViolationOperator {

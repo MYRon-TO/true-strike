@@ -1,12 +1,27 @@
 use super::*;
 
+fn weak_inputs(
+    task: &SubmitInspection,
+) -> (
+    std::sync::Weak<Frame>,
+    std::sync::Weak<crate::plan::InspectionPlan>,
+) {
+    let InspectionTaskPlan::Workpiece(plan) = &task.plan else {
+        unreachable!()
+    };
+    let frame = task
+        .frame_set
+        .get(&ChannelId::new("left").unwrap())
+        .unwrap();
+    (Arc::downgrade(frame), Arc::downgrade(plan))
+}
+
 #[tokio::test]
 async fn cancelling_discards_every_worker_payload_and_timeout_emits_only_timeout() {
     for outcome in [completed(), failed(), InspectionCoreOutcome::Cancelled] {
         let (mut handle, mut outputs) = actor_with_outcome(outcome);
         let (submitted, _, _) = pinned_two_stage_request(ModeSessionIdGenerator::new().next());
-        let weak_frame = Arc::downgrade(&submitted.frame);
-        let weak_plan = Arc::downgrade(&submitted.plan);
+        let (weak_frame, weak_plan) = weak_inputs(&submitted);
         let metadata = match handle.client.submit(submitted).await {
             SubmitInspectionResponse::Accepted(metadata) => metadata,
             other => panic!("unexpected response: {other:?}"),
@@ -115,8 +130,7 @@ async fn mailbox_order_deterministically_arbitrates_outcome_and_deadlines() {
 #[tokio::test]
 async fn presentations_own_resources_but_discarded_cancelling_payloads_release_them() {
     let completed_request = request(ModeSessionIdGenerator::new().next());
-    let completed_frame = Arc::downgrade(&completed_request.frame);
-    let completed_plan = Arc::downgrade(&completed_request.plan);
+    let (completed_frame, completed_plan) = weak_inputs(&completed_request);
     let (mut completed_handle, mut completed_outputs) = actor_with_outcome(completed());
     completed_handle.client.submit(completed_request).await;
     assert!(completed_frame.upgrade().is_some());
@@ -132,8 +146,7 @@ async fn presentations_own_resources_but_discarded_cancelling_payloads_release_t
     completed_handle.driver.abort();
 
     let cancelled_request = request(ModeSessionIdGenerator::new().next());
-    let cancelled_frame = Arc::downgrade(&cancelled_request.frame);
-    let cancelled_plan = Arc::downgrade(&cancelled_request.plan);
+    let (cancelled_frame, cancelled_plan) = weak_inputs(&cancelled_request);
     let (mut cancelled_handle, mut cancelled_outputs) = actor_with_outcome(completed());
     let metadata = match cancelled_handle.client.submit(cancelled_request).await {
         SubmitInspectionResponse::Accepted(metadata) => metadata,

@@ -21,16 +21,40 @@ fn artifact_parameter_binding_preserves_float_bits() {
     );
 }
 
-struct SyntheticExecutable;
+const ARTIFACT_FAILURE: &str = "operator.synthetic_consumer.execution.artifact_failed";
+struct SyntheticExecutable(crate::execution_contracts::ArtifactKey<i64>);
 
 impl ExecutableOperator for SyntheticExecutable {
-    fn execute(&self, _: OperatorExecutionContext<'_>) -> OperatorOutcome {
-        panic!("synthetic plan-construction operator must not execute")
+    fn execute(&self, context: OperatorExecutionContext<'_>) -> OperatorOutcome {
+        let DerivedArtifactOutcome::Completed(red) =
+            context.artifacts.request(&self.0, ARTIFACT_FAILURE)
+        else {
+            panic!("expected a derived red value")
+        };
+        let mut output = (*context.prior_outputs[0].output).clone();
+        assert_eq!(
+            output.fields[0].value,
+            crate::execution_contracts::StageOutputValue::Bool(*red == 0)
+        );
+        output.fields[0].value = crate::execution_contracts::StageOutputValue::Bool(*red > 0);
+        OperatorOutcome::Completed {
+            output,
+            measurements: vec![],
+            defects: vec![],
+            visualization: crate::execution_contracts::Visualization::None,
+        }
     }
 }
 
-fn synthetic_builder(_: &ParameterValue) -> Arc<dyn ExecutableOperator> {
-    Arc::new(SyntheticExecutable)
+fn synthetic_builder(parameters: &ParameterValue) -> Arc<dyn ExecutableOperator> {
+    let scale = value_at_path(parameters, &field_path("scale")).unwrap();
+    Arc::new(SyntheticExecutable(
+        crate::execution_contracts::ArtifactKey::new(
+            ArtifactKind::new("scaled_value"),
+            ArtifactType::Int64,
+            vec![artifact_parameter_from_value(scale)],
+        ),
+    ))
 }
 
 fn panicking_builder(_: &ParameterValue) -> Arc<dyn ExecutableOperator> {
@@ -120,14 +144,14 @@ fn synthetic_stage(operator_id: &str, id: &str, source: &str, scale: i64) -> Sta
 }
 
 fn synthetic_artifact_producer(
-    _: &Frame,
+    frame: &Frame,
     parameters: &[ArtifactParameter],
     _: &CancellationObserver,
 ) -> DerivedArtifactOutcome<i64> {
     let [ArtifactParameter::Int64(scale)] = parameters else {
         panic!("synthetic scale expected")
     };
-    DerivedArtifactOutcome::Completed(Arc::new(*scale))
+    DerivedArtifactOutcome::Completed(Arc::new(i64::from(frame.image().pixels()[0]) * scale))
 }
 
 fn synthetic_artifact_descriptor() -> DerivedArtifactDescriptor {
@@ -160,7 +184,11 @@ fn config(stages: Vec<StageConfig>, rule: DecisionRule) -> InspectionSchemeConfi
         scheme_id: SchemeId::new("plan_test").unwrap(),
         revision: 7,
         name: "Plan test".into(),
-        stages,
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages,
+        }],
         decision_rule: rule,
     }
 }
@@ -246,14 +274,14 @@ fn enabled_shape_builds_and_disabled_shape_is_validated_but_omitted() {
         &registry,
     )
     .unwrap();
-    assert_eq!(enabled.executable_stages().len(), 1);
+    assert_eq!(enabled.channels()[0].executable_stages().len(), 1);
 
     let disabled = build_inspection_plan(
         &config(vec![shape_stage("shape", false)], DecisionRule::AlwaysPass),
         &registry,
     )
     .unwrap();
-    assert!(disabled.executable_stages().is_empty());
+    assert!(disabled.channels()[0].executable_stages().is_empty());
 
     let mut invalid = shape_stage("shape", false);
     invalid.parameters = ParameterValue::Object(vec![]);
@@ -316,7 +344,7 @@ fn empty_and_disabled_schemes_build_without_publishing_stages() {
             &OperatorRegistry::formal(crate::inspection_cancellation_grace_period_fixture()),
         )
         .unwrap();
-        assert!(plan.executable_stages().is_empty());
+        assert!(plan.channels()[0].executable_stages().is_empty());
         assert!(matches!(
             plan.decision_rule(),
             ExecutableDecisionRule::AlwaysFail
@@ -340,11 +368,12 @@ fn executable_stage_names_are_snapshotted_and_disabled_stages_are_omitted() {
         &OperatorRegistry::formal(crate::inspection_cancellation_grace_period_fixture()),
     )
     .unwrap();
-    source.stages[0].display_name = "Changed after build".into();
+    source.channels[0].stages[0].display_name = "Changed after build".into();
     drop(source);
 
     assert_eq!(
-        plan.executable_stages()
+        plan.channels()[0]
+            .executable_stages()
             .iter()
             .map(|stage| (stage.stage_id().as_str(), stage.display_name()))
             .collect::<Vec<_>>(),
@@ -353,7 +382,7 @@ fn executable_stage_names_are_snapshotted_and_disabled_stages_are_omitted() {
             ("second", "Shared display name"),
         ]
     );
-    let debug = format!("{:?}", &plan.executable_stages()[0]);
+    let debug = format!("{:?}", plan.channels()[0].executable_stages()[0]);
     assert!(debug.contains("display_name: \"Shared display name\""));
     assert!(!debug.contains("operator:"));
 }
@@ -380,14 +409,16 @@ fn stages_and_expression_references_are_bound_in_stable_order() {
     .unwrap();
     drop(registry);
     assert_eq!(
-        plan.executable_stages()
+        plan.channels()[0]
+            .executable_stages()
             .iter()
             .map(|stage| stage.stage_id().as_str())
             .collect::<Vec<_>>(),
         ["first", "second"]
     );
     assert_eq!(
-        plan.executable_stages()
+        plan.channels()[0]
+            .executable_stages()
             .iter()
             .map(ExecutableStage::display_name)
             .collect::<Vec<_>>(),
@@ -424,7 +455,7 @@ fn prior_output_and_artifact_parameters_are_statically_bound() {
     )
     .unwrap();
 
-    let consumer = &plan.executable_stages()[1];
+    let consumer = &plan.channels()[0].executable_stages()[1];
     let [binding] = consumer.prior_outputs() else {
         panic!("one prior-output binding expected")
     };
@@ -465,4 +496,68 @@ fn builder_panic_does_not_publish_a_partial_plan() {
         build_inspection_plan(&candidate, &registry)
     }));
     assert!(result.is_err());
+}
+
+#[test]
+fn identical_artifact_keys_and_prior_indices_are_local_to_each_frame() {
+    use crate::domain::{
+        frame::{FrameSet, Rgb8Image},
+        id::FrameIdGenerator,
+        time::UtcTimestamp,
+    };
+    use crate::inspection::{
+        cancellation::CancellationTrigger,
+        core::inspect,
+        result::{InspectionCoreOutcome, StageOutputValue},
+    };
+    let mut consumer = synthetic_descriptor("synthetic_consumer", false);
+    consumer
+        .execution_contract
+        .error_codes
+        .push(crate::descriptor::ExecutionErrorDescriptor {
+            code: ARTIFACT_FAILURE.into(),
+        });
+    let registry = synthetic_registry(vec![
+        crate::operators::color_mean_match::descriptor(),
+        consumer,
+    ]);
+    let mut config = config(vec![], DecisionRule::AlwaysPass);
+    let ids = FrameIdGenerator::new();
+    let mut frames = Vec::new();
+    config.channels = [("left", 0), ("right", 255)]
+        .into_iter()
+        .map(|(id, red)| {
+            let channel_id = ChannelId::new(id).unwrap();
+            let frame = Frame::new(
+                ids.next(),
+                UtcTimestamp::new(0, 0).unwrap(),
+                Rgb8Image::try_from_packed_bytes(1, 1, vec![red, 0, 0]).unwrap(),
+            );
+            frames.push((channel_id.clone(), Arc::new(frame)));
+            ChannelConfig {
+                channel_id,
+                display_name: "Same".into(),
+                stages: vec![
+                    color_stage(id, true),
+                    synthetic_stage("synthetic_consumer", &format!("{id}_scaled"), id, 37),
+                ],
+            }
+        })
+        .collect();
+    let plan =
+        InspectionTaskPlan::Workpiece(Arc::new(build_inspection_plan(&config, &registry).unwrap()));
+    let (_, observer) = CancellationTrigger::new();
+    let InspectionCoreOutcome::Completed(output) =
+        inspect(&FrameSet::new(frames).unwrap(), &plan, &observer)
+    else {
+        panic!("expected completed artifact consumers")
+    };
+    assert_eq!(
+        output.channels[0].stage_outputs[1].output.fields[0].value,
+        StageOutputValue::Bool(false)
+    );
+    assert_eq!(
+        output.channels[1].stage_outputs[1].output.fields[0].value,
+        StageOutputValue::Bool(true)
+    );
 }

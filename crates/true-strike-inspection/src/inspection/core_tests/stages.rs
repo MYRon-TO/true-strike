@@ -3,7 +3,7 @@ use super::*;
 #[test]
 fn multiple_stages_execute_in_order_read_bound_output_and_aggregate_measurements() {
     let log = Arc::new(Mutex::new(vec![]));
-    let plan = InspectionPlan::synthetic(
+    let plan = InspectionTaskPlan::synthetic(
         vec![
             synthetic_stage(
                 "first",
@@ -28,7 +28,7 @@ fn multiple_stages_execute_in_order_read_bound_output_and_aggregate_measurements
     };
     assert_eq!(*log.lock().unwrap(), vec!["first", "second"]);
     assert_eq!(
-        output
+        output.channels[0]
             .measurements
             .iter()
             .map(|m| m.stage_id.as_str())
@@ -48,7 +48,7 @@ fn failed_stage_is_wrapped_and_short_circuits_later_stage_and_decision() {
             ExpressionType::Bool,
         )),
     };
-    let plan = InspectionPlan::synthetic(
+    let plan = InspectionTaskPlan::synthetic(
         vec![
             synthetic_stage(
                 "first",
@@ -78,6 +78,7 @@ fn failed_stage_is_wrapped_and_short_circuits_later_stage_and_decision() {
     assert_eq!(
         inspect(&frame(), &plan, &cancellation),
         InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed {
+            channel_id: ChannelId::new("main").unwrap(),
             stage_id: StageId::new("failed").unwrap(),
             operator_id: OperatorId::new("synthetic").unwrap(),
             code: "operator.synthetic.execution.failed".into(),
@@ -90,7 +91,7 @@ fn failed_stage_is_wrapped_and_short_circuits_later_stage_and_decision() {
 #[test]
 fn cancelled_stage_short_circuits_later_stage_and_decision() {
     let log = Arc::new(Mutex::new(vec![]));
-    let plan = InspectionPlan::synthetic(
+    let plan = InspectionTaskPlan::synthetic(
         vec![
             synthetic_stage(
                 "first",
@@ -127,7 +128,7 @@ fn cancelled_stage_short_circuits_later_stage_and_decision() {
 #[test]
 fn every_core_cancellation_boundary_short_circuits() {
     for target in [
-        CoreBoundary::BeforeFirstStage,
+        CoreBoundary::BeforeChannel,
         CoreBoundary::BetweenStages,
         CoreBoundary::BeforeDecision,
         CoreBoundary::BeforeCompleted,
@@ -159,7 +160,7 @@ fn every_core_cancellation_boundary_short_circuits() {
                 None,
             )]
         };
-        let plan = InspectionPlan::synthetic(stages, ExecutableDecisionRule::AlwaysPass);
+        let plan = InspectionTaskPlan::synthetic(stages, ExecutableDecisionRule::AlwaysPass);
         let (trigger, cancellation) = CancellationTrigger::new();
         let outcome = inspect_with_boundary_hook(&frame(), &plan, &cancellation, |boundary| {
             if boundary == target {
@@ -215,20 +216,20 @@ fn boolean_short_circuit_and_compare_order_are_observable() {
 
 #[test]
 fn missing_output_missing_field_and_type_mismatch_are_contract_panics() {
-    let output = Arc::new(bool_output(true));
-    for (binding, outputs) in [
-        (
-            bound_decision(1, "value", ExpressionType::Bool),
-            vec![Arc::clone(&output)],
-        ),
-        (
-            bound_decision(0, "missing", ExpressionType::Bool),
-            vec![Arc::clone(&output)],
-        ),
-        (
-            bound_decision(0, "value", ExpressionType::Int64),
-            vec![Arc::clone(&output)],
-        ),
+    let outputs = [ChannelOutput {
+        channel_id: ChannelId::new("main").unwrap(),
+        stage_outputs: vec![OrderedStageOutput {
+            stage_id: StageId::new("source").unwrap(),
+            output: bool_output(true),
+        }],
+        measurements: vec![],
+        defects: vec![],
+        visualization: Visualization::None,
+    }];
+    for binding in [
+        bound_decision(1, "value", ExpressionType::Bool),
+        bound_decision(0, "missing", ExpressionType::Bool),
+        bound_decision(0, "value", ExpressionType::Int64),
     ] {
         assert!(std::panic::catch_unwind(|| decision_field(&binding, &outputs)).is_err());
     }

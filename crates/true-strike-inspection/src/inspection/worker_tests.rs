@@ -2,17 +2,19 @@ use super::*;
 
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use crate::config::model::{DecisionRule, InspectionSchemeConfig};
+use crate::config::model::{ChannelConfig, DecisionRule, InspectionSchemeConfig};
 use crate::descriptor::OperatorRegistry;
-use crate::domain::frame::{Frame, Rgb8Image};
+use crate::domain::frame::{Frame, FrameSet, Rgb8Image};
 use crate::domain::id::{
-    FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId,
+    ChannelId, FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId,
 };
 use crate::domain::time::UtcTimestamp;
 use crate::inspection::cancellation::CancellationTrigger;
-use crate::inspection::message::{InspectionKind, InspectionMetadata};
-use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
-use crate::inspection_plan::build_inspection_plan;
+use crate::inspection::message::{InspectionKind, InspectionMetadata, InspectionScope};
+use crate::inspection::result::{
+    ChannelOutput, InspectionCoreOutput, InspectionDecision, ScopeResult, Visualization,
+};
+use crate::inspection_plan::{InspectionTaskPlan, build_inspection_plan};
 
 fn task() -> ExecuteInspection {
     let frame = Arc::new(Frame::new(
@@ -20,13 +22,18 @@ fn task() -> ExecuteInspection {
         UtcTimestamp::new(0, 0).unwrap(),
         Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
     ));
+    let frame_set = FrameSet::new([(ChannelId::new("left").unwrap(), frame)]).unwrap();
     let plan = Arc::new(
         build_inspection_plan(
             &InspectionSchemeConfig {
                 scheme_id: SchemeId::new("worker_test").unwrap(),
                 revision: 1,
                 name: "Worker test".into(),
-                stages: vec![],
+                channels: vec![ChannelConfig {
+                    channel_id: ChannelId::new("left").unwrap(),
+                    display_name: "Left".into(),
+                    stages: vec![],
+                }],
                 decision_rule: DecisionRule::AlwaysPass,
             },
             &OperatorRegistry::formal(crate::inspection_cancellation_grace_period_fixture()),
@@ -39,25 +46,45 @@ fn task() -> ExecuteInspection {
             InspectionIdGenerator::new().next(),
             ModeSessionIdGenerator::new().next(),
             InspectionKind::Test,
-            frame.frame_id(),
+            InspectionScope::Workpiece,
+            frame_set.frame_ids(),
             plan.scheme_id().clone(),
             plan.revision(),
             UtcTimestamp::new(1, 0).unwrap(),
         ),
-        frame,
-        plan,
+        frame_set,
+        plan: InspectionTaskPlan::Workpiece(plan),
         cancellation,
     }
 }
 
 fn completed() -> InspectionCoreOutcome {
     InspectionCoreOutcome::Completed(InspectionCoreOutput {
-        decision: InspectionDecision::Pass,
-        stage_outputs: vec![],
-        measurements: vec![],
-        defects: vec![],
-        visualization: Visualization::None,
+        scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+        channels: vec![ChannelOutput {
+            channel_id: ChannelId::new("left").unwrap(),
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }],
     })
+}
+
+fn weak_inputs(
+    task: &ExecuteInspection,
+) -> (
+    std::sync::Weak<Frame>,
+    std::sync::Weak<crate::plan::InspectionPlan>,
+) {
+    let InspectionTaskPlan::Workpiece(plan) = &task.plan else {
+        unreachable!()
+    };
+    let frame = task
+        .frame_set
+        .get(&ChannelId::new("left").unwrap())
+        .unwrap();
+    (Arc::downgrade(frame), Arc::downgrade(plan))
 }
 
 #[tokio::test]
@@ -127,13 +154,11 @@ async fn rejected_and_completed_tasks_release_frame_and_plan_resources_at_worker
     let worker = InspectionWorker::spawn_with_runner(tx, Arc::new(|_| completed()));
 
     let accepted = task();
-    let accepted_frame = Arc::downgrade(&accepted.frame);
-    let accepted_plan = Arc::downgrade(&accepted.plan);
+    let (accepted_frame, accepted_plan) = weak_inputs(&accepted);
     worker.submit(accepted).unwrap();
 
     let rejected = task();
-    let rejected_frame = Arc::downgrade(&rejected.frame);
-    let rejected_plan = Arc::downgrade(&rejected.plan);
+    let (rejected_frame, rejected_plan) = weak_inputs(&rejected);
     assert_eq!(worker.submit(rejected), Err(WorkerProtocolError::NotIdle));
     assert!(rejected_frame.upgrade().is_none());
     assert!(rejected_plan.upgrade().is_none());

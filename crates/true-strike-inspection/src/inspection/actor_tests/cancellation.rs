@@ -6,7 +6,7 @@ async fn return_home_matches_session_and_first_reason_remains_fixed() {
     let sessions = ModeSessionIdGenerator::new();
     let session = sessions.next();
     let other_session = sessions.next();
-    let metadata = match handle.client.submit(request(session)).await {
+    let metadata = match handle.client.submit(channel_request(session)).await {
         SubmitInspectionResponse::Accepted(value) => value,
         other => panic!("unexpected response: {other:?}"),
     };
@@ -25,8 +25,13 @@ async fn return_home_matches_session_and_first_reason_remains_fixed() {
         .cancel_for_session(CancelInspectionForSession {
             mode_session_id: session,
         });
-    let expected = InspectionActorProjection::Cancelling(metadata, CancellationReason::ReturnHome);
+    let expected =
+        InspectionActorProjection::Cancelling(metadata.clone(), CancellationReason::ReturnHome);
     yield_until_projection(&handle.client, &expected).await;
+    assert_eq!(
+        handle.client.submit(request(other_session)).await,
+        SubmitInspectionResponse::Busy(metadata)
+    );
     time.advance(Duration::from_secs(5));
     handle
         .client

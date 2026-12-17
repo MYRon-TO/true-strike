@@ -21,12 +21,12 @@ pub(super) struct ActorState {
 }
 
 fn presentation_stage_identities(
-    plan: &crate::inspection_plan::InspectionPlan,
+    plan: &crate::inspection_plan::InspectionTaskPlan,
 ) -> Vec<PresentationStageIdentity> {
-    plan.executable_stages()
-        .iter()
-        .map(|stage| {
+    plan.stages()
+        .map(|(channel_id, stage)| {
             PresentationStageIdentity::new(
+                channel_id.clone(),
                 stage.stage_id().clone(),
                 stage.display_name().to_owned(),
             )
@@ -41,6 +41,7 @@ impl ActorState {
             return SubmitInspectionResponse::Busy(metadata.clone());
         }
 
+        request.assert_valid();
         let inspection_id = self.ids.next();
         let started_at = self
             .utc_clock
@@ -50,7 +51,8 @@ impl ActorState {
             inspection_id,
             request.mode_session_id,
             request.inspection_kind,
-            request.frame.frame_id(),
+            request.scope,
+            request.frame_set.frame_ids(),
             request.plan.scheme_id().clone(),
             request.plan.revision(),
             started_at,
@@ -58,8 +60,8 @@ impl ActorState {
         let (cancellation, observer) = CancellationTrigger::new();
         self.worker.submit(ExecuteInspection {
             metadata: metadata.clone(),
-            frame: Arc::clone(&request.frame),
-            plan: Arc::clone(&request.plan),
+            frame_set: request.frame_set.clone(),
+            plan: request.plan.clone(),
             cancellation: observer,
         });
 
@@ -82,17 +84,18 @@ impl ActorState {
             execution_started,
             execution_deadline,
             cancellation,
-            frame: request.frame,
+            frame_set: request.frame_set,
             plan: request.plan,
             execution_timer,
         });
         self.projection.send_replace(self.task.projection());
         info!(
-            "inspection accepted: id={:?}, session={:?}, kind={:?}, frame={:?}",
+            "inspection accepted: id={:?}, session={:?}, kind={:?}, scope={:?}, frames={:?}",
             metadata.inspection_id(),
             metadata.mode_session_id(),
             metadata.inspection_kind(),
-            metadata.frame_id()
+            metadata.scope(),
+            metadata.frame_ids()
         );
         SubmitInspectionResponse::Accepted(metadata)
     }
@@ -203,7 +206,7 @@ impl ActorState {
                         InspectionEvent::InspectionCompleted {
                             presentation: InspectionPresentation::new(
                                 context.metadata.clone(),
-                                Arc::clone(&context.frame),
+                                context.frame_set.clone(),
                                 presentation_stage_identities(&context.plan),
                                 InspectionPresentationOutcome::Completed(result),
                             ),
@@ -220,7 +223,7 @@ impl ActorState {
                         InspectionEvent::InspectionFailed {
                             presentation: InspectionPresentation::new(
                                 context.metadata.clone(),
-                                Arc::clone(&context.frame),
+                                context.frame_set.clone(),
                                 presentation_stage_identities(&context.plan),
                                 InspectionPresentationOutcome::Failed(error),
                             ),

@@ -2,7 +2,9 @@
 
 use std::sync::Arc;
 
-use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId, StageOutputFieldId};
+use crate::domain::id::{
+    ChannelId, DecisionFieldId, OperatorId, SchemeId, StageId, StageOutputFieldId,
+};
 pub use crate::execution_contracts::BoundArtifactKey;
 use crate::execution_contracts::{
     ArtifactParameter, DerivedArtifactDescriptor, ExecutableOperator, FiniteF64, FrameAccess,
@@ -12,15 +14,16 @@ use crate::execution_contracts::{
 use crate::builtin_operators::registry::OperatorRegistry;
 use crate::scheme_config::error::AppCommandError;
 use crate::scheme_config::model::{
-    ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
+    ChannelConfig, ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue,
     InspectionSchemeConfig, ParameterValue,
 };
-use crate::scheme_config::validation::validate_config;
+use crate::scheme_config::validation::{validate_channel, validate_config};
 use crate::scheme_config::{OperatorConfigDescriptor, OperatorDescriptorCatalog};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundPriorOutput {
     pub input_id: String,
+    /// Index among enabled stages of the owning channel, never a global index.
     pub executable_stage_index: usize,
     pub stage_id: StageId,
     pub output_type: StageOutputType,
@@ -113,6 +116,9 @@ impl ExecutableStage {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct BoundDecisionField {
+    pub channel_index: usize,
+    pub channel_id: ChannelId,
+    /// Index among enabled stages of the owning channel, never a global index.
     pub executable_stage_index: usize,
     pub stage_id: StageId,
     pub decision_field_id: DecisionFieldId,
@@ -163,12 +169,42 @@ pub enum ExecutableDecisionRule {
 }
 
 #[derive(Clone, Debug)]
+pub struct ChannelPlan {
+    scheme_id: SchemeId,
+    revision: u64,
+    channel_id: ChannelId,
+    display_name: String,
+    executable_stages: Vec<ExecutableStage>,
+    artifact_descriptors: Vec<DerivedArtifactDescriptor>,
+}
+
+impl ChannelPlan {
+    pub fn scheme_id(&self) -> &SchemeId {
+        &self.scheme_id
+    }
+    pub fn revision(&self) -> u64 {
+        self.revision
+    }
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel_id
+    }
+    pub fn display_name(&self) -> &str {
+        &self.display_name
+    }
+    pub fn executable_stages(&self) -> &[ExecutableStage] {
+        &self.executable_stages
+    }
+    pub fn artifact_descriptors(&self) -> &[DerivedArtifactDescriptor] {
+        &self.artifact_descriptors
+    }
+}
+
+#[derive(Clone, Debug)]
 pub struct InspectionPlan {
     scheme_id: SchemeId,
     revision: u64,
-    executable_stages: Vec<ExecutableStage>,
+    channels: Vec<ChannelPlan>,
     decision_rule: ExecutableDecisionRule,
-    artifact_descriptors: Vec<DerivedArtifactDescriptor>,
 }
 
 impl InspectionPlan {
@@ -178,30 +214,68 @@ impl InspectionPlan {
     pub fn revision(&self) -> u64 {
         self.revision
     }
-    pub fn executable_stages(&self) -> &[ExecutableStage] {
-        &self.executable_stages
+    pub fn channels(&self) -> &[ChannelPlan] {
+        &self.channels
     }
     pub fn decision_rule(&self) -> &ExecutableDecisionRule {
         &self.decision_rule
     }
-    pub fn artifact_descriptors(&self) -> &[DerivedArtifactDescriptor] {
-        &self.artifact_descriptors
+}
+
+#[derive(Clone, Debug)]
+pub enum InspectionTaskPlan {
+    Channel(Arc<ChannelPlan>),
+    Workpiece(Arc<InspectionPlan>),
+}
+
+impl InspectionTaskPlan {
+    pub fn scheme_id(&self) -> &SchemeId {
+        match self {
+            Self::Channel(plan) => plan.scheme_id(),
+            Self::Workpiece(plan) => plan.scheme_id(),
+        }
+    }
+    pub fn revision(&self) -> u64 {
+        match self {
+            Self::Channel(plan) => plan.revision(),
+            Self::Workpiece(plan) => plan.revision(),
+        }
+    }
+    pub fn channels(&self) -> &[ChannelPlan] {
+        match self {
+            Self::Channel(plan) => std::slice::from_ref(plan),
+            Self::Workpiece(plan) => plan.channels(),
+        }
+    }
+    pub fn stages(&self) -> impl Iterator<Item = (&ChannelId, &ExecutableStage)> {
+        self.channels().iter().flat_map(|channel| {
+            channel
+                .executable_stages()
+                .iter()
+                .map(move |stage| (channel.channel_id(), stage))
+        })
     }
 }
 
 #[cfg(test)]
-impl InspectionPlan {
+impl InspectionTaskPlan {
     pub(crate) fn synthetic(
         executable_stages: Vec<ExecutableStage>,
         decision_rule: ExecutableDecisionRule,
     ) -> Self {
-        Self {
+        Self::Workpiece(Arc::new(InspectionPlan {
             scheme_id: SchemeId::new("synthetic_core").unwrap(),
             revision: 1,
-            executable_stages,
+            channels: vec![ChannelPlan {
+                scheme_id: SchemeId::new("synthetic_core").unwrap(),
+                revision: 1,
+                channel_id: ChannelId::new("main").unwrap(),
+                display_name: "Main".into(),
+                executable_stages,
+                artifact_descriptors: vec![],
+            }],
             decision_rule,
-            artifact_descriptors: vec![],
-        }
+        }))
     }
 }
 
@@ -225,8 +299,16 @@ impl InspectionPlanBuilder {
         &self,
         config: &InspectionSchemeConfig,
     ) -> Result<InspectionPlan, AppCommandError> {
-        validate_config(config, self)?;
-        Ok(build_validated_inspection_plan(config, &self.registry))
+        build_inspection_plan(config, &self.registry)
+    }
+
+    pub fn build_channel(
+        &self,
+        config: &InspectionSchemeConfig,
+        channel_id: &ChannelId,
+    ) -> Result<ChannelPlan, AppCommandError> {
+        let channel = validate_channel(config, channel_id, self)?;
+        Ok(compile_channel(config, channel, &self.registry))
     }
 }
 
@@ -245,15 +327,35 @@ pub fn build_inspection_plan(
     registry: &OperatorRegistry,
 ) -> Result<InspectionPlan, AppCommandError> {
     validate_config(config, registry)?;
-    Ok(build_validated_inspection_plan(config, registry))
+    let channels: Vec<_> = config
+        .channels
+        .iter()
+        .map(|channel| compile_channel(config, channel, registry))
+        .collect();
+    let decision_rule = match &config.decision_rule {
+        DecisionRule::AlwaysPass => ExecutableDecisionRule::AlwaysPass,
+        DecisionRule::AlwaysFail => ExecutableDecisionRule::AlwaysFail,
+        DecisionRule::Expression(expression) => ExecutableDecisionRule::Expression {
+            original: expression.clone(),
+            executable: bind_expression(expression, &channels),
+        },
+    };
+    Ok(InspectionPlan {
+        scheme_id: config.scheme_id.clone(),
+        revision: config.revision,
+        channels,
+        decision_rule,
+    })
 }
 
-fn build_validated_inspection_plan(
+fn compile_channel(
     config: &InspectionSchemeConfig,
+    channel: &ChannelConfig,
     registry: &OperatorRegistry,
-) -> InspectionPlan {
-    let mut stages = Vec::with_capacity(config.stages.iter().filter(|stage| stage.enabled).count());
-    for stage in config.stages.iter().filter(|stage| stage.enabled) {
+) -> ChannelPlan {
+    let mut stages =
+        Vec::with_capacity(channel.stages.iter().filter(|stage| stage.enabled).count());
+    for stage in channel.stages.iter().filter(|stage| stage.enabled) {
         let descriptor = registry
             .descriptor(&stage.operator_id)
             .expect("validated operator disappeared from immutable registry");
@@ -337,14 +439,6 @@ fn build_validated_inspection_plan(
                 .collect(),
         });
     }
-    let decision_rule = match &config.decision_rule {
-        DecisionRule::AlwaysPass => ExecutableDecisionRule::AlwaysPass,
-        DecisionRule::AlwaysFail => ExecutableDecisionRule::AlwaysFail,
-        DecisionRule::Expression(expression) => ExecutableDecisionRule::Expression {
-            original: expression.clone(),
-            executable: bind_expression(expression, &stages),
-        },
-    };
     let required_artifact_kinds: Vec<&str> = stages
         .iter()
         .flat_map(|stage| stage.artifact_keys.iter())
@@ -355,11 +449,12 @@ fn build_validated_inspection_plan(
         .filter(|descriptor| required_artifact_kinds.contains(&descriptor.artifact_kind.as_str()))
         .cloned()
         .collect();
-    InspectionPlan {
+    ChannelPlan {
+        channel_id: channel.channel_id.clone(),
+        display_name: channel.display_name.clone(),
         scheme_id: config.scheme_id.clone(),
         revision: config.revision,
         executable_stages: stages,
-        decision_rule,
         artifact_descriptors,
     }
 }
@@ -383,7 +478,7 @@ fn artifact_parameter_from_value(value: &ParameterValue) -> ArtifactParameter {
     }
 }
 
-fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> ExecutableExpression {
+fn bind_expression(expression: &Expression, channels: &[ChannelPlan]) -> ExecutableExpression {
     match expression {
         Expression::Literal(value) => ExecutableExpression::Literal(match value {
             ExpressionValue::Bool(value) => ExecutableExpressionValue::Bool(*value),
@@ -392,10 +487,17 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
             ExpressionValue::String(value) => ExecutableExpressionValue::String(value.clone()),
         }),
         Expression::StageOutputRef { stage_id, field_id } => {
-            let (index, stage) = stages
+            let (channel_index, channel, index, stage) = channels
                 .iter()
                 .enumerate()
-                .find(|(_, stage)| &stage.stage_id == stage_id)
+                .find_map(|(ci, channel)| {
+                    channel
+                        .executable_stages
+                        .iter()
+                        .enumerate()
+                        .find(|(_, stage)| &stage.stage_id == stage_id)
+                        .map(|(index, stage)| (ci, channel, index, stage))
+                })
                 .expect("validated decision stage must be executable");
             let decision = stage
                 .output_contract
@@ -404,6 +506,8 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
                 .find(|field| &field.field_id == field_id)
                 .expect("validated decision field must exist");
             ExecutableExpression::StageOutputRef(BoundDecisionField {
+                channel_index,
+                channel_id: channel.channel_id.clone(),
                 executable_stage_index: index,
                 stage_id: stage_id.clone(),
                 decision_field_id: field_id.clone(),
@@ -412,18 +516,18 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
             })
         }
         Expression::Not(value) => {
-            ExecutableExpression::Not(Box::new(bind_expression(value, stages)))
+            ExecutableExpression::Not(Box::new(bind_expression(value, channels)))
         }
         Expression::And(values) => ExecutableExpression::And(
             values
                 .iter()
-                .map(|value| bind_expression(value, stages))
+                .map(|value| bind_expression(value, channels))
                 .collect(),
         ),
         Expression::Or(values) => ExecutableExpression::Or(
             values
                 .iter()
-                .map(|value| bind_expression(value, stages))
+                .map(|value| bind_expression(value, channels))
                 .collect(),
         ),
         Expression::Compare {
@@ -439,8 +543,8 @@ fn bind_expression(expression: &Expression, stages: &[ExecutableStage]) -> Execu
                 ComparisonOperator::Gt => ExecutableComparisonOperator::Gt,
                 ComparisonOperator::Ge => ExecutableComparisonOperator::Ge,
             },
-            left: Box::new(bind_expression(left, stages)),
-            right: Box::new(bind_expression(right, stages)),
+            left: Box::new(bind_expression(left, channels)),
+            right: Box::new(bind_expression(right, channels)),
         },
     }
 }

@@ -416,12 +416,16 @@ fn mutation_and_complete_config_validation_use_the_same_parameter_contract() {
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 0,
         name: "shape".into(),
-        stages: vec![StageConfig {
-            stage_id: stage_id.clone(),
-            display_name: "Shape".into(),
-            operator_id,
-            enabled: true,
-            parameters: valid(),
+        channels: vec![crate::config::ChannelConfig {
+            channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![StageConfig {
+                stage_id: stage_id.clone(),
+                display_name: "Shape".into(),
+                operator_id,
+                enabled: true,
+                parameters: valid(),
+            }],
         }],
         decision_rule: DecisionRule::AlwaysPass,
     };

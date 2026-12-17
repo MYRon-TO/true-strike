@@ -1,8 +1,9 @@
 //! Immutable values retained for inspection result presentation.
 
-use std::sync::Arc;
-
-use crate::domain::{frame::Frame, id::StageId};
+use crate::domain::{
+    frame::FrameSet,
+    id::{ChannelId, StageId},
+};
 use crate::inspection::{
     message::InspectionMetadata,
     result::{InspectionCoreOutput, InspectionError},
@@ -14,16 +15,22 @@ pub type InspectionResult = InspectionCoreOutput;
 /// Immutable identity of one executable stage in its pinned plan order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PresentationStageIdentity {
+    channel_id: ChannelId,
     stage_id: StageId,
     display_name: String,
 }
 
 impl PresentationStageIdentity {
-    pub fn new(stage_id: StageId, display_name: String) -> Self {
+    pub fn new(channel_id: ChannelId, stage_id: StageId, display_name: String) -> Self {
         Self {
+            channel_id,
             stage_id,
             display_name,
         }
+    }
+
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel_id
     }
 
     pub fn stage_id(&self) -> &StageId {
@@ -45,7 +52,7 @@ pub enum InspectionPresentationOutcome {
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectionPresentation {
     metadata: InspectionMetadata,
-    frame: Arc<Frame>,
+    frame_set: FrameSet,
     stage_identities: Vec<PresentationStageIdentity>,
     outcome: InspectionPresentationOutcome,
 }
@@ -53,13 +60,13 @@ pub struct InspectionPresentation {
 impl InspectionPresentation {
     pub fn new(
         metadata: InspectionMetadata,
-        frame: Arc<Frame>,
+        frame_set: FrameSet,
         stage_identities: Vec<PresentationStageIdentity>,
         outcome: InspectionPresentationOutcome,
     ) -> Self {
         Self {
             metadata,
-            frame,
+            frame_set,
             stage_identities,
             outcome,
         }
@@ -68,8 +75,8 @@ impl InspectionPresentation {
     pub fn metadata(&self) -> &InspectionMetadata {
         &self.metadata
     }
-    pub fn frame(&self) -> &Arc<Frame> {
-        &self.frame
+    pub fn frame_set(&self) -> &FrameSet {
+        &self.frame_set
     }
     pub fn stage_identities(&self) -> &[PresentationStageIdentity] {
         &self.stage_identities
@@ -83,14 +90,17 @@ impl InspectionPresentation {
 mod tests {
     use super::*;
     use crate::domain::{
-        frame::Rgb8Image,
+        frame::{Frame, Rgb8Image},
         id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId},
         time::UtcTimestamp,
     };
     use crate::inspection::{
-        message::InspectionKind,
-        result::{InspectionCoreOutput, InspectionDecision, Visualization},
+        message::{InspectionKind, InspectionScope},
+        result::{
+            ChannelOutput, InspectionCoreOutput, InspectionDecision, ScopeResult, Visualization,
+        },
     };
+    use std::sync::Arc;
 
     #[test]
     fn presentation_owns_one_metadata_frame_and_outcome() {
@@ -99,40 +109,48 @@ mod tests {
             UtcTimestamp::new(1, 0).unwrap(),
             Rgb8Image::try_from_packed_bytes(1, 1, vec![1, 2, 3]).unwrap(),
         ));
+        let channel = ChannelId::new("left").unwrap();
+        let frames = FrameSet::new([(channel.clone(), frame.clone())]).unwrap();
         let metadata = InspectionMetadata::new(
             InspectionIdGenerator::new().next(),
             ModeSessionIdGenerator::new().next(),
             InspectionKind::Production,
-            frame.frame_id(),
+            InspectionScope::Workpiece,
+            frames.frame_ids(),
             SchemeId::new("scheme").unwrap(),
             2,
             UtcTimestamp::new(2, 0).unwrap(),
         );
         let presentation = InspectionPresentation::new(
             metadata.clone(),
-            Arc::clone(&frame),
+            frames,
             vec![
                 PresentationStageIdentity::new(
+                    channel.clone(),
                     StageId::new("first").unwrap(),
                     "Shared name".into(),
                 ),
                 PresentationStageIdentity::new(
+                    channel.clone(),
                     StageId::new("second").unwrap(),
                     "Shared name".into(),
                 ),
             ],
             InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-                decision: InspectionDecision::Pass,
-                stage_outputs: vec![],
-                measurements: vec![],
-                defects: vec![],
-                visualization: Visualization::None,
+                scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+                channels: vec![ChannelOutput {
+                    channel_id: ChannelId::new("left").unwrap(),
+                    stage_outputs: vec![],
+                    measurements: vec![],
+                    defects: vec![],
+                    visualization: Visualization::None,
+                }],
             }),
         );
 
         drop(frame);
         assert_eq!(presentation.metadata(), &metadata);
-        assert_eq!(presentation.frame().frame_id(), metadata.frame_id());
+        assert_eq!(&presentation.frame_set().frame_ids(), metadata.frame_ids());
         assert_eq!(presentation.stage_identities().len(), 2);
         assert_eq!(
             presentation.stage_identities()[0].stage_id().as_str(),

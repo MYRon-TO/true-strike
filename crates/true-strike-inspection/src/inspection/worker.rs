@@ -130,7 +130,7 @@ impl InspectionWorker {
     pub(crate) fn spawn_with_sink(output_sink: Arc<WorkerOutputSink>) -> Self {
         Self::spawn_with_runner_and_sink(
             output_sink,
-            Arc::new(|task| inspect(&task.frame, &task.plan, &task.cancellation)),
+            Arc::new(|task| inspect(&task.frame_set, &task.plan, &task.cancellation)),
         )
     }
 

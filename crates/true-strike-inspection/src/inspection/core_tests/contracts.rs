@@ -107,7 +107,7 @@ fn visualization_contract_violations_panic_through_core_execution() {
             Arc::new(VisualizationViolationOperator { visualization }),
             vec![],
         );
-        let plan = InspectionPlan::synthetic(vec![stage], ExecutableDecisionRule::AlwaysPass);
+        let plan = InspectionTaskPlan::synthetic(vec![stage], ExecutableDecisionRule::AlwaysPass);
         let (_, cancellation) = CancellationTrigger::new();
         assert!(
             std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| inspect(
@@ -125,7 +125,7 @@ fn visualization_contract_violations_panic_through_core_execution() {
 fn identical_input_and_boundary_sequence_are_deterministic() {
     fn run() -> (InspectionCoreOutcome, Vec<&'static str>) {
         let log = Arc::new(Mutex::new(vec![]));
-        let plan = InspectionPlan::synthetic(
+        let plan = InspectionTaskPlan::synthetic(
             vec![
                 synthetic_stage(
                     "first",

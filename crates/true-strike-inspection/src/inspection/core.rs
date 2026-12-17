@@ -2,48 +2,106 @@
 
 use std::sync::Arc;
 
-use crate::domain::frame::Frame;
+use crate::domain::frame::{Frame, FrameSet};
 use crate::execution_contracts::{
     BoundPriorOutput, CancellationObserver, ExpressionType, FrameAccess, OperatorExecutionContext,
     OperatorOutcome, assert_output_contract, assert_visualization_contract,
 };
 use crate::inspection::artifact::TaskArtifactProvider;
 use crate::inspection::result::{
-    InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision, InspectionError,
-    OrderedStageOutput, StageOutput, StageOutputValue, Visualization,
+    ChannelOutput, InspectionCoreOutcome, InspectionCoreOutput, InspectionDecision,
+    InspectionError, OrderedStageOutput, ScopeResult, StageOutput, StageOutputValue, Visualization,
 };
 use crate::inspection_plan::{
-    BoundDecisionField, ExecutableComparisonOperator, ExecutableDecisionRule, ExecutableExpression,
-    ExecutableExpressionValue, InspectionPlan,
+    BoundDecisionField, ChannelPlan, ExecutableComparisonOperator, ExecutableDecisionRule,
+    ExecutableExpression, ExecutableExpressionValue, InspectionTaskPlan,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum CoreBoundary {
-    BeforeFirstStage,
+    BeforeChannel,
     BetweenStages,
     BeforeDecision,
     BeforeCompleted,
 }
-/// Executes one fixed frame and plan using only task-local state.
+
+/// Executes the fixed channels in plan order, independent of frame-set key order.
 pub fn inspect(
-    frame: &Frame,
-    plan: &InspectionPlan,
+    frames: &FrameSet,
+    plan: &InspectionTaskPlan,
     cancellation: &CancellationObserver,
 ) -> InspectionCoreOutcome {
-    inspect_with_boundary_hook(frame, plan, cancellation, |_| {})
+    inspect_with_boundary_hook(frames, plan, cancellation, |_| {})
 }
 
 fn inspect_with_boundary_hook(
-    frame: &Frame,
-    plan: &InspectionPlan,
+    frames: &FrameSet,
+    plan: &InspectionTaskPlan,
     cancellation: &CancellationObserver,
     mut boundary_hook: impl FnMut(CoreBoundary),
 ) -> InspectionCoreOutcome {
-    boundary_hook(CoreBoundary::BeforeFirstStage);
+    assert_eq!(
+        frames.channel_ids().len(),
+        plan.channels().len(),
+        "frame set does not match plan"
+    );
+    let mut channels = Vec::with_capacity(plan.channels().len());
+    for channel in plan.channels() {
+        boundary_hook(CoreBoundary::BeforeChannel);
+        if cancellation.is_cancelled() {
+            return InspectionCoreOutcome::Cancelled;
+        }
+        let frame = frames
+            .get(channel.channel_id())
+            .expect("missing fixed channel frame");
+        match inspect_channel(frame, channel, cancellation, &mut boundary_hook) {
+            Ok(output) => channels.push(output),
+            Err(ChannelStop::Failed(error)) => return InspectionCoreOutcome::Failed(error),
+            Err(ChannelStop::Cancelled) => return InspectionCoreOutcome::Cancelled,
+        }
+    }
+    let scope_result = match plan {
+        InspectionTaskPlan::Channel(_) => ScopeResult::ChannelTest,
+        InspectionTaskPlan::Workpiece(plan) => {
+            boundary_hook(CoreBoundary::BeforeDecision);
+            if cancellation.is_cancelled() {
+                return InspectionCoreOutcome::Cancelled;
+            }
+            let decision = match plan.decision_rule() {
+                ExecutableDecisionRule::AlwaysPass => InspectionDecision::Pass,
+                ExecutableDecisionRule::AlwaysFail => InspectionDecision::Fail,
+                ExecutableDecisionRule::Expression { executable, .. } => {
+                    match evaluate(executable, &channels) {
+                        RuntimeValue::Bool(true) => InspectionDecision::Pass,
+                        RuntimeValue::Bool(false) => InspectionDecision::Fail,
+                        _ => panic!("validated decision expression root is not Bool"),
+                    }
+                }
+            };
+            ScopeResult::Workpiece(decision)
+        }
+    };
+    boundary_hook(CoreBoundary::BeforeCompleted);
     if cancellation.is_cancelled() {
         return InspectionCoreOutcome::Cancelled;
     }
+    InspectionCoreOutcome::Completed(InspectionCoreOutput {
+        scope_result,
+        channels,
+    })
+}
 
+enum ChannelStop {
+    Failed(InspectionError),
+    Cancelled,
+}
+
+fn inspect_channel(
+    frame: &Frame,
+    plan: &ChannelPlan,
+    cancellation: &CancellationObserver,
+    boundary_hook: &mut impl FnMut(CoreBoundary),
+) -> Result<ChannelOutput, ChannelStop> {
     let all_keys: Vec<_> = plan
         .executable_stages()
         .iter()
@@ -72,7 +130,7 @@ fn inspect_with_boundary_hook(
             boundary_hook(CoreBoundary::BetweenStages);
         }
         if cancellation.is_cancelled() {
-            return InspectionCoreOutcome::Cancelled;
+            return Err(ChannelStop::Cancelled);
         }
         assert!(
             !outputs.iter().enumerate().any(|(index, _)| {
@@ -157,39 +215,22 @@ fn inspect_with_boundary_hook(
                 defects.extend(stage_defects);
             }
             OperatorOutcome::Failed(error) => {
-                return InspectionCoreOutcome::Failed(InspectionError::OperatorExecutionFailed {
-                    stage_id: stage.stage_id().clone(),
-                    operator_id: stage.operator_id().clone(),
-                    code: error.code,
-                    diagnostic: error.diagnostic,
-                });
+                return Err(ChannelStop::Failed(
+                    InspectionError::OperatorExecutionFailed {
+                        channel_id: plan.channel_id().clone(),
+                        stage_id: stage.stage_id().clone(),
+                        operator_id: stage.operator_id().clone(),
+                        code: error.code,
+                        diagnostic: error.diagnostic,
+                    },
+                ));
             }
-            OperatorOutcome::Cancelled => return InspectionCoreOutcome::Cancelled,
+            OperatorOutcome::Cancelled => return Err(ChannelStop::Cancelled),
         }
     }
 
-    boundary_hook(CoreBoundary::BeforeDecision);
-
-    if cancellation.is_cancelled() {
-        return InspectionCoreOutcome::Cancelled;
-    }
-    let decision = match plan.decision_rule() {
-        ExecutableDecisionRule::AlwaysPass => InspectionDecision::Pass,
-        ExecutableDecisionRule::AlwaysFail => InspectionDecision::Fail,
-        ExecutableDecisionRule::Expression { executable, .. } => {
-            match evaluate(executable, &outputs) {
-                RuntimeValue::Bool(true) => InspectionDecision::Pass,
-                RuntimeValue::Bool(false) => InspectionDecision::Fail,
-                _ => panic!("validated decision expression root is not Bool"),
-            }
-        }
-    };
-    boundary_hook(CoreBoundary::BeforeCompleted);
-    if cancellation.is_cancelled() {
-        return InspectionCoreOutcome::Cancelled;
-    }
-    InspectionCoreOutcome::Completed(InspectionCoreOutput {
-        decision,
+    Ok(ChannelOutput {
+        channel_id: plan.channel_id().clone(),
         stage_outputs,
         measurements,
         defects,
@@ -209,13 +250,13 @@ enum RuntimeValue {
     String(String),
 }
 
-fn evaluate(expression: &ExecutableExpression, outputs: &[Arc<StageOutput>]) -> RuntimeValue {
+fn evaluate(expression: &ExecutableExpression, outputs: &[ChannelOutput]) -> RuntimeValue {
     evaluate_with_hook(expression, outputs, &mut |_| {})
 }
 
 fn evaluate_with_hook(
     expression: &ExecutableExpression,
-    outputs: &[Arc<StageOutput>],
+    outputs: &[ChannelOutput],
     hook: &mut impl FnMut(&ExecutableExpression),
 ) -> RuntimeValue {
     hook(expression);
@@ -256,11 +297,24 @@ fn literal(value: &ExecutableExpressionValue) -> RuntimeValue {
     }
 }
 
-fn decision_field(binding: &BoundDecisionField, outputs: &[Arc<StageOutput>]) -> RuntimeValue {
-    let output = outputs
+fn decision_field(binding: &BoundDecisionField, outputs: &[ChannelOutput]) -> RuntimeValue {
+    let channel = outputs
+        .get(binding.channel_index)
+        .expect("bound decision channel is missing at runtime");
+    assert_eq!(
+        channel.channel_id, binding.channel_id,
+        "bound decision channel changed"
+    );
+    let output = channel
+        .stage_outputs
         .get(binding.executable_stage_index)
         .expect("bound decision output is missing at runtime");
+    assert_eq!(
+        output.stage_id, binding.stage_id,
+        "bound decision stage changed"
+    );
     let field = output
+        .output
         .fields
         .iter()
         .find(|field| field.field_id == binding.output_field_id)

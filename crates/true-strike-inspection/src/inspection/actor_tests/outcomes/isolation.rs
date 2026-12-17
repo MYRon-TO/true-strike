@@ -40,8 +40,8 @@ async fn stale_output_deadlines_receipt_and_cancellation_are_isolated_from_next_
     let sessions = ModeSessionIdGenerator::new();
     let old_session = sessions.next();
     let old_request = request(old_session);
-    let stale_task_frame = Arc::clone(&old_request.frame);
-    let stale_task_plan = Arc::clone(&old_request.plan);
+    let stale_task_frame = old_request.frame_set.clone();
+    let stale_task_plan = old_request.plan.clone();
     let old_metadata = match handle.client.submit(old_request).await {
         SubmitInspectionResponse::Accepted(metadata) => metadata,
         other => panic!("unexpected response: {other:?}"),
@@ -57,7 +57,7 @@ async fn stale_output_deadlines_receipt_and_cancellation_are_isolated_from_next_
     stale_worker
         .submit(ExecuteInspection {
             metadata: old_metadata.clone(),
-            frame: stale_task_frame,
+            frame_set: stale_task_frame,
             plan: stale_task_plan,
             cancellation: stale_observer,
         })
