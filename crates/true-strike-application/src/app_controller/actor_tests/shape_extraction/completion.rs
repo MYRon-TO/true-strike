@@ -21,13 +21,23 @@ fn guarded_completion(
     let response = super::driver::shape_completion_response(
         ApplicationLifecycle::Running,
         state,
-        ExtractionOutcome::Completed(extraction()),
         session,
         version,
-        stage,
-        roi(),
-        preprocessing(),
-        source,
+        &main_channel(),
+        stage.as_ref(),
+        &crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
+        || {
+            super::driver::shape_response(
+                ExtractionOutcome::Completed(extraction()),
+                session,
+                version,
+                main_channel(),
+                stage.clone(),
+                roi(),
+                preprocessing(),
+                source,
+            )
+        },
     );
     (response, weak)
 }
@@ -77,7 +87,7 @@ fn completion_revalidation_is_ordered_and_releases_rejected_resources() {
     let AppState::EditMode(edit) = &mut changed else {
         unreachable!()
     };
-    edit.draft_config.stages[0].operator_id =
+    edit.draft_config.channels[0].stages[0].operator_id =
         crate::domain::id::OperatorId::new("changed").unwrap();
     let (response, weak) = guarded_completion(&changed, accepted_session, 4, Some(stage));
     assert!(

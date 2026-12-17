@@ -4,7 +4,7 @@ use super::authoring::{AuthoringToken, ColorTargetCandidate, ShapeTemplateCandid
 use crate::{
     domain::{
         geometry::NormalizedRoi,
-        id::{OperatorId, StageId},
+        id::{ChannelId, OperatorId, StageId},
     },
     scheme::{DecisionRule, DraftMutation, InspectionSchemeConfig, StageConfig},
 };
@@ -86,6 +86,20 @@ pub enum EditorValues {
 #[derive(Clone, Debug, PartialEq)]
 pub enum EditRequest {
     SetName(String),
+    InsertChannel {
+        channel_id: ChannelId,
+        display_name: String,
+        before_channel_id: Option<ChannelId>,
+    },
+    RemoveChannel(ChannelId),
+    MoveChannel {
+        channel_id: ChannelId,
+        before_channel_id: Option<ChannelId>,
+    },
+    SetChannelDisplayName {
+        channel_id: ChannelId,
+        display_name: String,
+    },
     SetStageDisplayName {
         stage_id: StageId,
         display_name: String,
@@ -105,6 +119,7 @@ pub enum EditRequest {
         values: ColorEditorValues,
     },
     InsertColor {
+        channel_id: ChannelId,
         operator_id: OperatorId,
         stage_id: StageId,
         display_name: String,
@@ -116,9 +131,11 @@ pub enum EditRequest {
         values: ShapeEditorValues,
     },
     ConfirmColor {
+        channel_id: ChannelId,
         token: AuthoringToken,
     },
     ConfirmShape {
+        channel_id: ChannelId,
         token: AuthoringToken,
         stage_id: StageId,
         display_name: String,
@@ -144,16 +161,20 @@ impl StoredCandidate {
 
 /// One registered confirmation authority; the returned token owns its resource lease.
 #[derive(Default)]
-pub(crate) struct CandidateStore(std::sync::Weak<StoredCandidate>);
+pub(crate) struct CandidateStore {
+    payload: std::sync::Weak<StoredCandidate>,
+    pub(crate) new_color: bool,
+}
 impl CandidateStore {
-    pub(crate) fn register(&mut self, token: &AuthoringToken) {
-        self.0 = token.weak_payload();
+    pub(crate) fn register(&mut self, token: &AuthoringToken, new_color: bool) {
+        self.new_color = new_color;
+        self.payload = token.weak_payload();
     }
     pub(crate) fn current(&self) -> Option<std::sync::Arc<StoredCandidate>> {
-        self.0.upgrade()
+        self.payload.upgrade()
     }
     pub(crate) fn clear(&mut self) {
-        self.0 = std::sync::Weak::new();
+        *self = Self::default();
     }
     pub(crate) fn cancel(&mut self, token: &AuthoringToken) -> bool {
         let matches = self
@@ -212,6 +233,7 @@ mod tests {
             AuthoringToken::new(
                 ModeSessionIdGenerator::new().next(),
                 4,
+                crate::domain::id::ChannelId::new("main").unwrap(),
                 frame.frame_id(),
                 OperatorId::new("operator").unwrap(),
                 Some(StageId::new("stage").unwrap()),
@@ -238,7 +260,7 @@ mod tests {
         let candidate = candidate();
         let frame = Arc::downgrade(candidate.source_frame());
         let mut store = CandidateStore::default();
-        store.register(candidate.token());
+        store.register(candidate.token(), false);
         let token = candidate.token().clone();
         drop(candidate);
         assert!(frame.upgrade().is_some());
@@ -252,7 +274,7 @@ mod tests {
     fn confirmation_payload_is_not_the_mutable_preview_copy() {
         let mut candidate = candidate();
         let mut store = CandidateStore::default();
-        store.register(candidate.token());
+        store.register(candidate.token(), false);
         candidate.target_h_deg = 240.0;
         candidate.source_roi.width = 0.5;
         let payload = store.current().unwrap();
@@ -269,8 +291,8 @@ mod tests {
         let first = candidate();
         let second = candidate();
         let mut store = CandidateStore::default();
-        store.register(first.token());
-        store.register(second.token());
+        store.register(first.token(), false);
+        store.register(second.token(), false);
         assert!(!store.cancel(first.token()));
         assert!(store.current().is_some());
         assert!(store.cancel(second.token()));

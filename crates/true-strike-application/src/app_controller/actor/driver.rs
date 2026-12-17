@@ -4,8 +4,8 @@ use super::*;
 
 use super::super::message::AppCommandKind;
 use super::super::state::{EditMode, Home, ProductionMode};
+use super::sessions::prepare_production_mode;
 use super::shutdown::run_shutdown;
-use crate::camera::message::OpenCameraResponse;
 use crate::domain::id::CommandSeqGenerator;
 use tracing::info;
 
@@ -17,6 +17,81 @@ use driver_responses::increment_version;
 #[cfg(test)]
 #[allow(unused_imports)]
 pub(super) use driver_responses::{shape_completion_response, shape_response};
+
+fn save_versions(revision: u64, draft_version: u64) -> impl FnOnce() -> (u64, u64) {
+    move || {
+        (
+            increment_version(revision, "scheme revision exhausted"),
+            increment_version(draft_version, "draft_version exhausted"),
+        )
+    }
+}
+
+#[derive(Debug)]
+enum PinError {
+    Unavailable(CameraUnavailable),
+    NoFrame(ChannelId),
+}
+
+fn prepare_inspection(
+    sessions: &Sessions,
+    status: &watch::Sender<CameraStatus>,
+    mode_session_id: crate::domain::id::ModeSessionId,
+    inspection_kind: InspectionKind,
+    plan: InspectionTaskPlan,
+) -> Result<SubmitInspection, PinError> {
+    let scope = match &plan {
+        InspectionTaskPlan::Channel(channel) => {
+            InspectionScope::Channel(channel.channel_id().clone())
+        }
+        InspectionTaskPlan::Workpiece(_) => InspectionScope::Workpiece,
+    };
+    let frame_set = pin_frames(
+        plan.channels().iter().map(|channel| channel.channel_id()),
+        |id| {
+            sessions.reader(id).ok_or_else(|| {
+                // Retirement removes the reader but retains the interruption in this mode.
+                use crate::camera::CameraStopReason::CaptureInterrupted;
+                match status.borrow().get(id) {
+                    Some(
+                        CameraActorProjection::Stopping(CaptureInterrupted)
+                        | CameraActorProjection::Stopped(CaptureInterrupted),
+                    ) => CameraUnavailableReason::CaptureInterrupted,
+                    _ => CameraUnavailableReason::NotOpened,
+                }
+            })
+        },
+    )?;
+    Ok(SubmitInspection {
+        mode_session_id,
+        inspection_kind,
+        scope,
+        frame_set,
+        plan,
+    })
+}
+
+fn pin_frames<'a, 'r>(
+    channels: impl Iterator<Item = &'a ChannelId>,
+    mut reader: impl FnMut(&ChannelId) -> Result<&'r LatestFrameReader, CameraUnavailableReason>,
+) -> Result<crate::domain::frame::FrameSet, PinError> {
+    let mut frames = Vec::new();
+    for id in channels {
+        let unavailable = |reason| {
+            PinError::Unavailable(CameraUnavailable {
+                channel_id: id.clone(),
+                reason,
+            })
+        };
+        let frame = reader(id)
+            .map_err(unavailable)?
+            .try_latest()
+            .map_err(|_| unavailable(CameraUnavailableReason::CaptureInterrupted))?
+            .ok_or_else(|| PinError::NoFrame(id.clone()))?;
+        frames.push((id.clone(), frame));
+    }
+    Ok(crate::domain::frame::FrameSet::new(frames).expect("duplicate channel in validated plan"))
+}
 
 fn shape_failure_response(
     error: crate::application::authoring::ShapeExtractionFailure,
@@ -51,21 +126,85 @@ fn shape_failure_response(
     }
 }
 
+fn stage_channel<'a>(
+    edit: &'a EditMode,
+    stage_id: &crate::domain::id::StageId,
+) -> Option<&'a ChannelId> {
+    edit.draft_config
+        .channels
+        .iter()
+        .find(|channel| {
+            channel
+                .stages
+                .iter()
+                .any(|stage| &stage.stage_id == stage_id)
+        })
+        .map(|channel| &channel.channel_id)
+}
+
+#[allow(clippy::result_large_err)]
+fn prepare_color_request(
+    authoring: &dyn AuthoringService,
+    edit: &EditMode,
+    source: &ColorExtractionSource,
+    latest_frame: &crate::frame_store::ChannelFrameReader,
+) -> Result<
+    (
+        AuthoringContext,
+        crate::application::authoring::PreparedColorAuthoring,
+    ),
+    ExtractColorTargetResponse,
+> {
+    let channel_id = match source {
+        ColorExtractionSource::ExistingStage { stage_id } => stage_channel(edit, stage_id)
+            .ok_or_else(|| ExtractColorTargetResponse::StageNotFound(stage_id.clone()))?,
+        ColorExtractionSource::NewStage { channel_id, .. } => channel_id,
+    };
+    let prepared = match authoring.prepare_color(&edit.draft_config, source) {
+        Ok(prepared) => prepared,
+        Err(crate::application::authoring::AuthoringPreparationFailure::OperatorMismatch {
+            stage_id,
+            actual_operator_id,
+        }) => {
+            return Err(ExtractColorTargetResponse::OperatorMismatch {
+                stage_id,
+                actual_operator_id,
+            });
+        }
+        Err(error) => panic!("color preparation returned unrelated error: {error:?}"),
+    };
+    let frame = latest_frame
+        .latest(channel_id)
+        .ok_or(ExtractColorTargetResponse::NoFrame)?;
+    Ok((
+        AuthoringContext {
+            channel_id: channel_id.clone(),
+            mode_session_id: edit.mode_session_id,
+            draft_version: edit.draft_version,
+            frame,
+        },
+        prepared,
+    ))
+}
+
 #[allow(clippy::result_large_err)]
 fn prepare_shape_request(
     authoring: &dyn AuthoringService,
     edit: &EditMode,
     source: &ShapeExtractionSource,
-    latest_frame: &LatestFrameReader,
+    latest_frame: &crate::frame_store::ChannelFrameReader,
 ) -> Result<
     (
-        crate::domain::id::ModeSessionId,
-        u64,
+        AuthoringContext,
         crate::application::authoring::PreparedShapeAuthoring,
-        Arc<crate::domain::frame::Frame>,
     ),
     ExtractShapeTemplateResponse,
 > {
+    let channel_id = match source {
+        ShapeExtractionSource::ExistingStage { stage_id, .. } => stage_channel(edit, stage_id)
+            .ok_or_else(|| ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()))?,
+        ShapeExtractionSource::NewStage { channel_id, .. } => channel_id,
+    };
     let prepared = match authoring.prepare_shape(&edit.draft_config, source) {
         Ok(prepared) => prepared,
         Err(crate::application::authoring::AuthoringPreparationFailure::OperatorMismatch {
@@ -84,64 +223,25 @@ fn prepare_shape_request(
             return Err(ExtractShapeTemplateResponse::InvalidThresholds);
         }
     };
-    latest_frame
-        .latest()
-        .map(|frame| (edit.mode_session_id, edit.draft_version, prepared, frame))
-        .ok_or(ExtractShapeTemplateResponse::NoFrame)
-}
-
-async fn open_camera_session(
-    camera: CameraSessionDependencies,
-    device_id: String,
-) -> Result<ActiveCameraSession, ModePreparationError> {
-    camera.store.clear();
-    let session = camera.spawn();
-    match session.client.open(device_id).await {
-        OpenCameraResponse::CameraCapturing => Ok(session),
-        OpenCameraResponse::CameraOpenFailed(error) => {
-            session
-                .completion
-                .await
-                .expect("failed camera actor panicked or was cancelled");
-            camera.store.clear();
-            Err(ModePreparationError::Camera(error))
-        }
-    }
-}
-
-async fn prepare_edit_mode(
-    manager: SchemeManager,
-    camera: CameraSessionDependencies,
-    path: PathBuf,
-    device_id: String,
-) -> Result<PreparedEditMode, ModePreparationError> {
-    let loaded = manager
-        .load_for_edit(path)
-        .await
-        .map_err(ModePreparationError::Scheme)?;
-    let camera = open_camera_session(camera, device_id).await?;
-    Ok(PreparedEditMode { loaded, camera })
-}
-
-async fn prepare_production_mode(
-    manager: SchemeManager,
-    camera: CameraSessionDependencies,
-    path: PathBuf,
-    device_id: String,
-) -> Result<PreparedProductionMode, ModePreparationError> {
-    let loaded = manager
-        .load_for_production(path)
-        .await
-        .map_err(ModePreparationError::Scheme)?;
-    let camera = open_camera_session(camera, device_id).await?;
-    Ok(PreparedProductionMode { loaded, camera })
+    let frame = latest_frame
+        .latest(channel_id)
+        .ok_or(ExtractShapeTemplateResponse::NoFrame)?;
+    Ok((
+        AuthoringContext {
+            channel_id: channel_id.clone(),
+            mode_session_id: edit.mode_session_id,
+            draft_version: edit.draft_version,
+            frame,
+        },
+        prepared,
+    ))
 }
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_driver(
     camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
-    latest_frame: LatestFrameReader,
+    mut store: ChannelFrameStore,
     inspection: Arc<dyn InspectionCommands>,
     authoring: Arc<dyn AuthoringService>,
     presentation_registry: Arc<crate::application::presentation::OperatorPresentationRegistry>,
@@ -153,21 +253,20 @@ pub(super) async fn run_driver(
     shutdown: Option<AppControllerShutdownDependencies>,
 ) {
     let mut shutdown = shutdown;
-    let mut active_camera_session: Option<ActiveCameraSession> = None;
+    let mut sessions = Sessions::default();
+    let latest_frame = store.reader();
 
     // Home and Running become valid together; no AppState exists before this boundary.
     let lifecycle = ApplicationLifecycle::Running;
     let mut app_state = AppState::Home(Home);
-    let (inactive_camera_projection, mut camera_projection) =
-        watch::channel(CameraActorProjection::NotStarted);
-    let mut camera_projection_open = true;
+    let (status, mut camera_projection) = watch::channel(CameraStatus::new());
     let mut command_status = CommandStatus::Idle;
     publish(
         &snapshots,
         &presentation_registry,
         lifecycle,
         &app_state,
-        *camera_projection.borrow_and_update(),
+        camera_projection.borrow_and_update().clone(),
         &inspection_projection.borrow_and_update(),
         command_status,
     );
@@ -183,12 +282,25 @@ pub(super) async fn run_driver(
     let mut authoring_candidate = crate::application::editing::CandidateStore::default();
     loop {
         tokio::select! {
+            () = sessions.event(&mut store, &status) => {
+                if let Some(PendingCommand::RemoveChannel { change, .. }) = &pending_command
+                    && let Some(id) = &change.removed
+                    && !sessions.retiring(id) {
+                    status.send_modify(|map| { map.remove(id); });
+                    let Some(PendingCommand::RemoveChannel { change, respond, .. }) = pending_command.take() else { unreachable!() };
+                    let response = change.commit(&mut app_state, &mut authoring_candidate);
+                    finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                    respond.send(response).expect("draft requester dropped response");
+                    continue;
+                }
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow_and_update().clone(), &inspection_projection.borrow(), command_status);
+            }
             command = commands.recv(), if pending_command.is_none() => {
                 let command = command.expect("app controller command mailbox closed unexpectedly");
                 if let Command::Shutdown(respond) = command {
                     let dependencies = shutdown.take().expect("app controller has no formal shutdown ownership");
                     run_shutdown(
-                        active_camera_session.take(),
+                        sessions, store, status,
                         commands,
                         camera_projection,
                         inspection_projection,
@@ -202,7 +314,7 @@ pub(super) async fn run_driver(
                 }
                 let (operation, command_seq) = (operation(&command), command_sequences.next());
                 command_status = CommandStatus::Executing { command_seq, operation };
-                publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
                 match command {
                     Command::ConfirmColorForInsert { request, respond } => {
@@ -210,20 +322,69 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ConfirmColorForInsert requester dropped response");
                     }
-                    Command::EditDraft { expected_draft_version, request, respond } => {
-                        let response = super::editing::edit_draft(&mut app_state, expected_draft_version, &request, &mut authoring_candidate, &presentation_registry, &scheme_manager);
+                    Command::ModifyDraft { expected_draft_version, input, respond } => {
+                        let change = super::editing::prepare_change(&app_state, expected_draft_version, input, &authoring_candidate, &presentation_registry, &scheme_manager);
+                        let response = match change {
+                            Ok(change) => {
+                                if let Some(id) = &change.removed {
+                                    sessions.remove_channel(id, &mut store, &status);
+                                    if sessions.retiring(id) {
+                                        pending_command = Some(PendingCommand::RemoveChannel { command_seq, respond, change });
+                                        continue;
+                                    }
+                                    status.send_modify(|map| { map.remove(id); });
+                                }
+                                change.commit(&mut app_state, &mut authoring_candidate)
+                            }
+                            Err(error) => error,
+                        };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                        respond.send(response).expect("EditDraft requester dropped response");
+                        respond.send(response).expect("draft requester dropped response");
                     }
                     Command::CancelAuthoring { request, respond } => {
                         let cancelled = authoring_candidate.cancel(request.token());
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(cancelled).expect("CancelAuthoring requester dropped response");
                     }
-                    Command::EnumerateCameraDevices(respond) => {
+                    Command::ListSchemeChannels { path, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                            respond.send(EnumerateCameraDevicesResponse::InvalidMode(invalid_mode(AppCommandKind::EnumerateCameraDevices, app_state.mode(), AppMode::Home))).expect("EnumerateCameraDevices requester dropped response");
+                            respond.send(ListSchemeChannelsResponse::InvalidMode(invalid_mode(AppCommandKind::ListSchemeChannels, app_state.mode(), AppMode::Home))).expect("ListSchemeChannels requester dropped response");
+                        } else {
+                            pending_command = Some(PendingCommand::ListSchemeChannels { command_seq, respond });
+                            let manager = scheme_manager.clone();
+                            scheme_task = Some(tokio::spawn(async move {
+                                InternalMessage::ChannelsListed { command_seq, result: manager.list_scheme_channels(path).await }
+                            }));
+                        }
+                    }
+                    Command::OpenEditChannels { bindings, respond } => {
+                        if let AppState::EditMode(edit) = &app_state {
+                            let ids: Vec<_> = edit.draft_config.channels.iter().map(|c| c.channel_id.clone()).collect();
+                            let active = sessions.bindings(&mut store, &status);
+                            match validate_bindings(&ids, &bindings, BindingScope::Edit { active: &active }) {
+                                Ok(selected) => {
+                                    let channel_ids = ids.into_iter().filter(|id| bindings.iter().any(|b| &b.channel_id == id)).collect();
+                                    pending_command = Some(PendingCommand::OpenEditChannels { command_seq, respond, channel_ids });
+                                    let camera = camera.clone();
+                                    scheme_task = Some(tokio::spawn(async move {
+                                        InternalMessage::EditOpened { command_seq, result: OpenBatch::open(camera, selected.to_open, selected.reused).await }
+                                    }));
+                                }
+                                Err(error) => {
+                                    finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                                    respond.send(OpenEditChannelsResponse::BindingInvalid(error)).expect("OpenEditChannels requester dropped response");
+                                }
+                            }
+                        } else {
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(OpenEditChannelsResponse::InvalidMode(invalid_mode(AppCommandKind::OpenEditChannels, app_state.mode(), AppMode::EditMode))).expect("OpenEditChannels requester dropped response");
+                        }
+                    }
+                    Command::EnumerateCameraDevices(respond) => {
+                        if app_state.mode() == AppMode::ProductionMode {
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnumerateCameraDevicesResponse::InvalidMode(InvalidMode { command: AppCommandKind::EnumerateCameraDevices, actual: app_state.mode(), expected: &[AppMode::Home, AppMode::EditMode] })).expect("EnumerateCameraDevices requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::Enumerate { command_seq, respond });
                             let factory = Arc::clone(&camera.factory);
@@ -232,23 +393,22 @@ pub(super) async fn run_driver(
                             }));
                         }
                     }
-                    Command::EnterEditMode { path, camera_device_id, respond } => {
+                    Command::EnterEditMode { path, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterEditModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterEditMode, app_state.mode(), AppMode::Home))).expect("EnterEditMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterEdit { command_seq, respond });
                             let manager = scheme_manager.clone();
-                            let camera = camera.clone();
                             scheme_task = Some(tokio::spawn(async move {
                                 InternalMessage::EditPrepared {
                                     command_seq,
-                                    result: prepare_edit_mode(manager, camera, path, camera_device_id).await,
+                                    result: manager.load_for_edit(path).await,
                                 }
                             }));
                         }
                     }
-                    Command::EnterProductionMode { path, camera_device_id, respond } => {
+                    Command::EnterProductionMode { path, bindings, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
@@ -259,33 +419,10 @@ pub(super) async fn run_driver(
                             scheme_task = Some(tokio::spawn(async move {
                                 InternalMessage::ProductionPrepared {
                                     command_seq,
-                                    result: prepare_production_mode(manager, camera, path, camera_device_id).await,
+                                    result: prepare_production_mode(manager, camera, path, bindings).await,
                                 }
                             }));
                         }
-                    }
-                    Command::ModifyDraft { expected_draft_version, mutation, respond } => {
-                        let response = if let AppState::EditMode(edit) = &mut app_state {
-                            if expected_draft_version != edit.draft_version {
-                                ModifyDraftResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version }
-                            } else {
-                                match scheme_manager.apply_mutation(&edit.draft_config, mutation) {
-                                    Ok(candidate) => {
-                                        let version = increment_version(edit.draft_version, "draft_version exhausted");
-                                        edit.draft_config = candidate;
-                                        edit.draft_version = version;
-                                        authoring_candidate.clear();
-                                        ModifyDraftResponse::DraftModified(version)
-                                    }
-                                    Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ModifyDraftResponse::ConfigInvalid { location, code, diagnostic },
-                                    Err(error) => panic!("mutation returned unrelated error: {error:?}"),
-                                }
-                            }
-                        } else {
-                            ModifyDraftResponse::InvalidMode(invalid_mode(AppCommandKind::ModifyDraft, app_state.mode(), AppMode::EditMode))
-                        };
-                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                        respond.send(response).expect("ModifyDraft requester dropped response");
                     }
                     Command::ExtractColorTarget { expected_draft_version, source, respond } => {
                         authoring_candidate.clear();
@@ -294,39 +431,20 @@ pub(super) async fn run_driver(
                         } else if let AppState::EditMode(edit) = &app_state {
                             if expected_draft_version != edit.draft_version {
                                 Err(ExtractColorTargetResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version })
-                            } else if let ColorExtractionSource::ExistingStage { stage_id } = &source {
-                                if !edit.draft_config.stages.iter().any(|stage| stage.stage_id == *stage_id) {
-                                    Err(ExtractColorTargetResponse::StageNotFound(stage_id.clone()))
-                                } else {
-                                    match authoring.prepare_color(&edit.draft_config, &source) {
-                                        Err(crate::application::authoring::AuthoringPreparationFailure::OperatorMismatch { stage_id, actual_operator_id }) => Err(ExtractColorTargetResponse::OperatorMismatch { stage_id, actual_operator_id }),
-                                        Err(error) => panic!("color preparation returned unrelated error: {error:?}"),
-                                        Ok(prepared) => match latest_frame.latest() {
-                                            Some(frame) => Ok((edit.mode_session_id, edit.draft_version, prepared, frame)),
-                                            None => Err(ExtractColorTargetResponse::NoFrame),
-                                        },
-                                    }
-                                }
                             } else {
-                                match authoring.prepare_color(&edit.draft_config, &source) {
-                                    Err(error) => panic!("new-stage color preparation failed: {error:?}"),
-                                    Ok(prepared) => match latest_frame.latest() {
-                                        Some(frame) => Ok((edit.mode_session_id, edit.draft_version, prepared, frame)),
-                                        None => Err(ExtractColorTargetResponse::NoFrame),
-                                    },
-                                }
+                                prepare_color_request(&*authoring, edit, &source, &latest_frame)
                             }
                         } else {
                             Err(ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode)))
                         };
                         match guarded {
                             Err(response) => { finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractColorTarget requester dropped response"); }
-                            Ok((mode_session_id, draft_version, prepared, frame)) => {
+                            Ok((context, prepared)) => {
                                 let existing_stage_id = prepared.existing_stage_id.clone();
                                 let expected_operator_id = prepared.expected_operator_id.clone();
-                                pending_command = Some(PendingCommand::ExtractColor { command_seq, respond, mode_session_id, draft_version, existing_stage_id, expected_operator_id });
+                                pending_command = Some(PendingCommand::ExtractColor { command_seq, respond, channel_id: context.channel_id.clone(), mode_session_id: context.mode_session_id, draft_version: context.draft_version, existing_stage_id, expected_operator_id });
                                 let authoring = Arc::clone(&authoring);
-                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ColorTargetExtracted { command_seq, result: authoring.extract_color(AuthoringContext { mode_session_id, draft_version, frame }, prepared) }));
+                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ColorTargetExtracted { command_seq, result: authoring.extract_color(context, prepared) }));
                             }
                         }
                     }
@@ -337,12 +455,6 @@ pub(super) async fn run_driver(
                         } else if let AppState::EditMode(edit) = &app_state {
                             if expected_draft_version != edit.draft_version {
                                 Err(ExtractShapeTemplateResponse::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version })
-                            } else if let ShapeExtractionSource::ExistingStage { stage_id, .. } = &source {
-                                if !edit.draft_config.stages.iter().any(|stage| stage.stage_id == *stage_id) {
-                                    Err(ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()))
-                                } else {
-                                    prepare_shape_request(&*authoring, edit, &source, &latest_frame)
-                                }
                             } else {
                                 prepare_shape_request(&*authoring, edit, &source, &latest_frame)
                             }
@@ -351,12 +463,12 @@ pub(super) async fn run_driver(
                         };
                         match guarded {
                             Err(response) => { finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status); respond.send(response).expect("ExtractShapeTemplate requester dropped response"); }
-                            Ok((mode_session_id, draft_version, prepared, frame)) => {
+                            Ok((context, prepared)) => {
                                 let source_stage_id = prepared.source_stage_id.clone();
                                 let expected_operator_id = prepared.expected_operator_id.clone();
-                                pending_command = Some(PendingCommand::ExtractShape { command_seq, respond, mode_session_id, draft_version, source_stage_id, expected_operator_id });
+                                pending_command = Some(PendingCommand::ExtractShape { command_seq, respond, channel_id: context.channel_id.clone(), mode_session_id: context.mode_session_id, draft_version: context.draft_version, source_stage_id, expected_operator_id });
                                 let authoring = Arc::clone(&authoring);
-                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ShapeTemplateExtracted { command_seq, result: authoring.extract_shape(AuthoringContext { mode_session_id, draft_version, frame }, prepared) }));
+                                scheme_task = Some(tokio::task::spawn_blocking(move || InternalMessage::ShapeTemplateExtracted { command_seq, result: authoring.extract_shape(context, prepared) }));
                             }
                         }
                     }
@@ -375,29 +487,27 @@ pub(super) async fn run_driver(
                     }
                     Command::SaveDraft(respond) => {
                         if let AppState::EditMode(edit) = &app_state {
-                            let revision = increment_version(edit.draft_config.revision, "scheme revision exhausted");
-                            let draft_version = increment_version(edit.draft_version, "draft_version exhausted");
-                            let mut saved_config = edit.draft_config.clone();
-                            saved_config.revision = revision;
+                            let config = edit.draft_config.clone();
+                            let next_versions = save_versions(config.revision, edit.draft_version);
                             let path = edit.config_path.clone();
-                            pending_command = Some(PendingCommand::Save { command_seq, respond, saved_config: saved_config.clone(), draft_version });
+                            pending_command = Some(PendingCommand::Save { command_seq, respond });
                             let manager = scheme_manager.clone();
                             scheme_task = Some(tokio::spawn(async move {
-                                InternalMessage::DraftSaved { command_seq, result: manager.save_draft(path, saved_config).await }
+                                InternalMessage::DraftSaved { command_seq, result: manager.save_draft(path, config, next_versions).await }
                             }));
                         } else {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(SaveDraftResponse::InvalidMode(invalid_mode(AppCommandKind::SaveDraft, app_state.mode(), AppMode::EditMode))).expect("SaveDraft requester dropped response");
                         }
                     }
-                    Command::StartTestInspection(respond) => {
+                    Command::StartTestInspection(scope, respond) => {
                         if let AppState::EditMode(edit) = &app_state {
                             let mode_session_id = edit.mode_session_id;
                             let config = edit.draft_config.clone();
                             pending_command = Some(PendingCommand::Test { command_seq, respond, mode_session_id });
                             let manager = scheme_manager.clone();
                             scheme_task = Some(tokio::spawn(async move {
-                                InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config).await }
+                                InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config, scope).await }
                             }));
                         } else {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -407,13 +517,15 @@ pub(super) async fn run_driver(
                     Command::StartProductionInspection(respond) => {
                         let result = if let AppState::ProductionMode(production) = &app_state {
                             let mode_session_id = production.mode_session_id;
-                            let plan = Arc::clone(&production.production_plan);
-                            if let Some(frame) = latest_frame.latest() {
-                                match inspection.submit(SubmitInspection { mode_session_id, inspection_kind: InspectionKind::Production, frame, plan }).await {
+                            let plan = InspectionTaskPlan::Workpiece(Arc::clone(&production.production_plan));
+                            match prepare_inspection(&sessions, &status, mode_session_id, InspectionKind::Production, plan) {
+                                Err(PinError::Unavailable(error)) => StartProductionInspectionResponse::CameraUnavailable(error),
+                                Err(PinError::NoFrame(id)) => StartProductionInspectionResponse::NoFrame(id),
+                                Ok(request) => match inspection.submit(request).await {
                                     SubmitInspectionResponse::Accepted(metadata) => StartProductionInspectionResponse::InspectionAccepted(metadata),
                                     SubmitInspectionResponse::Busy(metadata) => StartProductionInspectionResponse::Busy(metadata),
                                 }
-                            } else { StartProductionInspectionResponse::NoFrame }
+                            }
                         } else {
                             StartProductionInspectionResponse::InvalidMode(invalid_mode(AppCommandKind::StartProductionInspection, app_state.mode(), AppMode::ProductionMode))
                         };
@@ -423,31 +535,19 @@ pub(super) async fn run_driver(
                     Command::ReturnHome(respond) => {
                         authoring_candidate.clear();
                         if let Some(mode_session_id) = app_state.mode_session_id() {
-                            let camera_session = active_camera_session
-                                .take()
-                                .expect("active mode has no camera session");
+                            let mut closing = std::mem::take(&mut sessions);
+                            let status = status.clone();
                             pending_command = Some(PendingCommand::ReturnHome {
                                 command_seq,
                                 respond,
                                 mode_session_id,
                             });
                             scheme_task = Some(tokio::spawn(async move {
-                                let camera_client = camera_session.client.clone();
-                                assert_eq!(
-                                    camera_client.stop().await,
-                                    crate::camera::message::StopCameraResponse::CameraStopped
-                                );
-                                camera_session
-                                    .shutdown
-                                    .finish(camera_session.completion)
-                                    .await;
+                                closing.stop_all(status).await;
+                                closing.finish().await;
                                 InternalMessage::CameraSessionStopped { command_seq }
                             }));
                         } else {
-                            assert!(
-                                active_camera_session.is_none(),
-                                "Home unexpectedly retained an active camera session"
-                            );
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                         }
@@ -469,38 +569,70 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnumerateCameraDevices requester dropped response");
                     }
+                    (PendingCommand::ListSchemeChannels { respond, .. }, InternalMessage::ChannelsListed { result, .. }) => {
+                        let response = match result {
+                            Ok(channels) => ListSchemeChannelsResponse::SchemeChannels(channels),
+                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => ListSchemeChannelsResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => ListSchemeChannelsResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(error) => panic!("channel query returned unrelated error: {error:?}"),
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ListSchemeChannels requester dropped response");
+                    }
                     (PendingCommand::EnterEdit { respond, .. }, InternalMessage::EditPrepared { result, .. }) => {
                         let response = match result {
-                            Ok(prepared) => {
-                                assert!(active_camera_session.is_none(), "Home unexpectedly retained an active camera session");
+                            Ok(loaded) => {
                                 let id = mode_sessions.next();
-                                app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: prepared.loaded.config_path, draft_config: prepared.loaded.config, draft_version: 0, presentation: None });
-                                camera_projection = prepared.camera.client.projection();
-                                active_camera_session = Some(prepared.camera);
+                                app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: loaded.config_path, draft_config: loaded.config, draft_version: 0, presentation: None });
                                 EnterEditModeResponse::EnteredEditMode(id)
                             }
-                            Err(ModePreparationError::Scheme(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic })) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
-                            Err(ModePreparationError::Scheme(AppCommandError::ConfigInvalid { location, code, diagnostic })) => EnterEditModeResponse::ConfigInvalid { location, code, diagnostic },
-                            Err(ModePreparationError::Scheme(error)) => panic!("edit load returned unrelated error: {error:?}"),
-                            Err(ModePreparationError::Camera(error)) => EnterEditModeResponse::CameraOpenFailed(error),
+                            Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
+                            Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => EnterEditModeResponse::ConfigInvalid { location, code, diagnostic },
+                            Err(error) => panic!("edit load returned unrelated error: {error:?}"),
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterEditMode requester dropped response");
                     }
-                    (PendingCommand::EnterProduction { respond, .. }, InternalMessage::ProductionPrepared { result, .. }) => {
+                    (PendingCommand::OpenEditChannels { respond, command_seq, channel_ids }, InternalMessage::EditOpened { result, .. }) => {
                         let response = match result {
-                            Ok(prepared) => {
-                                assert!(active_camera_session.is_none(), "Home unexpectedly retained an active camera session");
+                            Ok(batch) => {
+                                if let Some(error) = sessions.interrupted(&batch) {
+                                    pending_command = Some(PendingCommand::OpenEditChannels { command_seq, respond, channel_ids });
+                                    scheme_task = Some(tokio::spawn(async move {
+                                        batch.rollback().await;
+                                        InternalMessage::EditOpened { command_seq, result: Err(error) }
+                                    }));
+                                    continue;
+                                }
+                                sessions.commit(batch, &mut store, &status);
+                                OpenEditChannelsResponse::ChannelsOpened(channel_ids)
+                            }
+                            Err(error) => OpenEditChannelsResponse::CameraUnavailable(error),
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("OpenEditChannels requester dropped response");
+                    }
+                    (PendingCommand::EnterProduction { respond, command_seq }, InternalMessage::ProductionPrepared { result, .. }) => {
+                        let response = match result {
+                            Ok((loaded, batch)) => {
+                                if let Some(error) = sessions.interrupted(&batch) {
+                                    pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
+                                    scheme_task = Some(tokio::spawn(async move {
+                                        batch.rollback().await;
+                                        InternalMessage::ProductionPrepared { command_seq, result: Err(ModePreparationError::Camera(error)) }
+                                    }));
+                                    continue;
+                                }
                                 let id = mode_sessions.next();
-                                app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: prepared.loaded.config_path, loaded_config: prepared.loaded.config, production_plan: prepared.loaded.plan, presentation: None });
-                                camera_projection = prepared.camera.client.projection();
-                                active_camera_session = Some(prepared.camera);
+                                app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, presentation: None });
+                                sessions.commit(batch, &mut store, &status);
                                 EnterProductionModeResponse::EnteredProductionMode(id)
                             }
                             Err(ModePreparationError::Scheme(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic })) => EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
                             Err(ModePreparationError::Scheme(AppCommandError::ConfigInvalid { location, code, diagnostic })) => EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic },
                             Err(ModePreparationError::Scheme(error)) => panic!("production load returned unrelated error: {error:?}"),
-                            Err(ModePreparationError::Camera(error)) => EnterProductionModeResponse::CameraOpenFailed(error),
+                            Err(ModePreparationError::Binding(error)) => EnterProductionModeResponse::BindingInvalid(error),
+                            Err(ModePreparationError::Camera(error)) => EnterProductionModeResponse::CameraUnavailable(error),
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterProductionMode requester dropped response");
@@ -510,9 +642,19 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ValidateDraft requester dropped response");
                     }
-                    (PendingCommand::Save { respond, saved_config, draft_version, .. }, InternalMessage::DraftSaved { result, .. }) => {
+                    (PendingCommand::Save { respond, .. }, InternalMessage::DraftSaved { result, .. }) => {
                         let response = match result {
-                            Ok(()) => { authoring_candidate.clear(); let AppState::EditMode(edit) = &mut app_state else { panic!("save completion outside EditMode") }; edit.draft_config = saved_config; edit.draft_version = draft_version; SaveDraftResponse::DraftSaved { scheme_id: edit.draft_config.scheme_id.clone(), revision: edit.draft_config.revision, draft_version } }
+                            Ok((saved_config, draft_version)) => {
+                                let AppState::EditMode(edit) = &mut app_state else { panic!("save completion outside EditMode") };
+                                authoring_candidate.clear();
+                                edit.draft_config = saved_config;
+                                edit.draft_version = draft_version;
+                                SaveDraftResponse::DraftSaved {
+                                    scheme_id: edit.draft_config.scheme_id.clone(),
+                                    revision: edit.draft_config.revision,
+                                    draft_version,
+                                }
+                            }
                             Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => SaveDraftResponse::ConfigInvalid { location, code, diagnostic },
                             Err(AppCommandError::ConfigSaveFailed { config_path, phase, diagnostic }) => SaveDraftResponse::ConfigSaveFailed { config_path, phase, diagnostic },
                             Err(error) => panic!("save returned unrelated error: {error:?}"),
@@ -524,12 +666,19 @@ pub(super) async fn run_driver(
                         let response = match result {
                             Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => StartTestInspectionResponse::ConfigInvalid { location, code, diagnostic },
                             Err(error) => panic!("test plan returned unrelated error: {error:?}"),
-                            Ok(plan) => if let Some(frame) = latest_frame.latest() { match inspection.submit(SubmitInspection { mode_session_id, inspection_kind: InspectionKind::Test, frame, plan }).await { SubmitInspectionResponse::Accepted(metadata) => StartTestInspectionResponse::InspectionAccepted(metadata), SubmitInspectionResponse::Busy(metadata) => StartTestInspectionResponse::Busy(metadata) } } else { StartTestInspectionResponse::NoFrame },
+                            Ok(plan) => match prepare_inspection(&sessions, &status, mode_session_id, InspectionKind::Test, plan) {
+                                Err(PinError::Unavailable(error)) => StartTestInspectionResponse::CameraUnavailable(error),
+                                Err(PinError::NoFrame(id)) => StartTestInspectionResponse::NoFrame(id),
+                                Ok(request) => match inspection.submit(request).await {
+                                    SubmitInspectionResponse::Accepted(metadata) => StartTestInspectionResponse::InspectionAccepted(metadata),
+                                    SubmitInspectionResponse::Busy(metadata) => StartTestInspectionResponse::Busy(metadata),
+                                }
+                            },
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartTestInspection requester dropped response");
                     }
-                    (PendingCommand::ExtractColor { respond, mode_session_id, draft_version, existing_stage_id, expected_operator_id, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
+                    (PendingCommand::ExtractColor { respond, channel_id, mode_session_id, draft_version, existing_stage_id, expected_operator_id, .. }, InternalMessage::ColorTargetExtracted { result, .. }) => {
                         let response = if lifecycle != ApplicationLifecycle::Running {
                             ExtractColorTargetResponse::ShuttingDown
                         } else if let AppState::EditMode(edit) = &app_state {
@@ -538,7 +687,7 @@ pub(super) async fn run_driver(
                             } else if edit.draft_version != draft_version {
                                 ExtractColorTargetResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version }
                             } else if let Some(stage_id) = existing_stage_id.as_ref() {
-                                match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
+                                match edit.draft_config.channels.iter().filter(|c| c.channel_id == channel_id).flat_map(|c| &c.stages).find(|stage| stage.stage_id == *stage_id) {
                                     None => ExtractColorTargetResponse::StageNotFound(stage_id.clone()),
                                     Some(stage) if stage.operator_id != expected_operator_id => ExtractColorTargetResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() },
                                     Some(_) => match result { Ok(candidate) => ExtractColorTargetResponse::Candidate(candidate), Err(error) => ExtractColorTargetResponse::ExtractionFailed(error) },
@@ -547,39 +696,31 @@ pub(super) async fn run_driver(
                         } else {
                             ExtractColorTargetResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractColorTarget, app_state.mode(), AppMode::EditMode))
                         };
-                        if let ExtractColorTargetResponse::Candidate(candidate) = &response { authoring_candidate.register(candidate.token()); }
+                        if let ExtractColorTargetResponse::Candidate(candidate) = &response { assert_eq!(candidate.channel_id(), &channel_id); authoring_candidate.register(candidate.token(), existing_stage_id.is_none()); }
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractColorTarget requester dropped response");
                     }
-                    (PendingCommand::ExtractShape { respond, mode_session_id, draft_version, source_stage_id, expected_operator_id, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
-                        let response = if lifecycle != ApplicationLifecycle::Running { ExtractShapeTemplateResponse::ShuttingDown }
-                        else if let AppState::EditMode(edit) = &app_state {
-                            if edit.mode_session_id != mode_session_id { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) }
-                            else if edit.draft_version != draft_version { ExtractShapeTemplateResponse::DraftVersionConflict { expected: draft_version, actual: edit.draft_version } }
-                            else if let Some(stage_id) = source_stage_id.as_ref() {
-                                match edit.draft_config.stages.iter().find(|stage| stage.stage_id == *stage_id) {
-                                    None => ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()),
-                                    Some(stage) if stage.operator_id != expected_operator_id => ExtractShapeTemplateResponse::OperatorMismatch { stage_id: stage_id.clone(), actual_operator_id: stage.operator_id.clone() },
-                                    Some(_) => match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) },
-                                }
-                            } else { match result { Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate), Err(error) => shape_failure_response(error) } }
-                        } else { ExtractShapeTemplateResponse::InvalidMode(invalid_mode(AppCommandKind::ExtractShapeTemplate, app_state.mode(), AppMode::EditMode)) };
-                        if let ExtractShapeTemplateResponse::Candidate(candidate) = &response { authoring_candidate.register(candidate.token()); }
+                    (PendingCommand::ExtractShape { respond, channel_id, mode_session_id, draft_version, source_stage_id, expected_operator_id, .. }, InternalMessage::ShapeTemplateExtracted { result, .. }) => {
+                        let response = driver_responses::shape_completion_response(
+                            lifecycle, &app_state, mode_session_id, draft_version, &channel_id,
+                            source_stage_id.as_ref(), &expected_operator_id, || match result {
+                                Ok(candidate) => ExtractShapeTemplateResponse::Candidate(candidate),
+                                Err(error) => shape_failure_response(error),
+                            });
+                        if let ExtractShapeTemplateResponse::Candidate(candidate) = &response { assert_eq!(candidate.channel_id(), &channel_id); authoring_candidate.register(candidate.token(), false); }
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("ExtractShapeTemplate requester dropped response");
                     }
                     (PendingCommand::ReturnHome { respond, mode_session_id, .. }, InternalMessage::CameraSessionStopped { .. }) => {
-                        camera.store.clear();
+                        store.commit(Default::default());
                         app_state = AppState::Home(Home);
-                        inactive_camera_projection.send_replace(CameraActorProjection::NotStarted);
-                        camera_projection = inactive_camera_projection.subscribe();
-                        camera_projection_open = true;
+                        status.send_replace(CameraStatus::new());
                         publish(
                             &snapshots,
                             &presentation_registry,
                             lifecycle,
                             &app_state,
-                            *camera_projection.borrow_and_update(),
+                            camera_projection.borrow_and_update().clone(),
                             &inspection_projection.borrow(),
                             command_status,
                         );
@@ -590,20 +731,13 @@ pub(super) async fn run_driver(
                     _ => panic!("background completion type mismatch"),
                 }
             }
-            changed = camera_projection.changed(), if camera_projection_open => {
-                if changed.is_err() {
-                    assert!(
-                        matches!(pending_command, Some(PendingCommand::ReturnHome { .. })),
-                        "camera projection sender closed unexpectedly"
-                    );
-                    camera_projection_open = false;
-                } else {
-                    publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow_and_update(), &inspection_projection.borrow(), command_status);
-                }
+            changed = camera_projection.changed() => {
+                changed.expect("camera status sender dropped");
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow_and_update().clone(), &inspection_projection.borrow(), command_status);
             }
             changed = inspection_projection.changed() => {
                 changed.expect("inspection projection sender closed unexpectedly");
-                publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow_and_update(), command_status);
+                publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow_and_update(), command_status);
             }
             event = inspection_events.recv() => {
                 let event = event.expect("inspection event channel closed unexpectedly");
@@ -621,7 +755,7 @@ pub(super) async fn run_driver(
                     };
                     if let Some(slot) = slot {
                         *slot = Some(Arc::new(presentation));
-                        publish(&snapshots, &presentation_registry, lifecycle, &app_state, *camera_projection.borrow(), &inspection_projection.borrow(), command_status);
+                        publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
                     }
                 }
             }
@@ -633,6 +767,67 @@ pub(super) async fn run_driver(
 mod tests {
     use super::*;
     use crate::application::authoring::ShapeExtractionFailure as F;
+
+    #[tokio::test]
+    async fn validation_precedes_version_overflow_and_overflow_never_writes() {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        let original = super::super::tests::VALID_EMPTY;
+        std::fs::write(file.path(), original).unwrap();
+        let manager = SchemeManager::from_registry(Arc::new(
+            crate::scheme::OperatorRegistry::formal(std::time::Duration::MAX),
+        ));
+        let mut config = crate::scheme::decode(original).unwrap();
+        config.name.clear();
+        config.revision = u64::MAX;
+        assert!(matches!(
+            manager
+                .save_draft(
+                    file.path().into(),
+                    config.clone(),
+                    save_versions(config.revision, u64::MAX)
+                )
+                .await,
+            Err(AppCommandError::ConfigInvalid { .. })
+        ));
+        config.name = "Valid".into();
+        for (revision, version) in [(u64::MAX, 1), (1, u64::MAX)] {
+            let mut draft = config.clone();
+            draft.revision = revision;
+            let path = file.path().to_owned();
+            let manager = manager.clone();
+            let task = tokio::spawn(async move {
+                manager
+                    .save_draft(path, draft, save_versions(revision, version))
+                    .await
+            });
+            assert!(task.await.unwrap_err().is_panic());
+            assert_eq!(std::fs::read(file.path()).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn interruption_during_next_read_keeps_the_already_pinned_frame() {
+        use crate::frame_store::latest_frame_store_with_shutdown;
+        let (first_writer, first, stop) = latest_frame_store_with_shutdown();
+        let (second_writer, second, _) = latest_frame_store_with_shutdown();
+        let first_frame = super::super::tests::frame(1);
+        first_writer.publish(first_frame.clone());
+        second_writer.publish(super::super::tests::frame(2));
+        let right = ChannelId::new("right").unwrap();
+        let left = ChannelId::new("left").unwrap();
+        let frames = pin_frames([&right, &left].into_iter(), |id| {
+            if id == &right {
+                Ok(&first)
+            } else {
+                stop.interrupt();
+                Ok(&second)
+            }
+        })
+        .unwrap();
+        assert!(Arc::ptr_eq(frames.get(&right).unwrap(), &first_frame));
+        assert!(matches!(pin_frames([&right].into_iter(), |_| Ok(&first)),
+            Err(PinError::Unavailable(CameraUnavailable { channel_id, reason: CameraUnavailableReason::CaptureInterrupted })) if channel_id == right));
+    }
 
     #[test]
     fn neutral_shape_failures_preserve_response_classification() {

@@ -9,7 +9,7 @@ use tokio::{
 
 use crate::{
     app_controller::{actor::AppControllerClient, snapshot::AppViewSnapshot},
-    frame_store::LatestFrameReader,
+    frame_store::ChannelFrameReader,
 };
 
 use super::editing::OperatorEditorCatalog;
@@ -18,7 +18,7 @@ use super::editing::OperatorEditorCatalog;
 pub struct ApplicationPort {
     pub client: AppControllerClient,
     pub snapshots: watch::Receiver<AppViewSnapshot>,
-    pub latest_frame: LatestFrameReader,
+    pub latest_frame: ChannelFrameReader,
     pub editor_catalog: Arc<OperatorEditorCatalog>,
     /// Opaque ownership of the application controller's completion.
     pub runtime: ApplicationRuntime,
@@ -78,17 +78,17 @@ pub fn fake_application_port() -> ApplicationPort {
             snapshot::{AppViewSnapshot, CameraStatus, CommandStatus, InspectionStatus, Screen},
             state::ApplicationLifecycle,
         },
-        frame_store::latest_frame_store,
+        frame_store::ChannelFrameStore,
         scheme::{OperatorEditorCatalog, OperatorRegistry},
     };
     let (_snapshots_tx, snapshots) = watch::channel(AppViewSnapshot {
         lifecycle: ApplicationLifecycle::Starting,
         screen: Screen::Unavailable,
-        camera_status: CameraStatus::Starting,
+        camera_status: CameraStatus::new(),
         inspection_status: InspectionStatus::Unavailable,
         command_status: CommandStatus::Idle,
     });
-    let (_latest_frame_writer, latest_frame) = latest_frame_store();
+    let latest_frame = ChannelFrameStore::default().reader();
     let editor_catalog = Arc::new(OperatorEditorCatalog::from_registry(
         &OperatorRegistry::new(vec![], std::time::Duration::from_secs(1)),
     ));
@@ -112,7 +112,11 @@ mod tests {
 
         let port = launcher.launch().await;
 
-        assert!(port.latest_frame.latest().is_none());
+        assert!(
+            port.latest_frame
+                .latest(&crate::domain::id::ChannelId::new("main").unwrap())
+                .is_none()
+        );
         assert!(port.editor_catalog.entries().next().is_none());
         port.runtime.cleanup_for_test().await;
     }

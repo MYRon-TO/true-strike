@@ -7,12 +7,12 @@ use crate::scheme::operators::color_measurement::{
     ColorMeasurementError, ColorMeasurementOutcome, RoiColorMeasurement,
 };
 
-const COLOR_STAGE: &[u8] = br#"{
-    "format_version": 2,
+pub(super) const COLOR_STAGE: &[u8] = br#"{
+    "format_version": 3,
     "scheme_id": "extract",
     "revision": 1,
     "name": "Extract",
-    "stages": [{"stage_id":"color","display_name":"Color","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"target":{"h_deg":0.0,"s":0.0,"v":0.0},"tolerance":{"h_deg":15.0,"s":0.1,"v":0.1}}}],
+    "channels":[{"channel_id":"main","display_name":"Main","stages": [{"stage_id":"color","display_name":"Color","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"target":{"h_deg":0.0,"s":0.0,"v":0.0},"tolerance":{"h_deg":15.0,"s":0.1,"v":0.1}}}]}],
     "decision_rule": {"kind":"always_pass"}
 }"#;
 
@@ -101,7 +101,7 @@ fn scripted_measurement() -> ColorMeasurementOutcome {
 async fn enter_color(app: &AppControllerClient) -> (tempfile::NamedTempFile, ModeSessionId) {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), COLOR_STAGE).unwrap();
-    let session = enter_edit::enter(app, file.path()).await;
+    let session = enter_edit::enter_with_camera(app, file.path()).await;
     (file, session)
 }
 
@@ -163,7 +163,7 @@ async fn operator_mismatch_precedes_frame_access_and_changes_no_state() {
         .unwrap()
         .replace("color_mean_match", "other");
     std::fs::write(file.path(), config.as_bytes()).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    enter_edit::enter_with_camera(&app.client, file.path()).await;
     let before = format!("{:?}", app.snapshots.borrow().screen);
     assert!(
         matches!(app.client.extract_color_target(0, stage_id()).await,
@@ -226,7 +226,9 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         .mailbox
         .send(Command::ModifyDraft {
             expected_draft_version: 0,
-            mutation: DraftMutation::SetName("queued".into()),
+            input: crate::app_controller::actor::editing::DraftInput::Mutation(
+                DraftMutation::SetName("queued".into()),
+            ),
             respond: modify_respond,
         })
         .await
@@ -264,7 +266,10 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
     assert_eq!(modify.await.unwrap(), ModifyDraftResponse::DraftModified(1));
     app.snapshots
         .wait_for(|snapshot| {
-            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+            matches!(
+                snapshot.camera_status.get(&main_channel()),
+                Some(CameraActorProjection::Stopping(_))
+            )
         })
         .await
         .unwrap();
@@ -356,6 +361,7 @@ async fn new_stage_source_extracts_without_an_existing_draft_stage() {
         .extract_color_target_from(
             0,
             ColorExtractionSource::NewStage {
+                channel_id: main_channel(),
                 stage_id: new_stage_id.clone(),
                 roi,
             },
@@ -450,7 +456,7 @@ async fn token_confirmation_commits_once_and_preserves_non_target_parameters() {
     let (_file, _) = enter_color(&app.client).await;
     writer.publish(frame(32));
     let before = match &app.snapshots.borrow().screen {
-        Screen::Edit(screen) => screen.draft.stages[0].clone(),
+        Screen::Edit(screen) => screen.draft.channels[0].stages[0].clone(),
         _ => panic!(),
     };
     let ExtractColorTargetResponse::Candidate(candidate) =
@@ -459,6 +465,7 @@ async fn token_confirmation_commits_once_and_preserves_non_target_parameters() {
         panic!();
     };
     let request = EditRequest::ConfirmColor {
+        channel_id: main_channel(),
         token: candidate.token().clone(),
     };
     assert_eq!(
@@ -472,7 +479,7 @@ async fn token_confirmation_commits_once_and_preserves_non_target_parameters() {
     let after = match &app.snapshots.borrow().screen {
         Screen::Edit(screen) => {
             assert_eq!(screen.draft.draft_version, 1);
-            screen.draft.stages[0].clone()
+            screen.draft.channels[0].stages[0].clone()
         }
         _ => panic!(),
     };
@@ -525,6 +532,7 @@ async fn cancelled_token_cannot_confirm_or_cancel_a_later_candidate_from_same_fr
             .edit_draft(
                 0,
                 EditRequest::ConfirmColor {
+                    channel_id: main_channel(),
                     token: first.token().clone()
                 }
             )
@@ -536,6 +544,7 @@ async fn cancelled_token_cannot_confirm_or_cancel_a_later_candidate_from_same_fr
             .edit_draft(
                 0,
                 EditRequest::ConfirmColor {
+                    channel_id: main_channel(),
                     token: second.token().clone()
                 }
             )
@@ -570,6 +579,7 @@ async fn new_color_confirmation_only_fills_form_then_insert_commits_once() {
         .extract_color_target_from(
             0,
             ColorExtractionSource::NewStage {
+                channel_id: main_channel(),
                 stage_id: stage_id.clone(),
                 roi,
             },
@@ -593,7 +603,7 @@ async fn new_color_confirmation_only_fills_form_then_insert_commits_once() {
             panic!();
         };
         assert_eq!(screen.draft.draft_version, 0);
-        assert_eq!(screen.draft.stages.len(), 1);
+        assert_eq!(screen.draft.channels[0].stages.len(), 1);
     }
     let values = ColorEditorValues {
         roi,
@@ -609,6 +619,7 @@ async fn new_color_confirmation_only_fills_form_then_insert_commits_once() {
             .edit_draft(
                 0,
                 EditRequest::InsertColor {
+                    channel_id: main_channel(),
                     operator_id: candidate.token().operator_id().clone(),
                     stage_id,
                     display_name: "New".into(),

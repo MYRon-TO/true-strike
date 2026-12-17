@@ -2,84 +2,68 @@
 
 use super::*;
 
-#[cfg(test)]
-#[allow(dead_code)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_completion_response(
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
-    result: crate::shape::preprocess::ExtractionOutcome,
     mode_session_id: crate::domain::id::ModeSessionId,
     draft_version: u64,
-    source_stage_id: Option<crate::domain::id::StageId>,
-    roi: crate::scheme::NormalizedRoi,
-    preprocessing: ShapePreprocessing,
-    frame: Arc<crate::domain::frame::Frame>,
+    channel_id: &ChannelId,
+    source_stage_id: Option<&crate::domain::id::StageId>,
+    expected_operator_id: &crate::domain::id::OperatorId,
+    response: impl FnOnce() -> ExtractShapeTemplateResponse,
 ) -> ExtractShapeTemplateResponse {
     if lifecycle != ApplicationLifecycle::Running {
-        ExtractShapeTemplateResponse::ShuttingDown
-    } else if let AppState::EditMode(edit) = app_state {
-        if edit.mode_session_id != mode_session_id {
-            ExtractShapeTemplateResponse::InvalidMode(invalid_mode(
-                AppCommandKind::ExtractShapeTemplate,
-                app_state.mode(),
-                AppMode::EditMode,
-            ))
-        } else if edit.draft_version != draft_version {
-            ExtractShapeTemplateResponse::DraftVersionConflict {
-                expected: draft_version,
-                actual: edit.draft_version,
-            }
-        } else if let Some(stage_id) = &source_stage_id {
-            match edit
-                .draft_config
-                .stages
-                .iter()
-                .find(|stage| stage.stage_id == *stage_id)
-            {
-                None => ExtractShapeTemplateResponse::StageNotFound(stage_id.clone()),
-                Some(stage) if stage.operator_id.as_str() != "shape_template_match" => {
-                    ExtractShapeTemplateResponse::OperatorMismatch {
-                        stage_id: stage_id.clone(),
-                        actual_operator_id: stage.operator_id.clone(),
-                    }
-                }
-                Some(_) => shape_response(
-                    result,
-                    mode_session_id,
-                    draft_version,
-                    source_stage_id,
-                    roi,
-                    preprocessing,
-                    frame,
-                ),
-            }
-        } else {
-            shape_response(
-                result,
-                mode_session_id,
-                draft_version,
-                source_stage_id,
-                roi,
-                preprocessing,
-                frame,
-            )
-        }
-    } else {
+        return ExtractShapeTemplateResponse::ShuttingDown;
+    }
+    let invalid = || {
         ExtractShapeTemplateResponse::InvalidMode(invalid_mode(
             AppCommandKind::ExtractShapeTemplate,
             app_state.mode(),
             AppMode::EditMode,
         ))
+    };
+    let AppState::EditMode(edit) = app_state else {
+        return invalid();
+    };
+    if edit.mode_session_id != mode_session_id {
+        return invalid();
     }
+    if edit.draft_version != draft_version {
+        return ExtractShapeTemplateResponse::DraftVersionConflict {
+            expected: draft_version,
+            actual: edit.draft_version,
+        };
+    }
+    if let Some(stage_id) = source_stage_id {
+        let Some(stage) = edit
+            .draft_config
+            .channels
+            .iter()
+            .filter(|c| &c.channel_id == channel_id)
+            .flat_map(|c| &c.stages)
+            .find(|stage| &stage.stage_id == stage_id)
+        else {
+            return ExtractShapeTemplateResponse::StageNotFound(stage_id.clone());
+        };
+        if &stage.operator_id != expected_operator_id {
+            return ExtractShapeTemplateResponse::OperatorMismatch {
+                stage_id: stage_id.clone(),
+                actual_operator_id: stage.operator_id.clone(),
+            };
+        }
+    }
+    response()
 }
 
 #[cfg(test)]
 #[allow(dead_code)]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn shape_response(
     result: crate::shape::preprocess::ExtractionOutcome,
     mode_session_id: crate::domain::id::ModeSessionId,
     draft_version: u64,
+    channel_id: ChannelId,
     source_stage_id: Option<crate::domain::id::StageId>,
     roi: crate::scheme::NormalizedRoi,
     preprocessing: ShapePreprocessing,
@@ -93,6 +77,7 @@ pub(crate) fn shape_response(
                     crate::application::authoring::AuthoringToken::new(
                         mode_session_id,
                         draft_version,
+                        channel_id,
                         frame.frame_id(),
                         crate::domain::id::OperatorId::new("shape_template_match")
                             .expect("static operator id"),

@@ -18,24 +18,21 @@ use crate::application::presentation::OperatorPresentationRegistry;
 use crate::scheme::operators::color_measurement::ColorMeasurementOutcome;
 
 use crate::{
-    camera::{
-        actor::{CameraActorClient, CameraActorShutdown, spawn_camera_actor},
-        adapter::CameraDeviceFactory,
-        message::CameraActorProjection,
-    },
+    camera::{adapter::CameraDeviceFactory, message::CameraActorProjection},
     domain::{
-        id::{CommandSeq, FrameIdGenerator, ModeSessionIdGenerator},
+        id::{ChannelId, CommandSeq, FrameIdGenerator, ModeSessionIdGenerator},
         time::UtcClock,
     },
-    frame_store::{LatestFrameReader, LatestFrameShutdown, LatestFrameWriter},
+    frame_store::{ChannelFrameStore, LatestFrameReader},
     inspection::{
         actor::InspectionActorClient,
         message::{
             CancelInspectionForSession, InspectionActorProjection, InspectionEvent, InspectionKind,
-            SubmitInspection, SubmitInspectionResponse,
+            InspectionScope, SubmitInspection, SubmitInspectionResponse,
         },
         worker::InspectionWorker,
     },
+    inspection_plan::InspectionTaskPlan,
     scheme::{
         AppCommandError, DraftMutation, InspectionSchemeConfig, LoadedEditScheme,
         LoadedProductionScheme, SchemeManager,
@@ -43,14 +40,18 @@ use crate::{
 };
 
 use super::{
+    binding::{BindingInvalid, BindingScope, CameraBinding, validate_bindings},
     message::{
-        ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
-        EnumerateCameraDevicesResponse, ExtractColorTargetResponse, ExtractShapeTemplateResponse,
-        InvalidMode, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
-        ShapeExtractionSource, ShutdownCompleted, StartProductionInspectionResponse,
-        StartTestInspectionResponse, ValidateDraftResponse,
+        CameraUnavailable, CameraUnavailableReason, ChannelSummary, ColorExtractionSource,
+        EnterEditModeResponse, EnterProductionModeResponse, EnumerateCameraDevicesResponse,
+        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode,
+        ListSchemeChannelsResponse, ModifyDraftResponse, OpenEditChannelsResponse,
+        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShutdownCompleted,
+        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
     },
-    snapshot::{AppViewSnapshot, CommandStatus, ForegroundOperation, compose_snapshot},
+    snapshot::{
+        AppViewSnapshot, CameraStatus, CommandStatus, ForegroundOperation, compose_snapshot,
+    },
     state::{AppMode, AppState, ApplicationLifecycle},
 };
 
@@ -66,7 +67,9 @@ trait InspectionCommands: Send + Sync {
 mod client;
 mod driver;
 mod editing;
+mod sessions;
 mod shutdown;
+use sessions::{ModePreparationError, OpenBatch, Sessions};
 
 pub use client::AppControllerClient;
 use client::{Command, InternalMessage, PendingCommand};
@@ -151,7 +154,6 @@ pub struct AppControllerShutdownDependencies {
     inspection_client: InspectionActorClient,
     inspection_driver: JoinHandle<()>,
     inspection_worker: InspectionWorker,
-    store_shutdown: LatestFrameShutdown,
     camera_stop_deadline: std::time::Duration,
     worker_close_deadline: std::time::Duration,
     actor_close_deadline: std::time::Duration,
@@ -176,14 +178,12 @@ impl AppControllerShutdownDependencies {
         inspection_client: InspectionActorClient,
         inspection_driver: JoinHandle<()>,
         inspection_worker: InspectionWorker,
-        store_shutdown: LatestFrameShutdown,
         config: crate::config::AppConfig,
     ) -> Self {
         Self {
             inspection_client,
             inspection_driver,
             inspection_worker,
-            store_shutdown,
             camera_stop_deadline: config.camera_stop_deadline,
             worker_close_deadline: config.inspection_worker_shutdown_deadline,
             actor_close_deadline: config.inspection_actor_shutdown_deadline,
@@ -204,8 +204,6 @@ impl AppControllerShutdownDependencies {
 #[doc(hidden)]
 pub struct CameraSessionDependencies {
     factory: Arc<dyn CameraDeviceFactory>,
-    writer: LatestFrameWriter,
-    store: LatestFrameShutdown,
     clock: Arc<dyn UtcClock>,
     frame_ids: Arc<FrameIdGenerator>,
 }
@@ -214,54 +212,15 @@ impl CameraSessionDependencies {
     #[doc(hidden)]
     pub fn new(
         factory: Arc<dyn CameraDeviceFactory>,
-        writer: LatestFrameWriter,
-        store: LatestFrameShutdown,
         clock: Arc<dyn UtcClock>,
         frame_ids: Arc<FrameIdGenerator>,
     ) -> Self {
         Self {
             factory,
-            writer,
-            store,
             clock,
             frame_ids,
         }
     }
-
-    fn spawn(&self) -> ActiveCameraSession {
-        let actor = spawn_camera_actor(
-            self.writer.clone(),
-            Arc::clone(&self.factory),
-            Arc::clone(&self.clock),
-            Arc::clone(&self.frame_ids),
-        );
-        ActiveCameraSession {
-            client: actor.client,
-            shutdown: actor.shutdown,
-            completion: actor.completion,
-        }
-    }
-}
-
-pub(super) struct ActiveCameraSession {
-    client: CameraActorClient,
-    shutdown: CameraActorShutdown,
-    completion: JoinHandle<()>,
-}
-
-pub(super) struct PreparedEditMode {
-    loaded: LoadedEditScheme,
-    camera: ActiveCameraSession,
-}
-
-pub(super) struct PreparedProductionMode {
-    loaded: LoadedProductionScheme,
-    camera: ActiveCameraSession,
-}
-
-pub(super) enum ModePreparationError {
-    Scheme(AppCommandError),
-    Camera(crate::camera::adapter::CameraOpenError),
 }
 
 pub struct AppController {
@@ -287,7 +246,7 @@ impl AppController {
 pub fn spawn_app_controller(
     camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
-    latest_frame: LatestFrameReader,
+    store: ChannelFrameStore,
     inspection: InspectionActorClient,
     authoring: Arc<dyn AuthoringService>,
     presentation_registry: Arc<OperatorPresentationRegistry>,
@@ -298,7 +257,7 @@ pub fn spawn_app_controller(
     spawn_app_controller_with_commands(
         camera,
         scheme_manager,
-        latest_frame,
+        store,
         Arc::new(inspection),
         authoring,
         presentation_registry,
@@ -312,7 +271,7 @@ pub fn spawn_app_controller(
 fn spawn_app_controller_with_commands(
     camera: CameraSessionDependencies,
     scheme_manager: SchemeManager,
-    latest_frame: LatestFrameReader,
+    store: ChannelFrameStore,
     inspection: Arc<dyn InspectionCommands>,
     authoring: Arc<dyn AuthoringService>,
     presentation_registry: Arc<OperatorPresentationRegistry>,
@@ -324,7 +283,7 @@ fn spawn_app_controller_with_commands(
     let initial = compose_snapshot(
         ApplicationLifecycle::Starting,
         None,
-        CameraActorProjection::NotStarted,
+        CameraStatus::new(),
         &inspection_projection.borrow(),
         CommandStatus::Idle,
         &presentation_registry,
@@ -334,7 +293,7 @@ fn spawn_app_controller_with_commands(
     let completion = tokio::spawn(run_driver(
         camera,
         scheme_manager,
-        latest_frame,
+        store,
         inspection,
         authoring,
         presentation_registry,
@@ -355,19 +314,21 @@ fn spawn_app_controller_with_commands(
 
 const fn operation(command: &Command) -> ForegroundOperation {
     match command {
+        Command::ListSchemeChannels { .. } => ForegroundOperation::ListingSchemeChannels,
+        Command::OpenEditChannels { .. } => ForegroundOperation::OpeningCamera,
         Command::EnumerateCameraDevices(_) => ForegroundOperation::EnumeratingCameraDevices,
         Command::EnterEditMode { .. } => ForegroundOperation::EnteringEditMode,
         Command::EnterProductionMode { .. } => ForegroundOperation::EnteringProductionMode,
-        Command::ModifyDraft { .. }
-        | Command::EditDraft { .. }
-        | Command::CancelAuthoring { .. } => ForegroundOperation::ModifyingDraft,
+        Command::ModifyDraft { .. } | Command::CancelAuthoring { .. } => {
+            ForegroundOperation::ModifyingDraft
+        }
         Command::ExtractColorTarget { .. } | Command::ConfirmColorForInsert { .. } => {
             ForegroundOperation::ExtractingColorTarget
         }
         Command::ExtractShapeTemplate { .. } => ForegroundOperation::ExtractingShapeTemplate,
         Command::ValidateDraft(_) => ForegroundOperation::ValidatingDraft,
         Command::SaveDraft(_) => ForegroundOperation::SavingDraft,
-        Command::StartTestInspection(_) => ForegroundOperation::StartingTestInspection,
+        Command::StartTestInspection(..) => ForegroundOperation::StartingTestInspection,
         Command::StartProductionInspection(_) => ForegroundOperation::StartingProductionInspection,
         Command::ReturnHome(_) => ForegroundOperation::ReturningHome,
         Command::Shutdown(_) => panic!("Shutdown has no foreground operation"),
@@ -376,7 +337,9 @@ const fn operation(command: &Command) -> ForegroundOperation {
 
 const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
     match message {
-        InternalMessage::CameraDevicesEnumerated { command_seq, .. }
+        InternalMessage::ChannelsListed { command_seq, .. }
+        | InternalMessage::EditOpened { command_seq, .. }
+        | InternalMessage::CameraDevicesEnumerated { command_seq, .. }
         | InternalMessage::EditPrepared { command_seq, .. }
         | InternalMessage::ProductionPrepared { command_seq, .. }
         | InternalMessage::DraftValidated { command_seq, .. }
@@ -396,7 +359,11 @@ const fn invalid_mode(
     InvalidMode {
         command,
         actual,
-        expected,
+        expected: match expected {
+            AppMode::Home => &[AppMode::Home],
+            AppMode::EditMode => &[AppMode::EditMode],
+            AppMode::ProductionMode => &[AppMode::ProductionMode],
+        },
     }
 }
 
@@ -405,7 +372,7 @@ fn finish(
     presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
-    camera_projection: &watch::Receiver<CameraActorProjection>,
+    camera_projection: &watch::Receiver<CameraStatus>,
     inspection_projection: &watch::Receiver<InspectionActorProjection>,
     command_status: &mut CommandStatus,
 ) {
@@ -415,7 +382,7 @@ fn finish(
         presentation_registry,
         lifecycle,
         app_state,
-        *camera_projection.borrow(),
+        camera_projection.borrow().clone(),
         &inspection_projection.borrow(),
         *command_status,
     );
@@ -426,7 +393,7 @@ fn publish(
     presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
-    camera_projection: CameraActorProjection,
+    camera_projection: CameraStatus,
     inspection_projection: &InspectionActorProjection,
     command_status: CommandStatus,
 ) {

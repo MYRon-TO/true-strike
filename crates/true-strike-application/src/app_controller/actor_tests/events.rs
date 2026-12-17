@@ -28,7 +28,7 @@ async fn completed_failed_timeout_home_and_foreign_sessions_are_filtered() {
                 crate::app_controller::snapshot::Screen::Production(screen)
                     if screen.presentation.as_ref().is_some_and(|presentation| {
                         presentation.stage_identities()[0].display_name() == "Current identity"
-                            && Arc::ptr_eq(presentation.frame(), &owned)
+                            && Arc::ptr_eq(presentation.frame_set().get(&main_channel()).unwrap(), &owned)
                     })
             )
         })
@@ -114,13 +114,29 @@ async fn completed_failed_timeout_home_and_foreign_sessions_are_filtered() {
                 crate::app_controller::snapshot::Screen::Production(screen)
                     if screen.presentation.as_ref().is_some_and(|presentation| {
                         presentation.stage_identities()[0].display_name() == "Second identity"
-                            && Arc::ptr_eq(presentation.frame(), &second_frame)
+                            && Arc::ptr_eq(presentation.frame_set().get(&main_channel()).unwrap(), &second_frame)
                     })
             )
         })
         .await
         .unwrap();
     assert!(weak_home.upgrade().is_none());
+    let late = frame(7);
+    let released = Arc::downgrade(&late);
+    events
+        .send(InspectionEvent::InspectionFailed {
+            presentation: failed(metadata(session, &late), late),
+        })
+        .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while released.upgrade().is_some() {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("previous session result retained");
+    assert!(matches!(&app.snapshots.borrow().screen,
+        crate::app_controller::snapshot::Screen::Production(screen) if screen.presentation.as_ref().unwrap().metadata().mode_session_id() == second));
     assert_eq!(
         return_home_after_camera_stop_boundary(&mut app, &barrier).await,
         ReturnHomeResponse::ReturnedHome

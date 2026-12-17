@@ -1,10 +1,22 @@
 use super::*;
 
 pub(super) async fn enter(app: &AppControllerClient, path: &std::path::Path) -> ModeSessionId {
-    match app.enter_edit_mode(path.into(), "camera-0".into()).await {
+    match app.enter_edit_mode(path.into()).await {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected response: {response:?}"),
     }
+}
+
+pub(super) async fn enter_with_camera(
+    app: &AppControllerClient,
+    path: &std::path::Path,
+) -> ModeSessionId {
+    let session = enter(app, path).await;
+    assert_eq!(
+        app.open_edit_channels(main_bindings()).await,
+        OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()])
+    );
+    session
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -16,7 +28,7 @@ async fn edit_entry_and_modify_use_complete_versioned_snapshots() {
     let session = enter(&app.client, file.path()).await;
     assert!(matches!(&app.snapshots.borrow().screen,
                 crate::app_controller::snapshot::Screen::Edit(edit)
-                if edit.mode_session_id == session && edit.draft.draft_version == 0 && edit.draft.stages.is_empty()));
+                if edit.mode_session_id == session && edit.draft.draft_version == 0 && edit.draft.channels[0].stages.is_empty()));
     assert_eq!(
         app.client
             .modify_draft(9, DraftMutation::SetName("ignored".into()))
@@ -43,11 +55,11 @@ async fn edit_entry_and_modify_use_complete_versioned_snapshots() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn stage_display_name_modify_is_atomic_and_versioned_for_both_observation_orders() {
     const WITH_STAGE: &[u8] = br#"{
-        "format_version": 2,
+        "format_version": 3,
         "scheme_id": "rename",
         "revision": 1,
         "name": "Rename",
-        "stages": [{"stage_id":"a","display_name":"Original","operator_id":"color_mean_match","enabled":false,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}}],
+        "channels":[{"channel_id":"main","display_name":"Main","stages": [{"stage_id":"a","display_name":"Original","operator_id":"color_mean_match","enabled":false,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}}]}],
         "decision_rule": {"kind":"always_pass"}
     }"#;
     let file = tempfile::NamedTempFile::new().unwrap();
@@ -70,7 +82,7 @@ async fn stage_display_name_modify_is_atomic_and_versioned_for_both_observation_
     );
     assert!(matches!(&app.snapshots.borrow().screen,
         crate::app_controller::snapshot::Screen::Edit(edit)
-            if edit.draft.draft_version == 1 && edit.draft.stages[0].display_name == "First"));
+            if edit.draft.draft_version == 1 && edit.draft.channels[0].stages[0].display_name == "First"));
 
     app.snapshots.borrow_and_update();
     let client = app.client.clone();
@@ -89,7 +101,7 @@ async fn stage_display_name_modify_is_atomic_and_versioned_for_both_observation_
         app.snapshots.changed().await.unwrap();
         let renamed = matches!(&app.snapshots.borrow_and_update().screen,
             crate::app_controller::snapshot::Screen::Edit(edit)
-                if edit.draft.draft_version == 2 && edit.draft.stages[0].display_name == "Second");
+                if edit.draft.draft_version == 2 && edit.draft.channels[0].stages[0].display_name == "Second");
         if renamed {
             break;
         }
@@ -116,7 +128,7 @@ async fn stage_display_name_modify_is_atomic_and_versioned_for_both_observation_
     ));
     assert!(matches!(&app.snapshots.borrow().screen,
         crate::app_controller::snapshot::Screen::Edit(edit)
-            if edit.draft.draft_version == 2 && edit.draft.stages[0].display_name == "Second"));
+            if edit.draft.draft_version == 2 && edit.draft.channels[0].stages[0].display_name == "Second"));
 
     let response = app
         .client
@@ -133,7 +145,7 @@ async fn stage_display_name_modify_is_atomic_and_versioned_for_both_observation_
     );
     assert!(matches!(&app.snapshots.borrow().screen,
         crate::app_controller::snapshot::Screen::Edit(edit)
-            if edit.draft.draft_version == 2 && edit.draft.stages[0].display_name == "Second"));
+            if edit.draft.draft_version == 2 && edit.draft.channels[0].stages[0].display_name == "Second"));
 
     barrier.release();
     app.completion.abort();

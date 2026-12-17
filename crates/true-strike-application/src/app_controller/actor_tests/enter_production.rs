@@ -9,7 +9,7 @@ async fn valid_scheme_is_atomically_committed_before_response() {
 
     let response = app
         .client
-        .enter_production_mode(file.path().to_path_buf(), "camera-0".into())
+        .enter_production_mode(file.path().to_path_buf(), main_bindings())
         .await;
     let mode_session_id = match response {
         EnterProductionModeResponse::EnteredProductionMode(id) => id,
@@ -34,7 +34,7 @@ async fn load_failure_keeps_home_and_invalid_mode_does_not_reload() {
     app.wait_until_running().await;
     assert!(matches!(
         app.client
-            .enter_production_mode(missing, "camera-0".into())
+            .enter_production_mode(missing, main_bindings())
             .await,
         EnterProductionModeResponse::ConfigLoadFailed {
             phase: crate::scheme::ConfigLoadPhase::Open,
@@ -49,12 +49,12 @@ async fn load_failure_keeps_home_and_invalid_mode_does_not_reload() {
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
     app.client
-        .enter_production_mode(file.path().to_path_buf(), "camera-0".into())
+        .enter_production_mode(file.path().to_path_buf(), main_bindings())
         .await;
     std::fs::remove_file(file.path()).unwrap();
     assert!(matches!(
         app.client
-            .enter_production_mode(file.path().to_path_buf(), "camera-0".into())
+            .enter_production_mode(file.path().to_path_buf(), main_bindings())
             .await,
         EnterProductionModeResponse::InvalidMode(_)
     ));

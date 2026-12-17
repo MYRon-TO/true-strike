@@ -1,9 +1,8 @@
 use super::super::shutdown::{wait_with_deadline, wait_without_deadline};
 use super::*;
-use crate::camera::CameraStopReason;
 
 fn shutdown_snapshots(
-    camera: CameraActorProjection,
+    camera: CameraStatus,
     inspection: &InspectionActorProjection,
 ) -> watch::Sender<AppViewSnapshot> {
     watch::channel(compose_snapshot(
@@ -22,10 +21,9 @@ async fn shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_c
     for event_kind in 0..3 {
         let (_commands_tx, mut commands) = mpsc::channel(1);
         let (events_tx, mut events) = mpsc::unbounded_channel();
-        let (_camera_tx, mut camera) =
-            watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
+        let (_camera_tx, mut camera) = watch::channel(CameraStatus::new());
         let (_inspection_tx, mut inspection) = watch::channel(InspectionActorProjection::Idle);
-        let snapshots = shutdown_snapshots(*camera.borrow(), &inspection.borrow());
+        let snapshots = shutdown_snapshots(camera.borrow().clone(), &inspection.borrow());
         let mut waiters = Vec::new();
         let (release_tx, release_rx) = oneshot::channel::<()>();
         let mut confirmation = Box::pin(async move { release_rx.await.unwrap() });
@@ -73,12 +71,13 @@ async fn shutdown_wait_boundary_discards_all_late_inspection_events_until_idle_c
 async fn deadline_race(stage: &'static str, confirmation_first: bool) -> (bool, bool) {
     let (_commands_tx, mut commands) = mpsc::channel(1);
     let (_events_tx, mut events) = mpsc::unbounded_channel();
-    let (_camera_tx, mut camera_projection) =
-        watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
+    let (_camera_tx, mut camera_projection) = watch::channel(CameraStatus::new());
     let (_inspection_tx, mut inspection_projection) =
         watch::channel(InspectionActorProjection::Idle);
-    let snapshots =
-        shutdown_snapshots(*camera_projection.borrow(), &inspection_projection.borrow());
+    let snapshots = shutdown_snapshots(
+        camera_projection.borrow().clone(),
+        &inspection_projection.borrow(),
+    );
     let (completed_tx, completed_rx) = oneshot::channel();
     let mut waiters = vec![completed_tx];
     let task = tokio::spawn(async move {
@@ -127,10 +126,9 @@ macro_rules! deadline_race_tests {
         async fn $confirmation() {
             let (_commands_tx, mut commands) = mpsc::channel(1);
             let (_events_tx, mut events) = mpsc::unbounded_channel();
-            let (_camera_tx, mut camera) =
-                watch::channel(CameraActorProjection::Stopped(CameraStopReason::Requested));
+            let (_camera_tx, mut camera) = watch::channel(CameraStatus::new());
             let (_inspection_tx, mut inspection) = watch::channel(InspectionActorProjection::Idle);
-            let snapshots = shutdown_snapshots(*camera.borrow(), &inspection.borrow());
+            let snapshots = shutdown_snapshots(camera.borrow().clone(), &inspection.borrow());
             let mut waiters = Vec::new();
             let mut confirmation = std::future::ready(());
             wait_with_deadline(
@@ -190,7 +188,7 @@ async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
         .mailbox
         .send(Command::EnterProductionMode {
             path: PathBuf::from("missing.json"),
-            camera_device_id: "camera-0".into(),
+            bindings: main_bindings(),
             respond: enter_respond,
         })
         .await

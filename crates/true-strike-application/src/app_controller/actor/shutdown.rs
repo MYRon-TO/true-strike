@@ -2,7 +2,6 @@
 
 use super::*;
 
-use crate::camera::message::{CameraStopReason, StopCameraResponse};
 use crate::inspection::message::{CancelCurrentForShutdown, CancelCurrentForShutdownResponse};
 use tracing::{error, info};
 
@@ -20,9 +19,11 @@ fn record_stage(
 
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn run_shutdown(
-    camera: Option<ActiveCameraSession>,
+    mut cameras: Sessions,
+    mut store: ChannelFrameStore,
+    status: watch::Sender<CameraStatus>,
     mut commands: mpsc::Receiver<Command>,
-    mut camera_projection: watch::Receiver<CameraActorProjection>,
+    mut camera_projection: watch::Receiver<CameraStatus>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     snapshots: watch::Sender<AppViewSnapshot>,
@@ -36,12 +37,10 @@ pub(super) async fn run_shutdown(
     info!("shutdown: ShuttingDown committed");
     let mut waiters = vec![first_waiter];
 
-    let stopped_camera = if let Some(camera) = camera {
-        info!("shutdown: camera stop requested");
-        let camera_client = camera.client.clone();
-        let stop = camera_client.stop();
+    if cameras.has_stops() {
+        let stop = cameras.stop_all(status.clone());
         tokio::pin!(stop);
-        let stop_response = wait_with_deadline(
+        wait_with_deadline(
             &mut stop,
             shutdown.camera_stop_deadline,
             "camera stop",
@@ -54,15 +53,11 @@ pub(super) async fn run_shutdown(
             false,
         )
         .await;
-        assert_eq!(stop_response, StopCameraResponse::CameraStopped);
+        publish_shutdown_snapshot(&snapshots, &camera_projection, &inspection_projection);
         info!("shutdown: camera stopped");
         #[cfg(any(test, feature = "test-support"))]
         record_stage(&stage_receipts, super::ShutdownStage::CameraStopped);
-        Some(camera)
-    } else {
-        info!("shutdown: no active camera; stop skipped");
-        None
-    };
+    }
 
     let inspection_for_cancel = shutdown.inspection_client.clone();
     info!("shutdown: inspection cancellation requested");
@@ -134,12 +129,12 @@ pub(super) async fn run_shutdown(
     record_stage(&stage_receipts, super::ShutdownStage::ActorClosed);
 
     drop(app_state);
-    shutdown.store_shutdown.clear();
+    store.commit(Default::default());
     #[cfg(any(test, feature = "test-support"))]
     record_stage(&stage_receipts, super::ShutdownStage::StoreCleared);
     drop(shutdown.inspection_client);
-    if let Some(camera) = stopped_camera {
-        let camera_finish = camera.shutdown.finish(camera.completion);
+    {
+        let camera_finish = cameras.finish();
         tokio::pin!(camera_finish);
         wait_without_deadline(
             &mut camera_finish,
@@ -156,10 +151,14 @@ pub(super) async fn run_shutdown(
     drop(inspection_projection);
     drop(inspection_events);
 
+    commands.close();
+    while let Some(command) = commands.recv().await {
+        reject_during_shutdown(Some(command), &mut waiters);
+    }
     snapshots.send_replace(compose_snapshot(
         ApplicationLifecycle::Terminated,
         None,
-        CameraActorProjection::Stopped(CameraStopReason::Requested),
+        CameraStatus::new(),
         &InspectionActorProjection::Idle,
         CommandStatus::Idle,
         &crate::application::presentation::OperatorPresentationRegistry::default(),
@@ -179,7 +178,7 @@ pub(super) async fn wait_with_deadline<T>(
     stage: &'static str,
     commands: &mut mpsc::Receiver<Command>,
     events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
-    camera_projection: &mut watch::Receiver<CameraActorProjection>,
+    camera_projection: &mut watch::Receiver<CameraStatus>,
     inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
     snapshots: &watch::Sender<AppViewSnapshot>,
     waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
@@ -214,7 +213,7 @@ pub(super) async fn wait_without_deadline<T>(
     future: &mut (impl Future<Output = T> + Unpin),
     commands: &mut mpsc::Receiver<Command>,
     events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
-    camera_projection: &mut watch::Receiver<CameraActorProjection>,
+    camera_projection: &mut watch::Receiver<CameraStatus>,
     inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
     snapshots: &watch::Sender<AppViewSnapshot>,
     waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
@@ -239,13 +238,13 @@ pub(super) async fn wait_without_deadline<T>(
 
 fn publish_shutdown_snapshot(
     snapshots: &watch::Sender<AppViewSnapshot>,
-    camera_projection: &watch::Receiver<CameraActorProjection>,
+    camera_projection: &watch::Receiver<CameraStatus>,
     inspection_projection: &watch::Receiver<InspectionActorProjection>,
 ) {
     snapshots.send_replace(compose_snapshot(
         ApplicationLifecycle::ShuttingDown,
         None,
-        *camera_projection.borrow(),
+        camera_projection.borrow().clone(),
         &inspection_projection.borrow(),
         CommandStatus::Idle,
         &crate::application::presentation::OperatorPresentationRegistry::default(),
@@ -267,6 +266,12 @@ pub(super) fn reject_during_shutdown(
             .send(false)
             .expect("CancelAuthoring requester dropped response"),
         Command::Shutdown(respond) => waiters.push(respond),
+        Command::ListSchemeChannels { respond, .. } => respond
+            .send(ListSchemeChannelsResponse::ShuttingDown)
+            .expect("ListSchemeChannels requester dropped response"),
+        Command::OpenEditChannels { respond, .. } => respond
+            .send(OpenEditChannelsResponse::ShuttingDown)
+            .expect("OpenEditChannels requester dropped response"),
         Command::EnumerateCameraDevices(respond) => respond
             .send(EnumerateCameraDevicesResponse::ShuttingDown)
             .expect("EnumerateCameraDevices requester dropped response"),
@@ -276,7 +281,7 @@ pub(super) fn reject_during_shutdown(
         Command::EnterProductionMode { respond, .. } => respond
             .send(EnterProductionModeResponse::ShuttingDown)
             .expect("EnterProductionMode requester dropped response"),
-        Command::ModifyDraft { respond, .. } | Command::EditDraft { respond, .. } => respond
+        Command::ModifyDraft { respond, .. } => respond
             .send(ModifyDraftResponse::ShuttingDown)
             .expect("ModifyDraft requester dropped response"),
         Command::ExtractColorTarget { respond, .. } => respond
@@ -291,7 +296,7 @@ pub(super) fn reject_during_shutdown(
         Command::SaveDraft(respond) => respond
             .send(SaveDraftResponse::ShuttingDown)
             .expect("SaveDraft requester dropped response"),
-        Command::StartTestInspection(respond) => respond
+        Command::StartTestInspection(_, respond) => respond
             .send(StartTestInspectionResponse::ShuttingDown)
             .expect("StartTestInspection requester dropped response"),
         Command::StartProductionInspection(respond) => respond

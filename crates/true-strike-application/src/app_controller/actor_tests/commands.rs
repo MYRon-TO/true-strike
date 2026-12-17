@@ -13,7 +13,7 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-one.json"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("missing-one.json"), main_bindings())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -34,7 +34,7 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-two.json"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("missing-two.json"), main_bindings())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -67,7 +67,7 @@ async fn unfinished_command_prevents_fifo_successor_from_starting() {
     let client = app.client.clone();
     let current = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("scheme.json"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("scheme.json"), main_bindings())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -131,6 +131,7 @@ fn color_candidate_keeps_its_frame_alive_independently() {
         crate::application::authoring::AuthoringToken::new(
             ModeSessionIdGenerator::new().next(),
             4,
+            main_channel(),
             source_frame.frame_id(),
             crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
             Some(crate::domain::id::StageId::new("color").unwrap()),

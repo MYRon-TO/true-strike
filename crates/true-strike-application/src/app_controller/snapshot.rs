@@ -17,6 +17,8 @@ use super::state::{AppState, ApplicationLifecycle};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForegroundOperation {
+    ListingSchemeChannels,
+    OpeningCamera,
     EnumeratingCameraDevices,
     EnteringProductionMode,
     ReturningHome,
@@ -54,8 +56,15 @@ pub struct ProductionScreenSnapshot {
     pub scheme_id: SchemeId,
     pub scheme_revision: u64,
     pub scheme_name: String,
-    pub stages: Vec<ProductionStagePreview>,
+    pub channels: Vec<ProductionChannelPreview>,
     pub presentation: Option<Arc<InspectionPresentation>>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProductionChannelPreview {
+    pub channel_id: crate::domain::id::ChannelId,
+    pub display_name: String,
+    pub stages: Vec<ProductionStagePreview>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -72,7 +81,7 @@ pub struct DraftConfigSnapshot {
     pub scheme_id: SchemeId,
     pub revision: u64,
     pub name: String,
-    pub stages: Vec<crate::scheme::StageConfig>,
+    pub channels: Vec<crate::scheme::ChannelConfig>,
     pub editors: std::collections::BTreeMap<StageId, crate::application::editing::EditorValues>,
     pub decision_rule: crate::scheme::DecisionRule,
 }
@@ -85,13 +94,8 @@ pub struct EditScreenSnapshot {
     pub presentation: Option<Arc<InspectionPresentation>>,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum CameraStatus {
-    Starting,
-    Capturing,
-    Stopping,
-    Stopped,
-}
+pub type CameraStatus =
+    std::collections::HashMap<crate::domain::id::ChannelId, CameraActorProjection>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PreviousSessionActivity {
@@ -127,7 +131,7 @@ pub struct AppViewSnapshot {
 pub fn compose_snapshot(
     lifecycle: ApplicationLifecycle,
     app_state: Option<&AppState>,
-    camera_projection: CameraActorProjection,
+    camera_projection: CameraStatus,
     inspection_projection: &InspectionActorProjection,
     command_status: CommandStatus,
     presentation_registry: &OperatorPresentationRegistry,
@@ -143,7 +147,7 @@ pub fn compose_snapshot(
         screen: running_state.map_or(Screen::Unavailable, |state| {
             compose_screen(state, presentation_registry)
         }),
-        camera_status: compose_camera_status(lifecycle, camera_projection),
+        camera_status: camera_projection,
         inspection_status: running_state.map_or(InspectionStatus::Unavailable, |state| {
             compose_inspection_status(state, inspection_projection)
         }),
@@ -169,11 +173,12 @@ fn compose_screen(
                 scheme_id: state.draft_config.scheme_id.clone(),
                 revision: state.draft_config.revision,
                 name: state.draft_config.name.clone(),
-                stages: state.draft_config.stages.clone(),
+                channels: state.draft_config.channels.clone(),
                 editors: state
                     .draft_config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|channel| &channel.stages)
                     .map(|stage| {
                         (
                             stage.stage_id.clone(),
@@ -191,35 +196,28 @@ fn compose_screen(
             scheme_id: state.loaded_config.scheme_id.clone(),
             scheme_revision: state.loaded_config.revision,
             scheme_name: state.loaded_config.name.clone(),
-            stages: state
+            channels: state
                 .loaded_config
-                .stages
+                .channels
                 .iter()
-                .filter(|stage| stage.enabled)
-                .map(|stage| ProductionStagePreview {
-                    stage_id: stage.stage_id.clone(),
-                    display_name: stage.display_name.clone(),
-                    enabled: stage.enabled,
-                    visualization: presentation_registry.project(stage),
+                .map(|channel| ProductionChannelPreview {
+                    channel_id: channel.channel_id.clone(),
+                    display_name: channel.display_name.clone(),
+                    stages: channel
+                        .stages
+                        .iter()
+                        .filter(|stage| stage.enabled)
+                        .map(|stage| ProductionStagePreview {
+                            stage_id: stage.stage_id.clone(),
+                            display_name: stage.display_name.clone(),
+                            enabled: stage.enabled,
+                            visualization: presentation_registry.project(stage),
+                        })
+                        .collect(),
                 })
                 .collect(),
             presentation: state.presentation.clone(),
         }),
-    }
-}
-
-const fn compose_camera_status(
-    lifecycle: ApplicationLifecycle,
-    projection: CameraActorProjection,
-) -> CameraStatus {
-    if matches!(lifecycle, ApplicationLifecycle::Starting) {
-        return CameraStatus::Starting;
-    }
-    match projection {
-        CameraActorProjection::NotStarted => CameraStatus::Starting,
-        CameraActorProjection::Capturing => CameraStatus::Capturing,
-        CameraActorProjection::Stopping(_) => CameraStatus::Stopping,
-        CameraActorProjection::Stopped(_) => CameraStatus::Stopped,
     }
 }
 
@@ -282,7 +280,12 @@ mod tests {
             InspectionIdGenerator::new().next(),
             mode_session_id,
             InspectionKind::Production,
-            FrameIdGenerator::new().next(),
+            crate::inspection::message::InspectionScope::Workpiece,
+            [(
+                crate::domain::id::ChannelId::new("main").unwrap(),
+                FrameIdGenerator::new().next(),
+            )]
+            .into(),
             SchemeId::new("scheme").unwrap(),
             4,
             UtcTimestamp::new(1, 0).unwrap(),
@@ -298,7 +301,11 @@ mod tests {
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 4,
             name: "Owned scheme".into(),
-            stages,
+            channels: vec![crate::scheme::ChannelConfig {
+                channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+                display_name: "Main".into(),
+                stages,
+            }],
             decision_rule: DecisionRule::AlwaysPass,
         };
         let plan = build_inspection_plan(
@@ -323,7 +330,11 @@ mod tests {
                 scheme_id: SchemeId::new("draft").unwrap(),
                 revision: 1,
                 name: "Draft scheme".into(),
-                stages: vec![],
+                channels: vec![crate::scheme::ChannelConfig {
+                    channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+                    display_name: "Main".into(),
+                    stages: vec![],
+                }],
                 decision_rule: DecisionRule::AlwaysPass,
             },
             draft_version: 3,
@@ -341,7 +352,7 @@ mod tests {
             let snapshot = compose_snapshot(
                 ApplicationLifecycle::Running,
                 Some(&state),
-                CameraActorProjection::Capturing,
+                CameraStatus::new(),
                 &InspectionActorProjection::Idle,
                 CommandStatus::Idle,
                 &OperatorPresentationRegistry::default(),
@@ -368,7 +379,7 @@ mod tests {
             let snapshot = compose_snapshot(
                 lifecycle,
                 None,
-                CameraActorProjection::Capturing,
+                CameraStatus::new(),
                 &InspectionActorProjection::Idle,
                 CommandStatus::Executing {
                     command_seq: crate::domain::id::CommandSeqGenerator::new().next(),
@@ -442,7 +453,7 @@ mod tests {
         let snapshot = compose_snapshot(
             ApplicationLifecycle::Running,
             Some(&production_state()),
-            CameraActorProjection::Capturing,
+            CameraStatus::new(),
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
             &OperatorPresentationRegistry::default(),
@@ -458,7 +469,7 @@ mod tests {
         let _ = compose_snapshot(
             ApplicationLifecycle::Running,
             None,
-            CameraActorProjection::Capturing,
+            CameraStatus::new(),
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
             &OperatorPresentationRegistry::default(),
@@ -471,7 +482,7 @@ mod tests {
         let _ = compose_snapshot(
             ApplicationLifecycle::Starting,
             Some(&AppState::Home(Home)),
-            CameraActorProjection::NotStarted,
+            CameraStatus::new(),
             &InspectionActorProjection::Idle,
             CommandStatus::Idle,
             &OperatorPresentationRegistry::default(),

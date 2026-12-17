@@ -18,9 +18,9 @@ use crate::{
 struct FixedShapeExtraction(ExtractionOutcome);
 
 const SHAPE_STAGE: &[u8] = br#"{
-    "format_version":2,"scheme_id":"shape","revision":1,"name":"Shape",
-    "stages":[{"stage_id":"shape","display_name":"Shape","operator_id":"shape_template_match","enabled":true,
-    "parameters":{"roi":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"target":{"h_deg":0.0,"s":0.0,"v":0.0},"tolerance":{"h_deg":15.0,"s":0.1,"v":0.1}}}],
+    "format_version":3,"scheme_id":"shape","revision":1,"name":"Shape",
+    "channels":[{"channel_id":"main","display_name":"Main","stages":[{"stage_id":"shape","display_name":"Shape","operator_id":"shape_template_match","enabled":true,
+    "parameters":{"roi":{"x":0.0,"y":0.0,"width":1.0,"height":1.0},"target":{"h_deg":0.0,"s":0.0,"v":0.0},"tolerance":{"h_deg":15.0,"s":0.1,"v":0.1}}}]}],
     "decision_rule":{"kind":"always_pass"}
 }"#;
 
@@ -114,7 +114,7 @@ fn preprocessing() -> ShapePreprocessing {
     }
 }
 
-fn extraction() -> Extraction {
+pub(super) fn extraction() -> Extraction {
     let points = (0..32).map(|x| EdgePoint { x, y: 0 }).collect();
     Extraction {
         template: ShapeTemplate::new(32, 1, points).unwrap(),
@@ -137,6 +137,7 @@ fn response_for(outcome: ExtractionOutcome) -> ExtractShapeTemplateResponse {
         outcome,
         crate::domain::id::ModeSessionIdGenerator::new().next(),
         3,
+        main_channel(),
         None,
         roi(),
         preprocessing(),

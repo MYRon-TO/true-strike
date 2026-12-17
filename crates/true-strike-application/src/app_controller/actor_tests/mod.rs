@@ -21,11 +21,12 @@ impl AuthoringService for TestAuthoringService {
         use crate::application::authoring::AuthoringPreparationFailure;
         let expected_operator_id = crate::domain::id::OperatorId::new("color_mean_match").unwrap();
         let (stage_id, existing_stage_id, roi) = match source {
-            ColorExtractionSource::NewStage { stage_id, roi } => (stage_id.clone(), None, *roi),
+            ColorExtractionSource::NewStage { stage_id, roi, .. } => (stage_id.clone(), None, *roi),
             ColorExtractionSource::ExistingStage { stage_id } => {
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|c| &c.stages)
                     .find(|stage| stage.stage_id == *stage_id)
                     .unwrap();
                 if stage.operator_id != expected_operator_id {
@@ -64,6 +65,7 @@ impl AuthoringService for TestAuthoringService {
                 AuthoringToken::new(
                     context.mode_session_id,
                     context.draft_version,
+                    context.channel_id,
                     context.frame.frame_id(),
                     prepared.expected_operator_id,
                     Some(prepared.stage_id),
@@ -104,6 +106,7 @@ impl AuthoringService for TestAuthoringService {
             ShapeExtractionSource::NewStage {
                 search_roi,
                 preprocessing,
+                ..
             } => (None, *search_roi, *preprocessing),
             ShapeExtractionSource::ExistingStage {
                 stage_id,
@@ -111,8 +114,9 @@ impl AuthoringService for TestAuthoringService {
                 preprocessing,
             } => {
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|c| &c.stages)
                     .find(|stage| stage.stage_id == *stage_id)
                     .unwrap();
                 if stage.operator_id != expected_operator_id {
@@ -164,6 +168,7 @@ impl AuthoringService for TestAuthoringService {
                     AuthoringToken::new(
                         context.mode_session_id,
                         context.draft_version,
+                        context.channel_id,
                         context.frame.frame_id(),
                         prepared.expected_operator_id,
                         prepared.source_stage_id,
@@ -286,14 +291,16 @@ impl crate::application::editing::OperatorEditingAdapter for TestColorEditor {
     ) -> Result<DraftMutation, &'static str> {
         use crate::application::editing::{AuthoringCandidate, EditRequest};
         match request {
-            EditRequest::ConfirmColor { token } => {
+            EditRequest::ConfirmColor { token, channel_id } => {
                 let Some(AuthoringCandidate::Color(candidate)) = candidate else {
                     return Err("color candidate missing");
                 };
                 let stage_id = token.stage_id().ok_or("stage missing")?;
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .filter(|c| &c.channel_id == channel_id)
+                    .flat_map(|c| &c.stages)
                     .find(|stage| {
                         &stage.stage_id == stage_id && &stage.operator_id == token.operator_id()
                     })
@@ -317,12 +324,14 @@ impl crate::application::editing::OperatorEditingAdapter for TestColorEditor {
                 })
             }
             EditRequest::InsertColor {
+                channel_id,
                 operator_id,
                 stage_id,
                 display_name,
                 before_stage_id,
                 values,
             } => Ok(DraftMutation::InsertStage {
+                channel_id: channel_id.clone(),
                 before_stage_id: before_stage_id.clone(),
                 stage: crate::scheme::StageConfig {
                     stage_id: stage_id.clone(),
@@ -440,27 +449,38 @@ use crate::{
         id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionId, SchemeId},
         time::{SystemUtcClock, UtcTimestamp},
     },
-    frame_store::{LatestFrameWriter, latest_frame_store_with_shutdown},
+    frame_store::TestChannelWriter,
     inspection::{
         presentation::{
             InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
         },
         result::{
-            DecisionRuleKind, InspectionCoreOutput, InspectionDecision, InspectionError,
-            Visualization,
+            ChannelOutput, DecisionRuleKind, InspectionCoreOutput, InspectionDecision,
+            InspectionError, ScopeResult, Visualization,
         },
     },
     scheme::OperatorRegistry,
 };
 
-const VALID_EMPTY: &[u8] = br#"{
-        "format_version": 2,
+pub(super) const VALID_EMPTY: &[u8] = br#"{
+        "format_version": 3,
         "scheme_id": "empty_production",
         "revision": 1,
         "name": "Empty production",
-        "stages": [],
+        "channels":[{"channel_id":"main","display_name":"Main","stages": []}],
         "decision_rule": {"kind": "always_pass"}
     }"#;
+
+fn main_channel() -> ChannelId {
+    ChannelId::new("main").unwrap()
+}
+
+fn main_bindings() -> Vec<CameraBinding> {
+    vec![CameraBinding {
+        channel_id: main_channel(),
+        device_id: "camera-0".into(),
+    }]
+}
 
 struct TestCameraRuntime {
     completion: JoinHandle<()>,
@@ -504,7 +524,10 @@ async fn return_home_after_camera_stop_boundary(
     let response = tokio::spawn(async move { client.return_home().await });
     app.snapshots
         .wait_for(|snapshot| {
-            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+            matches!(
+                snapshot.camera_status.get(&main_channel()),
+                Some(CameraActorProjection::Stopping(_))
+            )
         })
         .await
         .expect("snapshot sender closed before active camera reached Stopping");
@@ -535,11 +558,9 @@ fn controller_with_manager(
 ) {
     let barrier = FakeBarrier::new();
     let factory = reusable_camera_factory(&barrier);
-    let (writer, reader, store) = latest_frame_store_with_shutdown();
+    let store = ChannelFrameStore::default();
     let camera_dependencies = CameraSessionDependencies::new(
         Arc::new(factory),
-        writer,
-        store,
         Arc::new(SystemUtcClock),
         Arc::new(FrameIdGenerator::new()),
     );
@@ -548,7 +569,7 @@ fn controller_with_manager(
     let controller = spawn_app_controller_with_commands(
         camera_dependencies,
         scheme_manager,
-        reader,
+        store,
         Arc::new(TestInspection),
         Arc::new(TestAuthoringService::new(
             Arc::new(SharedColorExtraction),
@@ -572,7 +593,7 @@ type RecordingController = (
     AppController,
     TestCameraRuntime,
     FakeBarrier,
-    LatestFrameWriter,
+    TestChannelWriter,
     Arc<RecordingInspection>,
     watch::Sender<InspectionActorProjection>,
     mpsc::UnboundedSender<InspectionEvent>,
@@ -621,11 +642,10 @@ fn recording_controller_with_shape_and_factory(
 ) -> (RecordingController, Arc<MultiDeviceFakeFactory>) {
     let barrier = FakeBarrier::new();
     let factory = Arc::new(reusable_camera_factory(&barrier));
-    let (store_writer, store_reader, store) = latest_frame_store_with_shutdown();
+    let store = ChannelFrameStore::default();
+    let store_writer = store.test_writer(main_channel());
     let camera_dependencies = CameraSessionDependencies::new(
         factory.clone(),
-        store_writer.clone(),
-        store,
         Arc::new(SystemUtcClock),
         Arc::new(FrameIdGenerator::new()),
     );
@@ -635,7 +655,7 @@ fn recording_controller_with_shape_and_factory(
     let controller = spawn_app_controller_with_commands(
         camera_dependencies,
         manager,
-        store_reader,
+        store,
         inspection.clone(),
         Arc::new(TestAuthoringService::new(extraction, shape_extraction)),
         Arc::new(test_presentation_registry()),
@@ -657,7 +677,7 @@ fn recording_controller_with_shape_and_factory(
     )
 }
 
-fn frame(pixel: u8) -> Arc<Frame> {
+pub(super) fn frame(pixel: u8) -> Arc<Frame> {
     Arc::new(Frame::new(
         FrameIdGenerator::new().next(),
         UtcTimestamp::new(i64::from(pixel), 0).unwrap(),
@@ -673,11 +693,25 @@ fn metadata(
         InspectionIdGenerator::new().next(),
         session,
         InspectionKind::Production,
-        frame.frame_id(),
+        InspectionScope::Workpiece,
+        [(main_channel(), frame.frame_id())].into(),
         SchemeId::new("empty_production").unwrap(),
         1,
         UtcTimestamp::new(2, 0).unwrap(),
     )
+}
+
+fn completed_outcome() -> InspectionPresentationOutcome {
+    InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+        scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+        channels: vec![ChannelOutput {
+            channel_id: main_channel(),
+            stage_outputs: vec![],
+            measurements: vec![],
+            defects: vec![],
+            visualization: Visualization::None,
+        }],
+    })
 }
 
 fn completed(
@@ -686,15 +720,9 @@ fn completed(
 ) -> InspectionPresentation {
     InspectionPresentation::new(
         metadata,
-        frame,
+        crate::domain::frame::FrameSet::new([(main_channel(), frame)]).unwrap(),
         vec![],
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
-        }),
+        completed_outcome(),
     )
 }
 
@@ -706,18 +734,13 @@ fn completed_with_identity(
 ) -> InspectionPresentation {
     InspectionPresentation::new(
         metadata,
-        frame,
+        crate::domain::frame::FrameSet::new([(main_channel(), frame)]).unwrap(),
         vec![PresentationStageIdentity::new(
+            main_channel(),
             crate::domain::id::StageId::new(stage_id).unwrap(),
             display_name.into(),
         )],
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
-        }),
+        completed_outcome(),
     )
 }
 
@@ -727,7 +750,7 @@ fn failed(
 ) -> InspectionPresentation {
     InspectionPresentation::new(
         metadata,
-        frame,
+        crate::domain::frame::FrameSet::new([(main_channel(), frame)]).unwrap(),
         vec![],
         InspectionPresentationOutcome::Failed(InspectionError::DecisionEvaluationFailed {
             decision_rule_kind: DecisionRuleKind::AlwaysPass,
@@ -737,6 +760,7 @@ fn failed(
     )
 }
 
+mod channel_sessions;
 mod color_extraction;
 mod commands;
 mod enter_edit;

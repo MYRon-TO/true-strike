@@ -9,7 +9,14 @@ use super::error::{AppCommandError, ConfigLoadPhase, ConfigSavePhase};
 use super::model::{DraftMutation, InspectionSchemeConfig};
 use super::storage::replace_atomically;
 use super::{apply_draft_mutation, decode, encode, validate_config};
-use crate::inspection_plan::{InspectionPlan, InspectionPlanBuilder};
+use crate::inspection::message::InspectionScope;
+use crate::inspection_plan::{InspectionPlan, InspectionPlanBuilder, InspectionTaskPlan};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChannelSummary {
+    pub channel_id: crate::domain::id::ChannelId,
+    pub display_name: String,
+}
 
 /// A complete, owned production-scheme load result.
 #[derive(Debug)]
@@ -55,6 +62,22 @@ impl SchemeManager {
     pub(crate) fn with_load_gate(mut self, gate: Arc<tokio::sync::Semaphore>) -> Self {
         self.load_gate = Some(gate);
         self
+    }
+
+    pub async fn list_scheme_channels(
+        &self,
+        config_path: PathBuf,
+    ) -> Result<Vec<ChannelSummary>, AppCommandError> {
+        let loaded = self.load_for_edit(config_path).await?;
+        Ok(loaded
+            .config
+            .channels
+            .into_iter()
+            .map(|channel| ChannelSummary {
+                channel_id: channel.channel_id,
+                display_name: channel.display_name,
+            })
+            .collect())
     }
 
     /// Loads, validates, and builds a production scheme outside Tokio worker threads.
@@ -107,27 +130,35 @@ impl SchemeManager {
             .await
     }
 
-    /// Builds a command-local immutable test plan after complete validation.
+    /// Validate and compile only the command's requested scope.
     pub async fn build_test_plan(
         &self,
         config: InspectionSchemeConfig,
-    ) -> Result<Arc<InspectionPlan>, AppCommandError> {
-        let plan_builder = Arc::clone(&self.plan_builder);
-        self.run_blocking(move || {
-            validate_config(&config, plan_builder.as_ref())?;
-            Ok(Arc::new(build_validated_plan(&config, &plan_builder)))
+        scope: InspectionScope,
+    ) -> Result<InspectionTaskPlan, AppCommandError> {
+        let builder = Arc::clone(&self.plan_builder);
+        self.run_blocking(move || match scope {
+            InspectionScope::Channel(id) => builder
+                .build_channel(&config, &id)
+                .map(Arc::new)
+                .map(InspectionTaskPlan::Channel),
+            InspectionScope::Workpiece => builder
+                .build(&config)
+                .map(Arc::new)
+                .map(InspectionTaskPlan::Workpiece),
         })
         .await
     }
 
     /// Validates, builds, serializes, and atomically replaces the original configuration.
-    pub async fn save_draft(
+    pub(crate) async fn save_draft(
         &self,
         config_path: PathBuf,
         config: InspectionSchemeConfig,
-    ) -> Result<(), AppCommandError> {
+        next_versions: impl FnOnce() -> (u64, u64) + Send + 'static,
+    ) -> Result<(InspectionSchemeConfig, u64), AppCommandError> {
         let plan_builder = Arc::clone(&self.plan_builder);
-        self.run_blocking(move || save(config_path, config, &plan_builder))
+        self.run_blocking(move || save(config_path, config, &plan_builder, next_versions))
             .await
     }
 
@@ -188,11 +219,14 @@ fn read_config(config_path: &std::path::Path) -> Result<InspectionSchemeConfig, 
 
 fn save(
     config_path: PathBuf,
-    config: InspectionSchemeConfig,
+    mut config: InspectionSchemeConfig,
     plan_builder: &InspectionPlanBuilder,
-) -> Result<(), AppCommandError> {
+    next_versions: impl FnOnce() -> (u64, u64),
+) -> Result<(InspectionSchemeConfig, u64), AppCommandError> {
     validate_config(&config, plan_builder)?;
-    let _save_plan = build_validated_plan(&config, plan_builder);
+    drop(build_validated_plan(&config, plan_builder));
+    let (revision, draft_version) = next_versions();
+    config.revision = revision;
     let bytes = encode(&config, plan_builder).map_err(|error| match error {
         AppCommandError::ConfigInvalid { diagnostic, .. } => AppCommandError::ConfigSaveFailed {
             config_path: config_path.clone(),
@@ -201,7 +235,8 @@ fn save(
         },
         other => panic!("serializer returned unrelated error: {other:?}"),
     })?;
-    replace_atomically(&config_path, &bytes)
+    replace_atomically(&config_path, &bytes)?;
+    Ok((config, draft_version))
 }
 
 fn build_validated_plan(
@@ -236,11 +271,11 @@ mod tests {
     use crate::scheme::error::ConfigLocation;
 
     const VALID_EMPTY: &[u8] = br#"{
-        "format_version": 2,
+        "format_version": 3,
         "scheme_id": "empty_production",
         "revision": 1,
         "name": "Empty production",
-        "stages": [],
+        "channels":[{"channel_id":"main","display_name":"Main","stages": []}],
         "decision_rule": {"kind": "always_pass"}
     }"#;
 
@@ -266,7 +301,13 @@ mod tests {
 
         assert_eq!(loaded.config_path, file.path());
         assert_eq!(loaded.config.scheme_id.as_str(), "empty_production");
-        assert!(loaded.plan.executable_stages().is_empty());
+        assert!(
+            loaded
+                .plan
+                .channels()
+                .iter()
+                .all(|channel| channel.executable_stages().is_empty())
+        );
         assert!(matches!(
             loaded.plan.decision_rule(),
             crate::scheme::ExecutableDecisionRule::AlwaysPass
@@ -290,16 +331,18 @@ mod tests {
             )
             .unwrap();
         manager.validate_draft(candidate.clone()).await.unwrap();
-        let plan = manager.build_test_plan(candidate.clone()).await.unwrap();
+        let plan = manager
+            .build_test_plan(candidate.clone(), InspectionScope::Workpiece)
+            .await
+            .unwrap();
         assert_eq!(plan.revision(), 1);
         drop(plan);
 
-        let mut saved = candidate;
-        saved.revision = 2;
-        manager
-            .save_draft(file.path().to_path_buf(), saved.clone())
+        let (saved, version) = manager
+            .save_draft(file.path().to_path_buf(), candidate, || (2, 3))
             .await
             .unwrap();
+        assert_eq!((saved.revision, version), (2, 3));
         let reread = manager
             .load_for_edit(file.path().to_path_buf())
             .await
@@ -399,7 +442,7 @@ mod tests {
     #[tokio::test]
     async fn first_static_validation_error_is_returned_unchanged() {
         let file = temp_file(
-            br#"{"format_version":2,"scheme_id":" invalid ","revision":0,"name":"","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+            br#"{"format_version":3,"scheme_id":" invalid ","revision":0,"name":"","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
         );
         let error = manager()
             .load_for_production(file.path().to_path_buf())
@@ -420,7 +463,7 @@ mod tests {
     #[should_panic(expected = "validated scheme failed plan construction")]
     fn plan_builder_error_at_validated_boundary_is_fatal() {
         let invalid = decode(
-            br#"{"format_version":2,"scheme_id":"valid","revision":0,"name":"Valid","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+            br#"{"format_version":3,"scheme_id":"valid","revision":0,"name":"Valid","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
         )
         .unwrap();
         let builder = InspectionPlanBuilder::new(Arc::new(OperatorRegistry::formal(

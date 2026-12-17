@@ -16,7 +16,7 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
     app.wait_until_running().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    let session = enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter_with_camera(&app.client, file.path()).await;
     let source = frame(42);
     let source_id = source.frame_id();
     writer.publish(Arc::clone(&source));
@@ -25,6 +25,7 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
         .extract_shape_template(
             0,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: roi(),
                 preprocessing: preprocessing(),
             },
@@ -33,6 +34,7 @@ async fn new_stage_round_trip_preserves_exact_candidate_source_metadata_and_data
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
+    assert_eq!(candidate.channel_id(), &main_channel());
     assert_eq!(candidate.token().mode_session_id(), session);
     assert_eq!(candidate.token().draft_version(), 0);
     assert_eq!(candidate.token().frame_id(), source_id);
@@ -67,6 +69,7 @@ async fn initial_guards_are_strictly_ordered_before_frame_access() {
         recording_controller();
     app.wait_until_running().await;
     let invalid = ShapeExtractionSource::NewStage {
+        channel_id: main_channel(),
         search_roi: NormalizedRoi {
             x: -1.0,
             y: 0.0,
@@ -84,7 +87,7 @@ async fn initial_guards_are_strictly_ordered_before_frame_access() {
     ));
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    enter_edit::enter_with_camera(&app.client, file.path()).await;
     assert!(matches!(
         app.client.extract_shape_template(99, invalid.clone()).await,
         ExtractShapeTemplateResponse::DraftVersionConflict { .. }
@@ -94,6 +97,7 @@ async fn initial_guards_are_strictly_ordered_before_frame_access() {
         ExtractShapeTemplateResponse::InvalidRoi
     );
     let thresholds_only = ShapeExtractionSource::NewStage {
+        channel_id: main_channel(),
         search_roi: roi(),
         preprocessing: ShapePreprocessing {
             low_threshold: 200,
@@ -134,7 +138,7 @@ async fn existing_stage_success_uses_explicit_roi_and_thresholds() {
     app.wait_until_running().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), SHAPE_STAGE).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    enter_edit::enter_with_camera(&app.client, file.path()).await;
     writer.publish(frame(3));
     let response = app
         .client
@@ -150,6 +154,7 @@ async fn existing_stage_success_uses_explicit_roi_and_thresholds() {
     let ExtractShapeTemplateResponse::Candidate(candidate) = response else {
         panic!("{response:?}")
     };
+    assert_eq!(candidate.channel_id(), &main_channel());
     assert_eq!(candidate.token().stage_id().unwrap().as_str(), "shape");
     assert_eq!(candidate.search_roi, roi());
     assert_eq!(candidate.preprocessing, preprocessing());
@@ -176,7 +181,7 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
     app.wait_until_running().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    let session = enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter_with_camera(&app.client, file.path()).await;
     let source = frame(55);
     let weak = Arc::downgrade(&source);
     let source_id = source.frame_id();
@@ -188,6 +193,7 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
             .extract_shape_template(
                 0,
                 ShapeExtractionSource::NewStage {
+                    channel_id: main_channel(),
                     search_roi: roi(),
                     preprocessing: preprocessing(),
                 },
@@ -227,7 +233,9 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
         .mailbox
         .send(Command::ModifyDraft {
             expected_draft_version: 99,
-            mutation: DraftMutation::SetName("must-not-apply".into()),
+            input: crate::app_controller::actor::editing::DraftInput::Mutation(
+                DraftMutation::SetName("must-not-apply".into()),
+            ),
             respond,
         })
         .await
@@ -280,7 +288,7 @@ async fn shutdown_queues_behind_blocked_shape_extraction() {
     app.wait_until_running().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    enter_edit::enter_with_camera(&app.client, file.path()).await;
     writer.publish(frame(1));
     let client = app.client.clone();
     let extraction = tokio::spawn(async move {
@@ -288,6 +296,7 @@ async fn shutdown_queues_behind_blocked_shape_extraction() {
             .extract_shape_template(
                 0,
                 ShapeExtractionSource::NewStage {
+                    channel_id: main_channel(),
                     search_roi: roi(),
                     preprocessing: preprocessing(),
                 },
@@ -324,7 +333,7 @@ async fn blocking_shape_extraction_panic_is_driver_fatal() {
     app.wait_until_running().await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    enter_edit::enter_with_camera(&app.client, file.path()).await;
     writer.publish(frame(1));
     let client = app.client.clone();
     let request = tokio::spawn(async move {
@@ -332,6 +341,7 @@ async fn blocking_shape_extraction_panic_is_driver_fatal() {
             .extract_shape_template(
                 0,
                 ShapeExtractionSource::NewStage {
+                    channel_id: main_channel(),
                     search_roi: roi(),
                     preprocessing: preprocessing(),
                 },

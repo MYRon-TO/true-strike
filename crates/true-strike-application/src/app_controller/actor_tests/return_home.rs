@@ -26,10 +26,7 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
             snapshot.borrow().screen,
             crate::app_controller::snapshot::Screen::Home
         ));
-        assert_eq!(
-            snapshot.borrow().camera_status,
-            crate::app_controller::snapshot::CameraStatus::Starting
-        );
+        assert_eq!(snapshot.borrow().camera_status, CameraStatus::new());
         assert!(probe_stored_weak.upgrade().is_none());
         cancel_started
             .lock()
@@ -55,7 +52,10 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
         .unwrap();
     app.snapshots
         .wait_for(|snapshot| {
-            snapshot.camera_status == crate::app_controller::snapshot::CameraStatus::Stopping
+            matches!(
+                snapshot.camera_status.get(&main_channel()),
+                Some(CameraActorProjection::Stopping(_))
+            )
         })
         .await
         .expect("snapshot sender closed before Camera entered Stopping");
@@ -88,8 +88,8 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
     ));
 
     barrier.reset();
-    let competitor = spawn_camera_actor(
-        writer.clone(),
+    let competitor = crate::camera::actor::spawn_camera_actor(
+        crate::frame_store::latest_frame_store().0,
         shared_factory,
         Arc::new(SystemUtcClock),
         FrameIdGenerator::new(),
@@ -158,7 +158,7 @@ async fn latest_frame_store_is_empty_between_mode_sessions_and_after_return_home
     assert_ne!(first_session, second_session);
     assert_eq!(
         app.client.start_production_inspection().await,
-        StartProductionInspectionResponse::NoFrame
+        StartProductionInspectionResponse::NoFrame(main_channel())
     );
     assert_eq!(inspection.requests.lock().unwrap().len(), 0);
 

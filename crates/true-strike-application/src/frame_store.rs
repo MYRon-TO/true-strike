@@ -14,6 +14,19 @@ use crate::domain::{frame::Frame, id::ChannelId};
 
 type CommittedReaders = Arc<ArcSwap<HashMap<ChannelId, LatestFrameReader>>>;
 
+#[cfg(test)]
+pub(crate) struct TestChannelWriter(CommittedReaders, ChannelId);
+
+#[cfg(test)]
+impl TestChannelWriter {
+    pub(crate) fn publish(&self, frame: Arc<Frame>) {
+        let readers = self.0.load();
+        let reader = readers.get(&self.1).expect("test channel not committed");
+        assert!(!reader.interrupted());
+        reader.latest.frame.store(Some(frame));
+    }
+}
+
 /// Only the session owner can change which channels are visible to consumers.
 #[derive(Default)]
 pub struct ChannelFrameStore {
@@ -21,6 +34,11 @@ pub struct ChannelFrameStore {
 }
 
 impl ChannelFrameStore {
+    #[cfg(test)]
+    pub(crate) fn test_writer(&self, channel: ChannelId) -> TestChannelWriter {
+        TestChannelWriter(self.readers.clone(), channel)
+    }
+
     #[must_use]
     pub fn reader(&self) -> ChannelFrameReader {
         ChannelFrameReader {
@@ -140,6 +158,10 @@ pub struct LatestFrameReader {
 }
 
 impl LatestFrameReader {
+    pub(crate) fn interrupted(&self) -> bool {
+        self.latest.interrupted.load(Ordering::Acquire)
+    }
+
     /// Returns an independent shared reference to the frame current at this read boundary.
     #[must_use]
     pub fn latest(&self) -> Option<Arc<Frame>> {
@@ -149,7 +171,7 @@ impl LatestFrameReader {
     /// Pin once, distinguishing a lost session from one awaiting its first frame.
     pub fn try_latest(&self) -> Result<Option<Arc<Frame>>, CaptureInterrupted> {
         let frame = self.latest.frame.load_full();
-        if self.latest.interrupted.load(Ordering::Acquire) {
+        if self.interrupted() {
             Err(CaptureInterrupted)
         } else {
             Ok(frame)

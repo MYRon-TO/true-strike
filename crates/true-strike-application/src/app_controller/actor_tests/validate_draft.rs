@@ -26,6 +26,22 @@ async fn invalid_draft_can_be_repaired_and_saved_without_partial_commit() {
         app.client.save_draft().await,
         SaveDraftResponse::ConfigInvalid { .. }
     ));
+    assert_eq!(std::fs::read(file.path()).unwrap(), VALID_EMPTY);
+    assert!(matches!(
+        app.client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
+        StartTestInspectionResponse::ConfigInvalid { .. }
+    ));
+    assert_eq!(
+        app.client
+            .start_test_inspection(InspectionScope::Channel(main_channel()))
+            .await,
+        StartTestInspectionResponse::CameraUnavailable(CameraUnavailable {
+            channel_id: main_channel(),
+            reason: CameraUnavailableReason::NotOpened
+        })
+    );
     assert!(matches!(&app.snapshots.borrow().screen,
                 crate::app_controller::snapshot::Screen::Edit(edit)
                 if edit.draft.revision == 1 && edit.draft.draft_version == 1));

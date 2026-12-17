@@ -13,10 +13,18 @@ use crate::{
     scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase, DraftMutation},
 };
 
-use super::state::AppMode;
+use super::{
+    binding::{BindingInvalid, CameraBinding},
+    state::AppMode,
+};
+use crate::domain::id::ChannelId;
+pub use crate::inspection::message::InspectionScope;
+pub use crate::scheme::manager::ChannelSummary;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppCommandKind {
+    ListSchemeChannels,
+    OpenEditChannels,
     EnumerateCameraDevices,
     EnterEditMode,
     EnterProductionMode,
@@ -39,14 +47,19 @@ pub enum AppCommand {
     },
     ConfirmColorForInsert(crate::application::authoring::ConfirmAuthoring),
     CancelAuthoring(crate::application::authoring::CancelAuthoring),
+    ListSchemeChannels {
+        config_path: PathBuf,
+    },
+    OpenEditChannels {
+        bindings: Vec<CameraBinding>,
+    },
     EnumerateCameraDevices,
     EnterEditMode {
         config_path: PathBuf,
-        camera_device_id: String,
     },
     EnterProductionMode {
         config_path: PathBuf,
-        camera_device_id: String,
+        bindings: Vec<CameraBinding>,
     },
     ModifyDraft {
         expected_draft_version: u64,
@@ -62,7 +75,7 @@ pub enum AppCommand {
         expected_draft_version: u64,
         source: ShapeExtractionSource,
     },
-    StartTestInspection,
+    StartTestInspection(InspectionScope),
     StartProductionInspection,
     ReturnHome,
     Shutdown,
@@ -74,6 +87,8 @@ impl AppCommand {
         match self {
             Self::EditDraft { .. } | Self::CancelAuthoring(_) => AppCommandKind::ModifyDraft,
             Self::ConfirmColorForInsert(_) => AppCommandKind::ExtractColorTarget,
+            Self::ListSchemeChannels { .. } => AppCommandKind::ListSchemeChannels,
+            Self::OpenEditChannels { .. } => AppCommandKind::OpenEditChannels,
             Self::EnumerateCameraDevices => AppCommandKind::EnumerateCameraDevices,
             Self::EnterEditMode { .. } => AppCommandKind::EnterEditMode,
             Self::EnterProductionMode { .. } => AppCommandKind::EnterProductionMode,
@@ -82,7 +97,7 @@ impl AppCommand {
             Self::SaveDraft => AppCommandKind::SaveDraft,
             Self::ExtractColorTarget { .. } => AppCommandKind::ExtractColorTarget,
             Self::ExtractShapeTemplate { .. } => AppCommandKind::ExtractShapeTemplate,
-            Self::StartTestInspection => AppCommandKind::StartTestInspection,
+            Self::StartTestInspection(_) => AppCommandKind::StartTestInspection,
             Self::StartProductionInspection => AppCommandKind::StartProductionInspection,
             Self::ReturnHome => AppCommandKind::ReturnHome,
             Self::Shutdown => AppCommandKind::Shutdown,
@@ -94,7 +109,7 @@ impl AppCommand {
 pub struct InvalidMode {
     pub command: AppCommandKind,
     pub actual: AppMode,
-    pub expected: AppMode,
+    pub expected: &'static [AppMode],
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -103,6 +118,45 @@ pub enum EnumerateCameraDevicesResponse {
     ShuttingDown,
     InvalidMode(InvalidMode),
     EnumerationFailed(CameraEnumerationError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CameraUnavailable {
+    pub channel_id: ChannelId,
+    pub reason: CameraUnavailableReason,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum CameraUnavailableReason {
+    NotOpened,
+    CaptureInterrupted,
+    OpenFailed(CameraOpenError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum OpenEditChannelsResponse {
+    ChannelsOpened(Vec<ChannelId>),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    BindingInvalid(BindingInvalid),
+    CameraUnavailable(CameraUnavailable),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ListSchemeChannelsResponse {
+    SchemeChannels(Vec<ChannelSummary>),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    ConfigLoadFailed {
+        config_path: PathBuf,
+        phase: ConfigLoadPhase,
+        diagnostic: String,
+    },
+    ConfigInvalid {
+        location: ConfigLocation,
+        code: String,
+        diagnostic: String,
+    },
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -120,7 +174,6 @@ pub enum EnterEditModeResponse {
         code: String,
         diagnostic: String,
     },
-    CameraOpenFailed(CameraOpenError),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -138,7 +191,8 @@ pub enum EnterProductionModeResponse {
         code: String,
         diagnostic: String,
     },
-    CameraOpenFailed(CameraOpenError),
+    BindingInvalid(BindingInvalid),
+    CameraUnavailable(CameraUnavailable),
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -243,7 +297,8 @@ pub enum StartTestInspectionResponse {
         code: String,
         diagnostic: String,
     },
-    NoFrame,
+    CameraUnavailable(CameraUnavailable),
+    NoFrame(ChannelId),
     Busy(InspectionMetadata),
 }
 
@@ -252,7 +307,8 @@ pub enum StartProductionInspectionResponse {
     InspectionAccepted(InspectionMetadata),
     ShuttingDown,
     InvalidMode(InvalidMode),
-    NoFrame,
+    CameraUnavailable(CameraUnavailable),
+    NoFrame(ChannelId),
     Busy(InspectionMetadata),
 }
 
@@ -280,7 +336,6 @@ mod tests {
         assert_eq!(
             AppCommand::EnterEditMode {
                 config_path: "scheme.json".into(),
-                camera_device_id: "camera-0".into(),
             }
             .kind(),
             AppCommandKind::EnterEditMode
@@ -304,6 +359,7 @@ mod tests {
             AppCommand::ExtractShapeTemplate {
                 expected_draft_version: 3,
                 source: ShapeExtractionSource::NewStage {
+                    channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
                     search_roi: NormalizedRoi {
                         x: 0.1,
                         y: 0.1,
@@ -320,7 +376,7 @@ mod tests {
             AppCommandKind::ExtractShapeTemplate
         );
         assert_eq!(
-            AppCommand::StartTestInspection.kind(),
+            AppCommand::StartTestInspection(InspectionScope::Workpiece).kind(),
             AppCommandKind::StartTestInspection
         );
         assert_eq!(AppCommand::Shutdown.kind(), AppCommandKind::Shutdown);
@@ -334,6 +390,7 @@ mod tests {
         let token = crate::application::authoring::AuthoringToken::new(
             ModeSessionIdGenerator::new().next(),
             1,
+            crate::domain::id::ChannelId::new("main").unwrap(),
             FrameIdGenerator::new().next(),
             OperatorId::new("operator").unwrap(),
             None,

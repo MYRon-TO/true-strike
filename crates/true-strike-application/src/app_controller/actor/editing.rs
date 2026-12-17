@@ -2,70 +2,113 @@
 use super::*;
 use crate::application::editing::{CandidateStore, EditRequest, StoredCandidate};
 
-pub(super) fn edit_draft(
-    state: &mut AppState,
+pub(super) struct DraftChange {
+    config: InspectionSchemeConfig,
     version: u64,
-    request: &EditRequest,
-    candidates: &mut CandidateStore,
+    pub removed: Option<ChannelId>,
+}
+
+impl DraftChange {
+    pub fn commit(
+        self,
+        state: &mut AppState,
+        candidates: &mut CandidateStore,
+    ) -> ModifyDraftResponse {
+        let AppState::EditMode(edit) = state else {
+            unreachable!()
+        };
+        edit.draft_config = self.config;
+        edit.draft_version = self.version;
+        candidates.clear();
+        ModifyDraftResponse::DraftModified(self.version)
+    }
+}
+
+pub(super) enum DraftInput {
+    Mutation(DraftMutation),
+    Edit(EditRequest),
+}
+
+pub(super) fn prepare_change(
+    state: &AppState,
+    version: u64,
+    input: DraftInput,
+    candidates: &CandidateStore,
     registry: &OperatorPresentationRegistry,
     manager: &SchemeManager,
-) -> ModifyDraftResponse {
+) -> Result<DraftChange, ModifyDraftResponse> {
     let AppState::EditMode(edit) = state else {
-        return ModifyDraftResponse::InvalidMode(InvalidMode {
+        return Err(ModifyDraftResponse::InvalidMode(InvalidMode {
             command: super::super::message::AppCommandKind::ModifyDraft,
             actual: state.mode(),
-            expected: AppMode::EditMode,
-        });
+            expected: &[AppMode::EditMode],
+        }));
     };
     if edit.draft_version != version {
-        return ModifyDraftResponse::DraftVersionConflict {
+        return Err(ModifyDraftResponse::DraftVersionConflict {
             expected: version,
             actual: edit.draft_version,
-        };
+        });
     }
-    let token = match request {
-        EditRequest::ConfirmColor { token } | EditRequest::ConfirmShape { token, .. } => {
-            Some(token)
+    let mutation = match input {
+        DraftInput::Mutation(mutation) => mutation,
+        DraftInput::Edit(request) => {
+            let candidate = candidates.current();
+            let confirmation = match &request {
+                EditRequest::ConfirmColor { token, channel_id } => {
+                    Some((token, channel_id, !candidates.new_color))
+                }
+                EditRequest::ConfirmShape {
+                    token,
+                    channel_id,
+                    stage_id,
+                    ..
+                } => Some((
+                    token,
+                    channel_id,
+                    token.stage_id().is_none_or(|id| id == stage_id),
+                )),
+                _ => None,
+            };
+            if let Some((token, channel_id, valid_target)) = confirmation
+                && (!valid_target
+                    || token.channel_id() != channel_id
+                    || token.mode_session_id() != edit.mode_session_id
+                    || token.draft_version() != version
+                    || !candidate
+                        .as_ref()
+                        .is_some_and(|candidate| candidate.token() == token))
+            {
+                return Err(ModifyDraftResponse::ConfigInvalid {
+                    location: crate::scheme::ConfigLocation::Root,
+                    code: crate::application::editing::STALE_AUTHORING_CODE.into(),
+                    diagnostic: "authoring candidate is stale or does not match the target".into(),
+                });
+            }
+            registry
+                .edit(&edit.draft_config, &request, candidate.as_deref())
+                .map_err(invalid_request)?
         }
+    };
+    let removed = match &mutation {
+        DraftMutation::RemoveChannel(id) => Some(id.clone()),
         _ => None,
     };
-    let candidate = candidates.current();
-    if let Some(token) = token
-        && (token.mode_session_id() != edit.mode_session_id
-            || token.draft_version() != version
-            || !candidate
-                .as_ref()
-                .is_some_and(|candidate| candidate.token() == token))
-    {
-        return ModifyDraftResponse::ConfigInvalid {
-            location: crate::scheme::ConfigLocation::Root,
-            code: crate::application::editing::STALE_AUTHORING_CODE.into(),
-            diagnostic: "authoring candidate is stale or already consumed".into(),
-        };
-    }
-    let mutation = match registry.edit(&edit.draft_config, request, candidate.as_deref()) {
-        Ok(mutation) => mutation,
-        Err(reason) => return invalid_request(reason),
-    };
     match manager.apply_mutation(&edit.draft_config, mutation) {
-        Ok(config) => {
-            edit.draft_config = config;
-            edit.draft_version = edit
-                .draft_version
-                .checked_add(1)
-                .expect("draft_version exhausted");
-            candidates.clear();
-            ModifyDraftResponse::DraftModified(edit.draft_version)
-        }
+        Ok(config) => Ok(DraftChange {
+            config,
+            version: version.checked_add(1).expect("draft_version exhausted"),
+            removed,
+        }),
         Err(AppCommandError::ConfigInvalid {
             location,
             code,
             diagnostic,
-        }) => ModifyDraftResponse::ConfigInvalid {
+        }) => Err(ModifyDraftResponse::ConfigInvalid {
             location,
             code,
             diagnostic,
-        },
+        }),
         Err(error) => panic!("mutation returned unrelated error: {error:?}"),
     }
 }
@@ -90,10 +133,17 @@ pub(super) fn confirm_color_for_insert(
     };
     if token.mode_session_id() != edit.mode_session_id
         || token.draft_version() != edit.draft_version
+        || !candidates.new_color
+        || !edit
+            .draft_config
+            .channels
+            .iter()
+            .any(|c| &c.channel_id == token.channel_id())
         || edit
             .draft_config
-            .stages
+            .channels
             .iter()
+            .flat_map(|c| &c.stages)
             .any(|stage| Some(&stage.stage_id) == token.stage_id())
     {
         return Err(StaleCandidate);

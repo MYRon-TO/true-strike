@@ -5,7 +5,7 @@ use std::sync::Arc;
 use crate::{
     domain::{
         frame::Frame,
-        id::{FrameId, ModeSessionId, OperatorId, StageId},
+        id::{ChannelId, FrameId, ModeSessionId, OperatorId, StageId},
     },
     scheme::NormalizedRoi,
 };
@@ -17,6 +17,7 @@ pub struct AuthoringToken {
     payload: Option<Arc<super::editing::StoredCandidate>>,
     mode_session_id: ModeSessionId,
     source_draft_version: u64,
+    channel_id: ChannelId,
     source_frame_id: FrameId,
     operator_id: OperatorId,
     optional_source_stage_id: Option<StageId>,
@@ -34,6 +35,7 @@ impl std::fmt::Debug for AuthoringToken {
             .field("generation", &self.generation)
             .field("session", &self.mode_session_id)
             .field("draft_version", &self.source_draft_version)
+            .field("channel_id", &self.channel_id)
             .field("frame_id", &self.source_frame_id)
             .field("operator_id", &self.operator_id)
             .field("stage_id", &self.optional_source_stage_id)
@@ -57,6 +59,10 @@ impl AuthoringToken {
         self.source_draft_version
     }
     #[must_use]
+    pub fn channel_id(&self) -> &ChannelId {
+        &self.channel_id
+    }
+    #[must_use]
     pub fn frame_id(&self) -> FrameId {
         self.source_frame_id
     }
@@ -73,6 +79,7 @@ impl AuthoringToken {
     pub fn new(
         mode_session_id: ModeSessionId,
         source_draft_version: u64,
+        channel_id: ChannelId,
         source_frame_id: FrameId,
         operator_id: OperatorId,
         optional_source_stage_id: Option<StageId>,
@@ -90,6 +97,7 @@ impl AuthoringToken {
             payload: None,
             mode_session_id,
             source_draft_version,
+            channel_id,
             source_frame_id,
             operator_id,
             optional_source_stage_id,
@@ -100,6 +108,7 @@ impl AuthoringToken {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ColorExtractionSource {
     NewStage {
+        channel_id: ChannelId,
         stage_id: StageId,
         roi: NormalizedRoi,
     },
@@ -142,6 +151,10 @@ pub struct ColorTargetCandidate {
     pub source_frame: Arc<Frame>,
 }
 impl ColorTargetCandidate {
+    #[must_use]
+    pub fn channel_id(&self) -> &ChannelId {
+        self.token.channel_id()
+    }
     fn pin_payload(&mut self) {
         let mut canonical = self.clone();
         canonical.token.payload = None;
@@ -201,6 +214,7 @@ impl ColorTargetCandidate {
         self.token = AuthoringToken::new(
             session,
             version,
+            self.token.channel_id().clone(),
             self.token.frame_id(),
             self.token.operator_id().clone(),
             Some(stage),
@@ -231,6 +245,7 @@ pub struct ShapePreprocessing {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ShapeExtractionSource {
     NewStage {
+        channel_id: ChannelId,
         search_roi: NormalizedRoi,
         preprocessing: ShapePreprocessing,
     },
@@ -278,6 +293,10 @@ pub struct ShapeTemplateCandidate {
     pub template: crate::shape::template::ShapeTemplate,
 }
 impl ShapeTemplateCandidate {
+    #[must_use]
+    pub fn channel_id(&self) -> &ChannelId {
+        self.token.channel_id()
+    }
     fn pin_payload(&mut self) {
         let mut canonical = self.clone();
         canonical.token.payload = None;
@@ -321,6 +340,7 @@ impl ShapeTemplateCandidate {
         self.token = AuthoringToken::new(
             session,
             version,
+            self.token.channel_id().clone(),
             self.token.frame_id(),
             self.token.operator_id().clone(),
             self.token.stage_id().cloned(),
@@ -384,6 +404,7 @@ impl CancelAuthoring {
 #[derive(Clone)]
 #[doc(hidden)]
 pub struct AuthoringContext {
+    pub channel_id: ChannelId,
     pub mode_session_id: ModeSessionId,
     pub draft_version: u64,
     pub frame: Arc<Frame>,
@@ -465,10 +486,18 @@ mod tests {
         let frame = FrameIdGenerator::new().next();
         let operator = OperatorId::new("shape_template_match").unwrap();
         let stage = StageId::new("shape").unwrap();
-        let token = AuthoringToken::new(session, 7, frame, operator.clone(), Some(stage.clone()));
+        let token = AuthoringToken::new(
+            session,
+            7,
+            ChannelId::new("main").unwrap(),
+            frame,
+            operator.clone(),
+            Some(stage.clone()),
+        );
 
         assert_eq!(token.mode_session_id(), session);
         assert_eq!(token.draft_version(), 7);
+        assert_eq!(token.channel_id().as_str(), "main");
         assert_eq!(token.frame_id(), frame);
         assert_eq!(token.operator_id(), &operator);
         assert_eq!(token.stage_id(), Some(&stage));

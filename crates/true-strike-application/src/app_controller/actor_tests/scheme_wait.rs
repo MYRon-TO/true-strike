@@ -14,7 +14,7 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
     let client = app.client.clone();
     let entering = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing.json"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("missing.json"), main_bindings())
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -26,7 +26,12 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
         crate::domain::id::InspectionIdGenerator::new().next(),
         crate::domain::id::ModeSessionIdGenerator::new().next(),
         crate::inspection::message::InspectionKind::Production,
-        crate::domain::id::FrameIdGenerator::new().next(),
+        InspectionScope::Workpiece,
+        [(
+            main_channel(),
+            crate::domain::id::FrameIdGenerator::new().next(),
+        )]
+        .into(),
         crate::domain::id::SchemeId::new("scheme").unwrap(),
         1,
         crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
@@ -78,7 +83,7 @@ async fn scheme_manager_wait_task_panic_is_driver_fatal() {
     let client = app.client.clone();
     let request = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("unused.json"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("unused.json"), main_bindings())
             .await
     });
     let driver_error = app.completion.await.expect_err("driver must fail fatally");

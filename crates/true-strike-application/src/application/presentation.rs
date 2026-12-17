@@ -72,6 +72,36 @@ impl OperatorPresentationRegistry {
         use crate::scheme::DraftMutation as M;
         let stage_id = match request {
             R::SetName(name) => return Ok(M::SetName(name.clone())),
+            R::InsertChannel {
+                channel_id,
+                display_name,
+                before_channel_id,
+            } => {
+                return Ok(M::InsertChannel {
+                    channel_id: channel_id.clone(),
+                    display_name: display_name.clone(),
+                    before_channel_id: before_channel_id.clone(),
+                });
+            }
+            R::RemoveChannel(id) => return Ok(M::RemoveChannel(id.clone())),
+            R::MoveChannel {
+                channel_id,
+                before_channel_id,
+            } => {
+                return Ok(M::MoveChannel {
+                    channel_id: channel_id.clone(),
+                    before_channel_id: before_channel_id.clone(),
+                });
+            }
+            R::SetChannelDisplayName {
+                channel_id,
+                display_name,
+            } => {
+                return Ok(M::SetChannelDisplayName {
+                    channel_id: channel_id.clone(),
+                    display_name: display_name.clone(),
+                });
+            }
             R::SetStageDisplayName {
                 stage_id,
                 display_name,
@@ -103,15 +133,18 @@ impl OperatorPresentationRegistry {
         };
         let operator_id = if let Some(stage_id) = stage_id {
             &config
-                .stages
+                .channels
                 .iter()
+                .flat_map(|channel| &channel.stages)
                 .find(|stage| &stage.stage_id == stage_id)
                 .ok_or("stage not found")?
                 .operator_id
         } else {
             match request {
                 R::InsertColor { operator_id, .. } => operator_id,
-                R::ConfirmColor { token } | R::ConfirmShape { token, .. } => token.operator_id(),
+                R::ConfirmColor { token, .. } | R::ConfirmShape { token, .. } => {
+                    token.operator_id()
+                }
                 _ => unreachable!(),
             }
         };
