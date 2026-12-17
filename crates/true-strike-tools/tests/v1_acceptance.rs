@@ -1,7 +1,7 @@
 //! Executable gate for the V1 acceptance index.
 //!
-//! Coverage rationale lives in `docs/acceptance/v1.md`; the TSV index is verified
-//! against Cargo's actual per-target test enumeration by the Python verifier.
+//! The Python verifier checks `tests/acceptance/v1_tests.tsv` against Cargo's
+//! per-target test enumeration.
 
 use std::path::PathBuf;
 use std::process::Command;
