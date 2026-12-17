@@ -8,10 +8,28 @@ fn status_text_maps_every_closed_variant_without_internal_ids() {
         inspection::message::CancellationReason,
     };
 
-    assert_eq!(texts::camera_status_text(CameraStatus::Starting), "启动中");
-    assert_eq!(texts::camera_status_text(CameraStatus::Capturing), "采集中");
-    assert_eq!(texts::camera_status_text(CameraStatus::Stopping), "停止中");
-    assert_eq!(texts::camera_status_text(CameraStatus::Stopped), "已停止");
+    use crate::camera::message::CameraStopReason::{CaptureInterrupted, Requested};
+    assert_eq!(texts::camera_status_text(None), "未打开");
+    assert_eq!(
+        texts::camera_status_text(Some(CameraActorProjection::NotStarted)),
+        "未打开"
+    );
+    assert_eq!(
+        texts::camera_status_text(Some(CameraActorProjection::Capturing)),
+        "采集中"
+    );
+    assert_eq!(
+        texts::camera_status_text(Some(CameraActorProjection::Stopping(Requested))),
+        "停止中"
+    );
+    assert_eq!(
+        texts::camera_status_text(Some(CameraActorProjection::Stopped(Requested))),
+        "已停止"
+    );
+    assert!(
+        texts::camera_status_text(Some(CameraActorProjection::Stopped(CaptureInterrupted)))
+            .contains("中断")
+    );
 
     let current = metadata(InspectionKind::Test);
     let statuses = [
@@ -39,6 +57,8 @@ fn status_text_maps_every_closed_variant_without_internal_ids() {
 
     let sequence = CommandSeqGenerator::new().next();
     let operations = [
+        ForegroundOperation::ListingSchemeChannels,
+        ForegroundOperation::OpeningCamera,
         ForegroundOperation::EnumeratingCameraDevices,
         ForegroundOperation::EnteringEditMode,
         ForegroundOperation::EnteringProductionMode,
@@ -70,7 +90,9 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
         ConfigLoadPhase, ConfigLocation, ConfigSavePhase, ParameterPath, StageLocation,
     };
 
-    let no_frame = inspection_response_text(&StartProductionInspectionResponse::NoFrame);
+    let no_frame = inspection_response_text(&StartProductionInspectionResponse::NoFrame(
+        ChannelId::new("left").unwrap(),
+    ));
     let busy = inspection_response_text(&StartProductionInspectionResponse::Busy(metadata(
         InspectionKind::Production,
     )));
@@ -81,6 +103,7 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
     });
     let invalid = enter_response_text(&EnterProductionModeResponse::ConfigInvalid {
         location: ConfigLocation::Stage {
+            channel_index: 0,
             index: 2,
             location: StageLocation::Parameters(ParameterPath::root()),
         },
@@ -89,6 +112,7 @@ fn response_text_keeps_actionable_error_classes_distinct_and_hides_diagnostics()
     });
     let display_name_invalid = enter_response_text(&EnterProductionModeResponse::ConfigInvalid {
         location: ConfigLocation::Stage {
+            channel_index: 0,
             index: 1,
             location: StageLocation::DisplayName,
         },

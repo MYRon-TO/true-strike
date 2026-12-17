@@ -109,7 +109,7 @@ fn edit_header<'a>(
                 style::action("校验", (!locked).then_some(Message::ValidateDraft)),
                 style::action(
                     "测试检查",
-                    (!locked).then_some(Message::StartTestInspection)
+                    (!locked).then_some(Message::StartTestInspection(InspectionScope::Workpiece))
                 ),
                 style::primary_action("保存", (!locked).then_some(Message::SaveDraft)),
                 style::action("返回主页", (!locked).then_some(Message::ReturnHome)),
@@ -302,16 +302,16 @@ fn preview_panel<'a>(
         style::panel(
             "实时预览",
             container(roi::preview(
-                shell.preview.clone(),
+                shell.edit_preview().and_then(|p| p.image.clone()),
                 roi::preview_authoritative_roi(
                     screen,
+                    shell.edit_channel.as_ref(),
                     shell.stage_selection.selected(),
                     shell.new_stage_editor,
                 ),
                 shell.roi_selection.temporary_rect(),
                 !locked && shell.leave_state.is_none(),
                 shell.roi_selection.is_dragging(),
-                shell.result_flash.tone(),
             ))
             .width(Length::Fill)
             .height(Length::Fill),
@@ -321,7 +321,7 @@ fn preview_panel<'a>(
             "最近一次测试结果",
             scrollable(result_views::presentation_view(
                 screen.presentation.as_deref(),
-                shell.presentation.as_ref()
+                shell
             ))
             .width(Length::Fill)
             .height(180),

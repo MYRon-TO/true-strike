@@ -80,8 +80,5 @@ pub(super) fn clear_business_state(shell: &mut Shell) {
     shell.edit_session_id = None;
     shell.leave_state = None;
     shell.notice = None;
-    shell.preview_slot.refresh(None);
-    shell.preview = None;
-    shell.presentation = None;
-    shell.result_flash.clear();
+    shell.clear_images();
 }

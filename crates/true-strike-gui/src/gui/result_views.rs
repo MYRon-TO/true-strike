@@ -7,14 +7,15 @@ use iced::{Background, Border, Color};
 
 use crate::domain::id::{InspectionId, StageId};
 use crate::inspection::result::{
-    InspectionError, Measurement, MeasurementUnit, MeasurementValue, OrderedStageOutput,
-    StageOutputValue, Visualization,
+    ChannelOutput, InspectionError, Measurement, MeasurementUnit, MeasurementValue,
+    OrderedStageOutput, ScopeResult, StageOutputValue, Visualization,
 };
 
 pub(super) const RESULT_FLASH_DURATION: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum ResultTone {
+    Local,
     Pass,
     Fail,
     Failed,
@@ -23,15 +24,17 @@ pub(super) enum ResultTone {
 impl ResultTone {
     pub(super) const fn label(self) -> &'static str {
         match self {
-            Self::Pass => "通过",
-            Self::Fail => "不通过",
+            Self::Local => "单路数据 · 无整件结论",
+            Self::Pass => "整件合格",
+            Self::Fail => "整件不合格",
             Self::Failed => "执行失败",
         }
     }
 
-    /// Color of the result mark: banner text, banner border and preview overlay.
+    /// Color of the result mark: banner text, and banner border.
     pub(super) const fn mark(self) -> Color {
         match self {
+            Self::Local => Color::from_rgb8(29, 78, 119),
             Self::Pass => style::SUCCESS,
             Self::Fail => style::DANGER,
             Self::Failed => style::WARNING,
@@ -41,6 +44,7 @@ impl ResultTone {
     /// Tinted background of the result banner inside a panel.
     pub(super) const fn surface(self) -> Color {
         match self {
+            Self::Local => style::SURFACE,
             Self::Pass => style::SUCCESS_SURFACE,
             Self::Fail => style::DANGER_SURFACE,
             Self::Failed => style::WARNING_SURFACE,
@@ -85,70 +89,128 @@ impl ResultFlash {
 
 pub(super) fn result_tone(presentation: &InspectionPresentation) -> ResultTone {
     match presentation.outcome() {
-        InspectionPresentationOutcome::Completed(output) => match output.decision {
-            InspectionDecision::Pass => ResultTone::Pass,
-            InspectionDecision::Fail => ResultTone::Fail,
+        InspectionPresentationOutcome::Completed(output) => match output.scope_result {
+            ScopeResult::ChannelTest => ResultTone::Local,
+            ScopeResult::Workpiece(InspectionDecision::Pass) => ResultTone::Pass,
+            ScopeResult::Workpiece(InspectionDecision::Fail) => ResultTone::Fail,
         },
         InspectionPresentationOutcome::Failed(_) => ResultTone::Failed,
     }
 }
 
+pub(super) fn channel_output<'a>(
+    presentation: &'a InspectionPresentation,
+    channel: &ChannelId,
+) -> Option<&'a ChannelOutput> {
+    match presentation.outcome() {
+        InspectionPresentationOutcome::Completed(output) => output
+            .channels
+            .iter()
+            .find(|output| &output.channel_id == channel),
+        InspectionPresentationOutcome::Failed(_) => None,
+    }
+}
+
 pub(super) fn presentation_view<'a>(
     presentation: Option<&'a InspectionPresentation>,
-    handle: Option<&'a (FrameId, image::Handle)>,
+    shell: &'a Shell,
 ) -> Element<'a, Message> {
+    let mut result = column![].spacing(8);
+    if let Some(error) = &shell.request_error {
+        result = result.push(style::error(error));
+    }
     let Some(presentation) = presentation else {
-        return style::muted("最近检查：暂无").into();
+        return result.push(style::muted("最近检查：暂无")).into();
     };
-
-    let tone = result_tone(presentation);
-    let mut result = column![result_banner(tone)].spacing(10);
-
-    result = result.push(style::section_title("检验所使用的帧与结果图元"));
-    result = if let Some((_, handle)) = handle {
-        result.push(roi::inspection_preview(presentation, handle.clone()))
-    } else {
-        result.push(style::muted("检查帧预览正在准备"))
+    let metadata = presentation.metadata();
+    let inspection = metadata.inspection_id();
+    let scope = match metadata.scope() {
+        InspectionScope::Workpiece => "整件".to_owned(),
+        InspectionScope::Channel(channel) => format!("单路 {}", channel.as_str()),
     };
-
-    match presentation.outcome() {
-        InspectionPresentationOutcome::Completed(output) => {
-            result = result.push(style::section_title("阶段结果"));
-            result = result.push(stage_output_table(presentation, &output.stage_outputs));
-            result = result.push(style::section_title("关键参数"));
-            result = result.push(hsv_table(presentation, &output.measurements));
-            result = result.push(style::section_title("其他测量（单位来自检查结果）"));
-            result = result.push(other_measurements(presentation, &output.measurements));
-            let visualization: Element<'_, Message> = match visualization_state(presentation) {
-                VisualizationState::None => style::muted("无结果图元").into(),
-                VisualizationState::Primitives => style::muted("结果图元见固定检查帧").into(),
-                VisualizationState::Failed => unreachable!("completed outcome"),
-            };
-            result = result.push(visualization);
-            result = result.push(style::muted(format!(
-                "检查类型：{}",
-                inspection_kind_text(presentation.metadata().inspection_kind())
+    result = result
+        .push(style::body(format!(
+            "上一次结果 #{} · {} · {} · {} 修订 {}",
+            inspection.get(),
+            inspection_kind_text(metadata.inspection_kind()),
+            scope,
+            metadata.scheme_id().as_str(),
+            metadata.scheme_revision()
+        )))
+        .push(result_banner(
+            result_tone(presentation),
+            shell.result_flash.tone().is_some(),
+        ));
+    if let InspectionPresentationOutcome::Failed(error) = presentation.outcome() {
+        let (summary, code) = inspection_error_display(error);
+        if let InspectionError::OperatorExecutionFailed {
+            channel_id,
+            stage_id,
+            ..
+        } = error
+        {
+            result = result.push(style::error(format!(
+                "通道 {} · 阶段 {}",
+                channel_id.as_str(),
+                stage_id.as_str()
             )));
         }
-        InspectionPresentationOutcome::Failed(error) => {
-            let (summary, code) = inspection_error_display(error);
-            result = result
-                .push(style::section_title("关键参数"))
-                .push(style::muted("检查未完成，无测量值或结果图元"))
-                .push(style::section_title("其他调试信息"))
-                .push(style::muted(format!(
-                    "检查类型：{}",
-                    inspection_kind_text(presentation.metadata().inspection_kind())
-                )))
-                .push(style::error(format!("原因：{summary}")))
-                .push(style::body(format!("错误码：{code}")));
-        }
+        result = result
+            .push(style::error(format!("{summary}（{code}）")))
+            .push(style::muted("执行失败，无测量值、图元或整件结论"));
     }
-
+    let image = shell
+        .presentation
+        .as_ref()
+        .filter(|image| image.inspection == inspection);
+    let mut tabs = row![].spacing(4);
+    for channel in presentation.frame_set().channel_ids() {
+        tabs = tabs.push(style::choice_action(
+            channel.as_str(),
+            Some(Message::SelectResult(inspection, channel.clone())),
+            image.is_some_and(|image| &image.channel == channel),
+        ));
+    }
+    result = result.push(tabs.wrap());
+    let Some(image) = image else {
+        return result
+            .push(style::muted("选择通道查看固定帧和检测数据"))
+            .into();
+    };
+    let id = &image.channel;
+    let frame = presentation.frame_set().get(id).expect("pinned channel");
+    let output = channel_output(presentation, id);
+    result = result
+        .push(style::section_title(format!(
+            "通道 {} · 固定帧 #{}",
+            id.as_str(),
+            image.frame_id.get()
+        )))
+        .push(roi::inspection_preview(frame, output, image.handle.clone()));
+    if let Some(output) = output {
+        result = result
+            .push(style::section_title("阶段结果"))
+            .push(stage_output_table(presentation, id, &output.stage_outputs))
+            .push(style::section_title("关键参数"))
+            .push(hsv_table(presentation, id, &output.measurements))
+            .push(style::section_title("其他测量"))
+            .push(other_measurements(presentation, id, &output.measurements))
+            .push(style::section_title(format!(
+                "缺陷：{}",
+                output.defects.len()
+            )));
+        for defect in &output.defects {
+            result = result.push(style::body(stage_label(presentation, id, &defect.stage_id)));
+        }
+        result = result.push(style::muted(match &output.visualization {
+            Visualization::Primitives(items) if !items.is_empty() => "结果图元见固定检查帧",
+            _ => "无结果图元",
+        }));
+    }
     result.into()
 }
 
-fn result_banner(tone: ResultTone) -> Element<'static, Message> {
+fn result_banner(tone: ResultTone, fresh: bool) -> Element<'static, Message> {
     container(text(tone.label()).size(34))
         .padding([12, 18])
         .width(Length::Fill)
@@ -158,7 +220,7 @@ fn result_banner(tone: ResultTone) -> Element<'static, Message> {
             background: Some(Background::Color(tone.surface())),
             border: Border {
                 color: tone.mark(),
-                width: 2.0,
+                width: if fresh { 4.0 } else { 1.0 },
                 radius: 4.0.into(),
             },
             ..container::Style::default()
@@ -168,6 +230,7 @@ fn result_banner(tone: ResultTone) -> Element<'static, Message> {
 
 fn hsv_table<'a>(
     presentation: &'a InspectionPresentation,
+    channel: &ChannelId,
     measurements: &'a [Measurement],
 ) -> Element<'a, Message> {
     let stages = hsv_stages(measurements);
@@ -184,7 +247,7 @@ fn hsv_table<'a>(
     for stage in stages {
         let value = hsv_value(measurements, stage);
         table = table.push(row![
-            text(stage_label(presentation, stage)).width(Length::FillPortion(3)),
+            text(stage_label(presentation, channel, stage)).width(Length::FillPortion(3)),
             text("HSV").width(Length::FillPortion(1)),
             text(value).width(Length::FillPortion(3)),
         ]);
@@ -194,6 +257,7 @@ fn hsv_table<'a>(
 
 fn other_measurements<'a>(
     presentation: &'a InspectionPresentation,
+    channel: &ChannelId,
     measurements: &'a [Measurement],
 ) -> Element<'a, Message> {
     let mut table = column![row![
@@ -211,7 +275,8 @@ fn other_measurements<'a>(
     }) {
         count += 1;
         table = table.push(row![
-            text(stage_label(presentation, &measurement.stage_id)).width(Length::FillPortion(3)),
+            text(stage_label(presentation, channel, &measurement.stage_id))
+                .width(Length::FillPortion(3)),
             text(measurement.field_id.as_str()).width(Length::FillPortion(3)),
             text(format_measurement(measurement)).width(Length::FillPortion(2)),
         ]);
@@ -225,10 +290,11 @@ fn other_measurements<'a>(
 
 fn stage_output_table<'a>(
     presentation: &'a InspectionPresentation,
+    channel: &ChannelId,
     outputs: &'a [crate::inspection::result::OrderedStageOutput],
 ) -> Element<'a, Message> {
     let mut table = column![].spacing(3);
-    for (label, field, value) in stage_output_rows(presentation, outputs) {
+    for (label, field, value) in stage_output_rows(presentation, channel, outputs) {
         table = table.push(text(format!("{label} · {field}：{value}")));
     }
     if outputs.is_empty() {
@@ -238,11 +304,15 @@ fn stage_output_table<'a>(
     }
 }
 
-pub(super) fn stage_label(presentation: &InspectionPresentation, stage_id: &StageId) -> String {
+pub(super) fn stage_label(
+    presentation: &InspectionPresentation,
+    channel: &ChannelId,
+    stage_id: &StageId,
+) -> String {
     let identity = presentation
         .stage_identities()
         .iter()
-        .find(|identity| identity.stage_id() == stage_id)
+        .find(|identity| identity.channel_id() == channel && identity.stage_id() == stage_id)
         .expect("presentation stage output is missing its pinned stage identity");
     format!("{} ({})", identity.display_name(), stage_id.as_str())
 }
@@ -275,12 +345,13 @@ fn hsv_value(measurements: &[Measurement], stage: &StageId) -> String {
 
 pub(super) fn stage_output_rows(
     presentation: &InspectionPresentation,
+    channel: &ChannelId,
     outputs: &[OrderedStageOutput],
 ) -> Vec<(String, String, String)> {
     outputs
         .iter()
         .flat_map(|ordered| {
-            let label = stage_label(presentation, &ordered.stage_id);
+            let label = stage_label(presentation, channel, &ordered.stage_id);
             ordered.output.fields.iter().map(move |field| {
                 let value = match &field.value {
                     StageOutputValue::Bool(value) => value.to_string(),
@@ -292,24 +363,6 @@ pub(super) fn stage_output_rows(
             })
         })
         .collect()
-}
-
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum VisualizationState {
-    Primitives,
-    None,
-    Failed,
-}
-
-pub(super) fn visualization_state(presentation: &InspectionPresentation) -> VisualizationState {
-    match presentation.outcome() {
-        InspectionPresentationOutcome::Failed(_) => VisualizationState::Failed,
-        InspectionPresentationOutcome::Completed(output) => match &output.visualization {
-            Visualization::None => VisualizationState::None,
-            Visualization::Primitives(vec) if vec.is_empty() => VisualizationState::None,
-            Visualization::Primitives(_) => VisualizationState::Primitives,
-        },
-    }
 }
 
 fn float_field(measurements: &[Measurement], stage: &StageId, field: &str) -> Option<f64> {

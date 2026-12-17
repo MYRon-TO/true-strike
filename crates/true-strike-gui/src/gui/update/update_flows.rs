@@ -85,56 +85,16 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             let _ = refresh::latest_values(shell);
             continuation.unwrap_or_else(Task::none)
         }
-        Message::StartTestInspection => command_task(shell, |client| async move {
-            Message::TestInspectionStarted(client.start_test_inspection().await)
+        Message::StartTestInspection(scope) => command_task(shell, move |client| async move {
+            Message::TestInspectionStarted(client.start_test_inspection(scope).await)
         }),
         Message::TestInspectionStarted(response) => {
             shell.command_in_flight = false;
-            shell.notice = Some(test_response_text(&response));
-            Task::none()
-        }
-        Message::EnterProduction => {
-            let Some(runtime) = shell.started.as_ref() else {
-                return Task::none();
-            };
-            let Some(path) = shell.candidate_path.clone() else {
-                return Task::none();
-            };
-            let Some(camera_device_id) = shell.camera_device_id.clone() else {
-                shell.notice = Some("请先选择摄像头".into());
-                return Task::none();
-            };
-            shell.command_in_flight = true;
-            shell.home_camera_state = HomeCameraState::Opening;
-            shell.home_open_target = Some(HomeOpenTarget::Production);
-            shell.notice = None;
-            let client = runtime.client.clone();
-            Task::perform(
-                async move { client.enter_production_mode(path, camera_device_id).await },
-                Message::Entered,
-            )
-        }
-        Message::Entered(response) => {
-            if !matches!(shell.home_camera_state, HomeCameraState::Opening)
-                || shell.home_open_target != Some(HomeOpenTarget::Production)
-            {
-                return Task::none();
-            }
-            shell.command_in_flight = false;
-            shell.home_open_target = None;
-            shell.edit_error = None;
-            shell.notice = Some(enter_response_text(&response));
-            if matches!(
-                response,
-                EnterProductionModeResponse::EnteredProductionMode(_)
-            ) {
-                shell.home_camera_state = HomeCameraState::Connected;
-                shell.camera_devices.clear();
-                shell.camera_device_id = None;
-                shell.notice = None;
-            } else {
-                shell.home_camera_state = HomeCameraState::Failed;
-            }
+            let text = test_response_text(&response);
+            shell.request_error =
+                (!matches!(response, StartTestInspectionResponse::InspectionAccepted(_)))
+                    .then(|| format!("申请未受理：{text}"));
+            shell.notice = Some(shell.request_error.clone().unwrap_or(text));
             Task::none()
         }
         Message::StartInspection => {
@@ -154,7 +114,13 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
         }
         Message::InspectionStarted(response) => {
             shell.command_in_flight = false;
-            shell.notice = Some(inspection_response_text(&response));
+            let text = inspection_response_text(&response);
+            shell.request_error = (!matches!(
+                response,
+                StartProductionInspectionResponse::InspectionAccepted(_)
+            ))
+            .then(|| format!("申请未受理：{text}"));
+            shell.notice = Some(shell.request_error.clone().unwrap_or(text));
             Task::none()
         }
         Message::ReturnHome => leave::request(shell, leave::LeaveIntent::ReturnHome),
@@ -182,10 +148,8 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.shape_form_provenance = None;
             update_session::clear_home_camera(shell);
             shell.notice = None;
-            shell.presentation = None;
-            shell.result_flash.clear();
-            shell.preview_slot.refresh(None);
-            shell.preview = None;
+            shell.clear_images();
+            let _ = refresh::latest_values(shell);
             Task::none()
         }
         Message::ReturnedHome(ReturnHomeResponse::ShuttingDown) => Task::none(),

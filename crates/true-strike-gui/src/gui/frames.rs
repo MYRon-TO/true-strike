@@ -94,8 +94,84 @@ pub(super) fn resize_rgb8_to_rgba(
     rgba
 }
 
-pub(super) fn presentation_image(
-    presentation: &InspectionPresentation,
-) -> (FrameId, image::Handle) {
-    frame_image(presentation.frame())
+#[derive(Default)]
+pub(super) struct LivePreview {
+    slot: PreviewFrameSlot,
+    pub image: Option<PreviewImage>,
+}
+
+impl LivePreview {
+    pub fn source_size(&self) -> Option<(u32, u32)> {
+        self.slot
+            .frame()
+            .map(|frame| (frame.image().width().get(), frame.image().height().get()))
+    }
+}
+
+pub(super) fn refresh_live(
+    previews: &mut BTreeMap<ChannelId, LivePreview>,
+    status: &CameraStatus,
+    reader: &ChannelFrameReader,
+) {
+    previews.retain(|id, _| matches!(status.get(id), Some(CameraActorProjection::Capturing)));
+    for (id, state) in status {
+        if *state != CameraActorProjection::Capturing {
+            continue;
+        }
+        let Some(frame) = reader.latest(id) else {
+            previews.remove(id);
+            continue;
+        };
+        let preview = previews.entry(id.clone()).or_default();
+        if preview.slot.refresh(Some(frame)) == PreviewFrameRefresh::Replaced {
+            preview.image = preview.slot.frame().map(|frame| preview_frame_image(frame));
+        }
+    }
+}
+
+pub(super) fn presentation(screen: &Screen) -> Option<&InspectionPresentation> {
+    match screen {
+        Screen::Edit(screen) => screen.presentation.as_deref(),
+        Screen::Production(screen) => screen.presentation.as_deref(),
+        _ => None,
+    }
+}
+
+pub(super) struct PinnedImage {
+    pub inspection: InspectionId,
+    pub channel: ChannelId,
+    pub frame_id: FrameId,
+    pub handle: image::Handle,
+}
+
+impl PinnedImage {
+    pub fn new(presentation: &InspectionPresentation, channel: &ChannelId) -> Option<Self> {
+        let (frame_id, handle) = frame_image(presentation.frame_set().get(channel)?);
+        Some(Self {
+            inspection: presentation.metadata().inspection_id(),
+            channel: channel.clone(),
+            frame_id,
+            handle,
+        })
+    }
+
+    pub fn reconcile(current: &mut Option<Self>, presentation: Option<&InspectionPresentation>) {
+        let Some(presentation) = presentation else {
+            *current = None;
+            return;
+        };
+        if current
+            .as_ref()
+            .is_some_and(|image| image.inspection == presentation.metadata().inspection_id())
+        {
+            return;
+        }
+        let mut channels = presentation.frame_set().channel_ids();
+        let channel = if channels.len() == 1 {
+            channels.next()
+        } else {
+            current.as_ref().map(|image| &image.channel)
+        };
+        *current = channel.and_then(|id| Self::new(presentation, id));
+    }
 }

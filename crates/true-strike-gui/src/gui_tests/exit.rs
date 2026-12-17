@@ -42,7 +42,7 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
     let _ = update(&mut shell, Message::Exit);
     let _ = update(
         &mut shell,
-        Message::Entered(EnterProductionModeResponse::ShuttingDown),
+        Message::Entered(1, EnterProductionModeResponse::ShuttingDown),
     );
 
     assert_eq!(shell.shutdown, GuiShutdownState::Waiting);
@@ -52,7 +52,7 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
     assert!(shell.notice.is_none());
     assert!(shell.edit_form.is_none());
     assert!(shell.edit_error.is_none());
-    assert!(shell.preview.is_none());
+    assert!(shell.previews.is_empty());
     assert!(shell.presentation.is_none());
 }
 

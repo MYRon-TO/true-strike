@@ -668,7 +668,9 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
         width: 0.3,
         height: 0.4,
     };
+    let channel = ChannelId::new("main").unwrap();
     let selection = RoiSelection::LocalPending {
+        channel_id: channel.clone(),
         mode_session_id: session,
         stage_id: StageId::new("shape_new_roi").unwrap(),
         pending_roi: roi,
@@ -684,14 +686,23 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
         presentation: None,
     };
     screen.draft.draft_version = 7;
+    assert!(refresh::roi_selection_stale(
+        &selection,
+        Some(&ChannelId::new("other").unwrap()),
+        &screen,
+        None,
+        Some((640, 480))
+    ));
     assert!(!refresh::roi_selection_stale(
         &selection,
+        Some(&channel),
         &screen,
         None,
         Some((640, 480))
     ));
     assert!(refresh::roi_selection_stale(
         &selection,
+        Some(&channel),
         &screen,
         None,
         Some((800, 600))
@@ -699,6 +710,7 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
     screen.draft.draft_version = 8;
     assert!(refresh::roi_selection_stale(
         &selection,
+        Some(&channel),
         &screen,
         None,
         Some((640, 480))

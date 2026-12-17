@@ -64,9 +64,9 @@ fn production_stage_label_contains_display_name_and_stage_id() {
 fn production_roi_accepts_color_and_shape_but_not_none_or_missing_selection() {
     use crate::{
         app_controller::snapshot::{
-            ProductionScreenSnapshot, ProductionStagePreview, ProductionStageVisualization,
+            ProductionChannelPreview, ProductionStagePreview, ProductionStageVisualization,
         },
-        domain::id::{ModeSessionIdGenerator, SchemeId, StageId},
+        domain::id::StageId,
         scheme::NormalizedRoi,
     };
 
@@ -88,12 +88,9 @@ fn production_roi_accepts_color_and_shape_but_not_none_or_missing_selection() {
         width: 0.4,
         height: 0.5,
     };
-    let screen = ProductionScreenSnapshot {
-        mode_session_id: ModeSessionIdGenerator::new().next(),
-        config_path: Default::default(),
-        scheme_id: SchemeId::new("scheme").unwrap(),
-        scheme_revision: 1,
-        scheme_name: "Scheme".into(),
+    let screen = ProductionChannelPreview {
+        channel_id: ChannelId::new("main").unwrap(),
+        display_name: "Main".into(),
         stages: vec![
             preview("color", ProductionStageVisualization::ColorRoi(color_roi)),
             preview(
@@ -102,7 +99,6 @@ fn production_roi_accepts_color_and_shape_but_not_none_or_missing_selection() {
             ),
             preview("none", ProductionStageVisualization::None),
         ],
-        presentation: None,
     };
 
     let selected = |id| StageId::new(id).unwrap();

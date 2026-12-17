@@ -32,7 +32,7 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
         || shell.modify_observation.is_some()
         || shell.color_extraction.is_busy()
         || shell.leave_state.is_some()
-        || shell.preview.is_none()
+        || shell.edit_preview().is_none()
         || !selection_available
     {
         return Task::none();
@@ -43,12 +43,19 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
+    let Some(channel) = screen
+        .draft
+        .channels
+        .iter()
+        .find(|c| Some(&c.channel_id) == shell.edit_channel.as_ref())
+    else {
+        return Task::none();
+    };
     let selected_kind = shell
         .stage_selection
         .selected()
         .and_then(|selected| {
-            screen
-                .draft
+            channel
                 .stages
                 .iter()
                 .find(|stage| &stage.stage_id == selected)
@@ -75,8 +82,7 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
     };
     if new_color_context.is_none()
         && new_shape_context.is_none()
-        && !screen
-            .draft
+        && !channel
             .stages
             .iter()
             .any(|stage| stage.stage_id == stage_id)
@@ -103,6 +109,7 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
         }
     };
     shell.roi_selection = roi::RoiSelection::Dragging {
+        channel_id: channel.channel_id.clone(),
         mode_session_id: screen.mode_session_id,
         stage_id,
         start: point,
@@ -115,6 +122,7 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
 fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> {
     let selection = std::mem::take(&mut shell.roi_selection);
     let roi::RoiSelection::Dragging {
+        channel_id,
         mode_session_id,
         stage_id,
         start,
@@ -140,8 +148,9 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         local_source,
         Some(roi::LocalRoiSource::NewColor { .. } | roi::LocalRoiSource::NewShape { .. })
     );
-    if screen.mode_session_id != mode_session_id
-        || shell.preview.is_none()
+    if shell.edit_channel.as_ref() != Some(&channel_id)
+        || screen.mode_session_id != mode_session_id
+        || shell.edit_preview().is_none()
         || (!new_stage_source && shell.stage_selection.selected() != Some(&stage_id))
         || shell.command_in_flight
         || shell.modify_observation.is_some()
@@ -157,10 +166,10 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
         return Task::none();
     }
     let preview_size = shell
-        .preview_slot
-        .frame()
-        .map(|frame| (frame.image().width().get(), frame.image().height().get()));
+        .edit_preview()
+        .and_then(frames::LivePreview::source_size);
     shell.roi_selection = roi::RoiSelection::LocalPending {
+        channel_id,
         mode_session_id,
         stage_id,
         pending_roi,

@@ -116,11 +116,19 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::FileChosen(_)
         | Message::CreateFile
         | Message::FileCreated(_)
+        | Message::FirstChannelId(_)
+        | Message::FirstChannelName(_)
+        | Message::ListChannels
+        | Message::ChannelsListed(..)
+        | Message::SelectProductionStage(..)
+        | Message::SelectResult(..)
         | Message::EnumerateCameras
-        | Message::CamerasEnumerated(_)
-        | Message::SelectCamera(_)
+        | Message::CamerasEnumerated(..)
+        | Message::SelectCamera(..)
+        | Message::EnterProduction
+        | Message::Entered(..)
         | Message::EnterEdit
-        | Message::EnteredEdit(_)
+        | Message::EnteredEdit(..)
         | Message::SelectStage(_) => update_session(shell, message),
         Message::ExtractColorTarget
         | Message::ExtractNewColorTarget
@@ -178,10 +186,8 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::Validated(_)
         | Message::SaveDraft
         | Message::Saved(_)
-        | Message::StartTestInspection
+        | Message::StartTestInspection(_)
         | Message::TestInspectionStarted(_)
-        | Message::EnterProduction
-        | Message::Entered(_)
         | Message::StartInspection
         | Message::InspectionStarted(_)
         | Message::ReturnHome

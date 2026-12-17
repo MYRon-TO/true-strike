@@ -51,6 +51,7 @@ use update::update as update_message;
 use views::view;
 
 use std::{
+    collections::BTreeMap,
     fmt,
     path::PathBuf,
     sync::{Arc, Mutex},
@@ -82,11 +83,13 @@ use crate::scheme::DraftMutation;
 use crate::{
     app_controller::{
         actor::AppControllerClient,
+        binding::CameraBinding,
         message::{
-            ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
-            EnumerateCameraDevicesResponse, ExtractColorTargetResponse,
-            ExtractShapeTemplateResponse, ModifyDraftResponse, ReturnHomeResponse,
-            SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
+            ChannelSummary, ColorExtractionSource, EnterEditModeResponse,
+            EnterProductionModeResponse, EnumerateCameraDevicesResponse,
+            ExtractColorTargetResponse, ExtractShapeTemplateResponse, InspectionScope,
+            ListSchemeChannelsResponse, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
+            ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
             StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::{
@@ -99,12 +102,12 @@ use crate::{
         editing::{EditRequest, EditorValues, OperatorEditorCatalog},
         runtime::{ApplicationLauncher, ApplicationPort, ApplicationRuntime},
     },
-    camera::adapter::CameraDeviceSummary,
+    camera::{adapter::CameraDeviceSummary, message::CameraActorProjection},
     domain::{
         frame::Frame,
-        id::{DecisionFieldId, FrameId, StageId},
+        id::{ChannelId, DecisionFieldId, FrameId, InspectionId, StageId},
     },
-    frame_store::{LatestFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
+    frame_store::{ChannelFrameReader, PreviewFrameRefresh, PreviewFrameSlot},
     inspection::{
         message::InspectionKind,
         presentation::{InspectionPresentation, InspectionPresentationOutcome},
@@ -121,10 +124,12 @@ struct Shell {
     launcher: Arc<dyn ApplicationLauncher>,
     started: Option<GuiRuntime>,
     candidate_path: Option<PathBuf>,
-    camera_device_id: Option<String>,
-    camera_devices: Vec<CameraDeviceSummary>,
-    home_camera_state: HomeCameraState,
-    home_open_target: Option<HomeOpenTarget>,
+    first_channel_id: String,
+    first_channel_name: String,
+    home_channels: Vec<ChannelSummary>,
+    devices: DeviceChoices,
+    home_request: Option<HomeRequest>,
+    edit_channel: Option<ChannelId>,
     dialog_open: bool,
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
@@ -141,9 +146,10 @@ struct Shell {
     selected_expression_path: Vec<usize>,
     notice: Option<String>,
     notice_expires_at: Option<Instant>,
-    preview_slot: PreviewFrameSlot,
-    preview: Option<PreviewImage>,
-    presentation: Option<(FrameId, image::Handle)>,
+    previews: BTreeMap<ChannelId, frames::LivePreview>,
+    production_stages: BTreeMap<ChannelId, StageId>,
+    presentation: Option<frames::PinnedImage>,
+    request_error: Option<String>,
     stage_selection: StageSelection,
     roi_selection: RoiSelection,
     result_flash: ResultFlash,
@@ -163,21 +169,42 @@ struct ShapeFormProvenance {
     draft_version: u64,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-enum HomeCameraState {
-    #[default]
-    Unselected,
-    Enumerating,
-    Ready,
-    Opening,
-    Connected,
-    Failed,
-}
-
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum HomeOpenTarget {
+enum HomeRequest {
+    Channels,
+    Enumerate,
     Edit,
     Production,
+}
+
+#[derive(Default)]
+struct DeviceChoices {
+    generation: u64,
+    available: Vec<CameraDeviceSummary>,
+    selected: BTreeMap<ChannelId, String>,
+}
+
+impl DeviceChoices {
+    fn reset(&mut self) {
+        self.generation += 1;
+        self.available.clear();
+        self.selected.clear();
+    }
+
+    fn bindings(&self, channels: &[ChannelSummary]) -> Option<Vec<CameraBinding>> {
+        if channels.is_empty() {
+            return None;
+        }
+        channels
+            .iter()
+            .map(|channel| {
+                Some(CameraBinding {
+                    channel_id: channel.channel_id.clone(),
+                    device_id: self.selected.get(&channel.channel_id)?.clone(),
+                })
+            })
+            .collect()
+    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -191,7 +218,7 @@ enum GuiShutdownState {
 struct GuiRuntime {
     client: AppControllerClient,
     snapshots: watch::Receiver<AppViewSnapshot>,
-    latest_frame: LatestFrameReader,
+    latest_frame: ChannelFrameReader,
     _editor_catalog: Arc<OperatorEditorCatalog>,
     snapshot: AppViewSnapshot,
     _runtime: ApplicationRuntime,
@@ -203,10 +230,12 @@ impl Shell {
             launcher,
             started: None,
             candidate_path: None,
-            camera_device_id: None,
-            camera_devices: Vec::new(),
-            home_camera_state: HomeCameraState::Unselected,
-            home_open_target: None,
+            first_channel_id: "main".into(),
+            first_channel_name: "主视图".into(),
+            home_channels: Vec::new(),
+            devices: DeviceChoices::default(),
+            home_request: None,
+            edit_channel: None,
             dialog_open: false,
             command_in_flight: false,
             modify_observation: None,
@@ -225,9 +254,10 @@ impl Shell {
             selected_expression_path: vec![],
             notice: None,
             notice_expires_at: None,
-            preview_slot: PreviewFrameSlot::new(),
-            preview: None,
+            previews: BTreeMap::new(),
+            production_stages: BTreeMap::new(),
             presentation: None,
+            request_error: None,
             stage_selection: StageSelection::default(),
             roi_selection: RoiSelection::default(),
             result_flash: ResultFlash::default(),
@@ -239,6 +269,20 @@ impl Shell {
             shape_authoring: ShapeAuthoringState::default(),
             shutdown_waiter_started: false,
         }
+    }
+
+    fn edit_preview(&self) -> Option<&frames::LivePreview> {
+        self.previews.get(self.edit_channel.as_ref()?)
+    }
+
+    fn clear_images(&mut self) {
+        self.edit_channel = None;
+        self.previews.clear();
+        self.production_stages.clear();
+        self.request_error = None;
+        self.presentation = None;
+        self.result_flash.clear();
+        self.roi_selection.cancel();
     }
 
     fn reconcile_notice(&mut self, previous: Option<&str>, now: Instant) {
@@ -275,13 +319,19 @@ enum Message {
     FileChosen(Option<PathBuf>),
     CreateFile,
     FileCreated(Option<Result<PathBuf, String>>),
+    FirstChannelId(String),
+    FirstChannelName(String),
+    ListChannels,
+    ChannelsListed(u64, ListSchemeChannelsResponse),
+    SelectProductionStage(ChannelId, StageId),
+    SelectResult(InspectionId, ChannelId),
     EnumerateCameras,
-    CamerasEnumerated(EnumerateCameraDevicesResponse),
-    SelectCamera(String),
+    CamerasEnumerated(u64, EnumerateCameraDevicesResponse),
+    SelectCamera(u64, ChannelId, String),
     EnterEdit,
-    EnteredEdit(EnterEditModeResponse),
+    EnteredEdit(u64, EnterEditModeResponse),
     EnterProduction,
-    Entered(EnterProductionModeResponse),
+    Entered(u64, EnterProductionModeResponse),
     SelectStage(StageId),
     EditName(String),
     SubmitName,
@@ -339,7 +389,7 @@ enum Message {
     Validated(ValidateDraftResponse),
     SaveDraft,
     Saved(SaveDraftResponse),
-    StartTestInspection,
+    StartTestInspection(InspectionScope),
     TestInspectionStarted(StartTestInspectionResponse),
     StartInspection,
     InspectionStarted(StartProductionInspectionResponse),
@@ -366,13 +416,19 @@ impl fmt::Debug for Message {
             Self::FileChosen(_) => "FileChosen",
             Self::CreateFile => "CreateFile",
             Self::FileCreated(_) => "FileCreated",
+            Self::FirstChannelId(_) => "FirstChannelId",
+            Self::FirstChannelName(_) => "FirstChannelName",
+            Self::ListChannels => "ListChannels",
+            Self::ChannelsListed(..) => "ChannelsListed",
+            Self::SelectProductionStage(..) => "SelectProductionStage",
+            Self::SelectResult(..) => "SelectResult",
             Self::EnumerateCameras => "EnumerateCameras",
-            Self::CamerasEnumerated(_) => "CamerasEnumerated",
-            Self::SelectCamera(_) => "SelectCamera",
+            Self::CamerasEnumerated(..) => "CamerasEnumerated",
+            Self::SelectCamera(..) => "SelectCamera",
             Self::EnterEdit => "EnterEdit",
-            Self::EnteredEdit(_) => "EnteredEdit",
+            Self::EnteredEdit(..) => "EnteredEdit",
             Self::EnterProduction => "EnterProduction",
-            Self::Entered(_) => "Entered",
+            Self::Entered(..) => "Entered",
             Self::SelectStage(_) => "SelectStage",
             Self::EditName(_) => "EditName",
             Self::SubmitName => "SubmitName",
@@ -430,7 +486,7 @@ impl fmt::Debug for Message {
             Self::Validated(_) => "Validated",
             Self::SaveDraft => "SaveDraft",
             Self::Saved(_) => "Saved",
-            Self::StartTestInspection => "StartTestInspection",
+            Self::StartTestInspection(_) => "StartTestInspection",
             Self::TestInspectionStarted(_) => "TestInspectionStarted",
             Self::StartInspection => "StartInspection",
             Self::InspectionStarted(_) => "InspectionStarted",

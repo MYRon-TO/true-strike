@@ -103,7 +103,6 @@ fn target_view<'a>(
                         None,
                         false,
                         false,
-                        None,
                     ))
                     .height(180),
                 )
@@ -135,7 +134,7 @@ fn new_extraction_enabled(shell: &Shell) -> bool {
     }
     extraction_conditions(
         shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch),
-        shell.preview.is_some() && shell.insert_form.roi().is_ok(),
+        shell.edit_preview().is_some() && shell.insert_form.roi().is_ok(),
         shell.command_in_flight,
         shell.modify_observation.is_some(),
         !matches!(shell.roi_selection, RoiSelection::Dragging { .. }),
@@ -171,7 +170,7 @@ pub(super) fn extraction_enabled(
                         Some(EditorValues::Color(_))
                     )
                 }),
-        shell.preview.is_some(),
+        shell.edit_preview().is_some(),
         shell.command_in_flight,
         shell.modify_observation.is_some(),
         matches!(shell.roi_selection, RoiSelection::Idle),

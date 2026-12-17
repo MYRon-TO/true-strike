@@ -2,6 +2,9 @@ use super::roi::LocalRoiSource;
 use super::*;
 
 pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
+    if shell.shutdown != GuiShutdownState::Running {
+        return Task::none();
+    }
     shell.result_flash.expire(std::time::Instant::now());
     let Some(runtime) = shell.started.as_mut() else {
         return Task::none();
@@ -16,12 +19,6 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 .is_some_and(|observation| !observation.is_complete())
         {
             shell.stage_selection.clear_selected();
-        }
-        if !matches!(runtime.snapshot.screen, Screen::Home) {
-            shell.camera_devices.clear();
-            shell.camera_device_id = None;
-            shell.home_camera_state = HomeCameraState::Unselected;
-            shell.home_open_target = None;
         }
         if let Screen::Edit(screen) = &runtime.snapshot.screen
             && let Some(stage_id) = shell
@@ -38,9 +35,10 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             new_color_stage,
         );
         let preview_size = shell
-            .preview_slot
-            .frame()
-            .map(|frame| (frame.image().width().get(), frame.image().height().get()));
+            .edit_channel
+            .as_ref()
+            .and_then(|id| shell.previews.get(id))
+            .and_then(frames::LivePreview::source_size);
         shell.shape_authoring.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
@@ -61,6 +59,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 }
                 let stale_roi = roi_selection_stale(
                     &shell.roi_selection,
+                    shell.edit_channel.as_ref(),
                     screen,
                     shell.stage_selection.selected(),
                     preview_size,
@@ -86,28 +85,14 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             let lifecycle = runtime.snapshot.lifecycle;
             return shutdown::observe_lifecycle(shell, lifecycle);
         }
-        shell.presentation = match &runtime.snapshot.screen {
-            Screen::Edit(screen) => screen
-                .presentation
-                .as_deref()
-                .map(frames::presentation_image),
-            Screen::Production(screen) => screen
-                .presentation
-                .as_deref()
-                .map(frames::presentation_image),
-            _ => None,
-        };
-        let presentation = match &runtime.snapshot.screen {
-            Screen::Edit(screen) => screen.presentation.clone(),
-            Screen::Production(screen) => screen.presentation.clone(),
-            Screen::Home | Screen::Unavailable => {
-                shell.result_flash.clear();
-                None
-            }
-        };
+        let presentation = frames::presentation(&runtime.snapshot.screen);
+        frames::PinnedImage::reconcile(&mut shell.presentation, presentation);
+        if presentation.is_none() {
+            shell.result_flash.clear();
+        }
         shell
             .result_flash
-            .observe(presentation.as_deref(), std::time::Instant::now());
+            .observe(presentation, std::time::Instant::now());
         if let Screen::Edit(screen) = &runtime.snapshot.screen {
             if let Some(observation) = shell.modify_observation.as_mut() {
                 observation.observe_snapshot(screen.draft.draft_version);
@@ -124,8 +109,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                     if let Some(stage_id) = shell.pending_insert_stage_id.clone()
                         && screen
                             .draft
-                            .stages
+                            .channels
                             .iter()
+                            .filter(|channel| {
+                                Some(&channel.channel_id) == shell.edit_channel.as_ref()
+                            })
+                            .flat_map(|channel| &channel.stages)
                             .any(|stage| stage.stage_id == stage_id)
                     {
                         shell.stage_selection.select(stage_id);
@@ -161,49 +150,46 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             );
         }
     }
-    match shell.preview_slot.refresh(runtime.latest_frame.latest()) {
-        PreviewFrameRefresh::Replaced => {
-            shell.preview = shell
-                .preview_slot
-                .frame()
-                .map(|frame| frames::preview_frame_image(frame));
-            let current_size = shell
-                .preview_slot
-                .frame()
-                .map(|frame| (frame.image().width().get(), frame.image().height().get()));
-            if matches!(
-                shell.roi_selection,
-                RoiSelection::LocalPending {
-                    preview_size: Some(source_size),
-                    ..
-                } if current_size != Some(source_size)
-            ) {
-                shell.roi_selection.cancel();
-            }
-        }
-        PreviewFrameRefresh::Cleared => {
-            shell.preview = None;
-            shell.roi_selection.cancel();
-        }
-        PreviewFrameRefresh::Reused => {}
+    if matches!(runtime.snapshot.screen, Screen::Home | Screen::Unavailable) {
+        shell.clear_images();
+        return Task::none();
+    }
+    frames::refresh_live(
+        &mut shell.previews,
+        &runtime.snapshot.camera_status,
+        &runtime.latest_frame,
+    );
+    let size = shell
+        .edit_preview()
+        .and_then(frames::LivePreview::source_size);
+    if size.is_none()
+        || matches!(
+            shell.roi_selection,
+            RoiSelection::LocalPending { preview_size: Some(source_size), .. } if size != Some(source_size)
+        )
+    {
+        shell.roi_selection.cancel();
     }
     Task::none()
 }
 
 pub(super) fn roi_selection_stale(
     selection: &RoiSelection,
+    channel: Option<&ChannelId>,
     screen: &EditScreenSnapshot,
     selected: Option<&StageId>,
     preview_size: Option<(u32, u32)>,
 ) -> bool {
     match selection {
         RoiSelection::Dragging {
+            channel_id,
             mode_session_id,
             stage_id,
             local_source,
             ..
         } => {
-            *mode_session_id != screen.mode_session_id
+            Some(channel_id) != channel
+                || *mode_session_id != screen.mode_session_id
                 || match local_source {
                     Some(
                         LocalRoiSource::NewColor {
@@ -217,13 +203,15 @@ pub(super) fn roi_selection_stale(
                 }
         }
         RoiSelection::LocalPending {
+            channel_id,
             mode_session_id,
             stage_id,
             preview_size: source_size,
             source,
             ..
         } => {
-            *mode_session_id != screen.mode_session_id
+            Some(channel_id) != channel
+                || *mode_session_id != screen.mode_session_id
                 || match source {
                     LocalRoiSource::NewColor {
                         source_draft_version,
@@ -256,13 +244,19 @@ pub(super) fn sync_shape_form_from_snapshot(
         *provenance = None;
         return;
     };
-    let Some(stage) = screen.draft.stages.iter().find(|stage| {
-        &stage.stage_id == selected
-            && matches!(
-                screen.draft.editors.get(&stage.stage_id),
-                Some(EditorValues::Shape(..))
-            )
-    }) else {
+    let Some(stage) = screen
+        .draft
+        .channels
+        .iter()
+        .flat_map(|channel| &channel.stages)
+        .find(|stage| {
+            &stage.stage_id == selected
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Shape(..))
+                )
+        })
+    else {
         *provenance = None;
         return;
     };

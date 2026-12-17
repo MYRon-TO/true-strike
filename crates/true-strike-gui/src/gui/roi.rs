@@ -27,6 +27,7 @@ pub enum RoiSelection {
     #[default]
     Idle,
     Dragging {
+        channel_id: ChannelId,
         mode_session_id: crate::domain::id::ModeSessionId,
         stage_id: StageId,
         start: Point,
@@ -35,6 +36,7 @@ pub enum RoiSelection {
     },
     /// GUI-local ROI form value. It is deliberately not a draft mutation.
     LocalPending {
+        channel_id: ChannelId,
         mode_session_id: crate::domain::id::ModeSessionId,
         stage_id: StageId,
         pending_roi: NormalizedRect,
@@ -63,11 +65,15 @@ impl RoiSelection {
 
 pub fn authoritative_edit_roi(
     screen: &EditScreenSnapshot,
+    channel: Option<&ChannelId>,
     selected: Option<&StageId>,
 ) -> Option<(StageId, NormalizedRect, bool)> {
     let selected = selected?;
     let stage = screen
         .draft
+        .channels
+        .iter()
+        .find(|c| Some(&c.channel_id) == channel)?
         .stages
         .iter()
         .find(|stage| &stage.stage_id == selected)?;
@@ -81,11 +87,12 @@ pub fn authoritative_edit_roi(
 
 pub fn preview_authoritative_roi(
     screen: &EditScreenSnapshot,
+    channel: Option<&ChannelId>,
     selected: Option<&StageId>,
     new_stage_editor: Option<operator_editor::OperatorEditorKind>,
 ) -> Option<(StageId, NormalizedRect, bool)> {
     preview_authoritative_roi_visible(new_stage_editor)
-        .then(|| authoritative_edit_roi(screen, selected))
+        .then(|| authoritative_edit_roi(screen, channel, selected))
         .flatten()
 }
 
@@ -96,7 +103,7 @@ fn preview_authoritative_roi_visible(
 }
 
 pub fn authoritative_production_roi(
-    screen: &crate::app_controller::snapshot::ProductionScreenSnapshot,
+    screen: &crate::app_controller::snapshot::ProductionChannelPreview,
     selected: Option<&StageId>,
 ) -> Option<(StageId, NormalizedRect, bool)> {
     let selected = selected?;
@@ -132,11 +139,12 @@ pub(super) struct InspectionRenderInput {
 }
 
 pub(super) fn inspection_render_input(
-    presentation: &InspectionPresentation,
+    frame: &Frame,
+    output: Option<&crate::inspection::result::ChannelOutput>,
 ) -> InspectionRenderInput {
-    let image = presentation.frame().image();
-    let primitives = match presentation.outcome() {
-        InspectionPresentationOutcome::Completed(output) => match &output.visualization {
+    let image = frame.image();
+    let primitives = match output {
+        Some(output) => match &output.visualization {
             Visualization::None => Vec::new(),
             Visualization::Primitives(primitives) => ordered_inspection_primitives(
                 primitives,
@@ -147,7 +155,7 @@ pub(super) fn inspection_render_input(
                     .collect::<Vec<_>>(),
             ),
         },
-        InspectionPresentationOutcome::Failed(_) => Vec::new(),
+        None => Vec::new(),
     };
     InspectionRenderInput {
         frame_dimensions: Size::new(image.width().get(), image.height().get()),

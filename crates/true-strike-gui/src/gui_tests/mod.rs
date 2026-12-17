@@ -9,7 +9,12 @@ fn metadata(kind: InspectionKind) -> crate::inspection::message::InspectionMetad
         InspectionIdGenerator::new().next(),
         ModeSessionIdGenerator::new().next(),
         kind,
-        FrameIdGenerator::new().next(),
+        InspectionScope::Workpiece,
+        [(
+            ChannelId::new("main").unwrap(),
+            FrameIdGenerator::new().next(),
+        )]
+        .into(),
         SchemeId::new("scheme").unwrap(),
         1,
         UtcTimestamp::new(1, 0).unwrap(),

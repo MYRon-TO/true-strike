@@ -287,7 +287,7 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
     let Some(screen) = color_extraction::edit_screen(&runtime.snapshot.screen) else {
         return Task::none();
     };
-    if shell.preview.is_none()
+    if shell.edit_preview().is_none()
         || shell.command_in_flight
         || shell.modify_observation.is_some()
         || shell.shape_authoring.is_active()
@@ -395,7 +395,7 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
         || shell.modify_observation.is_some()
         || shell.shape_authoring.is_busy()
         || !matches!(shell.color_extraction, ColorExtractionState::Idle)
-        || shell.preview.is_none()
+        || shell.edit_preview().is_none()
     {
         return Task::none();
     }

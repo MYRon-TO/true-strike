@@ -5,12 +5,41 @@ use crate::{
     scheme::{ConfigLoadPhase, ConfigLocation, ConfigSavePhase},
 };
 
-pub(super) fn camera_status_text(status: CameraStatus) -> &'static str {
+pub(super) fn camera_status_text(status: Option<CameraActorProjection>) -> &'static str {
+    use crate::camera::message::CameraStopReason::CaptureInterrupted;
     match status {
-        CameraStatus::Starting => "启动中",
-        CameraStatus::Capturing => "采集中",
-        CameraStatus::Stopping => "停止中",
-        CameraStatus::Stopped => "已停止",
+        None | Some(CameraActorProjection::NotStarted) => "未打开",
+        Some(CameraActorProjection::Capturing) => "采集中",
+        Some(
+            CameraActorProjection::Stopped(CaptureInterrupted)
+            | CameraActorProjection::Stopping(CaptureInterrupted),
+        ) => "采集中断，请重新选择设备",
+        Some(CameraActorProjection::Stopping(_)) => "停止中",
+        Some(CameraActorProjection::Stopped(_)) => "已停止",
+    }
+}
+
+pub(super) fn channel_query_error(response: &ListSchemeChannelsResponse) -> String {
+    match response {
+        ListSchemeChannelsResponse::InvalidMode(_) => "当前模式无法查询通道".into(),
+        ListSchemeChannelsResponse::ShuttingDown => shutting_down_text(),
+        ListSchemeChannelsResponse::ConfigLoadFailed {
+            config_path,
+            phase,
+            diagnostic,
+        } => {
+            log_diagnostic("ConfigLoadFailed", None, diagnostic);
+            config_load_failed_text(config_path, *phase)
+        }
+        ListSchemeChannelsResponse::ConfigInvalid {
+            location,
+            code,
+            diagnostic,
+        } => {
+            log_diagnostic("ConfigInvalid", Some(code), diagnostic);
+            config_invalid_text(location, code)
+        }
+        ListSchemeChannelsResponse::SchemeChannels(_) => unreachable!("successful channel query"),
     }
 }
 
@@ -23,6 +52,8 @@ pub(super) fn command_status_text(status: CommandStatus) -> &'static str {
 
 fn operation_text(operation: ForegroundOperation) -> &'static str {
     match operation {
+        ForegroundOperation::ListingSchemeChannels => "正在查询方案通道",
+        ForegroundOperation::OpeningCamera => "正在打开摄像头",
         ForegroundOperation::EnumeratingCameraDevices => "正在枚举摄像头设备",
         ForegroundOperation::EnteringEditMode => "正在进入编辑模式",
         ForegroundOperation::EnteringProductionMode => "正在进入生产模式",
@@ -70,7 +101,6 @@ pub(super) fn enter_edit_response_text(response: &EnterEditModeResponse) -> Stri
             log_diagnostic("ConfigInvalid", Some(code), diagnostic);
             config_invalid_text(location, code)
         }
-        EnterEditModeResponse::CameraOpenFailed(error) => camera_open_error_text(*error),
     }
 }
 
@@ -133,7 +163,10 @@ pub(super) fn test_response_text(response: &StartTestInspectionResponse) -> Stri
             log_diagnostic("ConfigInvalid", Some(code), diagnostic);
             config_invalid_text(location, code)
         }
-        StartTestInspectionResponse::NoFrame => no_frame_text(),
+        StartTestInspectionResponse::NoFrame(channel) => {
+            format!("{}（通道 {}）", no_frame_text(), channel.as_str())
+        }
+        StartTestInspectionResponse::CameraUnavailable(error) => camera_unavailable_text(error),
         StartTestInspectionResponse::Busy(_) => busy_text(),
     }
 }
@@ -161,7 +194,8 @@ pub(super) fn enter_response_text(response: &EnterProductionModeResponse) -> Str
             log_diagnostic("ConfigInvalid", Some(code), diagnostic);
             config_invalid_text(location, code)
         }
-        EnterProductionModeResponse::CameraOpenFailed(error) => camera_open_error_text(*error),
+        EnterProductionModeResponse::BindingInvalid(error) => binding_error_text(error),
+        EnterProductionModeResponse::CameraUnavailable(error) => camera_unavailable_text(error),
     }
 }
 
@@ -170,9 +204,39 @@ pub(super) fn inspection_response_text(response: &StartProductionInspectionRespo
         StartProductionInspectionResponse::InspectionAccepted(_) => "生产检查已开始".into(),
         StartProductionInspectionResponse::ShuttingDown => shutting_down_text(),
         StartProductionInspectionResponse::InvalidMode(_) => "当前模式无法执行生产检查".into(),
-        StartProductionInspectionResponse::NoFrame => no_frame_text(),
+        StartProductionInspectionResponse::NoFrame(channel) => {
+            format!("{}（通道 {}）", no_frame_text(), channel.as_str())
+        }
+        StartProductionInspectionResponse::CameraUnavailable(error) => {
+            camera_unavailable_text(error)
+        }
         StartProductionInspectionResponse::Busy(_) => busy_text(),
     }
+}
+
+pub(super) fn binding_error_text(error: &crate::app_controller::binding::BindingInvalid) -> String {
+    use crate::app_controller::binding::BindingInvalidReason::*;
+    let reason = match error.reason {
+        MissingChannel => "缺少设备选择",
+        UnknownChannel => "通道不存在，请重新查询",
+        DuplicateChannel => "通道重复",
+        EmptyDeviceId => "设备定位值为空",
+        DuplicateDevice => "设备重复，请为各通道选择不同设备",
+        ActiveConflict => "与已打开设备冲突",
+    };
+    format!("通道 {}：{reason}", error.channel_id.as_str())
+}
+
+pub(super) fn camera_unavailable_text(
+    error: &crate::app_controller::message::CameraUnavailable,
+) -> String {
+    use crate::app_controller::message::CameraUnavailableReason::*;
+    let reason = match error.reason {
+        NotOpened => "摄像头未打开".into(),
+        CaptureInterrupted => "采集中断，请重新选择设备".into(),
+        OpenFailed(error) => camera_open_error_text(error),
+    };
+    format!("通道 {}：{reason}", error.channel_id.as_str())
 }
 
 fn camera_open_error_text(error: crate::camera::adapter::CameraOpenError) -> String {
@@ -403,7 +467,7 @@ mod shape_extraction_tests {
                 crate::app_controller::message::InvalidMode {
                     command: crate::app_controller::message::AppCommandKind::ExtractShapeTemplate,
                     actual: crate::app_controller::state::AppMode::Home,
-                    expected: crate::app_controller::state::AppMode::EditMode,
+                    expected: &[crate::app_controller::state::AppMode::EditMode],
                 },
             ),
             ExtractShapeTemplateResponse::DraftVersionConflict {

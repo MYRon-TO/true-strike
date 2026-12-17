@@ -1,211 +1,279 @@
 use super::*;
+use crate::{
+    domain::{
+        frame::{FrameSet, Rgb8Image},
+        id::{FrameIdGenerator, InspectionIdGenerator, ModeSessionIdGenerator, SchemeId},
+        time::UtcTimestamp,
+    },
+    inspection::{
+        message::InspectionMetadata,
+        presentation::PresentationStageIdentity,
+        result::{
+            ChannelOutput, DecisionRuleKind, Defect, InspectionCoreOutput, InspectionError,
+            ScopeResult, Visualization,
+        },
+    },
+};
+use result_views::{ResultTone, result_tone};
+
+fn id(name: &str) -> ChannelId {
+    ChannelId::new(name).unwrap()
+}
+fn frame(ids: &FrameIdGenerator, width: u32) -> Arc<Frame> {
+    Arc::new(Frame::new(
+        ids.next(),
+        UtcTimestamp::new(1, 0).unwrap(),
+        Rgb8Image::try_from_packed_bytes(width, 1, vec![0; width as usize * 3]).unwrap(),
+    ))
+}
+fn output(channel: &str) -> ChannelOutput {
+    ChannelOutput {
+        channel_id: id(channel),
+        stage_outputs: vec![],
+        measurements: vec![],
+        defects: vec![],
+        visualization: Visualization::None,
+    }
+}
+fn completed(scope_result: ScopeResult) -> InspectionPresentationOutcome {
+    InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+        scope_result,
+        channels: vec![output("main")],
+    })
+}
+fn single(outcome: InspectionPresentationOutcome) -> InspectionPresentation {
+    let scope = if matches!(&outcome,InspectionPresentationOutcome::Completed(output) if output.scope_result==ScopeResult::ChannelTest)
+    {
+        InspectionScope::Channel(id("main"))
+    } else {
+        InspectionScope::Workpiece
+    };
+    let frames = FrameSet::new([(id("main"), frame(&FrameIdGenerator::new(), 1))]).unwrap();
+    presentation(frames, scope, vec![], outcome)
+}
+fn presentation(
+    frames: FrameSet,
+    scope: InspectionScope,
+    stages: Vec<PresentationStageIdentity>,
+    outcome: InspectionPresentationOutcome,
+) -> InspectionPresentation {
+    InspectionPresentation::new(
+        InspectionMetadata::new(
+            InspectionIdGenerator::new().next(),
+            ModeSessionIdGenerator::new().next(),
+            InspectionKind::Test,
+            scope,
+            frames.frame_ids(),
+            SchemeId::new("scheme").unwrap(),
+            1,
+            UtcTimestamp::new(1, 0).unwrap(),
+        ),
+        frames,
+        stages,
+        outcome,
+    )
+}
 
 #[test]
 fn result_display_distinguishes_pass_fail_and_execution_failure() {
-    use crate::{
-        domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp},
-        inspection::{
-            presentation::{InspectionPresentation, InspectionPresentationOutcome},
-            result::{
-                DecisionRuleKind, InspectionCoreOutput, InspectionDecision, InspectionError,
-                Visualization,
-            },
-        },
-    };
-    use std::sync::Arc;
-
-    let presentation = |kind, outcome| {
-        let frame = Arc::new(Frame::new(
-            FrameIdGenerator::new().next(),
-            UtcTimestamp::new(1, 0).unwrap(),
-            Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
-        ));
-        InspectionPresentation::new(metadata(kind), frame, vec![], outcome)
-    };
-    let completed = |decision| {
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
-        })
-    };
-    let pass = presentation(InspectionKind::Test, completed(InspectionDecision::Pass));
-    let fail = presentation(
-        InspectionKind::Production,
-        completed(InspectionDecision::Fail),
-    );
-    let failed = presentation(
-        InspectionKind::Test,
-        InspectionPresentationOutcome::Failed(InspectionError::DecisionEvaluationFailed {
+    for (scope, tone) in [
+        (
+            ScopeResult::Workpiece(InspectionDecision::Pass),
+            ResultTone::Pass,
+        ),
+        (
+            ScopeResult::Workpiece(InspectionDecision::Fail),
+            ResultTone::Fail,
+        ),
+        (ScopeResult::ChannelTest, ResultTone::Local),
+    ] {
+        assert_eq!(result_tone(&single(completed(scope))), tone);
+    }
+    let failed = single(InspectionPresentationOutcome::Failed(
+        InspectionError::DecisionEvaluationFailed {
             decision_rule_kind: DecisionRuleKind::Expression,
             code: "decision.failed".into(),
             diagnostic: "private execution diagnostic".into(),
-        }),
-    );
-    let empty_primitives = presentation(
-        InspectionKind::Test,
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::Primitives(vec![]),
-        }),
-    );
-
-    assert_eq!(
-        result_views::result_tone(&pass),
-        result_views::ResultTone::Pass
-    );
-    assert_eq!(
-        result_views::result_tone(&fail),
-        result_views::ResultTone::Fail
-    );
-    assert_eq!(
-        result_views::result_tone(&failed),
-        result_views::ResultTone::Failed
-    );
-    assert_eq!(
-        result_views::visualization_state(&pass),
-        result_views::VisualizationState::None
-    );
-    assert_eq!(
-        result_views::visualization_state(&empty_primitives),
-        result_views::VisualizationState::None
-    );
-    assert_eq!(
-        result_views::visualization_state(&failed),
-        result_views::VisualizationState::Failed
-    );
-    assert!(roi::inspection_render_input(&failed).primitives.is_empty());
-    let unrelated_latest = Frame::new(
-        FrameIdGenerator::new().next(),
-        UtcTimestamp::new(2, 0).unwrap(),
-        Rgb8Image::try_from_packed_bytes(7, 5, vec![255; 105]).unwrap(),
-    );
-    assert_eq!(
-        (
-            unrelated_latest.image().width().get(),
-            unrelated_latest.image().height().get()
-        ),
-        (7, 5)
-    );
-    assert_eq!(
-        roi::inspection_render_input(&pass).frame_dimensions,
-        iced::Size::new(1, 1)
-    );
+        },
+    ));
+    assert_eq!(result_tone(&failed), ResultTone::Failed);
+    assert!(result_views::channel_output(&failed, &id("main")).is_none());
     let InspectionPresentationOutcome::Failed(error) = failed.outcome() else {
-        panic!("expected failed presentation");
+        panic!()
     };
     let (summary, code) = result_views::inspection_error_display(error);
     assert!(summary.contains("判定规则"));
     assert_eq!(code, "decision.failed");
-    assert!(!summary.contains("private execution diagnostic"));
+    assert!(!summary.contains("private"));
+    let mut shell = Shell::default();
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(StartProductionInspectionResponse::NoFrame(id("left"))),
+    );
+    assert!(shell.request_error.unwrap().contains("申请未受理"));
+    assert!(shell.presentation.is_none());
 }
 
 #[test]
 fn result_stage_names_are_resolved_by_pinned_stage_id_even_when_names_repeat() {
-    use crate::inspection::presentation::{
-        InspectionPresentation, InspectionPresentationOutcome, PresentationStageIdentity,
-    };
-    use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
-
     let first = StageId::new("first").unwrap();
     let second = StageId::new("second").unwrap();
-    let frame = Arc::new(Frame::new(
-        crate::domain::id::FrameIdGenerator::new().next(),
-        crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
-        crate::domain::frame::Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
-    ));
-    let presentation = InspectionPresentation::new(
-        metadata(InspectionKind::Test),
-        frame,
+    let ids = FrameIdGenerator::new();
+    let left = frame(&ids, 1);
+    let right = frame(&ids, 2);
+    let frames = FrameSet::new([(id("left"), left.clone()), (id("right"), right.clone())]).unwrap();
+    use crate::inspection::result::{
+        OrderedStageOutput, PixelPointSet, StageOutput, StageOutputType, VisualizationGeometry,
+        VisualizationPrimitive, VisualizationSemantic,
+    };
+    let mut data = output("right");
+    data.stage_outputs.push(OrderedStageOutput {
+        stage_id: second.clone(),
+        output: StageOutput {
+            output_type: StageOutputType("shape".into()),
+            fields: vec![],
+        },
+    });
+    data.visualization = Visualization::Primitives(vec![VisualizationPrimitive {
+        source_stage_id: second.clone(),
+        semantic: VisualizationSemantic::BestMatch,
+        geometry: VisualizationGeometry::PixelPointSet(PixelPointSet::new(vec![]).unwrap()),
+    }]);
+    data.defects.push(Defect {
+        stage_id: second.clone(),
+    });
+    let presentation = presentation(
+        frames,
+        InspectionScope::Workpiece,
         vec![
-            PresentationStageIdentity::new(first.clone(), "重复名称".into()),
-            PresentationStageIdentity::new(second.clone(), "重复名称".into()),
+            PresentationStageIdentity::new(id("left"), first.clone(), "重复名称".into()),
+            PresentationStageIdentity::new(id("right"), second.clone(), "重复名称".into()),
         ],
         InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
+            scope_result: ScopeResult::Workpiece(InspectionDecision::Fail),
+            channels: vec![data, output("left")],
         }),
     );
-
     assert_eq!(
-        result_views::stage_label(&presentation, &first),
+        result_views::stage_label(&presentation, &id("left"), &first),
         "重复名称 (first)"
     );
     assert_eq!(
-        result_views::stage_label(&presentation, &second),
+        result_views::stage_label(&presentation, &id("right"), &second),
         "重复名称 (second)"
+    );
+    assert_eq!(
+        result_views::channel_output(&presentation, &id("right"))
+            .unwrap()
+            .defects[0]
+            .stage_id,
+        second
+    );
+    assert!(
+        result_views::channel_output(&presentation, &id("left"))
+            .unwrap()
+            .defects
+            .is_empty()
+    );
+    for (channel, expected) in [("right", 1), ("left", 0)] {
+        let channel = id(channel);
+        let input = roi::inspection_render_input(
+            presentation.frame_set().get(&channel).unwrap(),
+            result_views::channel_output(&presentation, &channel),
+        );
+        assert_eq!(input.primitives.len(), expected);
+    }
+    let mut pinned = None;
+    frames::PinnedImage::reconcile(&mut pinned, Some(&presentation));
+    assert!(pinned.is_none());
+    pinned = frames::PinnedImage::new(&presentation, &id("right"));
+    let mut shell = Shell {
+        presentation: pinned,
+        ..Shell::default()
+    };
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(StartProductionInspectionResponse::NoFrame(id("right"))),
+    );
+    assert_eq!(
+        shell.presentation.as_ref().unwrap().frame_id,
+        right.frame_id()
+    );
+    let _ = update(
+        &mut shell,
+        Message::ReturnedHome(ReturnHomeResponse::ReturnedHome),
+    );
+    assert!(shell.presentation.is_none());
+}
+
+#[test]
+fn refreshing_and_clearing_live_channels_never_replaces_the_pinned_frame() {
+    let ids = FrameIdGenerator::new();
+    let left = frame(&ids, 1);
+    let right = frame(&ids, 2);
+    let frames = FrameSet::new([(id("left"), left.clone()), (id("right"), right.clone())]).unwrap();
+    let presentation = presentation(
+        frames,
+        InspectionScope::Workpiece,
+        vec![],
+        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+            scope_result: ScopeResult::Workpiece(InspectionDecision::Pass),
+            channels: vec![output("right"), output("left")],
+        }),
+    );
+    let pinned = frames::PinnedImage::new(&presentation, &id("right"));
+    let (writer, reader, stop) = crate::frame_store::latest_frame_store_with_shutdown();
+    let (other_writer, other_reader) = crate::frame_store::latest_frame_store();
+    let mut store = crate::frame_store::ChannelFrameStore::default();
+    store.commit([(id("left"), other_reader), (id("right"), reader)].into());
+    let mut status: CameraStatus = [
+        (id("right"), CameraActorProjection::Capturing),
+        (id("left"), CameraActorProjection::Capturing),
+    ]
+    .into();
+    let mut live = BTreeMap::new();
+    writer.publish(frame(&ids, 4));
+    other_writer.publish(left);
+    frames::refresh_live(&mut live, &status, &store.reader());
+    assert_eq!(live[&id("right")].source_size(), Some((4, 1)));
+    assert_eq!(live[&id("left")].source_size(), Some((1, 1)));
+    stop.clear();
+    frames::refresh_live(&mut live, &status, &store.reader());
+    assert!(!live.contains_key(&id("right")));
+    status.clear();
+    frames::refresh_live(&mut live, &status, &store.reader());
+    assert!(live.is_empty());
+    assert_eq!(pinned.unwrap().frame_id, right.frame_id());
+    assert_eq!(
+        roi::inspection_render_input(
+            &right,
+            result_views::channel_output(&presentation, &id("right"))
+        )
+        .frame_dimensions,
+        iced::Size::new(2, 1)
     );
 }
 
 #[test]
 #[should_panic(expected = "missing its pinned stage identity")]
 fn missing_presentation_stage_identity_is_an_internal_contract_break() {
-    use crate::inspection::presentation::{InspectionPresentation, InspectionPresentationOutcome};
-    use crate::inspection::result::{InspectionCoreOutput, InspectionDecision, Visualization};
-    let frame = Arc::new(Frame::new(
-        crate::domain::id::FrameIdGenerator::new().next(),
-        crate::domain::time::UtcTimestamp::new(1, 0).unwrap(),
-        crate::domain::frame::Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
-    ));
-    let presentation = InspectionPresentation::new(
-        metadata(InspectionKind::Test),
-        frame,
-        vec![],
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
-        }),
+    let presentation = single(completed(ScopeResult::ChannelTest));
+    let _ = result_views::stage_label(
+        &presentation,
+        &id("main"),
+        &StageId::new("missing").unwrap(),
     );
-    let _ = result_views::stage_label(&presentation, &StageId::new("missing").unwrap());
 }
 
 #[test]
 fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it() {
-    use crate::{
-        domain::{frame::Rgb8Image, id::FrameIdGenerator, time::UtcTimestamp},
-        inspection::{
-            presentation::{InspectionPresentation, InspectionPresentationOutcome},
-            result::{InspectionCoreOutput, InspectionDecision, Visualization},
-        },
-    };
-    use std::{sync::Arc, time::Instant};
-
-    let frame = Arc::new(Frame::new(
-        FrameIdGenerator::new().next(),
-        UtcTimestamp::new(1, 0).unwrap(),
-        Rgb8Image::try_from_packed_bytes(1, 1, vec![0, 0, 0]).unwrap(),
-    ));
-    let presentation = InspectionPresentation::new(
-        metadata(InspectionKind::Test),
-        frame,
-        vec![],
-        InspectionPresentationOutcome::Completed(InspectionCoreOutput {
-            decision: InspectionDecision::Pass,
-            stage_outputs: vec![],
-            measurements: vec![],
-            defects: vec![],
-            visualization: Visualization::None,
-        }),
-    );
+    let presentation = single(completed(ScopeResult::Workpiece(InspectionDecision::Pass)));
     let started = Instant::now();
     let mut flash = result_views::ResultFlash::default();
-
     flash.observe(Some(&presentation), started);
-    assert_eq!(flash.tone(), Some(result_views::ResultTone::Pass));
+    assert_eq!(flash.tone(), Some(ResultTone::Pass));
     flash.expire(started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1));
-    assert_eq!(flash.tone(), Some(result_views::ResultTone::Pass));
-
+    assert_eq!(flash.tone(), Some(ResultTone::Pass));
     flash.observe(
         Some(&presentation),
         started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1),

@@ -5,10 +5,18 @@ use crate::{
     domain::id::{ModeSessionId, StageId},
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-enum ModeKind {
-    Edit,
-    Production,
+/// A production tile owns its selection. Only stages on that channel are eligible.
+pub(super) fn production_stage<'a>(
+    selections: &std::collections::BTreeMap<crate::domain::id::ChannelId, StageId>,
+    channel: &'a crate::app_controller::snapshot::ProductionChannelPreview,
+) -> Option<&'a StageId> {
+    let selected = selections.get(&channel.channel_id);
+    channel
+        .stages
+        .iter()
+        .find(|stage| Some(&stage.stage_id) == selected)
+        .or_else(|| channel.stages.first())
+        .map(|stage| &stage.stage_id)
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -18,7 +26,6 @@ pub struct StageSelection {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SelectionContext {
-    mode: ModeKind,
     session_id: ModeSessionId,
     available: Vec<StageId>,
     selected: Option<StageId>,
@@ -49,9 +56,8 @@ impl StageSelection {
     }
 
     pub fn reconcile(&mut self, screen: &Screen) {
-        let (mode, session_id, available) = match screen {
+        let (session_id, available) = match screen {
             Screen::Edit(screen) => (
-                ModeKind::Edit,
                 screen.mode_session_id,
                 screen
                     .draft
@@ -60,16 +66,7 @@ impl StageSelection {
                     .map(|stage| stage.stage_id.clone())
                     .collect::<Vec<_>>(),
             ),
-            Screen::Production(screen) => (
-                ModeKind::Production,
-                screen.mode_session_id,
-                screen
-                    .stages
-                    .iter()
-                    .map(|stage| stage.stage_id.clone())
-                    .collect::<Vec<_>>(),
-            ),
-            Screen::Home | Screen::Unavailable => {
+            Screen::Production(_) | Screen::Home | Screen::Unavailable => {
                 self.clear();
                 return;
             }
@@ -78,10 +75,9 @@ impl StageSelection {
         let same_session = self
             .context
             .as_ref()
-            .is_some_and(|context| context.mode == mode && context.session_id == session_id);
+            .is_some_and(|context| context.session_id == session_id);
         if !same_session {
             self.context = Some(SelectionContext {
-                mode,
                 session_id,
                 selected: available.first().cloned(),
                 available,
@@ -117,7 +113,7 @@ mod tests {
     use super::*;
     use crate::{
         app_controller::snapshot::{
-            DraftConfigSnapshot, EditScreenSnapshot, ProductionScreenSnapshot,
+            DraftConfigSnapshot, EditScreenSnapshot, ProductionChannelPreview,
             ProductionStagePreview, ProductionStageVisualization,
         },
         domain::id::{ModeSessionIdGenerator, SchemeId},
@@ -176,13 +172,10 @@ mod tests {
         })
     }
 
-    fn production(session_id: ModeSessionId, ids: &[&str]) -> Screen {
-        Screen::Production(ProductionScreenSnapshot {
-            mode_session_id: session_id,
-            config_path: PathBuf::new(),
-            scheme_id: SchemeId::new("scheme").unwrap(),
-            scheme_revision: 0,
-            scheme_name: String::new(),
+    fn production(channel: &str, ids: &[&str]) -> ProductionChannelPreview {
+        ProductionChannelPreview {
+            channel_id: crate::domain::id::ChannelId::new(channel).unwrap(),
+            display_name: "Same".into(),
             stages: ids
                 .iter()
                 .map(|value| ProductionStagePreview {
@@ -206,8 +199,7 @@ mod tests {
                     },
                 })
                 .collect(),
-            presentation: None,
-        })
+        }
     }
 
     #[test]
@@ -220,8 +212,10 @@ mod tests {
 
         state.reconcile(&edit(session, &[]));
         assert_eq!(state.selected(), None);
-        state.reconcile(&production(sessions.next(), &["p"]));
-        assert_eq!(state.selected(), Some(&id("p")));
+        assert_eq!(
+            production_stage(&Default::default(), &production("left", &["p"])),
+            Some(&id("p"))
+        );
     }
 
     #[test]
@@ -238,22 +232,26 @@ mod tests {
 
     #[test]
     fn duplicate_display_names_still_select_by_stage_id() {
-        let session = ModeSessionIdGenerator::new().next();
-        let mut state = StageSelection::default();
-        state.reconcile(&production(session, &["first", "second"]));
-        state.select(id("second"));
-        assert_eq!(state.selected(), Some(&id("second")));
-        state.reconcile(&production(session, &["second", "first"]));
-        assert_eq!(state.selected(), Some(&id("second")));
+        let left = production("left", &["first", "second"]);
+        let right = production("right", &["third", "fourth"]);
+        let selections = [
+            (left.channel_id.clone(), id("second")),
+            (right.channel_id.clone(), id("fourth")),
+        ]
+        .into();
+        assert_eq!(production_stage(&selections, &left), Some(&id("second")));
+        assert_eq!(production_stage(&selections, &right), Some(&id("fourth")));
+        assert_eq!(
+            production_stage(&selections, &production("left", &["second", "first"])),
+            Some(&id("second"))
+        );
     }
 
     #[test]
     fn shape_preview_is_selected_by_its_stage_id() {
-        let session = ModeSessionIdGenerator::new().next();
-        let mut state = StageSelection::default();
-        state.reconcile(&production(session, &["color", "shape"]));
-        state.select(id("shape"));
-        assert_eq!(state.selected(), Some(&id("shape")));
+        let channel = production("right", &["color", "shape"]);
+        let selections = [(channel.channel_id.clone(), id("shape"))].into();
+        assert_eq!(production_stage(&selections, &channel), Some(&id("shape")));
     }
 
     #[test]
@@ -280,7 +278,7 @@ mod tests {
         assert_eq!(state.selected(), Some(&id("a")));
         state.reconcile(&Screen::Home);
         assert_eq!(state.selected(), None);
-        state.reconcile(&production(sessions.next(), &["p"]));
+        state.reconcile(&edit(sessions.next(), &["p"]));
         state.reconcile(&Screen::Unavailable);
         assert_eq!(state.selected(), None);
     }

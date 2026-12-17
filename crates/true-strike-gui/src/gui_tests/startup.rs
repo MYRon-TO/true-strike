@@ -65,7 +65,7 @@ async fn injected_launcher_is_delayed_and_supplies_fake_application_port() {
             .as_ref()
             .unwrap()
             .latest_frame
-            .latest()
+            .latest(&ChannelId::new("main").unwrap())
             .is_none()
     );
 

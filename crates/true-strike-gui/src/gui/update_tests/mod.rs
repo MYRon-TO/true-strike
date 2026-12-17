@@ -286,12 +286,22 @@ pub async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_s
     launcher: &crate::test_support::ScenarioLauncher,
 ) {
     let crate::test_support::CompositionFixture {
-        application: started,
+        application: mut started,
         camera_barrier: _camera_barrier,
     } = launcher().await;
+    while started.snapshots.borrow().lifecycle != ApplicationLifecycle::Running {
+        started.snapshots.changed().await.unwrap();
+    }
+    let file = TestFile::new();
+    let channel = ChannelId::new("front").unwrap();
+    std::fs::write(
+        file.path(),
+        update::update_session::blank_config_bytes(file.path(), &channel, "正面"),
+    )
+    .unwrap();
     let snapshot = started.snapshots.borrow().clone();
     let mut shell = Shell {
-        candidate_path: Some(std::path::PathBuf::from("selected.json")),
+        candidate_path: Some(file.path().to_path_buf()),
         started: Some(GuiRuntime {
             client: started.client,
             snapshots: started.snapshots,
@@ -303,17 +313,36 @@ pub async fn app_controller_mode_bridge_without_camera_id_sends_no_command_and_s
         ..Shell::default()
     };
 
-    let edit = update(&mut shell, Message::EnterEdit);
-    assert_eq!(edit.units(), 0);
-    assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
-    assert!(!shell.command_in_flight);
-
-    shell.notice = None;
     let production = update(&mut shell, Message::EnterProduction);
     assert_eq!(production.units(), 0);
-    assert_eq!(shell.notice.as_deref(), Some("请先选择摄像头"));
+    assert_eq!(shell.notice.as_deref(), Some("请为全部通道选择摄像头"));
     assert!(!shell.command_in_flight);
 
+    let edit = update(&mut shell, Message::EnterEdit);
+    assert_eq!(edit.units(), 1, "offline editing requires no camera");
+    assert!(shell.command_in_flight);
+    drop(edit);
+
+    // Exercise the application boundary and deliver the snapshot before the reply.
+    let generation = shell.devices.generation;
+    let client = shell.started.as_ref().unwrap().client.clone();
+    let response = client.enter_edit_mode(file.path().to_path_buf()).await;
+    assert!(matches!(
+        response,
+        EnterEditModeResponse::EnteredEditMode(_)
+    ));
+    let _ = update(&mut shell, Message::Refresh);
+    assert!(shell.command_in_flight);
+    let _ = update(&mut shell, Message::EnteredEdit(generation, response));
+    assert!(!shell.command_in_flight);
+    let snapshot = &shell.started.as_ref().unwrap().snapshot;
+    assert!(snapshot.camera_status.is_empty());
+    let Screen::Edit(screen) = &snapshot.screen else {
+        panic!("offline edit expected")
+    };
+    assert_eq!(screen.draft.channels.len(), 1);
+    assert_eq!(screen.draft.channels[0].channel_id, channel);
+    assert_eq!(client.return_home().await, ReturnHomeResponse::ReturnedHome);
     let runtime = shell.started.take().unwrap();
     runtime._runtime.cleanup_for_test().await;
 }

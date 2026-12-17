@@ -22,10 +22,6 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         row![
             style::page_title("True Strike"),
             style::body(format!(
-                "摄像头：{}",
-                camera_status_text(runtime.snapshot.camera_status)
-            )),
-            style::body(format!(
                 "检查：{}",
                 inspection_status_text(&runtime.snapshot.inspection_status)
             )),
@@ -97,95 +93,60 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         .candidate_path
         .as_ref()
         .map_or_else(|| "尚未选择方案".into(), |path| path.display().to_string());
-    let mut device_list = column![].spacing(6).width(Length::Fill);
-    for device in &shell.camera_devices {
-        let selected = shell.camera_device_id.as_deref() == Some(device.device_id.as_str());
-        let label = if selected {
-            format!("● {}", device.display_name)
-        } else {
-            format!("○ {}", device.display_name)
-        };
-        device_list = device_list.push(
-            style::choice_action(
-                label.as_str(),
-                (!shell.command_in_flight).then(|| Message::SelectCamera(device.device_id.clone())),
-                selected,
-            )
-            .width(Length::Fill),
-        );
-    }
-    let camera_state = match shell.home_camera_state {
-        HomeCameraState::Unselected => "未选择",
-        HomeCameraState::Enumerating => "枚举中",
-        HomeCameraState::Ready => "可选择",
-        HomeCameraState::Opening => "打开中",
-        HomeCameraState::Connected => "已连接",
-        HomeCameraState::Failed => "失败",
-    };
-    let has_path = shell.candidate_path.is_some();
-    let can_connect = has_path
-        && shell.camera_device_id.is_some()
-        && !shell.command_in_flight
-        && matches!(
-            shell.home_camera_state,
-            HomeCameraState::Ready | HomeCameraState::Failed
-        );
-
+    let ready = !shell.command_in_flight && !shell.dialog_open;
+    let files = column![
+        style::body(candidate),
+        row![
+            style::action("选择方案", ready.then_some(Message::ChooseFile)),
+            style::primary_action(
+                "离线编辑",
+                (ready && shell.candidate_path.is_some()).then_some(Message::EnterEdit),
+            ),
+        ]
+        .spacing(8),
+    ]
+    .spacing(8);
+    let create = column![
+        style::muted("首个通道 ID / 展示名。初始规则 always_pass：整件检查执行完成即合格，请在生产前配置判定规则。"),
+        row![
+            text_input("通道 ID", &shell.first_channel_id).on_input(Message::FirstChannelId),
+            text_input("通道展示名", &shell.first_channel_name).on_input(Message::FirstChannelName),
+            style::action("新建", ready.then_some(Message::CreateFile)),
+        ].spacing(8),
+    ].spacing(8);
     let mut content = column![
         style::page_title("主页"),
-        style::panel(
-            "当前候选配置文件",
-            column![
-                style::body(candidate),
-                row![
-                    style::action(
-                        "选择方案",
-                        (!shell.dialog_open && !shell.command_in_flight)
-                            .then_some(Message::ChooseFile),
-                    ),
-                    style::primary_action(
-                        "新建",
-                        (!shell.dialog_open && !shell.command_in_flight)
-                            .then_some(Message::CreateFile),
-                    ),
-                ]
-                .spacing(8),
-            ]
-            .spacing(8)
-            .width(Length::Fill),
-        ),
+        style::panel("当前产品方案", files),
+        style::panel("新建单通道方案", create),
     ]
     .spacing(12);
-    if has_path {
-        content = content.push(style::panel(
-            "摄像头",
-            column![
-                style::muted(format!("选择状态：{camera_state}")),
-                row![style::action(
-                    if shell.camera_devices.is_empty() {
-                        "枚举摄像头"
-                    } else {
-                        "刷新摄像头"
-                    },
-                    (!shell.command_in_flight).then_some(Message::EnumerateCameras),
-                )],
-                device_list,
-                row![
-                    style::primary_action(
-                        "使用所选摄像头进入编辑模式",
-                        can_connect.then_some(Message::EnterEdit),
-                    ),
-                    style::action(
-                        "使用所选摄像头进入生产模式",
-                        can_connect.then_some(Message::EnterProduction),
-                    ),
-                ]
-                .spacing(8)
-                .wrap(),
+    if shell.candidate_path.is_some() {
+        let mut controls = column![
+            row![
+                style::action("查询生产通道", ready.then_some(Message::ListChannels)),
+                style::action(
+                    "枚举 / 刷新摄像头",
+                    (ready && !shell.home_channels.is_empty()).then_some(Message::EnumerateCameras)
+                ),
             ]
             .spacing(8)
-            .width(Length::Fill),
+        ]
+        .spacing(8);
+        for channel in &shell.home_channels {
+            controls = controls
+                .push(style::body(format!(
+                    "{} ({})",
+                    channel.display_name,
+                    channel.channel_id.as_str()
+                )))
+                .push(device_picker(&shell.devices, &channel.channel_id));
+        }
+        controls = controls.push(style::primary_action(
+            "进入生产模式",
+            (ready && shell.devices.bindings(&shell.home_channels).is_some())
+                .then_some(Message::EnterProduction),
         ));
+        content = content.push(style::panel("生产 · 每路手动选择不同设备", controls));
     }
     scrollable(
         container(content.width(Length::Fill).max_width(HOME_MAX_WIDTH))
@@ -196,6 +157,39 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         iced::widget::scrollable::Scrollbar::new(),
     ))
     .height(Length::Fill)
+    .into()
+}
+
+#[derive(Clone, PartialEq)]
+pub(super) struct DeviceOption(pub CameraDeviceSummary);
+
+impl fmt::Display for DeviceOption {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} ({})", self.0.display_name, self.0.device_id)
+    }
+}
+
+pub(super) fn device_picker(
+    choices: &DeviceChoices,
+    channel: &ChannelId,
+) -> Element<'static, Message> {
+    let options: Vec<_> = choices
+        .available
+        .iter()
+        .cloned()
+        .map(DeviceOption)
+        .collect();
+    let selected = options
+        .iter()
+        .find(|item| Some(&item.0.device_id) == choices.selected.get(channel))
+        .cloned();
+    let channel = channel.clone();
+    let generation = choices.generation;
+    iced::widget::pick_list(options, selected, move |item| {
+        Message::SelectCamera(generation, channel.clone(), item.0.device_id)
+    })
+    .placeholder("请选择摄像头")
+    .width(Length::Fill)
     .into()
 }
 
@@ -211,42 +205,55 @@ fn production_content<'a>(
     screen: &'a crate::app_controller::snapshot::ProductionScreenSnapshot,
     available_width: f32,
 ) -> Element<'a, Message> {
-    let stages = if screen.stages.is_empty() {
-        column![style::muted("没有启用的阶段")]
-            .spacing(8)
-            .width(Length::Fill)
-    } else {
-        screen
-            .stages
-            .iter()
-            .fold(column![].spacing(6).width(Length::Fill), |list, stage| {
-                let selected = shell.stage_selection.selected() == Some(&stage.stage_id);
-                let label = production_stage_label(stage, selected);
-                list.push(
-                    style::choice_action(
-                        label.as_str(),
-                        Some(Message::SelectStage(stage.stage_id.clone())),
-                        selected,
-                    )
-                    .width(Length::Fill),
+    let status = &shell.started.as_ref().unwrap().snapshot.camera_status;
+    let columns = if available_width >= 1080.0 { 2 } else { 1 };
+    let mut grid = column![].spacing(8);
+    for channels in screen.channels.chunks(columns) {
+        let mut tiles = row![].spacing(8);
+        for channel in channels {
+            let id = &channel.channel_id;
+            let selected = stage_selection::production_stage(&shell.production_stages, channel);
+            let mut stages = row![].spacing(4);
+            for stage in &channel.stages {
+                let active = selected == Some(&stage.stage_id);
+                stages = stages.push(style::choice_action(
+                    production_stage_label(stage, active),
+                    Some(Message::SelectProductionStage(
+                        id.clone(),
+                        stage.stage_id.clone(),
+                    )),
+                    active,
+                ));
+            }
+            let title = format!(
+                "{} ({}) · {}",
+                channel.display_name,
+                id.as_str(),
+                camera_status_text(status.get(id).copied())
+            );
+            tiles = tiles.push(
+                style::panel(
+                    title,
+                    column![
+                        container(roi::preview(
+                            shell.previews.get(id).and_then(|p| p.image.clone()),
+                            roi::authoritative_production_roi(channel, selected),
+                            None,
+                            false,
+                            false
+                        ))
+                        .width(Length::Fill)
+                        .height(if screen.channels.len() == 1 { 420 } else { 240 }),
+                        stages.wrap()
+                    ]
+                    .spacing(4),
                 )
-            })
-    };
-
-    let preview = style::panel(
-        "实时预览",
-        container(roi::preview(
-            shell.preview.clone(),
-            roi::authoritative_production_roi(screen, shell.stage_selection.selected()),
-            None,
-            false,
-            false,
-            shell.result_flash.tone(),
-        ))
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .height(Length::Fill);
+                .width(Length::Fill),
+            );
+        }
+        grid = grid.push(tiles.width(Length::Fill));
+    }
+    let preview = scrollable(grid).height(Length::Fill);
     let result = style::panel(
         "检查状态与结果",
         column![
@@ -256,7 +263,7 @@ fn production_content<'a>(
             )),
             scrollable(result_views::presentation_view(
                 screen.presentation.as_deref(),
-                shell.presentation.as_ref()
+                shell
             ))
             .width(Length::Fill)
             .height(Length::Fill),
@@ -291,14 +298,8 @@ fn production_content<'a>(
             .wrap(),
         ),
         {
-            let wide = available_width >= 1_180.0;
+            let wide = available_width >= 900.0;
             let panels = row![
-                style::panel(
-                    "启用阶段",
-                    scrollable(stages).width(Length::Fill).height(Length::Fill)
-                )
-                .width(280)
-                .height(Length::Fill),
                 preview.width(if wide {
                     Length::Fill
                 } else {
