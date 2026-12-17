@@ -102,13 +102,22 @@ fn edit_header<'a>(
                     screen.draft.name, screen.draft.revision
                 )),
                 save_state,
+                style::error(shell.edit_error.as_ref().map_or("", |e| e.message.as_str())),
             ]
             .spacing(3)
             .width(Length::Fill),
             row![
                 style::action("校验", (!locked).then_some(Message::ValidateDraft)),
                 style::action(
-                    "测试检查",
+                    "测试本通道",
+                    shell
+                        .edit_channel
+                        .clone()
+                        .filter(|_| !locked)
+                        .map(|id| Message::StartTestInspection(InspectionScope::Channel(id)))
+                ),
+                style::action(
+                    "测试完整工件",
                     (!locked).then_some(Message::StartTestInspection(InspectionScope::Workpiece))
                 ),
                 style::primary_action("保存", (!locked).then_some(Message::SaveDraft)),
@@ -134,7 +143,7 @@ fn stage_panel<'a>(
 ) -> iced::widget::Container<'a, Message> {
     let mut stage_list = column![].spacing(6).width(Length::Fill);
     if form.stages.is_empty() {
-        stage_list = stage_list.push(style::muted("方案中没有阶段"));
+        stage_list = stage_list.push(style::muted("当前通道没有阶段"));
     }
     for (index, stage) in form.stages.iter().enumerate() {
         let selected = selected_index == Some(index);
@@ -189,9 +198,14 @@ fn stage_panel<'a>(
     }
 
     style::panel(
-        "阶段管理",
+        "通道与阶段管理",
         scrollable(
             column![
+                channels::view(shell, screen, locked),
+                style::section_title(shell.edit_channel.as_ref().map_or_else(
+                    || "请选择或添加通道".into(),
+                    |id| format!("当前通道：{}", id.as_str())
+                )),
                 stage_list,
                 style::inset(
                     column![
@@ -216,6 +230,9 @@ fn new_stage_controls<'a>(
     locked: bool,
     screen: &'a EditScreenSnapshot,
 ) -> Element<'a, Message> {
+    if shell.edit_channel.is_none() {
+        return style::muted("先选择通道").into();
+    }
     match shell.new_stage_editor {
         None => {
             let Some(catalog) = catalog else {
@@ -300,7 +317,10 @@ fn preview_panel<'a>(
 ) -> Element<'a, Message> {
     column![
         style::panel(
-            "实时预览",
+            shell.edit_channel.as_ref().map_or_else(
+                || "实时预览 · 未选择通道".into(),
+                |id| format!("实时预览 · {}", id.as_str())
+            ),
             container(roi::preview(
                 shell.edit_preview().and_then(|p| p.image.clone()),
                 roi::preview_authoritative_roi(
@@ -341,6 +361,12 @@ fn parameters_panel<'a>(
     locked: bool,
     screen: &'a EditScreenSnapshot,
 ) -> iced::widget::Container<'a, Message> {
+    if shell.new_stage_editor.is_some() {
+        return style::panel(
+            "当前阶段参数",
+            style::muted("正在新增阶段，请在左侧填写参数或取消新增"),
+        );
+    }
     let Some(index) = selected_index else {
         return style::panel("当前阶段参数", style::muted("未选择阶段"));
     };
@@ -351,9 +377,18 @@ fn parameters_panel<'a>(
         .as_ref()
         .and_then(|error| match &error.target {
             ErrorTarget::Stage {
+                channel_index,
                 index: error_index,
                 area: StageErrorArea::DisplayName,
-            } if *error_index == index as u64 => Some(error.message.as_str()),
+            } if screen
+                .draft
+                .channels
+                .get(*channel_index as usize)
+                .is_some_and(|c| Some(&c.channel_id) == shell.edit_channel.as_ref())
+                && *error_index == index as u64 =>
+            {
+                Some(error.message.as_str())
+            }
             _ => None,
         });
     let mut content = column![
@@ -426,7 +461,7 @@ fn scheme_panel<'a>(
     screen: &'a EditScreenSnapshot,
 ) -> iced::widget::Container<'a, Message> {
     style::panel(
-        "方案与判定规则",
+        "方案与整件判定规则",
         column![
             row![
                 disableable_input("方案名称", &form.name, Message::EditName, locked),

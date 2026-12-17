@@ -132,7 +132,7 @@ fn shape_edit_stage_is_not_mapped_to_the_color_parameter_form() {
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 1,
         name: "Scheme".into(),
-        stages: vec![StageConfig {
+        channels: test_channels(vec![StageConfig {
             stage_id: StageId::new("shape").unwrap(),
             display_name: "Shape".into(),
             operator_id: OperatorId::new("shape_template_match").unwrap(),
@@ -141,10 +141,10 @@ fn shape_edit_stage_is_not_mapped_to_the_color_parameter_form() {
                 "search_roi".into(),
                 ParameterValue::Bool(false),
             )]),
-        }],
+        }]),
         decision_rule: DecisionRule::AlwaysPass,
     };
 
-    let form = EditFormState::from_snapshot(&snapshot);
+    let form = EditFormState::from_snapshot(&snapshot, Some(&main_channel()));
     assert!(form.stages[0].parameters.is_none());
 }

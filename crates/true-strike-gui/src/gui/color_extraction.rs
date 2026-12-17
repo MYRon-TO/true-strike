@@ -112,16 +112,28 @@ impl ColorExtractionState {
     ) {
         let valid = match self {
             Self::Idle => true,
-            Self::Extracting { stage_id, .. } => {
-                stage_is_valid(screen, selected, stage_id, None, new_color_stage)
+            Self::Extracting {
+                stage_id,
+                source_draft_version,
+            } => {
+                screen.is_some_and(|s| s.draft.draft_version == *source_draft_version)
+                    && stage_is_valid(screen, selected, stage_id, None, new_color_stage)
             }
-            Self::Candidate(candidate) | Self::Applying(candidate) => stage_is_valid(
-                screen,
-                selected,
-                candidate.stage_id(),
-                Some(candidate.token().mode_session_id()),
-                new_color_stage,
-            ),
+            Self::Candidate(candidate) | Self::Applying(candidate) => {
+                screen.is_some_and(|s| {
+                    s.draft.draft_version == candidate.token().draft_version()
+                        && s.draft
+                            .channels
+                            .iter()
+                            .any(|channel| &channel.channel_id == candidate.channel_id())
+                }) && stage_is_valid(
+                    screen,
+                    selected,
+                    candidate.stage_id(),
+                    Some(candidate.token().mode_session_id()),
+                    new_color_stage,
+                )
+            }
         };
         if !valid {
             *self = Self::Idle;
@@ -177,18 +189,24 @@ fn stage_is_valid(
         return false;
     }
     let existing_stage = selected == Some(stage_id)
-        && screen.draft.stages.iter().any(|stage| {
-            stage.stage_id == *stage_id
-                && matches!(
-                    screen.draft.editors.get(&stage.stage_id),
-                    Some(EditorValues::Color(_))
-                )
-        });
+        && screen
+            .draft
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.stages)
+            .any(|stage| {
+                stage.stage_id == *stage_id
+                    && matches!(
+                        screen.draft.editors.get(&stage.stage_id),
+                        Some(EditorValues::Color(_))
+                    )
+            });
     let pending_new_stage = new_color_stage
         && !screen
             .draft
-            .stages
+            .channels
             .iter()
+            .flat_map(|channel| &channel.stages)
             .any(|stage| &stage.stage_id == stage_id);
     existing_stage || pending_new_stage
 }
@@ -197,15 +215,18 @@ fn mutation_for_candidate(
     screen: &EditScreenSnapshot,
     candidate: &ColorTargetCandidate,
 ) -> Option<EditRequest> {
-    screen.draft.stages.iter().find(|stage| {
-        &stage.stage_id == candidate.stage_id()
-            && &stage.operator_id == candidate.token().operator_id()
-            && matches!(
-                screen.draft.editors.get(&stage.stage_id),
-                Some(EditorValues::Color(_))
-            )
-    })?;
+    super::edit::stages(&screen.draft, Some(candidate.channel_id()))
+        .iter()
+        .find(|stage| {
+            &stage.stage_id == candidate.stage_id()
+                && &stage.operator_id == candidate.token().operator_id()
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Color(_))
+                )
+        })?;
     Some(EditRequest::ConfirmColor {
+        channel_id: candidate.channel_id().clone(),
         token: candidate.token().clone(),
     })
 }
@@ -287,13 +308,13 @@ mod tests {
                 scheme_id: SchemeId::new("scheme").unwrap(),
                 revision: 0,
                 name: "draft".into(),
-                stages: vec![StageConfig {
+                channels: crate::gui::test_channels(vec![StageConfig {
                     stage_id: StageId::new("color").unwrap(),
                     display_name: "Color".into(),
                     operator_id: OperatorId::new(operator).unwrap(),
                     enabled: true,
                     parameters: parameters(),
-                }],
+                }]),
                 decision_rule: DecisionRule::AlwaysPass,
             },
             presentation: None,
@@ -310,6 +331,7 @@ mod tests {
             crate::application::authoring::AuthoringToken::new(
                 session,
                 version,
+                crate::gui::main_channel(),
                 frame.frame_id(),
                 crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
                 Some(StageId::new("color").unwrap()),
@@ -381,7 +403,10 @@ mod tests {
     fn candidate_does_not_enter_authoritative_form_before_snapshot() {
         let session = ModeSessionIdGenerator::new().next();
         let screen = screen(session, 1, COLOR_MEAN_MATCH_OPERATOR_ID);
-        let form = crate::gui::edit::EditFormState::from_snapshot(&screen.draft);
+        let form = crate::gui::edit::EditFormState::from_snapshot(
+            &screen.draft,
+            Some(&crate::gui::main_channel()),
+        );
         let before = form.stages[0].parameters.clone();
         let mut state = ColorExtractionState::Idle;
         state.begin(StageId::new("color").unwrap(), 1);
@@ -394,18 +419,18 @@ mod tests {
     fn confirm_sends_one_token_and_does_not_modify_snapshot_parameters() {
         let session = ModeSessionIdGenerator::new().next();
         let screen = screen(session, 2, COLOR_MEAN_MATCH_OPERATOR_ID);
-        let original = screen.draft.stages[0].parameters.clone();
+        let original = screen.draft.channels[0].stages[0].parameters.clone();
         let stage = StageId::new("color").unwrap();
         let mut state = ColorExtractionState::Idle;
         state.begin(stage.clone(), 2);
         state.receive(candidate(session, 2));
-        let EditRequest::ConfirmColor { token } = state.confirm(&screen, Some(&stage)).unwrap()
+        let EditRequest::ConfirmColor { token, .. } = state.confirm(&screen, Some(&stage)).unwrap()
         else {
             panic!("wrong request");
         };
         assert_eq!(token.stage_id(), Some(&stage));
         assert_eq!(token.draft_version(), 2);
-        assert_eq!(screen.draft.stages[0].parameters, original);
+        assert_eq!(screen.draft.channels[0].stages[0].parameters, original);
         assert!(state.confirm(&screen, Some(&stage)).is_none());
     }
 

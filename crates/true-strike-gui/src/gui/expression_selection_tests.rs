@@ -13,6 +13,8 @@ fn reference(stage_id: Option<&str>, field_id: &str) -> StageOutputRefForm {
 
 fn candidate(stage_id: &str, field_id: &str, value_type: ExpressionType) -> ReferenceCandidate {
     ReferenceCandidate {
+        channel_id: crate::gui::main_channel(),
+        channel_display_name: "Main".into(),
         stage_id: StageId::new(stage_id).unwrap(),
         stage_display_name: "Display name".into(),
         operator_id: OperatorId::new("operator").unwrap(),

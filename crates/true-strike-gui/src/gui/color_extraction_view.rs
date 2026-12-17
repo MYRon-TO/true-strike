@@ -11,7 +11,10 @@ pub(super) fn view<'a>(
     screen: &'a EditScreenSnapshot,
     selected_index: usize,
 ) -> Element<'a, Message> {
-    let stage = &screen.draft.stages[selected_index];
+    let Some(stage) = edit::stages(&screen.draft, shell.edit_channel.as_ref()).get(selected_index)
+    else {
+        return column![].into();
+    };
     if !matches!(
         screen.draft.editors.get(&stage.stage_id),
         Some(EditorValues::Color(_))
@@ -80,7 +83,8 @@ fn target_view<'a>(
             content = content
                 .push(style::body("候选目标颜色（尚未应用）"))
                 .push(style::muted(format!(
-                    "来源 FrameId：{:?}",
+                    "来源通道 {} · FrameId：{:?}",
+                    candidate.channel_id().as_str(),
                     candidate.token().frame_id()
                 )))
                 .push(style::muted(format!(
@@ -149,9 +153,7 @@ pub(super) fn extraction_enabled(
 ) -> bool {
     if !operator_editor::supports_authoring(
         shell,
-        screen
-            .draft
-            .stages
+        edit::stages(&screen.draft, shell.edit_channel.as_ref())
             .get(selected_index)
             .map(|stage| &stage.stage_id),
         crate::application::editing::OperatorAuthoringCapability::ColorTarget,
@@ -160,9 +162,7 @@ pub(super) fn extraction_enabled(
     }
     extraction_conditions(
         shell.new_stage_editor.is_none()
-            && screen
-                .draft
-                .stages
+            && edit::stages(&screen.draft, shell.edit_channel.as_ref())
                 .get(selected_index)
                 .is_some_and(|stage| {
                     matches!(

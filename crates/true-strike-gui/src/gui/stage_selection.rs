@@ -2,7 +2,7 @@
 
 use crate::{
     app_controller::snapshot::Screen,
-    domain::id::{ModeSessionId, StageId},
+    domain::id::{ChannelId, ModeSessionId, StageId},
 };
 
 /// A production tile owns its selection. Only stages on that channel are eligible.
@@ -26,6 +26,7 @@ pub struct StageSelection {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct SelectionContext {
+    channel: Option<ChannelId>,
     session_id: ModeSessionId,
     available: Vec<StageId>,
     selected: Option<StageId>,
@@ -55,13 +56,11 @@ impl StageSelection {
         self.context = None;
     }
 
-    pub fn reconcile(&mut self, screen: &Screen) {
+    pub fn reconcile(&mut self, screen: &Screen, channel: Option<&ChannelId>) {
         let (session_id, available) = match screen {
             Screen::Edit(screen) => (
                 screen.mode_session_id,
-                screen
-                    .draft
-                    .stages
+                super::edit::stages(&screen.draft, channel)
                     .iter()
                     .map(|stage| stage.stage_id.clone())
                     .collect::<Vec<_>>(),
@@ -72,12 +71,12 @@ impl StageSelection {
             }
         };
 
-        let same_session = self
-            .context
-            .as_ref()
-            .is_some_and(|context| context.session_id == session_id);
+        let same_session = self.context.as_ref().is_some_and(|context| {
+            context.session_id == session_id && context.channel.as_ref() == channel
+        });
         if !same_session {
             self.context = Some(SelectionContext {
+                channel: channel.cloned(),
                 session_id,
                 selected: available.first().cloned(),
                 available,
@@ -155,17 +154,18 @@ mod tests {
                 scheme_id: SchemeId::new("scheme").unwrap(),
                 revision: 0,
                 name: String::new(),
-                stages: ids
-                    .iter()
-                    .map(|value| StageConfig {
-                        stage_id: id(value),
-                        display_name: format!("Stage {value}"),
-                        operator_id: crate::domain::id::OperatorId::new("color_mean_match")
-                            .unwrap(),
-                        enabled: true,
-                        parameters: parameters(),
-                    })
-                    .collect(),
+                channels: crate::gui::test_channels(
+                    ids.iter()
+                        .map(|value| StageConfig {
+                            stage_id: id(value),
+                            display_name: format!("Stage {value}"),
+                            operator_id: crate::domain::id::OperatorId::new("color_mean_match")
+                                .unwrap(),
+                            enabled: true,
+                            parameters: parameters(),
+                        })
+                        .collect(),
+                ),
                 decision_rule: DecisionRule::AlwaysPass,
             },
             presentation: None,
@@ -207,10 +207,13 @@ mod tests {
         let sessions = ModeSessionIdGenerator::new();
         let session = sessions.next();
         let mut state = StageSelection::default();
-        state.reconcile(&edit(session, &["a", "b"]));
+        state.reconcile(
+            &edit(session, &["a", "b"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("a")));
 
-        state.reconcile(&edit(session, &[]));
+        state.reconcile(&edit(session, &[]), Some(&crate::gui::main_channel()));
         assert_eq!(state.selected(), None);
         assert_eq!(
             production_stage(&Default::default(), &production("left", &["p"])),
@@ -222,11 +225,20 @@ mod tests {
     fn user_selection_move_and_skipped_snapshot_keep_identity() {
         let session = ModeSessionIdGenerator::new().next();
         let mut state = StageSelection::default();
-        state.reconcile(&edit(session, &["a", "b", "c"]));
+        state.reconcile(
+            &edit(session, &["a", "b", "c"]),
+            Some(&crate::gui::main_channel()),
+        );
         state.select(id("b"));
-        state.reconcile(&edit(session, &["c", "b", "a"]));
+        state.reconcile(
+            &edit(session, &["c", "b", "a"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("b")));
-        state.reconcile(&edit(session, &["x", "b"]));
+        state.reconcile(
+            &edit(session, &["x", "b"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("b")));
     }
 
@@ -258,13 +270,22 @@ mod tests {
     fn deletion_prefers_successor_then_predecessor_and_other_deletion_is_stable() {
         let session = ModeSessionIdGenerator::new().next();
         let mut state = StageSelection::default();
-        state.reconcile(&edit(session, &["a", "b", "c"]));
+        state.reconcile(
+            &edit(session, &["a", "b", "c"]),
+            Some(&crate::gui::main_channel()),
+        );
         state.select(id("b"));
-        state.reconcile(&edit(session, &["a", "c"]));
+        state.reconcile(
+            &edit(session, &["a", "c"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("c")));
-        state.reconcile(&edit(session, &["a"]));
+        state.reconcile(&edit(session, &["a"]), Some(&crate::gui::main_channel()));
         assert_eq!(state.selected(), Some(&id("a")));
-        state.reconcile(&edit(session, &["a", "d"]));
+        state.reconcile(
+            &edit(session, &["a", "d"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("a")));
     }
 
@@ -272,14 +293,23 @@ mod tests {
     fn new_session_home_and_unavailable_reset_selection() {
         let sessions = ModeSessionIdGenerator::new();
         let mut state = StageSelection::default();
-        state.reconcile(&edit(sessions.next(), &["a", "b"]));
+        state.reconcile(
+            &edit(sessions.next(), &["a", "b"]),
+            Some(&crate::gui::main_channel()),
+        );
         state.select(id("b"));
-        state.reconcile(&edit(sessions.next(), &["a", "b"]));
+        state.reconcile(
+            &edit(sessions.next(), &["a", "b"]),
+            Some(&crate::gui::main_channel()),
+        );
         assert_eq!(state.selected(), Some(&id("a")));
-        state.reconcile(&Screen::Home);
+        state.reconcile(&Screen::Home, None);
         assert_eq!(state.selected(), None);
-        state.reconcile(&edit(sessions.next(), &["p"]));
-        state.reconcile(&Screen::Unavailable);
+        state.reconcile(
+            &edit(sessions.next(), &["p"]),
+            Some(&crate::gui::main_channel()),
+        );
+        state.reconcile(&Screen::Unavailable, None);
         assert_eq!(state.selected(), None);
     }
 }

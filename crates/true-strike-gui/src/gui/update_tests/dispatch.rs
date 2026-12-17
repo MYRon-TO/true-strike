@@ -17,6 +17,7 @@ pub async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_tas
             session,
             version,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: candidate.search_roi,
                 preprocessing: candidate.preprocessing,
             },
@@ -52,6 +53,7 @@ pub async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clea
             session,
             version,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: candidate.search_roi,
                 preprocessing: candidate.preprocessing,
             },
@@ -116,6 +118,7 @@ pub async fn color_insert_actual_modified_and_refresh_orders_select_authoritativ
         shell.insert_form.target_v = "0.5".into();
         let inserted = StageId::new("actual_color_insert").unwrap();
         let mutation = DraftMutation::InsertStage {
+            channel_id: main_channel(),
             before_stage_id: None,
             stage: crate::scheme::StageConfig {
                 stage_id: inserted.clone(),
@@ -151,18 +154,24 @@ pub async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation
     launcher: &ScenarioLauncher,
 ) {
     let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
-    shell.preview = Some(frames::preview_frame_image(
-        &shape_candidate(None).source_frame,
-    ));
+    shell.previews.insert(
+        main_channel(),
+        frames::LivePreview::for_test(shape_candidate(None).source_frame),
+    );
     let runtime = shell.started.as_mut().unwrap();
     let Screen::Edit(screen) = &mut runtime.snapshot.screen else {
         panic!()
     };
     screen.draft = draft_with_shape();
-    shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
-    let stage_id = screen.draft.stages[0].stage_id.clone();
+    shell.edit_form = Some(EditFormState::from_snapshot(
+        &screen.draft,
+        shell.edit_channel.as_ref(),
+    ));
+    let stage_id = screen.draft.channels[0].stages[0].stage_id.clone();
     let screen_snapshot = screen.clone();
-    shell.stage_selection.reconcile(&runtime.snapshot.screen);
+    shell
+        .stage_selection
+        .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
     shell.stage_selection.select(stage_id);
     assert_eq!(
         shape_authoring_view::placement_for_selected(&shell, &screen_snapshot),

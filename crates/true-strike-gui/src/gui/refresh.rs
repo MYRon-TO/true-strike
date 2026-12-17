@@ -10,8 +10,15 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         return Task::none();
     };
     if runtime.snapshots.has_changed().unwrap_or(false) {
-        runtime.snapshot = runtime.snapshots.borrow_and_update().clone();
-        shell.stage_selection.reconcile(&runtime.snapshot.screen);
+        let next = runtime.snapshots.borrow_and_update().clone();
+        if let Screen::Edit(screen) = &next.screen {
+            channels::reconcile(shell, screen);
+        }
+        let runtime = shell.started.as_mut().unwrap();
+        runtime.snapshot = next;
+        shell
+            .stage_selection
+            .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
         if shell.pending_insert_stage_id.as_ref() == shell.stage_selection.selected()
             && shell
                 .modify_observation
@@ -97,40 +104,17 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             if let Some(observation) = shell.modify_observation.as_mut() {
                 observation.observe_snapshot(screen.draft.draft_version);
                 if observation.is_complete() {
-                    shell.command_in_flight = false;
-                    shell.modify_observation = None;
-                    shell.color_extraction.finish_apply();
-                    shell.roi_selection.cancel();
-                    shell.unsaved_changes = true;
-                    shell.notice = Some("草稿修改成功".into());
-                    shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
-                    shell.edit_error = None;
-                    shell.selected_expression_path.clear();
-                    if let Some(stage_id) = shell.pending_insert_stage_id.clone()
-                        && screen
-                            .draft
-                            .channels
-                            .iter()
-                            .filter(|channel| {
-                                Some(&channel.channel_id) == shell.edit_channel.as_ref()
-                            })
-                            .flat_map(|channel| &channel.stages)
-                            .any(|stage| stage.stage_id == stage_id)
-                    {
-                        shell.stage_selection.select(stage_id);
-                        shell.pending_insert_stage_id = None;
-                        shell.selected_new_operator = None;
-                        shell.new_stage_editor = None;
-                        shell.color_extraction.cancel();
-                        shell.shape_authoring.cancel();
-                    }
+                    update::finish_modify(shell, true, Some("草稿修改成功".into()));
                 }
             } else if shell
                 .edit_form
                 .as_ref()
                 .is_none_or(|form| form.source_version != screen.draft.draft_version)
             {
-                shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+                shell.edit_form = Some(EditFormState::from_snapshot(
+                    &screen.draft,
+                    shell.edit_channel.as_ref(),
+                ));
                 shell.edit_error = None;
                 shell.selected_expression_path.clear();
             }
@@ -139,17 +123,9 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             shell.edit_error = None;
             shell.selected_expression_path.clear();
         }
-        if let Screen::Edit(screen) = &runtime.snapshot.screen {
-            sync_shape_form_from_snapshot(
-                &mut shell.shape_form,
-                &mut shell.shape_display_name,
-                &mut shell.shape_form_provenance,
-                shell.new_stage_editor,
-                shell.stage_selection.selected(),
-                screen,
-            );
-        }
+        sync_selected_shape(shell);
     }
+    let runtime = shell.started.as_ref().unwrap();
     if matches!(runtime.snapshot.screen, Screen::Home | Screen::Unavailable) {
         shell.clear_images();
         return Task::none();
@@ -229,11 +205,28 @@ pub(super) fn roi_selection_stale(
     }
 }
 
+pub(super) fn sync_selected_shape(shell: &mut Shell) {
+    if let Some(Screen::Edit(screen)) = shell.started.as_ref().map(|r| &r.snapshot.screen) {
+        sync_shape_form_from_snapshot(
+            &mut shell.shape_form,
+            &mut shell.shape_display_name,
+            &mut shell.shape_form_provenance,
+            shell.new_stage_editor,
+            shell.edit_channel.as_ref(),
+            shell.stage_selection.selected(),
+            screen,
+        );
+    } else {
+        shell.shape_form_provenance = None;
+    }
+}
+
 pub(super) fn sync_shape_form_from_snapshot(
     shape_form: &mut ShapeTemplateMatchForm,
     shape_display_name: &mut String,
     provenance: &mut Option<ShapeFormProvenance>,
     new_stage_editor: Option<operator_editor::OperatorEditorKind>,
+    channel: Option<&ChannelId>,
     selected: Option<&StageId>,
     screen: &EditScreenSnapshot,
 ) {
@@ -244,19 +237,13 @@ pub(super) fn sync_shape_form_from_snapshot(
         *provenance = None;
         return;
     };
-    let Some(stage) = screen
-        .draft
-        .channels
-        .iter()
-        .flat_map(|channel| &channel.stages)
-        .find(|stage| {
-            &stage.stage_id == selected
-                && matches!(
-                    screen.draft.editors.get(&stage.stage_id),
-                    Some(EditorValues::Shape(..))
-                )
-        })
-    else {
+    let Some(stage) = edit::stages(&screen.draft, channel).iter().find(|stage| {
+        &stage.stage_id == selected
+            && matches!(
+                screen.draft.editors.get(&stage.stage_id),
+                Some(EditorValues::Shape(..))
+            )
+    }) else {
         *provenance = None;
         return;
     };

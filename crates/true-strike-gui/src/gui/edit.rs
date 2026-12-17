@@ -3,7 +3,7 @@
 use crate::{
     app_controller::{message::ModifyDraftResponse, snapshot::DraftConfigSnapshot},
     application::editing::{EditRequest, EditorValues},
-    domain::id::StageId,
+    domain::id::{ChannelId, StageId},
     scheme::{ConfigLocation, DecisionRuleLocation, StageLocation},
 };
 
@@ -25,13 +25,23 @@ pub struct StageFormState {
     pub parameters: Option<ColorMeanMatchForm>,
 }
 
+pub(super) fn stages<'a>(
+    snapshot: &'a DraftConfigSnapshot,
+    channel: Option<&ChannelId>,
+) -> &'a [crate::scheme::StageConfig] {
+    snapshot
+        .channels
+        .iter()
+        .find(|c| Some(&c.channel_id) == channel)
+        .map_or(&[], |c| &c.stages)
+}
+
 impl EditFormState {
-    pub fn from_snapshot(snapshot: &DraftConfigSnapshot) -> Self {
+    pub fn from_snapshot(snapshot: &DraftConfigSnapshot, channel: Option<&ChannelId>) -> Self {
         Self {
             source_version: snapshot.draft_version,
             name: snapshot.name.clone(),
-            stages: snapshot
-                .stages
+            stages: stages(snapshot, channel)
                 .iter()
                 .map(|stage| StageFormState {
                     stage_id: stage.stage_id.clone(),
@@ -126,8 +136,16 @@ pub enum ErrorTarget {
     SchemeId,
     Revision,
     Name,
-    Stages,
-    Stage { index: u64, area: StageErrorArea },
+    Channels,
+    Channel {
+        index: u64,
+        field: crate::scheme::ChannelLocation,
+    },
+    Stage {
+        channel_index: u64,
+        index: u64,
+        area: StageErrorArea,
+    },
     DecisionRule(DecisionErrorArea),
 }
 
@@ -158,8 +176,17 @@ pub fn error_target(location: &ConfigLocation) -> ErrorTarget {
         ConfigLocation::SchemeId => ErrorTarget::SchemeId,
         ConfigLocation::Revision => ErrorTarget::Revision,
         ConfigLocation::Name => ErrorTarget::Name,
-        ConfigLocation::Stages => ErrorTarget::Stages,
-        ConfigLocation::Stage { index, location } => ErrorTarget::Stage {
+        ConfigLocation::Channels => ErrorTarget::Channels,
+        ConfigLocation::Channel { index, field } => ErrorTarget::Channel {
+            index: *index,
+            field: field.clone(),
+        },
+        ConfigLocation::Stage {
+            channel_index,
+            index,
+            location,
+        } => ErrorTarget::Stage {
+            channel_index: *channel_index,
             index: *index,
             area: match location {
                 StageLocation::Self_ => StageErrorArea::Whole,
@@ -253,20 +280,24 @@ mod tests {
     fn config_location_is_mapped_structurally() {
         assert_eq!(
             error_target(&ConfigLocation::Stage {
+                channel_index: 1,
                 index: 2,
                 location: StageLocation::Parameters(ParameterPath::root())
             }),
             ErrorTarget::Stage {
+                channel_index: 1,
                 index: 2,
                 area: StageErrorArea::Parameters
             }
         );
         assert_eq!(
             error_target(&ConfigLocation::Stage {
+                channel_index: 1,
                 index: 1,
                 location: StageLocation::DisplayName,
             }),
             ErrorTarget::Stage {
+                channel_index: 1,
                 index: 1,
                 area: StageErrorArea::DisplayName,
             }

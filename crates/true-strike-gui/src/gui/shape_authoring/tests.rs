@@ -34,6 +34,7 @@ fn source(stage: Option<StageId>) -> ShapeExtractionSource {
             preprocessing: preprocessing(),
         },
         None => ShapeExtractionSource::NewStage {
+            channel_id: crate::gui::main_channel(),
             search_roi: roi(),
             preprocessing: preprocessing(),
         },
@@ -66,6 +67,7 @@ fn candidate(
         crate::application::authoring::AuthoringToken::new(
             session,
             version,
+            crate::gui::main_channel(),
             frame.frame_id(),
             crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
             stage,
@@ -133,16 +135,18 @@ fn screen(
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 0,
             name: "draft".into(),
-            stages: stage
-                .into_iter()
-                .map(|(id, operator)| StageConfig {
-                    stage_id: id.clone(),
-                    display_name: "Shape".into(),
-                    operator_id: OperatorId::new(operator).unwrap(),
-                    enabled: true,
-                    parameters: ParameterValue::Object(vec![]),
-                })
-                .collect(),
+            channels: crate::gui::test_channels(
+                stage
+                    .into_iter()
+                    .map(|(id, operator)| StageConfig {
+                        stage_id: id.clone(),
+                        display_name: "Shape".into(),
+                        operator_id: OperatorId::new(operator).unwrap(),
+                        enabled: true,
+                        parameters: ParameterValue::Object(vec![]),
+                    })
+                    .collect(),
+            ),
             decision_rule: DecisionRule::AlwaysPass,
         },
         presentation: None,

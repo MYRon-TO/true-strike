@@ -22,6 +22,7 @@ fn candidate() -> ColorTargetCandidate {
         crate::application::authoring::AuthoringToken::new(
             ModeSessionIdGenerator::new().next(),
             1,
+            main_channel(),
             frame.frame_id(),
             crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
             Some(StageId::new("color").unwrap()),
@@ -139,6 +140,7 @@ fn shape_candidate(
         crate::application::authoring::AuthoringToken::new(
             ModeSessionIdGenerator::new().next(),
             4,
+            main_channel(),
             frame.frame_id(),
             crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
             existing,
@@ -189,7 +191,7 @@ fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
         scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),
         revision: 0,
         name: "draft".into(),
-        stages: vec![crate::scheme::StageConfig {
+        channels: test_channels(vec![crate::scheme::StageConfig {
             stage_id: StageId::new("shape").unwrap(),
             display_name: "Original".into(),
             operator_id: crate::domain::id::OperatorId::new("shape_template_match").unwrap(),
@@ -200,14 +202,14 @@ fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
                     values,
                 )
                 .unwrap(),
-        }],
+        }]),
         decision_rule: crate::scheme::DecisionRule::AlwaysPass,
     })
 }
 
 const VALID_EMPTY: &[u8] = br#"{
-  "format_version": 2, "scheme_id": "empty", "revision": 1,
-  "name": "Empty", "stages": [], "decision_rule": { "kind": "always_pass" }
+  "format_version": 3, "scheme_id": "empty", "revision": 1,
+  "name": "Empty", "channels": [{"channel_id":"main","display_name":"Main","stages":[]}], "decision_rule": { "kind": "always_pass" }
 }"#;
 
 struct TestFile(std::path::PathBuf);
@@ -244,7 +246,7 @@ async fn dispatched_shell(
     }
     let response = started
         .client
-        .enter_edit_mode(file.path().to_path_buf(), "camera-0".into())
+        .enter_edit_mode(file.path().to_path_buf())
         .await;
     assert!(
         matches!(response, EnterEditModeResponse::EnteredEditMode(_)),
@@ -252,12 +254,21 @@ async fn dispatched_shell(
     );
     let snapshot = started.snapshots.borrow().clone();
     let mut shell = Shell {
-        camera_device_id: Some("camera-0".into()),
+        edit_channel: Some(main_channel()),
+        edit_session_id: match &snapshot.screen {
+            Screen::Edit(screen) => Some(screen.mode_session_id),
+            _ => None,
+        },
         ..Shell::default()
     };
-    shell.stage_selection.reconcile(&snapshot.screen);
+    shell
+        .stage_selection
+        .reconcile(&snapshot.screen, shell.edit_channel.as_ref());
     shell.edit_form = match &snapshot.screen {
-        Screen::Edit(screen) => Some(EditFormState::from_snapshot(&screen.draft)),
+        Screen::Edit(screen) => Some(EditFormState::from_snapshot(
+            &screen.draft,
+            shell.edit_channel.as_ref(),
+        )),
         _ => panic!(),
     };
     shell.started = Some(GuiRuntime {
@@ -364,6 +375,8 @@ pub use forms::{
 #[cfg(test)]
 mod color_extraction;
 mod dispatch;
+#[cfg(test)]
+mod edit_channels;
 mod forms;
 #[cfg(test)]
 mod home_camera;

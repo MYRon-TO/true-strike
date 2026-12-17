@@ -88,7 +88,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 .take()
                 .expect("startup result delivered more than once");
             let snapshot = started.snapshots.borrow().clone();
-            shell.stage_selection.reconcile(&snapshot.screen);
+            shell
+                .stage_selection
+                .reconcile(&snapshot.screen, shell.edit_channel.as_ref());
             shell.started = Some(GuiRuntime {
                 client: started.client,
                 snapshots: started.snapshots,
@@ -267,7 +269,8 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             if !shell.command_in_flight
                 && !shell.dialog_open
                 && generation == shell.devices.generation
-                && shell.home_channels.iter().any(|c| c.channel_id == channel)
+                && (shell.home_channels.iter().any(|c| c.channel_id == channel)
+                    || channels::can_select_device(shell, &channel))
                 && shell
                     .devices
                     .available
@@ -343,29 +346,18 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             Task::none()
         }
         Message::SelectStage(stage_id) => {
-            shell.stage_selection.select(stage_id.clone());
-            shell.edit_error = None;
-            shell.roi_selection.cancel();
-            shell.color_extraction = ColorExtractionState::Idle;
-            shell.shape_authoring.clear();
-            shell.new_stage_editor = None;
-            let screen = shell.started.as_ref().and_then(|runtime| {
-                if let Screen::Edit(screen) = &runtime.snapshot.screen {
-                    Some(screen.clone())
-                } else {
-                    None
-                }
-            });
-            if let Some(screen) = screen.as_ref() {
-                refresh::sync_shape_form_from_snapshot(
-                    &mut shell.shape_form,
-                    &mut shell.shape_display_name,
-                    &mut shell.shape_form_provenance,
-                    shell.new_stage_editor,
-                    shell.stage_selection.selected(),
-                    screen,
-                );
+            if operator_editor::editor_locked(shell) {
+                return Task::none();
             }
+            let changed = shell.stage_selection.selected() != Some(&stage_id);
+            shell.stage_selection.select(stage_id.clone());
+            if shell.stage_selection.selected() != Some(&stage_id) {
+                return Task::none();
+            }
+            if changed || shell.new_stage_editor.is_some() {
+                channels::reset_target(shell);
+            }
+            refresh::sync_selected_shape(shell);
             Task::none()
         }
         _ => unreachable!("message dispatched to the wrong update category"),

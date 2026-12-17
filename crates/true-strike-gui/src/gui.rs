@@ -1,5 +1,6 @@
 //! iced GUI that is restricted to application commands and latest-value read boundaries.
 
+mod channels;
 mod color_extraction;
 mod color_extraction_view;
 pub mod edit;
@@ -130,6 +131,7 @@ struct Shell {
     devices: DeviceChoices,
     home_request: Option<HomeRequest>,
     edit_channel: Option<ChannelId>,
+    channel_form: channels::ChannelForm,
     dialog_open: bool,
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
@@ -236,6 +238,7 @@ impl Shell {
             devices: DeviceChoices::default(),
             home_request: None,
             edit_channel: None,
+            channel_form: Default::default(),
             dialog_open: false,
             command_in_flight: false,
             modify_observation: None,
@@ -277,6 +280,7 @@ impl Shell {
 
     fn clear_images(&mut self) {
         self.edit_channel = None;
+        self.channel_form = Default::default();
         self.previews.clear();
         self.production_stages.clear();
         self.request_error = None;
@@ -333,6 +337,7 @@ enum Message {
     EnterProduction,
     Entered(u64, EnterProductionModeResponse),
     SelectStage(StageId),
+    Channel(channels::Action),
     EditName(String),
     SubmitName,
     EditStageDisplayName(String),
@@ -430,6 +435,7 @@ impl fmt::Debug for Message {
             Self::EnterProduction => "EnterProduction",
             Self::Entered(..) => "Entered",
             Self::SelectStage(_) => "SelectStage",
+            Self::Channel(_) => "Channel",
             Self::EditName(_) => "EditName",
             Self::SubmitName => "SubmitName",
             Self::EditStageDisplayName(_) => "EditStageDisplayName",
@@ -575,6 +581,20 @@ pub fn run(launcher: Arc<dyn ApplicationLauncher>) -> iced::Result {
 mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
+fn main_channel() -> ChannelId {
+    ChannelId::new("main").unwrap()
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn test_channels(stages: Vec<crate::scheme::StageConfig>) -> Vec<crate::scheme::ChannelConfig> {
+    vec![crate::scheme::ChannelConfig {
+        channel_id: main_channel(),
+        display_name: "Main".into(),
+        stages,
+    }]
+}
+
+#[cfg(any(test, feature = "test-support"))]
 fn project_test_draft(
     mut draft: crate::app_controller::snapshot::DraftConfigSnapshot,
 ) -> crate::app_controller::snapshot::DraftConfigSnapshot {
@@ -583,8 +603,7 @@ fn project_test_draft(
     };
 
     draft.editors = draft
-        .stages
-        .iter()
+        .channels.iter().flat_map(|channel|&channel.stages)
         .map(|stage| {
             let values = if stage.operator_id.as_str()
                 == crate::builtin_operators::color_mean_match::OPERATOR_ID

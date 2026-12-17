@@ -129,7 +129,11 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             let Some(operator_id) = shell.selected_new_operator.clone() else {
                 return Task::none();
             };
+            let Some(channel) = shell.edit_channel.clone() else {
+                return Task::none();
+            };
             match operator_editor::insert_color_request(
+                channel,
                 &screen.draft,
                 operator_id,
                 shell.insert_display_name.clone(),
@@ -164,7 +168,7 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             let Some(form) = shell.edit_form.as_ref() else {
                 return Task::none();
             };
-            if index == 0 {
+            if index == 0 || index >= form.stages.len() {
                 return Task::none();
             }
             let mutation = EditFormState::move_stage(
@@ -177,7 +181,7 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             let Some(form) = shell.edit_form.as_ref() else {
                 return Task::none();
             };
-            if index + 1 >= form.stages.len() {
+            if index >= form.stages.len().saturating_sub(1) {
                 return Task::none();
             }
             let before = form

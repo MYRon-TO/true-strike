@@ -62,7 +62,9 @@ pub(super) fn stage_choices(candidates: &[ReferenceCandidate]) -> Vec<StageChoic
         choices.push(StageChoice {
             stage_id: candidate.stage_id.clone(),
             label: format!(
-                "{}（{}）· 算子 {}",
+                "{} ({}) · {}（{}）· 算子 {}",
+                candidate.channel_display_name,
+                candidate.channel_id.as_str(),
                 candidate.stage_display_name,
                 candidate.stage_id.as_str(),
                 candidate.operator_id.as_str()
@@ -107,9 +109,6 @@ pub(super) fn stage_output_ref_view<'a>(
         reference.field_id.as_ref(),
     );
     let candidates = generate_reference_candidates(snapshot, catalog);
-    let stages = candidates
-        .as_ref()
-        .map_or_else(|_| Vec::new(), |candidates| stage_choices(candidates));
     let (filtered, filter_error) =
         candidates.as_ref().ok().map_or(
             (None, None),
@@ -118,6 +117,7 @@ pub(super) fn stage_output_ref_view<'a>(
                 Err(error) => (None, Some(error)),
             },
         );
+    let stages = filtered.as_deref().map_or_else(Vec::new, stage_choices);
 
     let selected_stage = reference.stage_id.as_ref().and_then(|stage_id| {
         stages
@@ -216,7 +216,7 @@ pub(super) fn stage_output_ref_view<'a>(
         view = view.push(style::muted(message));
     } else if !invalid_reference
         && reference.stage_id.is_some()
-        && filtered.is_some()
+        && reference.field_id.is_some()
         && filtered.as_ref().is_some_and(|candidates| {
             !candidates.iter().any(|candidate| {
                 Some(&candidate.stage_id) == reference.stage_id.as_ref()
@@ -270,8 +270,9 @@ fn empty_message(
     }
     let stage_id = stage_id?;
     let stage = snapshot
-        .stages
+        .channels
         .iter()
+        .flat_map(|channel| &channel.stages)
         .find(|stage| &stage.stage_id == stage_id)?;
     let entry = catalog.entry(&stage.operator_id)?;
     if entry.decision_fields.is_empty() {
@@ -328,6 +329,8 @@ mod tests {
         value_type: ExpressionType,
     ) -> ReferenceCandidate {
         ReferenceCandidate {
+            channel_id: crate::gui::main_channel(),
+            channel_display_name: "Main".into(),
             stage_id: StageId::new(stage).unwrap(),
             stage_display_name: name.into(),
             operator_id: OperatorId::new(operator).unwrap(),
@@ -347,6 +350,7 @@ mod tests {
         assert_eq!(stages.len(), 2);
         assert_eq!(stages[0].stage_id.as_str(), "first");
         assert_eq!(stages[1].stage_id.as_str(), "second");
+        assert!(stages[0].to_string().contains("Main (main)"));
         assert!(stages[0].to_string().contains("Same"));
         assert!(stages[0].to_string().contains("first"));
         assert!(stages[1].to_string().contains("second"));

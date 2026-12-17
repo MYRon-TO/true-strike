@@ -399,13 +399,21 @@ impl ShapeAuthoringState {
         }
         if let Some(stage_id) = stage_id
             && (selected != Some(stage_id)
-                || !screen.draft.stages.iter().any(|stage| {
-                    stage.stage_id == *stage_id
-                        && matches!(
-                            screen.draft.editors.get(&stage.stage_id),
-                            Some(crate::application::editing::EditorValues::Shape(..))
-                        )
-                }))
+                || !screen
+                    .draft
+                    .channels
+                    .iter()
+                    .filter(|channel| {
+                        candidate.is_none_or(|value| value.channel_id() == &channel.channel_id)
+                    })
+                    .flat_map(|channel| &channel.stages)
+                    .any(|stage| {
+                        stage.stage_id == *stage_id
+                            && matches!(
+                                screen.draft.editors.get(&stage.stage_id),
+                                Some(crate::application::editing::EditorValues::Shape(..))
+                            )
+                    }))
         {
             return false;
         }
@@ -452,7 +460,8 @@ fn candidate_matches_source(
     candidate: &ShapeTemplateCandidate,
     source: &ShapeExtractionSource,
 ) -> bool {
-    candidate.search_roi == *source.search_roi()
+    !matches!(source,ShapeExtractionSource::NewStage{channel_id,..} if channel_id!=candidate.channel_id())
+        && candidate.search_roi == *source.search_roi()
         && candidate.preprocessing == *source.preprocessing()
         && candidate.token().stage_id() == source.stage_id()
 }

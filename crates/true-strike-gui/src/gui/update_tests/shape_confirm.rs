@@ -3,13 +3,14 @@ use super::*;
 #[test]
 fn new_shape_confirmation_sends_one_token_request_without_template_payload() {
     let draft = crate::app_controller::snapshot::DraftConfigSnapshot {
-        stages: vec![],
+        channels: test_channels(vec![]),
         ..draft_with_shape()
     };
     let candidate = shape_candidate(None);
     let request =
         update::shape_confirmation_request(&draft, &candidate, &shape_form(), "New Shape").unwrap();
     let EditRequest::ConfirmShape {
+        channel_id: _,
         token,
         stage_id,
         display_name,
@@ -46,7 +47,7 @@ fn new_shape_rejects_changed_roi_or_threshold_but_accepts_changed_six_match_valu
 #[test]
 fn existing_confirmation_keeps_authoritative_values_and_identity() {
     let draft = draft_with_shape();
-    let stage = &draft.stages[0];
+    let stage = &draft.channels[0].stages[0];
     let candidate = shape_candidate(Some(stage.stage_id.clone()));
     let request = update::shape_confirmation_request(
         &draft,

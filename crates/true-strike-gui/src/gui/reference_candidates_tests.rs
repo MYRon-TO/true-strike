@@ -13,7 +13,7 @@ fn snapshot(stages: Vec<crate::scheme::StageConfig>) -> DraftConfigSnapshot {
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 1,
         name: "Draft".into(),
-        stages,
+        channels: crate::gui::test_channels(stages),
         decision_rule: DecisionRule::AlwaysPass,
     }
 }
@@ -81,6 +81,58 @@ fn enabled_stages_are_candidates_and_disabled_stages_are_not() {
             .iter()
             .all(|candidate| candidate.stage_id.as_str() == "first")
     );
+}
+
+#[test]
+fn workpiece_references_keep_channel_origin_and_typed_ids_across_reorder_and_removal() {
+    use crate::domain::id::ChannelId;
+    use crate::gui::expression::DecisionRuleForm;
+    let catalog = catalog_with_fields(vec![
+        ("value", ExpressionType::Float64),
+        ("ok", ExpressionType::Bool),
+    ]);
+    let mut draft = snapshot(vec![stage("front", "Same", "color_mean_match", true)]);
+    draft.channels.push(crate::scheme::ChannelConfig {
+        channel_id: ChannelId::new("back").unwrap(),
+        display_name: "Main".into(),
+        stages: vec![stage("rear", "Same", "color_mean_match", true)],
+    });
+    let reference = |id: &str| ExpressionNodeForm::StageOutputRef {
+        reference: StageOutputRefForm {
+            stage_id: Some(StageId::new(id).unwrap()),
+            field_id: Some(DecisionFieldId::new("ok").unwrap()),
+        },
+    };
+    let root = ExpressionNodeForm::And(vec![reference("front"), reference("rear")]);
+    let form = DecisionRuleForm::Expression(root.clone());
+    draft.decision_rule = form.build().unwrap();
+    let candidates = reference_candidates_for_expression(&draft, &catalog, &root, &[0]).unwrap();
+    assert_eq!(
+        candidates
+            .iter()
+            .map(|c| (
+                c.channel_id.as_str(),
+                c.stage_id.as_str(),
+                c.field_id.as_str()
+            ))
+            .collect::<Vec<_>>(),
+        [("main", "front", "ok"), ("back", "rear", "ok")]
+    );
+    draft.channels.reverse();
+    let reordered = reference_candidates_for_expression(&draft, &catalog, &root, &[0]).unwrap();
+    assert_eq!(reordered, candidates.into_iter().rev().collect::<Vec<_>>());
+    assert_eq!(DecisionRuleForm::from_rule(&draft.decision_rule), form);
+    draft.channels.remove(0);
+    assert_eq!(DecisionRuleForm::from_rule(&draft.decision_rule), form);
+    assert!(matches!(
+        reference_status(
+            &draft,
+            &catalog,
+            Some(&StageId::new("rear").unwrap()),
+            Some(&DecisionFieldId::new("ok").unwrap())
+        ),
+        ReferenceStatus::StageMissing { .. }
+    ));
 }
 
 #[test]
@@ -502,6 +554,8 @@ fn typed_candidate_selection_rejects_wrong_stage_even_when_labels_match() {
 
 fn candidate(field_id: &'static str, value_type: ExpressionType) -> ReferenceCandidate {
     ReferenceCandidate {
+        channel_id: crate::gui::main_channel(),
+        channel_display_name: "Main".into(),
         stage_id: StageId::new("stage").unwrap(),
         stage_display_name: "Stage".into(),
         operator_id: OperatorId::new("operator").unwrap(),

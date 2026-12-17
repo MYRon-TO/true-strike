@@ -33,13 +33,15 @@ pub(super) fn placement_for_selected(
 
 fn selected_shape(shell: &Shell, screen: &EditScreenSnapshot) -> bool {
     shell.stage_selection.selected().is_some_and(|selected| {
-        screen.draft.stages.iter().any(|stage| {
-            &stage.stage_id == selected
-                && matches!(
-                    screen.draft.editors.get(&stage.stage_id),
-                    Some(EditorValues::Shape(..))
-                )
-        })
+        edit::stages(&screen.draft, shell.edit_channel.as_ref())
+            .iter()
+            .any(|stage| {
+                &stage.stage_id == selected
+                    && matches!(
+                        screen.draft.editors.get(&stage.stage_id),
+                        Some(EditorValues::Shape(..))
+                    )
+            })
     })
 }
 
@@ -50,15 +52,16 @@ fn view<'a>(
 ) -> Element<'a, Message> {
     let selected_shape = selected_shape(shell, screen);
     let existing = placement == AuthoringPlacement::ExistingStage;
-    let can_extract = operator_editor::supports_authoring(
-        shell,
-        if existing {
-            shell.stage_selection.selected()
-        } else {
-            None
-        },
-        crate::application::editing::OperatorAuthoringCapability::ShapeTemplate,
-    );
+    let can_extract = shell.edit_preview().is_some()
+        && operator_editor::supports_authoring(
+            shell,
+            if existing {
+                shell.stage_selection.selected()
+            } else {
+                None
+            },
+            crate::application::editing::OperatorAuthoringCapability::ShapeTemplate,
+        );
     let locked = operator_editor::editor_locked(shell);
     let field = |label: &'a str, value: &'a str, kind| {
         operator_editor::labeled_input(
@@ -272,7 +275,11 @@ fn view<'a>(
         let summary = &candidate.preview;
         panel = panel.push(style::inset(
             column![
-                style::muted("候选预览（固定使用提取时 source_frame，尚未应用）"),
+                style::muted(format!(
+                    "通道 {} · 固定帧 #{} · 轮廓候选（尚未应用）",
+                    candidate.channel_id().as_str(),
+                    candidate.token().frame_id().get()
+                )),
                 style::muted(format!(
                     "搜索 ROI：x={} y={} width={} height={}",
                     candidate.search_roi.x,

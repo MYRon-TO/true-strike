@@ -32,6 +32,7 @@ fn shutting_down_clears_business_state_and_ignores_late_results() {
         presentation: None,
         edit_error: Some(EditError {
             target: ErrorTarget::Stage {
+                channel_index: 0,
                 index: 0,
                 area: StageErrorArea::DisplayName,
             },

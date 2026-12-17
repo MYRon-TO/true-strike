@@ -1,5 +1,54 @@
 use super::*;
 
+fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation) {
+    use crate::scheme::{ConfigLocation, DecisionRuleLocation, ExpressionPathSegment};
+    let Some(screen) = shell
+        .started
+        .as_ref()
+        .and_then(|r| color_extraction::edit_screen(&r.snapshot.screen))
+    else {
+        return;
+    };
+    if let ConfigLocation::DecisionRule(DecisionRuleLocation::Expression(path)) = location {
+        shell.selected_expression_path = path
+            .segments
+            .iter()
+            .filter_map(|segment| match segment {
+                ExpressionPathSegment::Left | ExpressionPathSegment::Operand => Some(0),
+                ExpressionPathSegment::Right => Some(1),
+                ExpressionPathSegment::OperandAt(index) => usize::try_from(*index).ok(),
+                _ => None,
+            })
+            .collect();
+    }
+    let index = match location {
+        ConfigLocation::Channel { index, .. } => Some(*index),
+        ConfigLocation::Stage { channel_index, .. } => Some(*channel_index),
+        _ => None,
+    };
+    if let Some(channel) = index
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| screen.draft.channels.get(i))
+    {
+        let stage = match location {
+            ConfigLocation::Stage { index, .. } => usize::try_from(*index)
+                .ok()
+                .and_then(|i| channel.stages.get(i))
+                .map(|s| s.stage_id.clone()),
+            _ => None,
+        };
+        channels::select(shell, channel.channel_id.clone());
+        if let Some(id) = stage
+            && shell.stage_selection.selected() != Some(&id)
+        {
+            let _ = update(shell, Message::SelectStage(id));
+        }
+    }
+    shell.edit_error = Some(EditError {
+        target: edit::error_target(location),
+        message: shell.notice.clone().unwrap_or_default(),
+    });
+}
 pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
         Message::SubmitMutation(mutation) => {
@@ -42,12 +91,6 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             {
                 shell.stage_selection.select(stage_id);
             }
-            let error_target = match &response {
-                ModifyDraftResponse::ConfigInvalid { location, .. } => {
-                    Some(edit::error_target(location))
-                }
-                _ => None,
-            };
             let Some(observation) = shell.modify_observation.as_mut() else {
                 return Task::none();
             };
@@ -59,11 +102,10 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                     shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
                 ModifyOutcome::Failed(error) => {
-                    finish_modify(shell, false, Some(error.clone()));
-                    shell.edit_error = error_target.map(|target| EditError {
-                        target,
-                        message: error,
-                    });
+                    finish_modify(shell, false, Some(error));
+                    if let ModifyDraftResponse::ConfigInvalid { location, .. } = &response {
+                        focus_error(shell, location);
+                    }
                 }
             }
             Task::none()
@@ -74,6 +116,10 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
         Message::Validated(response) => {
             shell.command_in_flight = false;
             shell.notice = Some(validate_response_text(&response));
+            shell.edit_error = None;
+            if let ValidateDraftResponse::ConfigInvalid { location, .. } = &response {
+                focus_error(shell, location);
+            }
             Task::none()
         }
         Message::SaveDraft => command_task(shell, |client| async move {
@@ -83,11 +129,23 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.notice = Some(save_response_text(&response));
             let continuation = leave::observe_save(shell, &response);
             let _ = refresh::latest_values(shell);
+            if let SaveDraftResponse::ConfigInvalid { location, .. } = &response {
+                focus_error(shell, location);
+            }
             continuation.unwrap_or_else(Task::none)
         }
-        Message::StartTestInspection(scope) => command_task(shell, move |client| async move {
-            Message::TestInspectionStarted(client.start_test_inspection(scope).await)
-        }),
+        Message::StartTestInspection(scope) => {
+            if !matches!(
+                shell.started.as_ref().map(|r| &r.snapshot.screen),
+                Some(Screen::Edit(_))
+            ) || matches!(&scope,InspectionScope::Channel(id) if shell.edit_channel.as_ref()!=Some(id))
+            {
+                return Task::none();
+            }
+            command_task(shell, move |client| async move {
+                Message::TestInspectionStarted(client.start_test_inspection(scope).await)
+            })
+        }
         Message::TestInspectionStarted(response) => {
             shell.command_in_flight = false;
             let text = test_response_text(&response);
@@ -95,6 +153,10 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 (!matches!(response, StartTestInspectionResponse::InspectionAccepted(_)))
                     .then(|| format!("申请未受理：{text}"));
             shell.notice = Some(shell.request_error.clone().unwrap_or(text));
+            shell.edit_error = None;
+            if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response {
+                focus_error(shell, location);
+            }
             Task::none()
         }
         Message::StartInspection => {

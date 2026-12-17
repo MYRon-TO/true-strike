@@ -106,6 +106,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::LeaveCancel => {
             unreachable!("local interaction messages are handled before command dispatch")
         }
+        Message::Channel(action) => channels::update(shell, action),
         Message::Start
         | Message::Started(_)
         | Message::Refresh
@@ -210,25 +211,32 @@ where
     Task::perform(operation(runtime.client.clone()), |message| message)
 }
 
-fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
+pub(super) fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
     shell.edit_error = None;
-    if succeeded {
-        shell.color_extraction.finish_apply();
-        shell.roi_selection.cancel();
-        shell.unsaved_changes = true;
-    }
     shell.notice = notice;
+    if !succeeded {
+        channels::modify_failed(shell);
+        shell.color_extraction.finish_apply();
+        if shell.shape_authoring.candidate().is_none() {
+            shell.pending_insert_stage_id = None;
+        }
+        return;
+    }
+    shell.unsaved_changes = true;
     if let Some(runtime) = shell.started.as_ref()
         && let Screen::Edit(screen) = &runtime.snapshot.screen
     {
-        shell.edit_form = Some(EditFormState::from_snapshot(&screen.draft));
+        shell.edit_form = Some(EditFormState::from_snapshot(
+            &screen.draft,
+            shell.edit_channel.as_ref(),
+        ));
         shell.selected_expression_path.clear();
     }
-    if succeeded {
-        complete_pending_insert(shell);
-    }
+    complete_pending_insert(shell);
+    channels::reset_target(shell);
+    refresh::sync_selected_shape(shell);
 }
 
 pub(super) fn complete_pending_insert(shell: &mut Shell) {
@@ -257,6 +265,12 @@ pub(super) fn shape_confirmation_request(
     display_name: &str,
 ) -> Result<EditRequest, ()> {
     let values = if let Some(stage_id) = candidate.token().stage_id() {
+        if !edit::stages(draft, Some(candidate.channel_id()))
+            .iter()
+            .any(|stage| &stage.stage_id == stage_id)
+        {
+            return Err(());
+        }
         match draft.editors.get(stage_id) {
             Some(EditorValues::Shape(values, _)) => *values,
             _ => return Err(()),
@@ -275,6 +289,7 @@ pub(super) fn shape_confirmation_request(
         operator_editor::generate_stage_id_for(draft, candidate.token().operator_id().as_str())
     });
     Ok(EditRequest::ConfirmShape {
+        channel_id: candidate.channel_id().clone(),
         token: candidate.token().clone(),
         stage_id,
         display_name: display_name.into(),
@@ -317,8 +332,9 @@ fn stage_operator_id(screen: &Screen, stage_id: &StageId) -> Option<String> {
     };
     screen
         .draft
-        .stages
+        .channels
         .iter()
+        .flat_map(|channel| &channel.stages)
         .find(|stage| stage.stage_id == *stage_id)
         .map(|stage| stage.operator_id.as_str().to_owned())
 }
@@ -339,7 +355,7 @@ mod tests {
                 scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),
                 revision: 0,
                 name: String::new(),
-                stages: vec![
+                channels: test_channels(vec![
                     crate::scheme::StageConfig {
                         stage_id: other,
                         display_name: String::new(),
@@ -355,7 +371,7 @@ mod tests {
                         enabled: true,
                         parameters: crate::scheme::ParameterValue::Null,
                     },
-                ],
+                ]),
                 editors: Default::default(),
                 decision_rule: crate::scheme::DecisionRule::AlwaysPass,
             },

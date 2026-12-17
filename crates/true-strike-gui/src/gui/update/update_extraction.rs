@@ -1,13 +1,35 @@
 use super::*;
 
+fn current_token(shell: &Shell, token: &crate::application::authoring::AuthoringToken) -> bool {
+    let Some(screen) = shell
+        .started
+        .as_ref()
+        .and_then(|r| color_extraction::edit_screen(&r.snapshot.screen))
+    else {
+        return false;
+    };
+    shell.edit_channel.as_ref() == Some(token.channel_id())
+        && screen.mode_session_id == token.mode_session_id()
+        && screen.draft.draft_version == token.draft_version()
+        && screen
+            .draft
+            .channels
+            .iter()
+            .any(|channel| &channel.channel_id == token.channel_id())
+}
+
 pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Message> {
     match message {
         Message::NewColorTargetConfirmed(response) => {
             shell.command_in_flight = false;
             let valid = response.as_ref().ok().is_some_and(|candidate| {
-                shell.color_extraction.candidate().is_some_and(|pending| pending.token() == candidate.token())
-                    && shell.started.as_ref().is_some_and(|runtime| matches!(&runtime.snapshot.screen, Screen::Edit(screen) if screen.mode_session_id == candidate.token().mode_session_id() && screen.draft.draft_version == candidate.token().draft_version()))
-                    && shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
+                shell
+                    .color_extraction
+                    .candidate()
+                    .is_some_and(|pending| pending.token() == candidate.token())
+                    && current_token(shell, candidate.token())
+                    && shell.new_stage_editor
+                        == Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
             });
             shell.color_extraction.finish_apply();
             if valid {
@@ -37,8 +59,11 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             }
             match response {
                 ExtractColorTargetResponse::Candidate(candidate) => {
-                    if !shell.color_extraction.receive(candidate) {
+                    if !current_token(shell, candidate.token())
+                        || !shell.color_extraction.receive(candidate)
+                    {
                         shell.color_extraction.extraction_failed();
+                        shell.notice = Some("提取响应已过期，请重新提取".into());
                     }
                 }
                 error => {
@@ -71,6 +96,15 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.color_extraction = ColorExtractionState::Idle;
                 return Task::none();
             };
+            if !shell
+                .color_extraction
+                .candidate()
+                .is_some_and(|candidate| current_token(shell, candidate.token()))
+            {
+                shell.color_extraction.cancel();
+                shell.notice = Some("候选已过期，请重新提取".into());
+                return Task::none();
+            }
             if shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
                 let Some(operator_id) = shell.selected_new_operator.as_ref() else {
                     return Task::none();
@@ -112,9 +146,11 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             Task::none()
         }
         Message::AddSelectedOperator => {
-            if operator_editor::editor_locked(shell)
+            if shell.edit_channel.is_none()
+                || operator_editor::editor_locked(shell)
                 || shell.new_stage_editor.is_some()
                 || shell.shape_authoring.is_active()
+                || !matches!(shell.color_extraction, ColorExtractionState::Idle)
             {
                 return Task::none();
             }
@@ -210,7 +246,10 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             shell.command_in_flight = false;
             match response {
                 ExtractShapeTemplateResponse::Candidate(candidate) => {
-                    if !shell.shape_authoring.receive(generation, candidate) {
+                    if !current_token(shell, candidate.token())
+                        || !shell.shape_authoring.receive(generation, candidate)
+                    {
+                        shell.shape_authoring.extraction_failed(generation);
                         shell.notice = Some("提取响应已过期，请重新提取".into());
                     }
                 }
@@ -249,25 +288,7 @@ fn cancel_new_stage(shell: &mut Shell) {
     shell.roi_selection.cancel();
     shell.selected_new_operator = None;
     shell.pending_insert_stage_id = None;
-    let screen = shell.started.as_ref().and_then(|runtime| {
-        if let Screen::Edit(screen) = &runtime.snapshot.screen {
-            Some(screen.clone())
-        } else {
-            None
-        }
-    });
-    if let Some(screen) = screen.as_ref() {
-        refresh::sync_shape_form_from_snapshot(
-            &mut shell.shape_form,
-            &mut shell.shape_display_name,
-            &mut shell.shape_form_provenance,
-            shell.new_stage_editor,
-            shell.stage_selection.selected(),
-            screen,
-        );
-    } else {
-        shell.shape_form_provenance = None;
-    }
+    refresh::sync_selected_shape(shell);
 }
 fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
     if !operator_editor::supports_authoring(
@@ -309,6 +330,7 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
             return Task::none();
         };
         ColorExtractionSource::NewStage {
+            channel_id: shell.edit_channel.clone().expect("preview has channel"),
             stage_id: operator_editor::generate_stage_id_for(&screen.draft, operator_id.as_str()),
             roi,
         }
@@ -319,13 +341,16 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
         let Some(stage_id) = shell.stage_selection.selected().cloned() else {
             return Task::none();
         };
-        if !screen.draft.stages.iter().any(|stage| {
-            stage.stage_id == stage_id
-                && matches!(
-                    screen.draft.editors.get(&stage.stage_id),
-                    Some(EditorValues::Color(_))
-                )
-        }) {
+        if !edit::stages(&screen.draft, shell.edit_channel.as_ref())
+            .iter()
+            .any(|stage| {
+                stage.stage_id == stage_id
+                    && matches!(
+                        screen.draft.editors.get(&stage.stage_id),
+                        Some(EditorValues::Color(_))
+                    )
+            })
+        {
             return Task::none();
         }
         ColorExtractionSource::ExistingStage { stage_id }
@@ -410,6 +435,7 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
             preprocessing,
         },
         None => ShapeExtractionSource::NewStage {
+            channel_id: shell.edit_channel.clone().expect("preview has channel"),
             search_roi: values.search_roi,
             preprocessing,
         },
@@ -449,6 +475,16 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
+    if !current_token(shell, candidate.token())
+        || candidate
+            .token()
+            .stage_id()
+            .is_some_and(|id| Some(id) != shell.stage_selection.selected())
+    {
+        shell.shape_authoring.clear();
+        shell.notice = Some("候选已过期，请重新提取".into());
+        return Task::none();
+    }
     let Ok(mutation) = shape_confirmation_request(
         &screen.draft,
         &candidate,
@@ -492,13 +528,16 @@ fn submit_shape_parameters(shell: &mut Shell) -> Task<Message> {
     let Some(stage_id) = shell.stage_selection.selected().cloned() else {
         return Task::none();
     };
-    let Some(stage) = screen.draft.stages.iter().find(|stage| {
-        stage.stage_id == stage_id
-            && matches!(
-                screen.draft.editors.get(&stage.stage_id),
-                Some(EditorValues::Shape(..))
-            )
-    }) else {
+    let Some(stage) = edit::stages(&screen.draft, shell.edit_channel.as_ref())
+        .iter()
+        .find(|stage| {
+            stage.stage_id == stage_id
+                && matches!(
+                    screen.draft.editors.get(&stage.stage_id),
+                    Some(EditorValues::Shape(..))
+                )
+        })
+    else {
         return Task::none();
     };
     let values = match shell.shape_form.edit_values() {

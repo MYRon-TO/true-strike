@@ -47,9 +47,7 @@ pub(super) fn supports_authoring(
         let Screen::Edit(screen) = &runtime.snapshot.screen else {
             return false;
         };
-        screen
-            .draft
-            .stages
+        edit::stages(&screen.draft, shell.edit_channel.as_ref())
             .iter()
             .find(|stage| &stage.stage_id == stage_id)
             .map(|stage| &stage.operator_id)
@@ -86,6 +84,7 @@ impl OperatorEditorKind {
 }
 
 pub(super) fn insert_color_request(
+    channel_id: ChannelId,
     draft: &crate::app_controller::snapshot::DraftConfigSnapshot,
     operator_id: OperatorId,
     display_name: String,
@@ -95,6 +94,7 @@ pub(super) fn insert_color_request(
         return Err("阶段显示名称不能为空");
     }
     Ok(EditRequest::InsertColor {
+        channel_id,
         stage_id: generate_stage_id_for(draft, operator_id.as_str()),
         operator_id,
         display_name,
@@ -108,8 +108,9 @@ pub(super) fn generate_stage_id_for(
     operator_id: &str,
 ) -> StageId {
     let existing = draft
-        .stages
+        .channels
         .iter()
+        .flat_map(|channel| &channel.stages)
         .map(|stage| stage.stage_id.as_str())
         .collect::<std::collections::BTreeSet<_>>();
     if !existing.contains(operator_id) {

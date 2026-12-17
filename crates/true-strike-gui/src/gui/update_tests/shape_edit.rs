@@ -1,10 +1,14 @@
 use super::*;
-#[test]
 
-fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits() {
-    let candidate = shape_candidate(None);
+#[tokio::test]
+async fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits() {
+    let (mut shell, _sender) = edit_channels::fixture();
+    let _ = update(
+        &mut shell,
+        Message::Channel(channels::Action::Select(main_channel())),
+    );
+    let candidate = shape_candidate(None).with_test_context(shell.edit_session_id.unwrap(), 4);
     let fixed = Arc::clone(&candidate.source_frame);
-    let mut shell = Shell::default();
     assert!(
         shell
             .shape_authoring
@@ -16,6 +20,7 @@ fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits(
             candidate.token().mode_session_id(),
             4,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: candidate.search_roi,
                 preprocessing: candidate.preprocessing,
             },
@@ -47,6 +52,7 @@ fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits(
         Message::EditShapeField(ShapeField::MaximumRotation, "9".into()),
     );
     assert_eq!(shell.shape_form.maximum_rotation_deg, old);
+    edit_channels::cleanup(shell).await;
 }
 
 #[test]

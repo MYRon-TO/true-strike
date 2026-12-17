@@ -289,7 +289,13 @@ impl ColorMeanMatchForm {
 
 #[cfg(test)]
 pub fn generate_stage_id(snapshot: &DraftConfigSnapshot) -> StageId {
-    generate_stage_id_from(snapshot.stages.iter().map(|stage| stage.stage_id.as_str()))
+    generate_stage_id_from(
+        snapshot
+            .channels
+            .iter()
+            .flat_map(|channel| &channel.stages)
+            .map(|stage| stage.stage_id.as_str()),
+    )
 }
 
 #[cfg(test)]
@@ -568,7 +574,7 @@ mod tests {
             scheme_id: SchemeId::new("scheme").unwrap(),
             revision: 1,
             name: "x".into(),
-            stages: vec![],
+            channels: vec![],
             decision_rule: DecisionRule::AlwaysPass,
         };
         assert_eq!(generate_stage_id(&snapshot).as_str(), "color_mean_match");

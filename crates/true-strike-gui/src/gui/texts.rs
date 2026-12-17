@@ -379,8 +379,22 @@ fn config_location_text(location: &ConfigLocation) -> String {
         ErrorTarget::SchemeId => "scheme_id 字段".into(),
         ErrorTarget::Revision => "生产修订号字段".into(),
         ErrorTarget::Name => "方案名称字段".into(),
-        ErrorTarget::Stages => "阶段列表".into(),
-        ErrorTarget::Stage { index, area } => {
+        ErrorTarget::Channels => "通道列表".into(),
+        ErrorTarget::Channel { index, field } => {
+            use crate::scheme::ChannelLocation;
+            let field = match field {
+                ChannelLocation::Self_ => "定义",
+                ChannelLocation::ChannelId => "ID",
+                ChannelLocation::DisplayName => "展示名",
+                ChannelLocation::Stages => "阶段列表",
+            };
+            format!("第 {} 个通道的{field}", index.saturating_add(1))
+        }
+        ErrorTarget::Stage {
+            channel_index,
+            index,
+            area,
+        } => {
             let area = match area {
                 StageErrorArea::Whole => "阶段定义",
                 StageErrorArea::DisplayName => "显示名称字段",
@@ -389,7 +403,11 @@ fn config_location_text(location: &ConfigLocation) -> String {
                 StageErrorArea::Enabled => "启用状态字段",
                 StageErrorArea::Parameters => "参数字段",
             };
-            format!("第 {} 个阶段的{area}", index.saturating_add(1))
+            format!(
+                "第 {} 个通道 · 第 {} 个阶段的{area}",
+                channel_index.saturating_add(1),
+                index.saturating_add(1)
+            )
         }
         ErrorTarget::DecisionRule(area) => match area {
             DecisionErrorArea::Whole => "判定规则".into(),

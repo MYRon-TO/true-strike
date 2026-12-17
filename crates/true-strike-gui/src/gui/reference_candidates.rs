@@ -10,6 +10,8 @@ use crate::{
 /// A typed choice for a decision-expression stage-output reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReferenceCandidate {
+    pub channel_id: crate::domain::id::ChannelId,
+    pub channel_display_name: String,
     pub stage_id: StageId,
     pub stage_display_name: String,
     pub operator_id: OperatorId,
@@ -136,42 +138,45 @@ pub fn generate_reference_candidates(
     let mut enabled_stage_count = 0;
     let mut enabled_stage_has_field = false;
 
-    for stage in &snapshot.stages {
-        if !stage.enabled {
-            continue;
-        }
-        enabled_stage_count += 1;
+    for channel in &snapshot.channels {
+        for stage in &channel.stages {
+            if !stage.enabled {
+                continue;
+            }
+            enabled_stage_count += 1;
 
-        let Some(entry) = catalog.entry(&stage.operator_id) else {
-            return Err(ReferenceCandidateError::MissingOperator {
-                stage_id: stage.stage_id.clone(),
-                operator_id: stage.operator_id.clone(),
-            });
-        };
-        if !catalog_is_consistent(catalog) || !catalog_entry_is_consistent(entry) {
-            return Err(ReferenceCandidateError::CatalogInconsistent {
-                stage_id: stage.stage_id.clone(),
-                operator_id: stage.operator_id.clone(),
-            });
-        }
-
-        if !entry.decision_fields.is_empty() {
-            enabled_stage_has_field = true;
-        }
-        candidates.extend(
-            entry
-                .decision_fields
-                .iter()
-                .map(|field| ReferenceCandidate {
+            let Some(entry) = catalog.entry(&stage.operator_id) else {
+                return Err(ReferenceCandidateError::MissingOperator {
                     stage_id: stage.stage_id.clone(),
-                    stage_display_name: stage.display_name.clone(),
                     operator_id: stage.operator_id.clone(),
-                    field_id: field.field_id.clone(),
-                    value_type: field.value_type,
-                }),
-        );
-    }
+                });
+            };
+            if !catalog_is_consistent(catalog) || !catalog_entry_is_consistent(entry) {
+                return Err(ReferenceCandidateError::CatalogInconsistent {
+                    stage_id: stage.stage_id.clone(),
+                    operator_id: stage.operator_id.clone(),
+                });
+            }
 
+            if !entry.decision_fields.is_empty() {
+                enabled_stage_has_field = true;
+            }
+            candidates.extend(
+                entry
+                    .decision_fields
+                    .iter()
+                    .map(|field| ReferenceCandidate {
+                        channel_id: channel.channel_id.clone(),
+                        channel_display_name: channel.display_name.clone(),
+                        stage_id: stage.stage_id.clone(),
+                        stage_display_name: stage.display_name.clone(),
+                        operator_id: stage.operator_id.clone(),
+                        field_id: field.field_id.clone(),
+                        value_type: field.value_type,
+                    }),
+            );
+        }
+    }
     if enabled_stage_count == 0 {
         return Err(ReferenceCandidateError::NoEnabledStage);
     }
@@ -251,11 +256,13 @@ pub fn reference_status(
         };
     };
 
-    let Some(stage) = snapshot
-        .stages
-        .iter()
-        .find(|stage| &stage.stage_id == stage_id)
-    else {
+    let Some((channel, stage)) = snapshot.channels.iter().find_map(|channel| {
+        channel
+            .stages
+            .iter()
+            .find(|stage| &stage.stage_id == stage_id)
+            .map(|stage| (channel, stage))
+    }) else {
         return ReferenceStatus::StageMissing {
             stage_id: stage_id.clone(),
             field_id: Some(field_id.clone()),
@@ -294,6 +301,8 @@ pub fn reference_status(
 
     ReferenceStatus::Valid {
         candidate: ReferenceCandidate {
+            channel_id: channel.channel_id.clone(),
+            channel_display_name: channel.display_name.clone(),
             stage_id: stage_id.clone(),
             stage_display_name: stage.display_name.clone(),
             operator_id: stage.operator_id.clone(),

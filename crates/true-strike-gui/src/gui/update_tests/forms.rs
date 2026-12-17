@@ -28,6 +28,7 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
             session,
             4,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: candidate.search_roi,
                 preprocessing: candidate.preprocessing,
             },
@@ -96,14 +97,17 @@ pub async fn cancel_new_shape_immediately_restores_selected_authoritative_form_a
 ) {
     let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
-    let stage_id = draft.stages[0].stage_id.clone();
-    let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
+    let stage_id = draft.channels[0].stages[0].stage_id.clone();
+    let expected =
+        ShapeTemplateMatchForm::from_parameters(&draft.channels[0].stages[0].parameters).unwrap();
     let runtime = shell.started.as_mut().unwrap();
     let Screen::Edit(screen) = &mut runtime.snapshot.screen else {
         panic!()
     };
     screen.draft = draft.clone();
-    shell.stage_selection.reconcile(&runtime.snapshot.screen);
+    shell
+        .stage_selection
+        .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
 
     assert_eq!(
         update(&mut shell, Message::SelectStage(stage_id.clone())).units(),
@@ -167,14 +171,17 @@ pub async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authorit
 ) {
     let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
-    let stage_id = draft.stages[0].stage_id.clone();
-    let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
+    let stage_id = draft.channels[0].stages[0].stage_id.clone();
+    let expected =
+        ShapeTemplateMatchForm::from_parameters(&draft.channels[0].stages[0].parameters).unwrap();
     let runtime = shell.started.as_mut().unwrap();
     let Screen::Edit(screen) = &mut runtime.snapshot.screen else {
         panic!()
     };
     screen.draft = draft;
-    shell.stage_selection.reconcile(&runtime.snapshot.screen);
+    shell
+        .stage_selection
+        .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
     let _ = update(&mut shell, Message::SelectStage(stage_id));
     let authoritative_provenance = shell.shape_form_provenance.clone();
 
@@ -194,6 +201,7 @@ pub async fn cancel_new_shape_candidate_preview_uses_the_same_immediate_authorit
             screen.mode_session_id,
             screen.draft.draft_version,
             ShapeExtractionSource::NewStage {
+                channel_id: main_channel(),
                 search_roi: candidate.search_roi,
                 preprocessing: candidate.preprocessing,
             },
@@ -220,17 +228,21 @@ pub async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_succes
 ) {
     let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
     let draft = draft_with_shape();
-    let stage_id = draft.stages[0].stage_id.clone();
-    let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
-    shell.preview = Some(frames::preview_frame_image(
-        &shape_candidate(None).source_frame,
-    ));
+    let stage_id = draft.channels[0].stages[0].stage_id.clone();
+    let expected =
+        ShapeTemplateMatchForm::from_parameters(&draft.channels[0].stages[0].parameters).unwrap();
+    shell.previews.insert(
+        main_channel(),
+        frames::LivePreview::for_test(shape_candidate(None).source_frame),
+    );
     let runtime = shell.started.as_mut().unwrap();
     let Screen::Edit(screen) = &mut runtime.snapshot.screen else {
         panic!()
     };
     screen.draft = draft;
-    shell.stage_selection.reconcile(&runtime.snapshot.screen);
+    shell
+        .stage_selection
+        .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
     let _ = update(&mut shell, Message::SelectStage(stage_id));
     let provenance = shell.shape_form_provenance.clone();
 
@@ -628,6 +640,7 @@ fn cancel_extract_message_invalidates_generation_and_late_candidate_is_dropped()
     let mut candidate = shape_candidate(None);
     candidate = candidate.with_test_context(session, 4);
     let source = ShapeExtractionSource::NewStage {
+        channel_id: main_channel(),
         search_roi: candidate.search_roi,
         preprocessing: candidate.preprocessing,
     };
@@ -796,7 +809,8 @@ fn detailed_tolerance_field_edits_recompute_only_mapped_percent_state_locally() 
 fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_non_shape() {
     let mut draft = draft_with_shape();
     let sessions = crate::domain::id::ModeSessionIdGenerator::new();
-    let expected = ShapeTemplateMatchForm::from_parameters(&draft.stages[0].parameters).unwrap();
+    let expected =
+        ShapeTemplateMatchForm::from_parameters(&draft.channels[0].stages[0].parameters).unwrap();
     let mut shell = Shell::default();
     shell.shape_form.maximum_rotation_deg = "stale".into();
     let mut screen = crate::app_controller::snapshot::EditScreenSnapshot {
@@ -807,12 +821,13 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
     };
     shell
         .stage_selection
-        .reconcile(&Screen::Edit(screen.clone()));
+        .reconcile(&Screen::Edit(screen.clone()), Some(&main_channel()));
     refresh::sync_shape_form_from_snapshot(
         &mut shell.shape_form,
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
@@ -824,6 +839,7 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
@@ -831,23 +847,24 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
 
     let mut changed = shape_form();
     changed.maximum_rotation_deg = "7".into();
-    draft.stages[0].parameters =
+    draft.channels[0].stages[0].parameters =
         crate::builtin_operators::shape_template_match::authoring::edit_parameters(
-            &draft.stages[0].parameters,
+            &draft.channels[0].stages[0].parameters,
             changed.authoring_values().unwrap(),
         )
         .unwrap();
-    draft.stages[0].display_name = "Second".into();
+    draft.channels[0].stages[0].display_name = "Second".into();
     draft.draft_version += 1;
     screen.draft = crate::gui::project_test_draft(draft);
     shell
         .stage_selection
-        .reconcile(&Screen::Edit(screen.clone()));
+        .reconcile(&Screen::Edit(screen.clone()), Some(&main_channel()));
     refresh::sync_shape_form_from_snapshot(
         &mut shell.shape_form,
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
@@ -860,42 +877,45 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
     assert_eq!(shell.shape_form.maximum_rotation_deg, "7");
-    let mut other_shape = screen.draft.stages[0].clone();
+    let mut other_shape = screen.draft.channels[0].stages[0].clone();
     let other_id = StageId::new("other_shape").unwrap();
     other_shape.stage_id = other_id.clone();
     other_shape.display_name = "Third".into();
-    screen.draft.stages.push(other_shape);
+    screen.draft.channels[0].stages.push(other_shape);
     screen.draft = crate::gui::project_test_draft(screen.draft);
     shell
         .stage_selection
-        .reconcile(&Screen::Edit(screen.clone()));
+        .reconcile(&Screen::Edit(screen.clone()), Some(&main_channel()));
     shell.stage_selection.select(other_id);
     refresh::sync_shape_form_from_snapshot(
         &mut shell.shape_form,
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
     assert_eq!(shell.shape_display_name, "Third");
 
-    screen.draft.stages[1].operator_id =
+    screen.draft.channels[0].stages[1].operator_id =
         crate::domain::id::OperatorId::new("color_mean_match").unwrap();
     screen
         .draft
         .editors
-        .remove(&screen.draft.stages[1].stage_id);
+        .remove(&screen.draft.channels[0].stages[1].stage_id);
     shell.shape_form.maximum_rotation_deg = "do-not-submit".into();
     refresh::sync_shape_form_from_snapshot(
         &mut shell.shape_form,
         &mut shell.shape_display_name,
         &mut shell.shape_form_provenance,
         shell.new_stage_editor,
+        Some(&main_channel()),
         shell.stage_selection.selected(),
         &screen,
     );
@@ -911,12 +931,12 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
 fn color_insert_response_and_snapshot_orders_select_only_authoritative_stage_id() {
     for response_first in [true, false] {
         let mut draft = draft_with_shape();
-        let mut inserted_stage = draft.stages[0].clone();
+        let mut inserted_stage = draft.channels[0].stages[0].clone();
         let inserted = StageId::new("inserted_color").unwrap();
         inserted_stage.stage_id = inserted.clone();
-        draft.stages.push(inserted_stage);
+        draft.channels[0].stages.push(inserted_stage);
         let mut shell = Shell {
-            edit_form: Some(EditFormState::from_snapshot(&draft)),
+            edit_form: Some(EditFormState::from_snapshot(&draft, Some(&main_channel()))),
             pending_insert_stage_id: Some(inserted.clone()),
             selected_new_operator: Some(
                 crate::domain::id::OperatorId::new("color_mean_match").unwrap(),
@@ -924,14 +944,15 @@ fn color_insert_response_and_snapshot_orders_select_only_authoritative_stage_id(
             new_stage_editor: Some(operator_editor::OperatorEditorKind::ColorMeanMatch),
             ..Shell::default()
         };
-        shell.stage_selection.reconcile(&Screen::Edit(
-            crate::app_controller::snapshot::EditScreenSnapshot {
+        shell.stage_selection.reconcile(
+            &Screen::Edit(crate::app_controller::snapshot::EditScreenSnapshot {
                 mode_session_id: crate::domain::id::ModeSessionIdGenerator::new().next(),
                 config_path: std::path::PathBuf::from("draft.json"),
                 draft: draft.clone(),
                 presentation: None,
-            },
-        ));
+            }),
+            Some(&main_channel()),
+        );
         let mut observation = ModifyObservation::start();
         if response_first {
             assert_eq!(

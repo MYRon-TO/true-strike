@@ -21,7 +21,9 @@ pub(super) fn frame_image(frame: &Frame) -> (FrameId, image::Handle) {
             rgb.width().get(),
             rgb.height().get(),
             rgb.pixels()
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|pixel| [pixel[0], pixel[1], pixel[2], u8::MAX])
                 .collect::<Vec<_>>(),
         ),
@@ -101,6 +103,13 @@ pub(super) struct LivePreview {
 }
 
 impl LivePreview {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(frame: Arc<Frame>) -> Self {
+        let mut slot = PreviewFrameSlot::new();
+        let image = Some(preview_frame_image(&frame));
+        slot.refresh(Some(frame));
+        Self { slot, image }
+    }
     pub fn source_size(&self) -> Option<(u32, u32)> {
         self.slot
             .frame()
