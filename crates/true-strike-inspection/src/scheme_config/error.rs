@@ -22,17 +22,41 @@ pub enum ConfigLocation {
     SchemeId,
     Revision,
     Name,
-    Stages,
-    Stage { index: u64, location: StageLocation },
+    Channels,
+    Channel {
+        index: u64,
+        field: ChannelLocation,
+    },
+    Stage {
+        channel_index: u64,
+        index: u64,
+        location: StageLocation,
+    },
     DecisionRule(DecisionRuleLocation),
 }
 
 impl ConfigLocation {
-    pub fn stage(index: usize, location: StageLocation) -> Option<Self> {
-        u64::try_from(index)
-            .ok()
-            .map(|index| Self::Stage { index, location })
+    pub fn channel(index: usize, field: ChannelLocation) -> Option<Self> {
+        Some(Self::Channel {
+            index: index.try_into().ok()?,
+            field,
+        })
     }
+    pub fn stage(channel_index: usize, index: usize, location: StageLocation) -> Option<Self> {
+        Some(Self::Stage {
+            channel_index: channel_index.try_into().ok()?,
+            index: index.try_into().ok()?,
+            location,
+        })
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ChannelLocation {
+    Self_,
+    ChannelId,
+    DisplayName,
+    Stages,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -170,8 +194,9 @@ mod tests {
             .with(ExpressionPathSegment::LiteralValue);
         assert_eq!(expression.segments[1], ExpressionPathSegment::OperandAt(2));
         assert_eq!(
-            ConfigLocation::stage(4, StageLocation::Parameters(parameter)),
+            ConfigLocation::stage(2, 4, StageLocation::Parameters(parameter)),
             Some(ConfigLocation::Stage {
+                channel_index: 2,
                 index: 4,
                 location: StageLocation::Parameters(ParameterPath {
                     segments: vec![

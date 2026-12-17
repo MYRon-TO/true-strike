@@ -1,14 +1,21 @@
-//! Declarative v2 scheme configuration and decision-expression model.
+//! Declarative v3 scheme configuration and decision-expression model.
 
-use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId};
+use crate::domain::id::{ChannelId, DecisionFieldId, OperatorId, SchemeId, StageId};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct InspectionSchemeConfig {
     pub scheme_id: SchemeId,
     pub revision: u64,
     pub name: String,
-    pub stages: Vec<StageConfig>,
+    pub channels: Vec<ChannelConfig>,
     pub decision_rule: DecisionRule,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChannelConfig {
+    pub channel_id: ChannelId,
+    pub display_name: String,
+    pub stages: Vec<StageConfig>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -23,7 +30,22 @@ pub struct StageConfig {
 #[derive(Clone, Debug, PartialEq)]
 pub enum DraftMutation {
     SetName(String),
+    InsertChannel {
+        channel_id: ChannelId,
+        display_name: String,
+        before_channel_id: Option<ChannelId>,
+    },
+    RemoveChannel(ChannelId),
+    MoveChannel {
+        channel_id: ChannelId,
+        before_channel_id: Option<ChannelId>,
+    },
+    SetChannelDisplayName {
+        channel_id: ChannelId,
+        display_name: String,
+    },
     InsertStage {
+        channel_id: ChannelId,
         before_stage_id: Option<StageId>,
         stage: StageConfig,
     },

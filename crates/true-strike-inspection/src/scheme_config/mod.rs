@@ -20,6 +20,6 @@ pub use error::*;
 pub use expression::*;
 pub use model::*;
 pub use mutation::apply_draft_mutation;
-pub use validation::validate_config;
+pub use validation::{validate_channel, validate_config};
 
 pub use crate::execution_contracts::descriptor::{FloatBound, ParameterField, ParameterSchema};

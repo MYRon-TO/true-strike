@@ -1,4 +1,4 @@
-//! Strict, in-memory JSON decoding for v2 scheme configurations.
+//! Strict, in-memory JSON decoding for v3 scheme configurations.
 
 use std::collections::HashSet;
 use std::fmt;
@@ -6,13 +6,13 @@ use std::fmt;
 use serde::Deserialize;
 use serde::de::{self, MapAccess, SeqAccess, Visitor};
 
-use crate::domain::id::{DecisionFieldId, OperatorId, SchemeId, StageId};
+use crate::domain::id::{ChannelId, DecisionFieldId, OperatorId, SchemeId, StageId};
 
 use super::descriptor::{OperatorConfigRegistry, ParameterSchema};
 use super::error::AppCommandError;
 use super::error::ConfigLoadPhase;
 use super::model::{
-    ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64,
+    ChannelConfig, ComparisonOperator, DecisionRule, Expression, ExpressionValue, FiniteF64,
     InspectionSchemeConfig, ParameterValue, StageConfig,
 };
 use super::validation::validate_config;
@@ -40,74 +40,92 @@ impl fmt::Display for ConfigDecodeError {
 
 impl std::error::Error for ConfigDecodeError {}
 
-/// Decodes one complete v2 configuration without performing file I/O or domain validation.
+/// Decodes one complete v3 configuration without performing file I/O or domain validation.
 pub fn decode(bytes: &[u8]) -> Result<InspectionSchemeConfig, ConfigDecodeError> {
     if bytes.starts_with(&[0xef, 0xbb, 0xbf]) {
         return Err(error("UTF-8 BOM is not permitted"));
     }
     let text =
         std::str::from_utf8(bytes).map_err(|cause| error(format!("invalid UTF-8: {cause}")))?;
-    let wire: ConfigFile = serde_json::from_str(text)
-        .map_err(|cause| error(format!("invalid v2 configuration JSON: {cause}")))?;
-    if wire.format_version.as_str() != "2" {
+    let Object(wire) = serde_json::from_str::<Object<ConfigFile>>(text)
+        .map_err(|cause| error(format!("invalid v3 configuration JSON: {cause}")))?;
+    if wire.format_version.as_str() != "3" {
         return Err(error(
-            "format_version must be the JSON integer 2; only version 2 is supported",
+            "format_version must be the JSON integer 3; only version 3 is supported",
         ));
     }
     Ok(InspectionSchemeConfig {
         scheme_id: SchemeId::from_unchecked_lexeme(wire.scheme_id),
         revision: parse_u64_integer(&wire.revision, "revision")?,
         name: wire.name,
-        stages: wire
-            .stages
+        channels: wire
+            .channels
             .into_iter()
-            .map(StageWire::materialize)
+            .map(|Object(channel)| ChannelConfig {
+                channel_id: ChannelId::from_unchecked_lexeme(channel.channel_id),
+                display_name: channel.display_name,
+                stages: channel
+                    .stages
+                    .into_iter()
+                    .map(|Object(stage)| stage.materialize())
+                    .collect(),
+            })
             .collect(),
         decision_rule: wire.decision_rule.materialize()?,
     })
 }
 
-/// Validates and deterministically encodes one complete v2 configuration in memory.
+/// Validates and deterministically encodes one complete v3 configuration in memory.
 pub fn encode(
     config: &InspectionSchemeConfig,
     registry: &impl OperatorConfigRegistry,
 ) -> Result<Vec<u8>, AppCommandError> {
     validate_config(config, registry)?;
-    let mut out = String::from("{\n  \"format_version\": 2,\n  \"scheme_id\": ");
+    let mut out = String::from("{\n  \"format_version\": 3,\n  \"scheme_id\": ");
     string(&mut out, config.scheme_id.as_str());
     out.push_str(",\n  \"revision\": ");
     out.push_str(&config.revision.to_string());
     out.push_str(",\n  \"name\": ");
     string(&mut out, &config.name);
-    out.push_str(",\n  \"stages\": [");
-    for (i, stage) in config.stages.iter().enumerate() {
-        if i > 0 {
+    out.push_str(",\n  \"channels\": [");
+    for (index, channel) in config.channels.iter().enumerate() {
+        if index > 0 {
             out.push(',');
         }
-        out.push_str("\n    {\n      \"stage_id\": ");
-        string(&mut out, stage.stage_id.as_str());
+        out.push_str("\n    {\n      \"channel_id\": ");
+        string(&mut out, channel.channel_id.as_str());
         out.push_str(",\n      \"display_name\": ");
-        string(&mut out, &stage.display_name);
-        out.push_str(",\n      \"operator_id\": ");
-        string(&mut out, stage.operator_id.as_str());
-        out.push_str(if stage.enabled {
-            ",\n      \"enabled\": true,\n      \"parameters\": "
-        } else {
-            ",\n      \"enabled\": false,\n      \"parameters\": "
-        });
-        let schema = &registry
-            .get(&stage.operator_id)
-            .expect("validated operator")
-            .parameter_contract
-            .schema;
-        parameter(&mut out, &stage.parameters, schema, 3);
-        out.push_str("\n    }");
+        string(&mut out, &channel.display_name);
+        out.push_str(",\n      \"stages\": [");
+        for (i, stage) in channel.stages.iter().enumerate() {
+            if i > 0 {
+                out.push(',');
+            }
+            out.push_str("\n        {\n          \"stage_id\": ");
+            string(&mut out, stage.stage_id.as_str());
+            out.push_str(",\n          \"display_name\": ");
+            string(&mut out, &stage.display_name);
+            out.push_str(",\n          \"operator_id\": ");
+            string(&mut out, stage.operator_id.as_str());
+            out.push_str(if stage.enabled {
+                ",\n          \"enabled\": true,\n          \"parameters\": "
+            } else {
+                ",\n          \"enabled\": false,\n          \"parameters\": "
+            });
+            let schema = &registry
+                .get(&stage.operator_id)
+                .expect("validated operator")
+                .parameter_contract
+                .schema;
+            parameter(&mut out, &stage.parameters, schema, 5);
+            out.push_str("\n        }");
+        }
+        if !channel.stages.is_empty() {
+            nl(&mut out, 3);
+        }
+        out.push_str("]\n    }");
     }
-    if config.stages.is_empty() {
-        out.push_str("],\n  \"decision_rule\": ");
-    } else {
-        out.push_str("\n  ],\n  \"decision_rule\": ");
-    }
+    out.push_str("\n  ],\n  \"decision_rule\": ");
     rule(&mut out, &config.decision_rule, 1);
     out.push_str("\n}\n");
     Ok(out.into_bytes())
@@ -308,6 +326,25 @@ fn error(message: impl Into<String>) -> ConfigDecodeError {
     }
 }
 
+// Serde also accepts positional arrays for derived structs. The wire format requires objects.
+struct Object<T>(T);
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Object<T> {
+    fn deserialize<D: de::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct ObjectVisitor<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> Visitor<'de> for ObjectVisitor<T> {
+            type Value = Object<T>;
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+            fn visit_map<A: MapAccess<'de>>(self, map: A) -> Result<Self::Value, A::Error> {
+                T::deserialize(de::value::MapAccessDeserializer::new(map)).map(Object)
+            }
+        }
+        deserializer.deserialize_map(ObjectVisitor(std::marker::PhantomData))
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConfigFile {
@@ -315,8 +352,16 @@ struct ConfigFile {
     scheme_id: String,
     revision: serde_json::Number,
     name: String,
-    stages: Vec<StageWire>,
+    channels: Vec<Object<ChannelWire>>,
     decision_rule: DecisionRuleWire,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ChannelWire {
+    channel_id: String,
+    display_name: String,
+    stages: Vec<Object<StageWire>>,
 }
 
 #[derive(Deserialize)]

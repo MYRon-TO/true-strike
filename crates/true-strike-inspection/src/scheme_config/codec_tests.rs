@@ -3,7 +3,7 @@ mod decode_tests {
 
     fn minimal(extra: &str) -> String {
         format!(
-            r#"{{"format_version":2,"scheme_id":" Invalid ","revision":0,"name":"","stages":[],"decision_rule":{{"kind":"always_pass"}}{extra}}}"#
+            r#"{{"format_version":3,"scheme_id":" Invalid ","revision":0,"name":"","channels":[{{"channel_id":"main","display_name":"Main","stages":[]}}],"decision_rule":{{"kind":"always_pass"}}{extra}}}"#
         )
     }
 
@@ -38,7 +38,7 @@ mod decode_tests {
         assert!(decode(b"\xef\xbb\xbf{}").is_err());
         assert!(decode(b"{/*x*/}").is_err());
         assert!(decode(minimal(",\"unknown\":1").as_bytes()).is_err());
-        assert!(decode(br#"{"format_version":2,"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).is_err());
+        assert!(decode(br#"{"format_version":3,"format_version":3,"scheme_id":"a","revision":1,"name":"a","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#).is_err());
     }
 
     #[test]
@@ -75,12 +75,12 @@ mod encode_tests {
 
     #[test]
     fn encode_rejects_invalid_config_before_producing_bytes() {
-        let config = decode(br#"{"format_version":2,"scheme_id":"a","revision":0,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
+        let config = decode(br#"{"format_version":3,"scheme_id":"a","revision":0,"name":"a","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#).unwrap();
         assert!(encode(&config, &EmptyRegistry).is_err());
     }
 
     #[test]
-    fn shape_template_uses_v2_json_schema_field_order() {
+    fn shape_template_uses_v3_json_schema_field_order() {
         use crate::descriptor::{ParameterField, ParameterSchema};
         use crate::domain::id::ParameterFieldId;
         use crate::shape::{

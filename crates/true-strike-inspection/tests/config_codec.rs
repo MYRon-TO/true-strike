@@ -1,9 +1,9 @@
-use true_strike_domain::id::{OperatorId, ParameterFieldId, SchemeId, StageId};
+use true_strike_domain::id::{ChannelId, OperatorId, ParameterFieldId, SchemeId, StageId};
 use true_strike_inspection::{
     config::{
-        ConfigLoadPhase, DecisionRule, InspectionSchemeConfig, OperatorConfigDescriptor,
-        OperatorConfigRegistry, ParameterContract, ParameterValue, StageConfig, decode, encode,
-        validate_config,
+        ChannelConfig, ConfigLoadPhase, DecisionRule, InspectionSchemeConfig,
+        OperatorConfigDescriptor, OperatorConfigRegistry, ParameterContract, ParameterValue,
+        StageConfig, decode, encode, validate_config,
     },
     descriptor::{OperatorRegistry, ParameterField, ParameterSchema, StageOutputType},
     plan::build_inspection_plan,
@@ -16,10 +16,10 @@ fn cancellation_grace_period_fixture() -> std::time::Duration {
 #[test]
 fn documented_fixture_materializes_with_numeric_categories_and_order() {
     let config = decode(include_bytes!(
-        "../../../tests/fixtures/config/documented_v2.json"
+        "../../../tests/fixtures/config/documented_v3.json"
     ))
     .unwrap();
-    let ParameterValue::Object(fields) = &config.stages[0].parameters else {
+    let ParameterValue::Object(fields) = &config.channels[0].stages[0].parameters else {
         panic!("object")
     };
     assert_eq!(fields[0].0, "null_kept");
@@ -30,9 +30,9 @@ fn documented_fixture_materializes_with_numeric_categories_and_order() {
 
 #[test]
 fn all_object_levels_reject_duplicates() {
-    let parameter_duplicate = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[{"stage_id":"a","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{"x":1,"x":2}}],"decision_rule":{"kind":"always_pass"}}"#;
+    let parameter_duplicate = br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"a","channels":[{"channel_id":"main","display_name":"Main","stages":[{"stage_id":"a","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{"x":1,"x":2}}]}],"decision_rule":{"kind":"always_pass"}}"#;
     assert!(decode(parameter_duplicate).is_err());
-    let expression_duplicate = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"expression","expression":{"kind":"not","operand":{"kind":"literal","kind":"literal","type":"bool","value":true}}}}"#;
+    let expression_duplicate = br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"a","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"expression","expression":{"kind":"not","operand":{"kind":"literal","kind":"literal","type":"bool","value":true}}}}"#;
     assert!(decode(expression_duplicate).is_err());
 }
 
@@ -40,7 +40,7 @@ fn all_object_levels_reject_duplicates() {
 fn constant_decision_rules_reject_extra_fields() {
     for kind in ["always_pass", "always_fail"] {
         let input = format!(
-            r#"{{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{{"kind":"{kind}","extra":true}}}}"#
+            r#"{{"format_version":3,"scheme_id":"a","revision":1,"name":"a","channels":[{{"channel_id":"main","display_name":"Main","stages":[]}}],"decision_rule":{{"kind":"{kind}","extra":true}}}}"#
         );
         let error = decode(input.as_bytes()).unwrap_err();
         assert_eq!(error.phase(), ConfigLoadPhase::Decode);
@@ -49,23 +49,23 @@ fn constant_decision_rules_reject_extra_fields() {
 
 #[test]
 fn strict_syntax_required_fields_and_outer_field_order_are_enforced() {
-    let trailing_comma = br#"{"format_version":2,"scheme_id":"a","revision":1,"name":"a","stages":[],"decision_rule":{"kind":"always_pass"},}"#;
+    let trailing_comma = br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"a","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"},}"#;
     assert_eq!(
         decode(trailing_comma).unwrap_err().phase(),
         ConfigLoadPhase::Decode
     );
 
-    let missing_name = br#"{"format_version":2,"scheme_id":"a","revision":1,"stages":[],"decision_rule":{"kind":"always_pass"}}"#;
+    let missing_name = br#"{"format_version":3,"scheme_id":"a","revision":1,"channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#;
     assert_eq!(
         decode(missing_name).unwrap_err().phase(),
         ConfigLoadPhase::Decode
     );
 
-    let reordered = br#"{"decision_rule":{"kind":"always_pass"},"stages":[],"name":"a","revision":1,"scheme_id":"a","format_version":2}"#;
+    let reordered = br#"{"decision_rule":{"kind":"always_pass"},"channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"name":"a","revision":1,"scheme_id":"a","format_version":3}"#;
     let config = decode(reordered).expect("outer object field order must not be significant");
     assert_eq!(config.scheme_id.as_str(), "a");
     assert_eq!(config.revision, 1);
-    assert!(config.stages.is_empty());
+    assert!(config.channels[0].stages.is_empty());
     assert!(matches!(config.decision_rule, DecisionRule::AlwaysPass));
 }
 
@@ -73,17 +73,30 @@ fn strict_syntax_required_fields_and_outer_field_order_are_enforced() {
 fn version_and_stage_display_name_wire_contract_is_strict() {
     let versions: &[&[u8]] = &[
         include_bytes!("../../../tests/fixtures/config/rejected_v1.json"),
-        br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
-        br#"{"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
-        br#"{"format_version":2.0,"scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
-        br#"{"format_version":"2","scheme_id":"a","revision":1,"name":"A","stages":[],"decision_rule":{"kind":"always_pass"}}"#,
+        include_bytes!("../../../tests/fixtures/config/rejected_v2.json"),
+        br#"[3,"a",1,"A",[],{"kind":"always_pass"}]"#,
+        br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","channels":[["main","Main",[]]],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main"}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":4,"scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":3.0,"scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
+        br#"{"format_version":"3","scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}}"#,
     ];
     for input in versions {
         assert_eq!(decode(input).unwrap_err().phase(), ConfigLoadPhase::Decode);
     }
 
-    let valid = r#"{"format_version":2,"scheme_id":"a","revision":1,"name":"A","stages":[{"stage_id":"s","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{}}],"decision_rule":{"kind":"always_pass"}}"#;
+    let valid = r#"{"format_version":3,"scheme_id":"a","revision":1,"name":"A","channels":[{"channel_id":"main","display_name":"Main","stages":[{"stage_id":"s","display_name":"Stage","operator_id":"a","enabled":true,"parameters":{}}]}],"decision_rule":{"kind":"always_pass"}}"#;
     for invalid in [
+        valid.replace(r#""format_version":3"#, r#""format_version":2"#),
+        valid.replace(r#""channel_id":"main","#, ""),
+        valid.replace(r#""display_name":"Main","#, ""),
+        valid.replace(r#""stages""#, r#""unknown""#),
+        valid.replace(
+            r#""channel_id":"main""#,
+            r#""channel_id":"main","channel_id":"other""#,
+        ),
         valid.replace("\"display_name\":\"Stage\",", ""),
         valid.replace(
             "\"display_name\":\"Stage\"",
@@ -198,37 +211,44 @@ fn encode_is_canonical_validated_and_round_trips() {
         scheme_id: SchemeId::new("scheme_a").unwrap(),
         revision: 7,
         name: "颜色 \"检查\"".into(),
-        stages: vec![StageConfig {
-            stage_id: StageId::new("stage_a").unwrap(),
-            display_name: "Stage A".into(),
-            operator_id: OperatorId::new("codec_operator").unwrap(),
-            enabled: true,
-            parameters: ParameterValue::Object(vec![
-                (
-                    "items".into(),
-                    ParameterValue::Array(vec![ParameterValue::Int64(2), ParameterValue::Int64(1)]),
-                ),
-                ("integer".into(), ParameterValue::Int64(1)),
-                (
-                    "exponent".into(),
-                    ParameterValue::Float64(
-                        true_strike_inspection::config::FiniteF64::new(1e100).unwrap(),
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![StageConfig {
+                stage_id: StageId::new("stage_a").unwrap(),
+                display_name: "Stage A".into(),
+                operator_id: OperatorId::new("codec_operator").unwrap(),
+                enabled: true,
+                parameters: ParameterValue::Object(vec![
+                    (
+                        "items".into(),
+                        ParameterValue::Array(vec![
+                            ParameterValue::Int64(2),
+                            ParameterValue::Int64(1),
+                        ]),
                     ),
-                ),
-                (
-                    "negative_zero".into(),
-                    ParameterValue::Float64(
-                        true_strike_inspection::config::FiniteF64::new(-0.0).unwrap(),
+                    ("integer".into(), ParameterValue::Int64(1)),
+                    (
+                        "exponent".into(),
+                        ParameterValue::Float64(
+                            true_strike_inspection::config::FiniteF64::new(1e100).unwrap(),
+                        ),
                     ),
-                ),
-                (
-                    "float".into(),
-                    ParameterValue::Float64(
-                        true_strike_inspection::config::FiniteF64::new(1.0).unwrap(),
+                    (
+                        "negative_zero".into(),
+                        ParameterValue::Float64(
+                            true_strike_inspection::config::FiniteF64::new(-0.0).unwrap(),
+                        ),
                     ),
-                ),
-                ("text".into(), ParameterValue::String("行\n雪".into())),
-            ]),
+                    (
+                        "float".into(),
+                        ParameterValue::Float64(
+                            true_strike_inspection::config::FiniteF64::new(1.0).unwrap(),
+                        ),
+                    ),
+                    ("text".into(), ParameterValue::String("行\n雪".into())),
+                ]),
+            }],
         }],
         decision_rule: DecisionRule::AlwaysPass,
     };
@@ -236,13 +256,13 @@ fn encode_is_canonical_validated_and_round_trips() {
     let bytes = encode(&config, &registry).unwrap();
     assert_eq!(
         bytes,
-        include_bytes!("../../../tests/fixtures/config/canonical_v2.json")
+        include_bytes!("../../../tests/fixtures/config/canonical_v3.json")
     );
     assert_eq!(encode(&config, &registry).unwrap(), bytes);
     let decoded = decode(&bytes).unwrap();
     validate_config(&decoded, &registry).unwrap();
     assert_eq!(encode(&decoded, &registry).unwrap(), bytes);
-    let ParameterValue::Object(fields) = &decoded.stages[0].parameters else {
+    let ParameterValue::Object(fields) = &decoded.channels[0].stages[0].parameters else {
         panic!("object expected")
     };
     assert!(matches!(fields[1].1, ParameterValue::Float64(_)));
@@ -261,31 +281,35 @@ fn shape_config(template: ParameterValue) -> InspectionSchemeConfig {
         scheme_id: SchemeId::new("shape_codec").unwrap(),
         revision: 1,
         name: "Shape codec".into(),
-        stages: vec![StageConfig {
-            stage_id: StageId::new("shape").unwrap(),
-            display_name: "Shape".into(),
-            operator_id: OperatorId::new("shape_template_match").unwrap(),
-            enabled: true,
-            parameters: ParameterValue::Object(vec![
-                (
-                    "search_roi".into(),
-                    ParameterValue::Object(vec![
-                        ("x".into(), f(0.0)),
-                        ("y".into(), f(0.0)),
-                        ("width".into(), f(1.0)),
-                        ("height".into(), f(1.0)),
-                    ]),
-                ),
-                ("template".into(), template),
-                ("low_threshold".into(), ParameterValue::Int64(112)),
-                ("high_threshold".into(), ParameterValue::Int64(224)),
-                ("maximum_translation_x_px".into(), ParameterValue::Int64(0)),
-                ("maximum_translation_y_px".into(), ParameterValue::Int64(0)),
-                ("maximum_rotation_deg".into(), f(0.0)),
-                ("maximum_match_distance".into(), f(0.0)),
-                ("minimum_edge_coverage".into(), f(1.0)),
-                ("maximum_missing_ratio".into(), f(0.0)),
-            ]),
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![StageConfig {
+                stage_id: StageId::new("shape").unwrap(),
+                display_name: "Shape".into(),
+                operator_id: OperatorId::new("shape_template_match").unwrap(),
+                enabled: true,
+                parameters: ParameterValue::Object(vec![
+                    (
+                        "search_roi".into(),
+                        ParameterValue::Object(vec![
+                            ("x".into(), f(0.0)),
+                            ("y".into(), f(0.0)),
+                            ("width".into(), f(1.0)),
+                            ("height".into(), f(1.0)),
+                        ]),
+                    ),
+                    ("template".into(), template),
+                    ("low_threshold".into(), ParameterValue::Int64(112)),
+                    ("high_threshold".into(), ParameterValue::Int64(224)),
+                    ("maximum_translation_x_px".into(), ParameterValue::Int64(0)),
+                    ("maximum_translation_y_px".into(), ParameterValue::Int64(0)),
+                    ("maximum_rotation_deg".into(), f(0.0)),
+                    ("maximum_match_distance".into(), f(0.0)),
+                    ("minimum_edge_coverage".into(), f(1.0)),
+                    ("maximum_missing_ratio".into(), f(0.0)),
+                ]),
+            }],
         }],
         decision_rule: DecisionRule::AlwaysPass,
     }
@@ -316,6 +340,7 @@ fn maximum_shape_template_round_trips_canonically_and_builds_a_plan() {
     assert_eq!(
         build_inspection_plan(&decoded, &registry)
             .unwrap()
+            .channels()[0]
             .executable_stages()
             .len(),
         1
@@ -379,11 +404,15 @@ fn empty_stages_and_terminal_newline_are_byte_stable_for_constant_rules() {
             scheme_id: SchemeId::new("empty_scheme").unwrap(),
             revision: 1,
             name: "Empty".into(),
-            stages: vec![],
+            channels: vec![ChannelConfig {
+                channel_id: ChannelId::new("main").unwrap(),
+                display_name: "Main".into(),
+                stages: vec![],
+            }],
             decision_rule: rule,
         };
         let expected = format!(
-            "{{\n  \"format_version\": 2,\n  \"scheme_id\": \"empty_scheme\",\n  \"revision\": 1,\n  \"name\": \"Empty\",\n  \"stages\": [],\n  \"decision_rule\": {{\n    \"kind\": \"{kind}\"\n  }}\n}}\n"
+            "{{\n  \"format_version\": 3,\n  \"scheme_id\": \"empty_scheme\",\n  \"revision\": 1,\n  \"name\": \"Empty\",\n  \"channels\": [\n    {{\n      \"channel_id\": \"main\",\n      \"display_name\": \"Main\",\n      \"stages\": []\n    }}\n  ],\n  \"decision_rule\": {{\n    \"kind\": \"{kind}\"\n  }}\n}}\n"
         );
         let bytes = encode(&config, &registry).unwrap();
         assert_eq!(bytes, expected.as_bytes());

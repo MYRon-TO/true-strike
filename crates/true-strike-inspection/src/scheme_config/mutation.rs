@@ -1,13 +1,20 @@
 //! Pure, all-or-nothing draft mutation candidate construction.
 
-use crate::domain::id::StageId;
+use crate::domain::id::{ChannelId, StageId};
 
 use super::ExpressionType;
 use super::descriptor::{OperatorConfigRegistry, validate_parameters};
-use super::error::{AppCommandError, ConfigLocation, DecisionRuleLocation, StageLocation};
+use super::error::{
+    AppCommandError, ChannelLocation, ConfigLocation, DecisionRuleLocation, StageLocation,
+};
 use super::expression::{FieldCheck, check_expression_fields};
-use super::model::{DecisionRule, DraftMutation, InspectionSchemeConfig, StageConfig};
-use super::validation::validate_stage_display_name;
+use super::model::{
+    ChannelConfig, DecisionRule, DraftMutation, InspectionSchemeConfig, StageConfig,
+};
+use super::validation::{
+    channel_location, validate_channel_display_name, validate_channel_identity, validate_name,
+    validate_stage_display_name,
+};
 
 /// Applies one mutation to a cloned configuration and returns the complete candidate.
 /// The input configuration is never modified.
@@ -22,96 +29,158 @@ pub fn apply_draft_mutation(
             validate_name(&name)?;
             candidate.name = name;
         }
+        DraftMutation::InsertChannel {
+            channel_id,
+            display_name,
+            before_channel_id,
+        } => {
+            let index = channel_anchor(&candidate, before_channel_id.as_ref())?;
+            validate_channel_identity(
+                &channel_id,
+                index,
+                candidate
+                    .channels
+                    .iter()
+                    .any(|c| c.channel_id == channel_id),
+            )?;
+            validate_channel_display_name(&display_name, index)?;
+            candidate.channels.insert(
+                index,
+                ChannelConfig {
+                    channel_id,
+                    display_name,
+                    stages: vec![],
+                },
+            );
+        }
+        DraftMutation::RemoveChannel(channel_id) => {
+            let index = channel_index(&candidate, &channel_id)?;
+            candidate.channels.remove(index);
+        }
+        DraftMutation::MoveChannel {
+            channel_id,
+            before_channel_id,
+        } => {
+            let index = channel_index(&candidate, &channel_id)?;
+            let anchor = channel_anchor(&candidate, before_channel_id.as_ref())?;
+            if index == anchor {
+                return Err(invalid(
+                    channel_location(index, ChannelLocation::Self_),
+                    "channel.self_anchor",
+                    "move anchor must not be the target channel",
+                ));
+            }
+            let channel = candidate.channels.remove(index);
+            candidate
+                .channels
+                .insert(anchor - usize::from(index < anchor), channel);
+        }
+        DraftMutation::SetChannelDisplayName {
+            channel_id,
+            display_name,
+        } => {
+            let index = channel_index(&candidate, &channel_id)?;
+            validate_channel_display_name(&display_name, index)?;
+            candidate.channels[index].display_name = display_name;
+        }
         DraftMutation::InsertStage {
+            channel_id,
             before_stage_id,
             stage,
         } => {
-            let index = insertion_index(&candidate, before_stage_id.as_ref())?;
-            validate_stage_id(&stage, index)?;
+            let ci = channel_index(&candidate, &channel_id)?;
+            let index = insertion_index(&candidate, ci, before_stage_id.as_ref())?;
+            validate_stage_display_name(
+                &stage.display_name,
+                ConfigLocation::stage(ci, index, StageLocation::DisplayName)
+                    .expect("stage index must fit u64"),
+            )?;
+            validate_stage_id(&stage, ci, index)?;
             if candidate
-                .stages
+                .channels
                 .iter()
+                .flat_map(|channel| &channel.stages)
                 .any(|item| item.stage_id == stage.stage_id)
             {
                 return Err(invalid(
-                    ConfigLocation::stage(index, StageLocation::StageId)
+                    ConfigLocation::stage(ci, index, StageLocation::StageId)
                         .expect("stage index must fit u64"),
                     "stage.duplicate_id",
                     "stage id is already present in the draft",
                 ));
             }
-            validate_stage_definition(&stage, index, registry)?;
-            candidate.stages.insert(index, stage);
+            validate_stage_definition(&stage, ci, index, registry)?;
+            candidate.channels[ci].stages.insert(index, stage);
         }
         DraftMutation::RemoveStage(stage_id) => {
-            let index = stage_index(&candidate, &stage_id)?;
-            candidate.stages.remove(index);
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
+            candidate.channels[ci].stages.remove(index);
         }
         DraftMutation::MoveStage {
             stage_id,
             before_stage_id,
         } => {
-            if before_stage_id.as_ref() == Some(&stage_id) {
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
+            let anchor = insertion_index(&candidate, ci, before_stage_id.as_ref())?;
+            if index == anchor {
                 return Err(invalid(
-                    ConfigLocation::Stages,
+                    ConfigLocation::stage(ci, index, StageLocation::Self_)
+                        .expect("stage index must fit u64"),
                     "stage.self_anchor",
                     "move anchor must not be the target stage",
                 ));
             }
-            let source = stage_index(&candidate, &stage_id)?;
-            // Resolve the anchor before removing the target, then compensate for the removal.
-            let anchor = insertion_index(&candidate, before_stage_id.as_ref())?;
-            let stage = candidate.stages.remove(source);
-            let destination = if source < anchor { anchor - 1 } else { anchor };
-            candidate.stages.insert(destination, stage);
+            let stages = &mut candidate.channels[ci].stages;
+            let stage = stages.remove(index);
+            stages.insert(anchor - usize::from(index < anchor), stage);
         }
         DraftMutation::SetStageEnabled { stage_id, enabled } => {
-            let index = stage_index(&candidate, &stage_id)?;
-            candidate.stages[index].enabled = enabled;
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
+            candidate.channels[ci].stages[index].enabled = enabled;
         }
         DraftMutation::SetStageDisplayName {
             stage_id,
             display_name,
         } => {
-            let index = stage_index(&candidate, &stage_id)?;
-            let location = ConfigLocation::stage(index, StageLocation::DisplayName)
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
+            let location = ConfigLocation::stage(ci, index, StageLocation::DisplayName)
                 .expect("stage index must fit u64");
             validate_stage_display_name(&display_name, location)?;
-            candidate.stages[index].display_name = display_name;
+            candidate.channels[ci].stages[index].display_name = display_name;
         }
         DraftMutation::ReplaceStageDefinition {
             stage_id,
             operator_id,
             parameters,
         } => {
-            let index = stage_index(&candidate, &stage_id)?;
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
             let replacement = StageConfig {
-                stage_id: candidate.stages[index].stage_id.clone(),
-                display_name: candidate.stages[index].display_name.clone(),
+                stage_id: candidate.channels[ci].stages[index].stage_id.clone(),
+                display_name: candidate.channels[ci].stages[index].display_name.clone(),
                 operator_id,
-                enabled: candidate.stages[index].enabled,
+                enabled: candidate.channels[ci].stages[index].enabled,
                 parameters,
             };
-            validate_stage_definition(&replacement, index, registry)?;
-            candidate.stages[index] = replacement;
+            validate_stage_definition(&replacement, ci, index, registry)?;
+            candidate.channels[ci].stages[index] = replacement;
         }
         DraftMutation::ReplaceStageParameters {
             stage_id,
             parameters,
         } => {
-            let index = stage_index(&candidate, &stage_id)?;
+            let (ci, index) = stage_index(&candidate, &stage_id)?;
             let descriptor = registry
-                .get(&candidate.stages[index].operator_id)
+                .get(&candidate.channels[ci].stages[index].operator_id)
                 .ok_or_else(|| {
                     invalid(
-                        ConfigLocation::stage(index, StageLocation::OperatorId)
+                        ConfigLocation::stage(ci, index, StageLocation::OperatorId)
                             .expect("stage index must fit u64"),
                         "operator.unknown",
                         "operator is not registered",
                     )
                 })?;
-            validate_parameter_value(index, descriptor, &parameters)?;
-            candidate.stages[index].parameters = parameters;
+            validate_parameter_value(ci, index, descriptor, &parameters)?;
+            candidate.channels[ci].stages[index].parameters = parameters;
         }
         DraftMutation::SetDecisionRule(decision_rule) => {
             validate_decision_rule(&decision_rule)?;
@@ -121,78 +190,92 @@ pub fn apply_draft_mutation(
     Ok(candidate)
 }
 
-fn validate_name(name: &str) -> Result<(), AppCommandError> {
-    let length = name.chars().count();
-    if length == 0 {
-        return Err(invalid(
-            ConfigLocation::Name,
-            "name.empty",
-            "name must not be empty",
-        ));
-    }
-    if length > 128 {
-        return Err(invalid(
-            ConfigLocation::Name,
-            "name.too_long",
-            "name exceeds 128 Unicode scalar values",
-        ));
-    }
-    if name.chars().any(char::is_control)
-        || name.chars().next().is_some_and(char::is_whitespace)
-        || name.chars().next_back().is_some_and(char::is_whitespace)
-    {
-        return Err(invalid(
-            ConfigLocation::Name,
-            "name.invalid_character",
-            "name contains a control character or leading/trailing whitespace",
-        ));
-    }
-    Ok(())
-}
-
-fn stage_index(
+fn channel_index(
     config: &InspectionSchemeConfig,
-    stage_id: &StageId,
+    id: &ChannelId,
 ) -> Result<usize, AppCommandError> {
     config
-        .stages
+        .channels
         .iter()
-        .position(|stage| &stage.stage_id == stage_id)
+        .position(|channel| &channel.channel_id == id)
         .ok_or_else(|| {
             invalid(
-                ConfigLocation::Stages,
+                ConfigLocation::Channels,
+                "channel.not_found",
+                "target channel was not found",
+            )
+        })
+}
+fn channel_anchor(
+    config: &InspectionSchemeConfig,
+    before: Option<&ChannelId>,
+) -> Result<usize, AppCommandError> {
+    let Some(id) = before else {
+        return Ok(config.channels.len());
+    };
+    config
+        .channels
+        .iter()
+        .position(|channel| &channel.channel_id == id)
+        .ok_or_else(|| {
+            invalid(
+                ConfigLocation::Channels,
+                "channel.anchor_not_found",
+                "channel anchor was not found",
+            )
+        })
+}
+fn stage_index(
+    config: &InspectionSchemeConfig,
+    id: &StageId,
+) -> Result<(usize, usize), AppCommandError> {
+    config
+        .channels
+        .iter()
+        .enumerate()
+        .find_map(|(ci, channel)| {
+            channel
+                .stages
+                .iter()
+                .position(|stage| &stage.stage_id == id)
+                .map(|index| (ci, index))
+        })
+        .ok_or_else(|| {
+            invalid(
+                ConfigLocation::Channels,
                 "stage.not_found",
                 "target stage was not found",
             )
         })
 }
-
 fn insertion_index(
     config: &InspectionSchemeConfig,
-    before_stage_id: Option<&StageId>,
+    ci: usize,
+    before: Option<&StageId>,
 ) -> Result<usize, AppCommandError> {
-    match before_stage_id {
-        None => Ok(config.stages.len()),
-        Some(stage_id) => config
-            .stages
-            .iter()
-            .position(|stage| &stage.stage_id == stage_id)
-            .ok_or_else(|| {
-                invalid(
-                    ConfigLocation::Stages,
-                    "stage.anchor_not_found",
-                    "stage anchor was not found",
-                )
-            }),
-    }
+    let stages = &config.channels[ci].stages;
+    let Some(id) = before else {
+        return Ok(stages.len());
+    };
+    stages
+        .iter()
+        .position(|stage| &stage.stage_id == id)
+        .ok_or_else(|| {
+            invalid(
+                channel_location(ci, ChannelLocation::Stages),
+                "stage.anchor_not_found",
+                "stage anchor was not found in this channel",
+            )
+        })
 }
 
-fn validate_stage_id(stage: &StageConfig, index: usize) -> Result<(), AppCommandError> {
+fn validate_stage_id(stage: &StageConfig, ci: usize, index: usize) -> Result<(), AppCommandError> {
     if stage.stage_id.is_valid() {
         Ok(())
     } else {
         Err(invalid(
-            ConfigLocation::stage(index, StageLocation::StageId).expect("stage index must fit u64"),
+            ConfigLocation::stage(ci, index, StageLocation::StageId)
+                .expect("stage index must fit u64"),
             "stage.invalid_id",
             "stage id does not match [a-z][a-z0-9_]{0,63}",
         ))
@@ -201,21 +284,23 @@ fn validate_stage_id(stage: &StageConfig, index: usize) -> Result<(), AppCommand
 
 fn validate_stage_definition(
     stage: &StageConfig,
+    ci: usize,
     index: usize,
     registry: &impl OperatorConfigRegistry,
 ) -> Result<(), AppCommandError> {
     let descriptor = registry.get(&stage.operator_id).ok_or_else(|| {
         invalid(
-            ConfigLocation::stage(index, StageLocation::OperatorId)
+            ConfigLocation::stage(ci, index, StageLocation::OperatorId)
                 .expect("stage index must fit u64"),
             "operator.unknown",
             "operator is not registered",
         )
     })?;
-    validate_parameter_value(index, descriptor, &stage.parameters)
+    validate_parameter_value(ci, index, descriptor, &stage.parameters)
 }
 
 fn validate_parameter_value(
+    ci: usize,
     index: usize,
     descriptor: &super::descriptor::OperatorConfigDescriptor,
     parameters: &super::model::ParameterValue,
@@ -227,7 +312,7 @@ fn validate_parameter_value(
     )
     .map_err(|error| {
         invalid(
-            ConfigLocation::stage(index, StageLocation::Parameters(error.path))
+            ConfigLocation::stage(ci, index, StageLocation::Parameters(error.path))
                 .expect("stage index must fit u64"),
             error.code,
             error.diagnostic,

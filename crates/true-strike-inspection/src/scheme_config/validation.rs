@@ -1,18 +1,18 @@
-//! Deterministic full validation of in-memory scheme configuration.
+//! Deterministic workpiece and single-channel validation of in-memory scheme configuration.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
-use crate::domain::id::{DecisionFieldId, StageId};
+use crate::domain::id::{ChannelId, DecisionFieldId, StageId};
 
 use super::descriptor::{
     OperatorConfigDescriptor, OperatorConfigRegistry, ParameterSchema, validate_parameters,
 };
 use super::error::{
-    AppCommandError, ConfigLocation, DecisionRuleLocation, ParameterPath, ParameterPathSegment,
-    StageLocation,
+    AppCommandError, ChannelLocation, ConfigLocation, DecisionRuleLocation, ParameterPath,
+    ParameterPathSegment, StageLocation,
 };
 use super::expression::{ExpressionTypeEnvironment, ReferenceTypeError, check_expression};
-use super::model::{DecisionRule, InspectionSchemeConfig, ParameterValue};
+use super::model::{ChannelConfig, DecisionRule, InspectionSchemeConfig, ParameterValue};
 
 pub fn validate_config(
     config: &InspectionSchemeConfig,
@@ -33,89 +33,177 @@ pub fn validate_config(
         );
     }
     validate_name(&config.name)?;
-    for (index, stage) in config.stages.iter().enumerate() {
-        validate_stage_display_name(
-            &stage.display_name,
-            stage_location(index, StageLocation::DisplayName),
+    if config.channels.is_empty() {
+        return invalid(
+            ConfigLocation::Channels,
+            "channels.empty",
+            "a workpiece requires at least one channel",
+        );
+    }
+    validate_scope(config, None, registry)
+}
+
+/// Validate just the requested channel, including identity conflicts with other channels.
+pub fn validate_channel<'a>(
+    config: &'a InspectionSchemeConfig,
+    channel_id: &ChannelId,
+    registry: &impl OperatorConfigRegistry,
+) -> Result<&'a ChannelConfig, AppCommandError> {
+    let Some(index) = config
+        .channels
+        .iter()
+        .position(|channel| &channel.channel_id == channel_id)
+    else {
+        return invalid(
+            ConfigLocation::Channels,
+            "channel.not_found",
+            "target channel was not found",
+        );
+    };
+    validate_scope(config, Some(index), registry)?;
+    Ok(&config.channels[index])
+}
+
+fn validate_scope(
+    config: &InspectionSchemeConfig,
+    target: Option<usize>,
+    registry: &impl OperatorConfigRegistry,
+) -> Result<(), AppCommandError> {
+    let channels = config
+        .channels
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| target.is_none_or(|target| target == *index));
+    let mut channel_ids = HashSet::new();
+    let mut stage_ids = HashSet::new();
+    // Other channels reserve identities but do not participate in local validation.
+    if let Some(target) = target {
+        for (index, channel) in config.channels.iter().enumerate() {
+            if index != target {
+                channel_ids.insert(&channel.channel_id);
+                stage_ids.extend(channel.stages.iter().map(|stage| &stage.stage_id));
+            }
+        }
+    }
+    for (ci, channel) in channels.clone() {
+        validate_channel_identity(
+            &channel.channel_id,
+            ci,
+            !channel_ids.insert(&channel.channel_id),
         )?;
+        validate_channel_display_name(&channel.display_name, ci)?;
+        for (index, stage) in channel.stages.iter().enumerate() {
+            validate_stage_display_name(
+                &stage.display_name,
+                stage_location(ci, index, StageLocation::DisplayName),
+            )?;
+        }
+    }
+    let stages = channels.clone().flat_map(|(ci, channel)| {
+        channel
+            .stages
+            .iter()
+            .enumerate()
+            .map(move |(index, stage)| (ci, index, stage))
+    });
+    for (ci, index, stage) in stages.clone() {
         if !stage.stage_id.is_valid() {
             return invalid(
-                stage_location(index, StageLocation::StageId),
+                stage_location(ci, index, StageLocation::StageId),
                 "stage.invalid_id",
                 "stage_id is not a valid identifier",
             );
         }
-        if !stage.operator_id.is_valid() {
+        if !stage_ids.insert(&stage.stage_id) {
             return invalid(
-                stage_location(index, StageLocation::OperatorId),
-                "operator.unknown",
-                "operator_id is not valid",
-            );
-        }
-    }
-    let mut ids = HashSet::new();
-    for (index, stage) in config.stages.iter().enumerate() {
-        if !ids.insert(stage.stage_id.clone()) {
-            return invalid(
-                stage_location(index, StageLocation::StageId),
+                stage_location(ci, index, StageLocation::StageId),
                 "stage.duplicate_id",
                 "stage_id is duplicated",
             );
         }
     }
-    let mut descriptors = Vec::with_capacity(config.stages.len());
-    for (index, stage) in config.stages.iter().enumerate() {
-        let Some(descriptor) = registry.get(&stage.operator_id) else {
+    let mut descriptors = HashMap::new();
+    for (ci, index, stage) in stages.clone() {
+        let Some(descriptor) = registry
+            .get(&stage.operator_id)
+            .filter(|_| stage.operator_id.is_valid())
+        else {
             return invalid(
-                stage_location(index, StageLocation::OperatorId),
+                stage_location(ci, index, StageLocation::OperatorId),
                 "operator.unknown",
                 "operator is not registered",
             );
         };
-        descriptors.push(descriptor);
+        descriptors.insert(&stage.stage_id, (stage.enabled, descriptor));
     }
-    for (index, (stage, descriptor)) in config.stages.iter().zip(&descriptors).enumerate() {
+    for (ci, index, stage) in stages {
+        let descriptor = descriptors[&stage.stage_id].1;
         if let Err(error) = validate_parameters(
             &stage.operator_id,
             &descriptor.parameter_contract,
             &stage.parameters,
         ) {
             return invalid(
-                stage_location(index, StageLocation::Parameters(error.path)),
+                stage_location(ci, index, StageLocation::Parameters(error.path)),
                 &error.code,
                 &error.diagnostic,
             );
         }
     }
-    for (index, (stage, descriptor)) in config.stages.iter().zip(&descriptors).enumerate() {
-        if stage.enabled {
-            validate_references(
-                config,
-                &descriptors,
-                index,
-                &descriptor.parameter_contract.schema,
-                &stage.parameters,
-                ParameterPath::root(),
-            )?;
+    for (ci, channel) in channels {
+        for (index, stage) in channel.stages.iter().enumerate() {
+            if stage.enabled {
+                validate_references(
+                    channel,
+                    &descriptors,
+                    (ci, index),
+                    &descriptors[&stage.stage_id].1.parameter_contract.schema,
+                    &stage.parameters,
+                    ParameterPath::root(),
+                )?;
+            }
         }
     }
-    if let DecisionRule::Expression(expression) = &config.decision_rule {
-        let environment = DecisionEnvironment {
-            config,
-            descriptors: &descriptors,
-        };
-        if let Err(error) = check_expression(expression, &environment) {
-            return invalid(
-                ConfigLocation::DecisionRule(DecisionRuleLocation::Expression(error.path)),
-                error.code.as_str(),
-                &error.diagnostic,
-            );
-        }
+    if target.is_none()
+        && let DecisionRule::Expression(expression) = &config.decision_rule
+        && let Err(error) = check_expression(expression, &DecisionEnvironment { descriptors })
+    {
+        return invalid(
+            ConfigLocation::DecisionRule(DecisionRuleLocation::Expression(error.path)),
+            error.code.as_str(),
+            &error.diagnostic,
+        );
     }
     Ok(())
 }
 
-fn validate_name(name: &str) -> Result<(), AppCommandError> {
+pub(super) fn validate_channel_identity(
+    id: &ChannelId,
+    index: usize,
+    duplicate: bool,
+) -> Result<(), AppCommandError> {
+    let location = channel_location(index, ChannelLocation::ChannelId);
+    if !id.is_valid() {
+        return invalid(location, "channel.invalid_id", "invalid channel identifier");
+    }
+    if duplicate {
+        return invalid(location, "channel.duplicate_id", "channel_id is duplicated");
+    }
+    Ok(())
+}
+
+pub(super) fn validate_channel_display_name(
+    name: &str,
+    index: usize,
+) -> Result<(), AppCommandError> {
+    validate_display_name(
+        name,
+        channel_location(index, ChannelLocation::DisplayName),
+        "channel",
+    )
+}
+
+pub(super) fn validate_name(name: &str) -> Result<(), AppCommandError> {
     let length = name.chars().count();
     if length == 0 {
         return invalid(ConfigLocation::Name, "name.empty", "name must not be empty");
@@ -145,35 +233,35 @@ pub fn validate_stage_display_name(
     display_name: &str,
     location: ConfigLocation,
 ) -> Result<(), AppCommandError> {
-    let length = display_name.chars().count();
-    if length == 0 {
-        return invalid(
-            location,
-            "stage.display_name.empty",
-            "stage display name must not be empty",
-        );
-    }
-    if length > 128 {
-        return invalid(
-            location,
-            "stage.display_name.too_long",
-            "stage display name exceeds 128 Unicode scalar values",
-        );
-    }
-    if display_name.chars().any(char::is_control) {
-        return invalid(
-            location,
-            "stage.display_name.invalid_character",
-            "stage display name contains a control character",
-        );
-    }
-    Ok(())
+    validate_display_name(display_name, location, "stage")
 }
 
+fn validate_display_name(
+    name: &str,
+    location: ConfigLocation,
+    kind: &str,
+) -> Result<(), AppCommandError> {
+    let (suffix, message) = if name.is_empty() {
+        ("empty", "display name must not be empty")
+    } else if name.chars().count() > 128 {
+        ("too_long", "display name exceeds 128 Unicode scalar values")
+    } else if name.chars().any(char::is_control) {
+        (
+            "invalid_character",
+            "display name contains a control character",
+        )
+    } else {
+        return Ok(());
+    };
+    invalid(location, &format!("{kind}.display_name.{suffix}"), message)
+}
+
+type Descriptors<'a> = HashMap<&'a StageId, (bool, &'a OperatorConfigDescriptor)>;
+
 fn validate_references(
-    config: &InspectionSchemeConfig,
-    descriptors: &[&OperatorConfigDescriptor],
-    current: usize,
+    channel: &ChannelConfig,
+    descriptors: &Descriptors<'_>,
+    current: (usize, usize),
     schema: &ParameterSchema,
     value: &ParameterValue,
     path: ParameterPath,
@@ -186,7 +274,7 @@ fn validate_references(
                     .find(|(name, _)| name == field.field_id.as_str())
                 {
                     validate_references(
-                        config,
+                        channel,
                         descriptors,
                         current,
                         &field.schema,
@@ -200,7 +288,7 @@ fn validate_references(
         (ParameterSchema::Array { item_schema, .. }, ParameterValue::Array(values)) => {
             for (index, value) in values.iter().enumerate() {
                 validate_references(
-                    config,
+                    channel,
                     descriptors,
                     current,
                     item_schema,
@@ -220,14 +308,15 @@ fn validate_references(
         ) => {
             let stage_text = string_member(values, "stage_id");
             let field_text = string_member(values, "field_id");
-            let target = config
+            let target = channel
                 .stages
                 .iter()
                 .position(|stage| stage.stage_id.as_str() == stage_text);
             let Some(target) = target else {
                 return invalid(
                     stage_location(
-                        current,
+                        current.0,
+                        current.1,
                         StageLocation::Parameters(
                             path.clone().with(ParameterPathSegment::ReferenceStageId),
                         ),
@@ -236,10 +325,11 @@ fn validate_references(
                     "referenced stage was not found",
                 );
             };
-            if !config.stages[target].enabled {
+            if !channel.stages[target].enabled {
                 return invalid(
                     stage_location(
-                        current,
+                        current.0,
+                        current.1,
                         StageLocation::Parameters(
                             path.clone().with(ParameterPathSegment::ReferenceStageId),
                         ),
@@ -248,10 +338,11 @@ fn validate_references(
                     "referenced stage is disabled",
                 );
             }
-            if target >= current {
+            if target >= current.1 {
                 return invalid(
                     stage_location(
-                        current,
+                        current.0,
+                        current.1,
                         StageLocation::Parameters(
                             path.clone().with(ParameterPathSegment::ReferenceStageId),
                         ),
@@ -260,7 +351,7 @@ fn validate_references(
                     "referenced stage is not an earlier enabled stage",
                 );
             }
-            let target_descriptor = descriptors[target];
+            let target_descriptor = descriptors[&channel.stages[target].stage_id].1;
             let field_matches = target_descriptor.stage_output_fields.iter().any(|field| {
                 field.field_id.as_str() == field_text && field.value_type == *expected_field_type
             });
@@ -268,7 +359,8 @@ fn validate_references(
             {
                 return invalid(
                     stage_location(
-                        current,
+                        current.0,
+                        current.1,
                         StageLocation::Parameters(
                             path.with(ParameterPathSegment::ReferenceFieldId),
                         ),
@@ -295,8 +387,7 @@ fn string_member<'a>(values: &'a [(String, ParameterValue)], name: &str) -> &'a 
 }
 
 struct DecisionEnvironment<'a> {
-    config: &'a InspectionSchemeConfig,
-    descriptors: &'a [&'a OperatorConfigDescriptor],
+    descriptors: Descriptors<'a>,
 }
 impl ExpressionTypeEnvironment for DecisionEnvironment<'_> {
     fn reference_type(
@@ -304,23 +395,18 @@ impl ExpressionTypeEnvironment for DecisionEnvironment<'_> {
         stage_id: &StageId,
         field_id: &DecisionFieldId,
     ) -> Result<super::model::ExpressionType, ReferenceTypeError> {
-        let Some(index) = self
-            .config
-            .stages
-            .iter()
-            .position(|stage| &stage.stage_id == stage_id)
-        else {
+        let Some(&(enabled, descriptor)) = self.descriptors.get(stage_id) else {
             return Err(ReferenceTypeError::StageNotFound);
         };
-        if !self.config.stages[index].enabled {
+        if !enabled {
             return Err(ReferenceTypeError::StageDisabled);
         }
-        let decision_field = self.descriptors[index]
+        let decision_field = descriptor
             .decision_fields
             .iter()
             .find(|field| &field.field_id == field_id)
             .ok_or(ReferenceTypeError::FieldNotFound)?;
-        self.descriptors[index]
+        descriptor
             .stage_output_fields
             .iter()
             .find(|field| field.field_id == decision_field.output_field_id)
@@ -330,8 +416,11 @@ impl ExpressionTypeEnvironment for DecisionEnvironment<'_> {
     }
 }
 
-fn stage_location(index: usize, location: StageLocation) -> ConfigLocation {
-    ConfigLocation::stage(index, location).expect("usize index must fit u64")
+pub(super) fn channel_location(index: usize, field: ChannelLocation) -> ConfigLocation {
+    ConfigLocation::channel(index, field).expect("usize index must fit u64")
+}
+fn stage_location(ci: usize, index: usize, location: StageLocation) -> ConfigLocation {
+    ConfigLocation::stage(ci, index, location).expect("usize index must fit u64")
 }
 fn invalid<T>(
     location: ConfigLocation,

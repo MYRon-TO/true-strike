@@ -63,7 +63,11 @@ fn config(stages: Vec<StageConfig>, rule: DecisionRule) -> InspectionSchemeConfi
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 1,
         name: "Valid".into(),
-        stages,
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages,
+        }],
         decision_rule: rule,
     }
 }
@@ -177,7 +181,7 @@ fn decision_rules_use_all_enabled_stage_fields_and_empty_configs_are_valid() {
 
 #[test]
 fn stage_display_name_accepts_scalar_boundaries_and_preserves_text() {
-    let location = stage_location(7, StageLocation::DisplayName);
+    let location = stage_location(0, 7, StageLocation::DisplayName);
     for display_name in ["a".to_owned(), "界".repeat(128), " 😀 ".to_owned()] {
         assert!(validate_stage_display_name(&display_name, location.clone()).is_ok());
     }
@@ -185,7 +189,7 @@ fn stage_display_name_accepts_scalar_boundaries_and_preserves_text() {
 
 #[test]
 fn stage_display_name_counts_unicode_scalar_values() {
-    let location = stage_location(3, StageLocation::DisplayName);
+    let location = stage_location(0, 3, StageLocation::DisplayName);
     assert!(validate_stage_display_name("ASCII中文😀", location.clone()).is_ok());
     assert!(validate_stage_display_name(&"😀".repeat(128), location.clone()).is_ok());
     assert_display_name_error(&"界".repeat(129), location, "stage.display_name.too_long");
@@ -193,7 +197,7 @@ fn stage_display_name_counts_unicode_scalar_values() {
 
 #[test]
 fn stage_display_name_rejects_empty_and_control_characters_at_caller_location() {
-    let location = stage_location(11, StageLocation::DisplayName);
+    let location = stage_location(0, 11, StageLocation::DisplayName);
     assert_display_name_error("", location.clone(), "stage.display_name.empty");
     assert_display_name_error(
         "line\nbreak",
@@ -221,4 +225,73 @@ fn assert_code(result: Result<(), AppCommandError>, expected: &str) {
         panic!("config invalid expected")
     };
     assert_eq!(code, expected);
+}
+
+#[test]
+fn channel_validation_ignores_unrelated_errors_but_reserves_all_identities() {
+    let registry = Registry(vec![descriptor()]);
+    let right = ChannelId::new("right").unwrap();
+    let mut value = config(
+        vec![stage("other", false, ParameterValue::Null)],
+        DecisionRule::Expression(Expression::StageOutputRef {
+            stage_id: StageId::new("missing").unwrap(),
+            field_id: DecisionFieldId::new("matched").unwrap(),
+        }),
+    );
+    value.channels.push(ChannelConfig {
+        channel_id: right.clone(),
+        display_name: "Main".into(),
+        stages: vec![stage("target", true, ParameterValue::Object(vec![]))],
+    });
+    assert_eq!(
+        validate_channel(&value, &right, &registry).unwrap(),
+        &value.channels[1]
+    );
+    value.channels[0].stages[0].parameters = ParameterValue::Object(vec![]);
+    assert_code(
+        validate_config(&value, &registry),
+        "decision_rule.reference_stage_not_found",
+    );
+    value.channels[0].stages[0].stage_id = StageId::new("target").unwrap();
+    for result in [
+        validate_config(&value, &registry),
+        validate_channel(&value, &right, &registry).map(|_| ()),
+    ] {
+        assert!(
+            matches!(result,Err(AppCommandError::ConfigInvalid{location:ConfigLocation::Stage{channel_index:1,index:0,location:StageLocation::StageId},code,..}) if code=="stage.duplicate_id")
+        );
+    }
+    value.channels[0].channel_id = right.clone();
+    assert_code(validate_config(&value, &registry), "channel.duplicate_id");
+    assert_code(
+        validate_channel(&value, &right, &registry).map(|_| ()),
+        "channel.duplicate_id",
+    );
+}
+
+#[test]
+fn operator_references_cannot_cross_channels_in_either_scope() {
+    let registry = Registry(vec![descriptor()]);
+    let mut value = config(
+        vec![stage("source", true, ParameterValue::Object(vec![]))],
+        DecisionRule::AlwaysPass,
+    );
+    let right = ChannelId::new("right").unwrap();
+    value.channels.push(ChannelConfig {
+        channel_id: right.clone(),
+        display_name: "Main".into(),
+        stages: vec![stage(
+            "target",
+            true,
+            ParameterValue::Object(vec![("input".into(), reference("source"))]),
+        )],
+    });
+    assert_code(
+        validate_config(&value, &registry),
+        "reference.stage_not_found",
+    );
+    assert_code(
+        validate_channel(&value, &right, &registry).map(|_| ()),
+        "reference.stage_not_found",
+    );
 }

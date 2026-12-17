@@ -88,7 +88,11 @@ fn config() -> InspectionSchemeConfig {
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 7,
         name: "Name".into(),
-        stages: vec![stage("a"), stage("b")],
+        channels: vec![ChannelConfig {
+            channel_id: ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![stage("a"), stage("b")],
+        }],
         decision_rule: DecisionRule::AlwaysPass,
     }
 }
@@ -109,6 +113,7 @@ fn all_variants_build_candidates_without_changing_identity() {
     let inserted = apply_draft_mutation(
         &original,
         DraftMutation::InsertStage {
+            channel_id: ChannelId::new("main").unwrap(),
             before_stage_id: Some(sid("b")),
             stage: stage("c"),
         },
@@ -116,7 +121,7 @@ fn all_variants_build_candidates_without_changing_identity() {
     )
     .unwrap();
     assert_eq!(
-        inserted
+        inserted.channels[0]
             .stages
             .iter()
             .map(|s| s.stage_id.as_str())
@@ -125,7 +130,7 @@ fn all_variants_build_candidates_without_changing_identity() {
     );
     let removed =
         apply_draft_mutation(&original, DraftMutation::RemoveStage(sid("a")), &registry).unwrap();
-    assert_eq!(removed.stages.len(), 1);
+    assert_eq!(removed.channels[0].stages.len(), 1);
     let moved = apply_draft_mutation(
         &original,
         DraftMutation::MoveStage {
@@ -135,7 +140,7 @@ fn all_variants_build_candidates_without_changing_identity() {
         &registry,
     )
     .unwrap();
-    assert_eq!(moved.stages[1].stage_id, sid("a"));
+    assert_eq!(moved.channels[0].stages[1].stage_id, sid("a"));
     let disabled = apply_draft_mutation(
         &original,
         DraftMutation::SetStageEnabled {
@@ -145,7 +150,7 @@ fn all_variants_build_candidates_without_changing_identity() {
         &registry,
     )
     .unwrap();
-    assert!(!disabled.stages[0].enabled);
+    assert!(!disabled.channels[0].stages[0].enabled);
     let defined = apply_draft_mutation(
         &original,
         DraftMutation::ReplaceStageDefinition {
@@ -156,7 +161,7 @@ fn all_variants_build_candidates_without_changing_identity() {
         &registry,
     )
     .unwrap();
-    assert_eq!(defined.stages[0].stage_id, sid("a"));
+    assert_eq!(defined.channels[0].stages[0].stage_id, sid("a"));
     let parameters = apply_draft_mutation(
         &original,
         DraftMutation::ReplaceStageParameters {
@@ -166,7 +171,7 @@ fn all_variants_build_candidates_without_changing_identity() {
         &registry,
     )
     .unwrap();
-    assert_eq!(parameters.stages[0].stage_id, sid("a"));
+    assert_eq!(parameters.channels[0].stages[0].stage_id, sid("a"));
     let ruled = apply_draft_mutation(
         &original,
         DraftMutation::SetDecisionRule(DecisionRule::AlwaysFail),
@@ -190,10 +195,11 @@ fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
     let mut cases = Vec::new();
 
     let mut inserted = original.clone();
-    inserted.stages.insert(1, stage("c"));
+    inserted.channels[0].stages.insert(1, stage("c"));
     cases.push((
         "insert",
         DraftMutation::InsertStage {
+            channel_id: ChannelId::new("main").unwrap(),
             before_stage_id: Some(sid("b")),
             stage: stage("c"),
         },
@@ -201,12 +207,12 @@ fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
     ));
 
     let mut removed = original.clone();
-    removed.stages.remove(0);
+    removed.channels[0].stages.remove(0);
     cases.push(("remove", DraftMutation::RemoveStage(sid("a")), removed));
 
     let mut moved = original.clone();
-    let first = moved.stages.remove(0);
-    moved.stages.push(first);
+    let first = moved.channels[0].stages.remove(0);
+    moved.channels[0].stages.push(first);
     cases.push((
         "move",
         DraftMutation::MoveStage {
@@ -217,7 +223,7 @@ fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
     ));
 
     let mut disabled = original.clone();
-    disabled.stages[0].enabled = false;
+    disabled.channels[0].stages[0].enabled = false;
     cases.push((
         "enable",
         DraftMutation::SetStageEnabled {
@@ -228,7 +234,7 @@ fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
     ));
 
     let mut replaced = original.clone();
-    replaced.stages[0].parameters = ParameterValue::Bool(false);
+    replaced.channels[0].stages[0].parameters = ParameterValue::Bool(false);
     cases.push((
         "replace parameters",
         DraftMutation::ReplaceStageParameters {
@@ -239,7 +245,7 @@ fn six_stage_mutations_each_produce_exactly_one_atomic_candidate() {
     ));
 
     let mut renamed = original.clone();
-    renamed.stages[0].display_name = "Renamed".into();
+    renamed.channels[0].stages[0].display_name = "Renamed".into();
     cases.push((
         "rename",
         DraftMutation::SetStageDisplayName {
@@ -264,10 +270,12 @@ fn six_stage_mutation_failures_leave_the_complete_input_unchanged() {
     let cases = vec![
         DraftMutation::SetName(" bad".into()),
         DraftMutation::InsertStage {
+            channel_id: ChannelId::new("main").unwrap(),
             before_stage_id: Some(sid("missing")),
             stage: stage("c"),
         },
         DraftMutation::InsertStage {
+            channel_id: ChannelId::new("main").unwrap(),
             before_stage_id: None,
             stage: stage("a"),
         },
@@ -329,7 +337,7 @@ fn insert_rejects_invalid_id_before_duplicate_without_changing_input() {
     let registry = registry();
     let mut original = config();
     let invalid_id = StageId::from_unchecked_lexeme("Bad Id");
-    original.stages.push(StageConfig {
+    original.channels[0].stages.push(StageConfig {
         stage_id: invalid_id.clone(),
         display_name: "Invalid stage".into(),
         operator_id: oid("bool_op"),
@@ -339,6 +347,7 @@ fn insert_rejects_invalid_id_before_duplicate_without_changing_input() {
     let error = apply_draft_mutation(
         &original,
         DraftMutation::InsertStage {
+            channel_id: ChannelId::new("main").unwrap(),
             before_stage_id: Some(sid("b")),
             stage: StageConfig {
                 stage_id: invalid_id,
@@ -357,10 +366,10 @@ fn insert_rejects_invalid_id_before_duplicate_without_changing_input() {
     assert_eq!(code, "stage.invalid_id");
     assert_eq!(
         location,
-        ConfigLocation::stage(1, StageLocation::StageId).unwrap()
+        ConfigLocation::stage(0, 1, StageLocation::StageId).unwrap()
     );
-    assert_eq!(original.stages.len(), 3);
-    assert_eq!(original.stages[2].stage_id.as_str(), "Bad Id");
+    assert_eq!(original.channels[0].stages.len(), 3);
+    assert_eq!(original.channels[0].stages[2].stage_id.as_str(), "Bad Id");
 }
 
 #[test]
@@ -387,8 +396,8 @@ fn set_stage_display_name_validates_after_lookup_and_only_changes_the_name() {
         stage_id: sid("a"),
         field_id: DecisionFieldId::new("result").unwrap(),
     });
-    original.stages[1].operator_id = oid("ref_op");
-    original.stages[1].parameters = ParameterValue::Object(vec![(
+    original.channels[0].stages[1].operator_id = oid("ref_op");
+    original.channels[0].stages[1].parameters = ParameterValue::Object(vec![(
         "input".into(),
         ParameterValue::Object(vec![
             ("stage_id".into(), ParameterValue::String("a".into())),
@@ -402,18 +411,33 @@ fn set_stage_display_name_validates_after_lookup_and_only_changes_the_name() {
         &original,
         DraftMutation::SetStageDisplayName {
             stage_id: sid("a"),
-            display_name: original.stages[1].display_name.clone(),
+            display_name: original.channels[0].stages[1].display_name.clone(),
         },
         &registry,
     )
     .unwrap();
-    assert_eq!(renamed.stages[0].display_name, "Stage b");
-    assert_eq!(renamed.stages[0].stage_id, before.stages[0].stage_id);
-    assert_eq!(renamed.stages[0].operator_id, before.stages[0].operator_id);
-    assert_eq!(renamed.stages[0].enabled, before.stages[0].enabled);
-    assert_eq!(renamed.stages[0].parameters, before.stages[0].parameters);
-    assert_eq!(renamed.stages[1].parameters, before.stages[1].parameters);
-    assert_eq!(renamed.stages[1], before.stages[1]);
+    assert_eq!(renamed.channels[0].stages[0].display_name, "Stage b");
+    assert_eq!(
+        renamed.channels[0].stages[0].stage_id,
+        before.channels[0].stages[0].stage_id
+    );
+    assert_eq!(
+        renamed.channels[0].stages[0].operator_id,
+        before.channels[0].stages[0].operator_id
+    );
+    assert_eq!(
+        renamed.channels[0].stages[0].enabled,
+        before.channels[0].stages[0].enabled
+    );
+    assert_eq!(
+        renamed.channels[0].stages[0].parameters,
+        before.channels[0].stages[0].parameters
+    );
+    assert_eq!(
+        renamed.channels[0].stages[1].parameters,
+        before.channels[0].stages[1].parameters
+    );
+    assert_eq!(renamed.channels[0].stages[1], before.channels[0].stages[1]);
     assert_eq!(renamed.decision_rule, before.decision_rule);
     assert_eq!(original, before);
 
@@ -437,7 +461,7 @@ fn set_stage_display_name_validates_after_lookup_and_only_changes_the_name() {
         assert_eq!(code, expected_code);
         assert_eq!(
             location,
-            ConfigLocation::stage(0, StageLocation::DisplayName).unwrap()
+            ConfigLocation::stage(0, 0, StageLocation::DisplayName).unwrap()
         );
         assert_eq!(original, before);
     }
@@ -455,7 +479,7 @@ fn set_stage_display_name_validates_after_lookup_and_only_changes_the_name() {
         panic!("ConfigInvalid expected")
     };
     assert_eq!(code, "stage.not_found");
-    assert_eq!(location, ConfigLocation::Stages);
+    assert_eq!(location, ConfigLocation::Channels);
 }
 
 #[test]
@@ -483,8 +507,8 @@ fn other_stage_mutations_preserve_display_names() {
     ];
     for mutation in mutations {
         let candidate = apply_draft_mutation(&original, mutation, &registry).unwrap();
-        for stage in &candidate.stages {
-            let prior = original
+        for stage in &candidate.channels[0].stages {
+            let prior = original.channels[0]
                 .stages
                 .iter()
                 .find(|item| item.stage_id == stage.stage_id)
@@ -492,4 +516,102 @@ fn other_stage_mutations_preserve_display_names() {
             assert_eq!(stage.display_name, prior.display_name);
         }
     }
+}
+
+#[test]
+fn channel_edits_preserve_identity_and_keep_stage_anchors_local() {
+    let registry = registry();
+    let main = ChannelId::new("main").unwrap();
+    let right = ChannelId::new("right").unwrap();
+    let mut draft = config();
+    for mutation in [
+        DraftMutation::InsertChannel {
+            channel_id: right.clone(),
+            display_name: "Main".into(),
+            before_channel_id: Some(main.clone()),
+        },
+        DraftMutation::InsertStage {
+            channel_id: right.clone(),
+            before_stage_id: None,
+            stage: stage("c"),
+        },
+        DraftMutation::SetChannelDisplayName {
+            channel_id: right.clone(),
+            display_name: " Right ".into(),
+        },
+        DraftMutation::MoveChannel {
+            channel_id: right.clone(),
+            before_channel_id: None,
+        },
+    ] {
+        draft = apply_draft_mutation(&draft, mutation, &registry).unwrap();
+    }
+    assert_eq!(draft.channels[0], config().channels[0]);
+    assert_eq!(
+        draft.channels[1],
+        ChannelConfig {
+            channel_id: right.clone(),
+            display_name: " Right ".into(),
+            stages: vec![stage("c")]
+        }
+    );
+    for mutation in [
+        DraftMutation::MoveStage {
+            stage_id: sid("c"),
+            before_stage_id: Some(sid("a")),
+        },
+        DraftMutation::InsertStage {
+            channel_id: right.clone(),
+            before_stage_id: Some(sid("a")),
+            stage: stage("d"),
+        },
+    ] {
+        assert!(
+            matches!(apply_draft_mutation(&draft,mutation,&registry),Err(AppCommandError::ConfigInvalid{location:ConfigLocation::Channel{index:1,field:ChannelLocation::Stages},code,..}) if code=="stage.anchor_not_found")
+        );
+    }
+    assert_eq!(
+        code(
+            apply_draft_mutation(
+                &draft,
+                DraftMutation::InsertStage {
+                    channel_id: right,
+                    before_stage_id: None,
+                    stage: stage("a")
+                },
+                &registry
+            )
+            .unwrap_err()
+        ),
+        "stage.duplicate_id"
+    );
+}
+
+#[test]
+fn removing_last_channel_allows_editing_but_prevents_saving() {
+    let registry = registry();
+    let main = ChannelId::new("main").unwrap();
+    let empty = apply_draft_mutation(
+        &config(),
+        DraftMutation::RemoveChannel(main.clone()),
+        &registry,
+    )
+    .unwrap();
+    assert!(empty.channels.is_empty());
+    assert_eq!(
+        code(crate::config::encode(&empty, &registry).unwrap_err()),
+        "channels.empty"
+    );
+    let restored = apply_draft_mutation(
+        &empty,
+        DraftMutation::InsertChannel {
+            channel_id: main,
+            display_name: "Main".into(),
+            before_channel_id: None,
+        },
+        &registry,
+    )
+    .unwrap();
+    assert!(restored.channels[0].stages.is_empty());
+    crate::config::encode(&restored, &registry).unwrap();
 }
