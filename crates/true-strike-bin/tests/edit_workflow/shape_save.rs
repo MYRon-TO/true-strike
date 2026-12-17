@@ -42,38 +42,46 @@ fn shape_config() -> InspectionSchemeConfig {
         panic!("deterministic template extraction must complete")
     };
     let f = |value| ParameterValue::Float64(FiniteF64::new(value).unwrap());
+    let stage = StageConfig {
+        stage_id: StageId::new("shape").unwrap(),
+        display_name: "Shape".into(),
+        operator_id: OperatorId::new("shape_template_match").unwrap(),
+        enabled: true,
+        parameters: ParameterValue::Object(vec![
+            (
+                "search_roi".into(),
+                ParameterValue::Object(vec![
+                    ("x".into(), f(0.0)),
+                    ("y".into(), f(0.0)),
+                    ("width".into(), f(1.0)),
+                    ("height".into(), f(1.0)),
+                ]),
+            ),
+            (
+                "template".into(),
+                true_strike::scheme::operators::shape_template_match::encode_template_parameter(
+                    &template.template,
+                )
+                .unwrap(),
+            ),
+            ("low_threshold".into(), ParameterValue::Int64(112)),
+            ("high_threshold".into(), ParameterValue::Int64(224)),
+            ("maximum_translation_x_px".into(), ParameterValue::Int64(15)),
+            ("maximum_translation_y_px".into(), ParameterValue::Int64(15)),
+            ("maximum_rotation_deg".into(), f(5.0)),
+            ("maximum_match_distance".into(), f(3.0)),
+            ("minimum_edge_coverage".into(), f(0.77)),
+            ("maximum_missing_ratio".into(), f(0.23)),
+        ]),
+    };
     InspectionSchemeConfig {
         scheme_id: SchemeId::new("shape_workflow").unwrap(),
         revision: 1,
         name: "Shape workflow".into(),
-        stages: vec![StageConfig {
-            stage_id: StageId::new("shape").unwrap(),
-            display_name: "Shape".into(),
-            operator_id: OperatorId::new("shape_template_match").unwrap(),
-            enabled: true,
-            parameters: ParameterValue::Object(vec![
-                (
-                    "search_roi".into(),
-                    ParameterValue::Object(vec![
-                        ("x".into(), f(0.0)),
-                        ("y".into(), f(0.0)),
-                        ("width".into(), f(1.0)),
-                        ("height".into(), f(1.0)),
-                    ]),
-                ),
-                (
-                    "template".into(),
-                    true_strike::scheme::operators::shape_template_match::encode_template_parameter(&template.template).unwrap(),
-                ),
-                ("low_threshold".into(), ParameterValue::Int64(112)),
-                ("high_threshold".into(), ParameterValue::Int64(224)),
-                ("maximum_translation_x_px".into(), ParameterValue::Int64(15)),
-                ("maximum_translation_y_px".into(), ParameterValue::Int64(15)),
-                ("maximum_rotation_deg".into(), f(5.0)),
-                ("maximum_match_distance".into(), f(3.0)),
-                ("minimum_edge_coverage".into(), f(0.77)),
-                ("maximum_missing_ratio".into(), f(0.23)),
-            ]),
+        channels: vec![true_strike::scheme::ChannelConfig {
+            channel_id: channel::main_channel(),
+            display_name: "Main".into(),
+            stages: vec![stage],
         }],
         decision_rule: DecisionRule::Expression(Expression::StageOutputRef {
             stage_id: StageId::new("shape").unwrap(),
@@ -92,7 +100,10 @@ async fn wait_decision(
             Screen::Home | Screen::Unavailable => None,
         }
         .and_then(|presentation| match presentation.outcome() {
-            InspectionPresentationOutcome::Completed(output) => Some(output.decision),
+            InspectionPresentationOutcome::Completed(output) => match output.scope_result {
+                ScopeResult::Workpiece(decision) => Some(decision),
+                ScopeResult::ChannelTest => panic!("workpiece result expected"),
+            },
             _ => None,
         });
         if let Some(decision) = decision {
@@ -116,18 +127,21 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     std::fs::write(&path, encode(&original, &registry).unwrap()).unwrap();
 
     assert!(matches!(
-        application
-            .client
-            .enter_edit_mode(path.clone(), "camera-0".into())
-            .await,
+        application.client.enter_edit_mode(path.clone()).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
+    channel::open_main(&application).await;
     gate.publish();
     capture_entries
         .wait_for(|entries| *entries >= 2)
         .await
         .expect("capture receipt sender closed before first frame was processed");
-    assert!(application.latest_frame.latest().is_some());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_some()
+    );
 
     assert_eq!(
         application.client.validate_draft().await,
@@ -139,12 +153,15 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     ));
     let committed = decode(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
-        committed.stages[0].parameters,
-        original.stages[0].parameters
+        committed.channels[0].stages[0].parameters,
+        original.channels[0].stages[0].parameters
     );
 
     assert!(matches!(
-        application.client.start_test_inspection().await,
+        application
+            .client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::InspectionAccepted(_)
     ));
     let test_decision = wait_decision(&mut application).await;
@@ -181,7 +198,7 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     assert!(matches!(
         application
             .client
-            .enter_production_mode(path.clone(), "camera-0".into())
+            .enter_production_mode(path.clone(), channel::main_binding())
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
@@ -192,7 +209,12 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
         .wait_for(|entries| *entries >= processed_entry)
         .await
         .expect("capture receipt sender closed before production frame was processed");
-    assert!(application.latest_frame.latest().is_some());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_some()
+    );
     assert!(matches!(
         application.client.start_production_inspection().await,
         StartProductionInspectionResponse::InspectionAccepted(_)

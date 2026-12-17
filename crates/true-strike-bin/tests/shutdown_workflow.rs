@@ -1,3 +1,5 @@
+#[path = "support/channel.rs"]
+mod channel;
 use std::{
     collections::VecDeque,
     sync::{Arc, Condvar, Mutex, mpsc},
@@ -8,10 +10,11 @@ use true_strike_application as true_strike;
 use true_strike::{
     app_controller::{
         message::{EnterEditModeResponse, ShutdownCompleted},
-        snapshot::{CameraStatus, Screen},
+        snapshot::Screen,
         state::ApplicationLifecycle,
     },
     application::runtime::ApplicationPort,
+    camera::CameraActorProjection,
     camera::adapter::{
         CameraAdapterError, CameraDevice, CameraDeviceFactory, CameraDeviceSummary,
         CameraEnumerationError, CameraOpenError, CapturedImage,
@@ -21,11 +24,11 @@ use true_strike::{
 use true_strike_bin::test_support::start_application_with_camera_factory;
 
 const VALID_EMPTY: &str = r#"{
-  "format_version": 2,
+  "format_version": 3,
   "scheme_id": "shutdown_workflow",
   "revision": 1,
   "name": "Shutdown workflow",
-  "stages": [],
+  "channels":[{"channel_id":"main","display_name":"Main","stages": []}],
   "decision_rule": {"kind": "always_pass"}
 }"#;
 
@@ -35,10 +38,11 @@ async fn enter_edit_mode(application: &ApplicationPort) {
     assert!(matches!(
         application
             .client
-            .enter_edit_mode(config.path().into(), "camera-0".into())
+            .enter_edit_mode(config.path().into())
             .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
+    channel::open_main(application).await;
 }
 
 #[derive(Clone)]
@@ -190,7 +194,12 @@ async fn no_camera_full_graph_completes_all_shutdown_waiters_after_termination()
         application.snapshots.borrow().screen,
         Screen::Unavailable
     ));
-    assert!(application.latest_frame.latest().is_none());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_none()
+    );
     application.runtime.join().await.unwrap();
 }
 
@@ -215,7 +224,12 @@ async fn dropping_completion_guard_still_allows_explicit_shutdown_via_client_and
         application.snapshots.borrow().screen,
         Screen::Unavailable
     ));
-    assert!(application.latest_frame.latest().is_none());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_none()
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -235,14 +249,20 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
     assert_eq!(receipts.recv().unwrap(), Receipt::Blocking);
 
     let retained_snapshot = application.snapshots.borrow().clone();
-    let retained_frame = application.latest_frame.latest().expect("frame published");
+    let retained_frame = application
+        .latest_frame
+        .latest(&channel::main_channel())
+        .expect("frame published");
     let client = application.client.clone();
     let shutdown = tokio::spawn(async move { client.shutdown().await });
     application
         .snapshots
         .wait_for(|snapshot| {
             snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
-                && snapshot.camera_status == CameraStatus::Stopping
+                && matches!(
+                    snapshot.camera_status.get(&channel::main_channel()),
+                    Some(CameraActorProjection::Stopping(_))
+                )
         })
         .await
         .expect("shutdown snapshot sender closed before Camera entered Stopping");
@@ -261,7 +281,12 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
         application.snapshots.borrow().screen,
         Screen::Unavailable
     ));
-    assert!(application.latest_frame.latest().is_none());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_none()
+    );
     assert!(matches!(retained_snapshot.screen, Screen::Edit(_)));
     assert_eq!(retained_frame.image().pixels(), &[1, 2, 3]);
     application.runtime.join().await.unwrap();
@@ -282,7 +307,10 @@ async fn camera_close_failure_panics_and_never_completes_shutdown() {
         .snapshots
         .wait_for(|snapshot| {
             snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
-                && snapshot.camera_status == CameraStatus::Stopping
+                && matches!(
+                    snapshot.camera_status.get(&channel::main_channel()),
+                    Some(CameraActorProjection::Stopping(_))
+                )
         })
         .await
         .expect("shutdown snapshot sender closed before Camera entered Stopping");

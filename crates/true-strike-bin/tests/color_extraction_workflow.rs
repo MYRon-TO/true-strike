@@ -1,3 +1,5 @@
+#[path = "support/channel.rs"]
+mod channel;
 #[allow(dead_code)]
 mod support;
 
@@ -8,8 +10,9 @@ use true_strike_application as true_strike;
 use true_strike::{
     app_controller::{
         message::{
-            EnterEditModeResponse, ExtractColorTargetResponse, ModifyDraftResponse,
-            ReturnHomeResponse, SaveDraftResponse, StartTestInspectionResponse,
+            EnterEditModeResponse, ExtractColorTargetResponse, InspectionScope,
+            ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
+            StartTestInspectionResponse,
         },
         snapshot::Screen,
     },
@@ -20,7 +23,7 @@ use true_strike::{
     domain::{id::StageId, time::UtcClock},
     inspection::{
         presentation::InspectionPresentationOutcome,
-        result::{InspectionDecision, MeasurementValue},
+        result::{InspectionDecision, MeasurementValue, ScopeResult},
     },
     scheme::{DraftMutation, FiniteF64, ParameterValue, decode},
 };
@@ -73,11 +76,11 @@ impl CameraDevice for FakeCamera {
 fn config(target: [f64; 3], tolerance: [f64; 3]) -> String {
     format!(
         r#"{{
-  "format_version":2,"scheme_id":"color_workflow","revision":1,"name":"Color workflow",
-  "stages":[{{"stage_id":"color","display_name":"Color stage","operator_id":"color_mean_match","enabled":true,
+  "format_version":3,"scheme_id":"color_workflow","revision":1,"name":"Color workflow",
+  "channels":[{{"channel_id":"main","display_name":"Main","stages":[{{"stage_id":"color","display_name":"Color stage","operator_id":"color_mean_match","enabled":true,
     "parameters":{{"roi":{{"x":0.25,"y":0.25,"width":0.5,"height":0.5}},
       "target":{{"h_deg":{:.6},"s":{:.6},"v":{:.6}}},
-      "tolerance":{{"h_deg":{:.6},"s":{:.6},"v":{:.6}}}}}}}],
+      "tolerance":{{"h_deg":{:.6},"s":{:.6},"v":{:.6}}}}}}}]}}],
   "decision_rule":{{"kind":"expression","expression":{{"kind":"stage_output_ref","stage_id":"color","field_id":"matched"}}}}
 }}"#,
         target[0], target[1], target[2], tolerance[0], tolerance[1], tolerance[2]
@@ -88,19 +91,17 @@ async fn enter(app: &ApplicationPort, contents: &str) -> (tempfile::TempDir, std
     let directory = support::temp_directory();
     let path = directory.path().join("color.json");
     support::write_utf8(&path, contents).unwrap();
-    let response = app
-        .client
-        .enter_edit_mode(path.clone(), "camera-0".into())
-        .await;
+    let response = app.client.enter_edit_mode(path.clone()).await;
     assert!(
         matches!(response, EnterEditModeResponse::EnteredEditMode(_)),
         "{response:?}"
     );
+    channel::open_main(app).await;
     (directory, path)
 }
 
 async fn wait_for_frame(app: &ApplicationPort) {
-    while app.latest_frame.latest().is_none() {
+    while app.latest_frame.latest(&channel::main_channel()).is_none() {
         tokio::task::yield_now().await;
     }
 }
@@ -153,7 +154,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
     assert_eq!(candidate.source_roi.x, 0.25);
 
     let original = match &app.snapshots.borrow().screen {
-        Screen::Edit(edit) => edit.draft.stages[0].parameters.clone(),
+        Screen::Edit(edit) => edit.draft.channels[0].stages[0].parameters.clone(),
         _ => panic!("edit expected"),
     };
     let mut replacement = original.clone();
@@ -194,7 +195,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         field(&original, "roi"),
         field(
             &match &app.snapshots.borrow().screen {
-                Screen::Edit(e) => e.draft.stages[0].parameters.clone(),
+                Screen::Edit(e) => e.draft.channels[0].stages[0].parameters.clone(),
                 _ => panic!(),
             },
             "roi"
@@ -204,7 +205,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         field(&original, "tolerance"),
         field(
             &match &app.snapshots.borrow().screen {
-                Screen::Edit(e) => e.draft.stages[0].parameters.clone(),
+                Screen::Edit(e) => e.draft.channels[0].stages[0].parameters.clone(),
                 _ => panic!(),
             },
             "tolerance"
@@ -212,7 +213,9 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
     );
 
     assert!(matches!(
-        app.client.start_test_inspection().await,
+        app.client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::InspectionAccepted(_)
     ));
     wait_for_test(&mut app).await;
@@ -226,7 +229,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         else {
             panic!()
         };
-        let measured_h = output
+        let measured_h = output.channels[0]
             .measurements
             .iter()
             .find(|m| m.field_id.as_str() == "mean_h_deg")
@@ -234,9 +237,12 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         assert!(
             matches!(measured_h.value, MeasurementValue::Float64(v) if (v.get() - candidate.target_h_deg).abs() < 1e-12)
         );
-        assert_eq!(output.decision, InspectionDecision::Pass);
         assert_eq!(
-            output.measurements.len(),
+            output.scope_result,
+            ScopeResult::Workpiece(InspectionDecision::Pass)
+        );
+        assert_eq!(
+            output.channels[0].measurements.len(),
             10,
             "candidate adds no inspection measurements"
         );
@@ -251,15 +257,15 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
     ));
     let saved = decode(&std::fs::read(&path).unwrap()).unwrap();
     assert_eq!(
-        field(&saved.stages[0].parameters, "roi"),
+        field(&saved.channels[0].stages[0].parameters, "roi"),
         field(&original, "roi")
     );
     assert_eq!(
-        field(&saved.stages[0].parameters, "tolerance"),
+        field(&saved.channels[0].stages[0].parameters, "tolerance"),
         field(&original, "tolerance")
     );
     assert_ne!(
-        field(&saved.stages[0].parameters, "target"),
+        field(&saved.channels[0].stages[0].parameters, "target"),
         field(&original, "target")
     );
     assert_eq!(
@@ -267,7 +273,7 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        app.client.enter_edit_mode(path, "camera-0".into()).await,
+        app.client.enter_edit_mode(path).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {
@@ -276,8 +282,8 @@ async fn extraction_confirm_test_save_and_reload_is_one_authoritative_change() {
             panic!()
         };
         assert_eq!(
-            reloaded.draft.stages[0].parameters,
-            saved.stages[0].parameters
+            reloaded.draft.channels[0].stages[0].parameters,
+            saved.channels[0].stages[0].parameters
         );
     }
     assert_eq!(
@@ -300,7 +306,9 @@ async fn achromatic_matching_ignores_hue_but_still_rejects_value_error() {
     frames.publish([128, 128, 128]);
     wait_for_frame(&app).await;
     assert!(matches!(
-        app.client.start_test_inspection().await,
+        app.client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::InspectionAccepted(_)
     ));
     wait_for_test(&mut app).await;
@@ -314,12 +322,14 @@ async fn achromatic_matching_ignores_hue_but_still_rejects_value_error() {
         else {
             panic!()
         };
-        assert_eq!(output.decision, InspectionDecision::Pass);
+        assert_eq!(
+            output.scope_result,
+            ScopeResult::Workpiece(InspectionDecision::Pass)
+        );
     }
 
     let parameters = config([240.0, 0.0, 0.7], [1.0, 0.01, 0.01]);
-    let parsed = decode(parameters.as_bytes())
-        .unwrap()
+    let parsed = decode(parameters.as_bytes()).unwrap().channels[0]
         .stages
         .remove(0)
         .parameters;
@@ -336,7 +346,9 @@ async fn achromatic_matching_ignores_hue_but_still_rejects_value_error() {
         ModifyDraftResponse::DraftModified(1)
     );
     assert!(matches!(
-        app.client.start_test_inspection().await,
+        app.client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::InspectionAccepted(_)
     ));
     loop {
@@ -346,7 +358,7 @@ async fn achromatic_matching_ignores_hue_but_still_rejects_value_error() {
         };
         if let Some(presentation) = &edit.presentation
             && let InspectionPresentationOutcome::Completed(output) = presentation.outcome()
-            && output.decision == InspectionDecision::Fail
+            && output.scope_result == ScopeResult::Workpiece(InspectionDecision::Fail)
         {
             break;
         }

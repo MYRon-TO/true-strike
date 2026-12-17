@@ -1,3 +1,5 @@
+#[path = "support/channel.rs"]
+mod channel;
 #[allow(dead_code)]
 mod support;
 
@@ -8,9 +10,9 @@ use true_strike_application as true_strike;
 use true_strike::{
     app_controller::{
         message::{
-            EnterEditModeResponse, EnterProductionModeResponse, ModifyDraftResponse,
-            ReturnHomeResponse, SaveDraftResponse, StartProductionInspectionResponse,
-            StartTestInspectionResponse,
+            EnterEditModeResponse, EnterProductionModeResponse, InspectionScope,
+            ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
+            StartProductionInspectionResponse, StartTestInspectionResponse,
         },
         snapshot::Screen,
     },
@@ -20,8 +22,9 @@ use true_strike::{
     },
     domain::{id::StageId, time::UtcClock},
     inspection::{
-        message::InspectionKind, presentation::InspectionPresentationOutcome,
-        result::InspectionDecision,
+        message::InspectionKind,
+        presentation::InspectionPresentationOutcome,
+        result::{InspectionDecision, ScopeResult},
     },
     scheme::{DecisionRule, DraftMutation},
 };
@@ -97,15 +100,11 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
     let path = directory.path().join("application-lifecycle.json");
     support::write_utf8(
         &path,
-        include_str!("../../../tests/fixtures/config/core_documented_v2.json"),
+        include_str!("../../../tests/fixtures/config/core_documented_v3.json"),
     )
     .unwrap();
 
-    let edit_session = match application
-        .client
-        .enter_edit_mode(path.clone(), "camera-0".into())
-        .await
-    {
+    let edit_session = match application.client.enter_edit_mode(path.clone()).await {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -130,12 +129,19 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         ModifyDraftResponse::DraftModified(2)
     );
 
+    channel::open_main(&application).await;
     latch.release();
-    while application.latest_frame.latest().is_none() {
+    while application
+        .latest_frame
+        .latest(&channel::main_channel())
+        .is_none()
+    {
         tokio::task::yield_now().await;
     }
-    let StartTestInspectionResponse::InspectionAccepted(test_metadata) =
-        application.client.start_test_inspection().await
+    let StartTestInspectionResponse::InspectionAccepted(test_metadata) = application
+        .client
+        .start_test_inspection(InspectionScope::Workpiece)
+        .await
     else {
         panic!("test inspection must be accepted");
     };
@@ -155,7 +161,10 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         let InspectionPresentationOutcome::Completed(output) = presentation.outcome() else {
             panic!("completed test expected");
         };
-        assert_eq!(output.decision, InspectionDecision::Pass);
+        assert_eq!(
+            output.scope_result,
+            ScopeResult::Workpiece(InspectionDecision::Pass)
+        );
     }
 
     assert_eq!(
@@ -168,13 +177,20 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
     ));
     let production_session = match application
         .client
-        .enter_production_mode(path.clone(), "camera-0".into())
+        .enter_production_mode(path.clone(), channel::main_binding())
         .await
     {
         EnterProductionModeResponse::EnteredProductionMode(session) => session,
         response => panic!("unexpected production entry: {response:?}"),
     };
     assert_ne!(production_session, edit_session);
+    while application
+        .latest_frame
+        .latest(&channel::main_channel())
+        .is_none()
+    {
+        tokio::task::yield_now().await;
+    }
     let StartProductionInspectionResponse::InspectionAccepted(production_metadata) =
         application.client.start_production_inspection().await
     else {
@@ -196,7 +212,10 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         let InspectionPresentationOutcome::Completed(output) = presentation.outcome() else {
             panic!("completed production result expected");
         };
-        assert_eq!(output.decision, InspectionDecision::Fail);
+        assert_eq!(
+            output.scope_result,
+            ScopeResult::Workpiece(InspectionDecision::Fail)
+        );
     }
 
     assert_eq!(
@@ -204,10 +223,7 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application
-            .client
-            .enter_edit_mode(path.clone(), "camera-0".into())
-            .await,
+        application.client.enter_edit_mode(path.clone()).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     assert_eq!(
@@ -229,10 +245,7 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application
-            .client
-            .enter_edit_mode(path, "camera-0".into())
-            .await,
+        application.client.enter_edit_mode(path).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     let snapshot = application.snapshots.borrow();

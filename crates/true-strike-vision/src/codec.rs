@@ -166,7 +166,9 @@ pub fn decode(value: &EncodedShapeTemplate<'_>) -> Result<ShapeTemplate, Templat
     }
     let crc = u32::from_str_radix(crc_text, 16).map_err(|_| TemplateCodecError::InvalidCrcText)?;
     let points = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|bytes| EdgePoint {
             x: u16::from_le_bytes([bytes[0], bytes[1]]),
             y: u16::from_le_bytes([bytes[2], bytes[3]]),

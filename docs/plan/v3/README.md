@@ -33,7 +33,7 @@
 | 10 | 通道编辑、候选归属与应用投影 | 09 | 已通过 A3、A |
 | 11 | Home、多路预览与分通道结果 | CP2 | 已通过 G，M 待用户验收 |
 | 12 | 方案编辑、规则引用与两种测试入口 | 11 | 已通过 G，M 待用户验收 |
-| 13 | 正式装配回归、示例和交付说明 | 12 | 13a 实施中 |
+| 13 | 正式装配回归、示例和交付说明 | 12 | 13a 已通过，13b 实施中 |
 | 14 | 目标工控机实测记录 | CP3、现场设备及样件 | 待现场 |
 
 **并行安排。** 01 与 02 独立。01 后，03、04 可分别开展设备选择校验与单路采集工作；03 在 application 实现独立的选择校验，04 修改现有采集模块。02 和 04 沿用同一个 `CameraDeviceFactory` 物理设备接口。05 可先做方案侧分析与用例准备；实际切换 inspection 公共类型前先完成 02–04 的独立构建验证，避免上游接口变动阻塞设备侧测试。05 → 06 → 07、08 → 09 → 10、11 → 12 → 13 各自串行，尤其避免并发修改 Controller driver、GUI update 和共享 fixture。
@@ -54,9 +54,8 @@
 
 ## 接口交接
 
-- WU05–10 按产品配置、检查执行与任务、应用会话与编辑、生产装配四个范围拆分提交。
-- WU11–12 将 GUI 接入按通道读帧、`camera_status`、有序通道快照和固定帧组，更新命令、结果与候选确认接口。
-- WU13 将 bin 的 `application_workflow`、`production_workflow` 中的 `core_documented_v2.json` 引用切换到 `core_documented_v3.json`；双路示例见 `marked_part_v3.json`。
+- 单路示例为 `tests/fixtures/config/core_documented_v3.json`，双路示例为 `tests/fixtures/config/marked_part_v3.json`。
+- 现场记录采用现有 tracing。用本次设备绑定关联通道与采集汇总，以单调时钟测量 Controller 处理检查请求至提交终止结果的耗时。
 
 ## 实现取舍
 

@@ -1,3 +1,7 @@
+#[path = "support/marked.rs"]
+mod marked;
+#[path = "production_workflow/multi_camera.rs"]
+mod multi_camera;
 #[allow(dead_code)]
 mod support;
 
@@ -141,13 +145,13 @@ fn mixed_config() -> InspectionSchemeConfig {
         panic!("deterministic shape template must extract");
     };
     let mut config: InspectionSchemeConfig = decode(include_bytes!(
-        "../../../tests/fixtures/config/core_documented_v2.json"
+        "../../../tests/fixtures/config/core_documented_v3.json"
     ))
     .unwrap();
     config.scheme_id = true_strike::domain::id::SchemeId::new("mixed_plan").unwrap();
     config.name = "Mixed accepted plan".into();
-    config.stages[0].display_name = "Accepted color".into();
-    config.stages.push(StageConfig {
+    config.channels[0].stages[0].display_name = "Accepted color".into();
+    config.channels[0].stages.push(StageConfig {
         stage_id: StageId::new("shape_check").unwrap(),
         display_name: "Accepted shape".into(),
         operator_id: OperatorId::new("shape_template_match").unwrap(),
@@ -189,6 +193,8 @@ async fn wait_for_snapshot(
 
 #[tokio::test]
 async fn production_graph_completes_the_no_gui_workflow() {
+    let binding = marked::binding("main", "camera-0");
+    let main = binding.channel_id.clone();
     let gate = FrameGate::default();
     let mut application =
         start_application_with_camera_factory(Arc::new(FakeFactory(gate.clone()))).await;
@@ -204,7 +210,7 @@ async fn production_graph_completes_the_no_gui_workflow() {
                 command:
                     true_strike::app_controller::message::AppCommandKind::StartProductionInspection,
                 actual: true_strike::app_controller::state::AppMode::Home,
-                expected: true_strike::app_controller::state::AppMode::ProductionMode,
+                expected: &[true_strike::app_controller::state::AppMode::ProductionMode],
             }
         )
     );
@@ -213,23 +219,23 @@ async fn production_graph_completes_the_no_gui_workflow() {
     let config_path = directory.path().join("production.json");
     support::write_utf8(
         &config_path,
-        include_str!("../../../tests/fixtures/config/core_documented_v2.json"),
+        include_str!("../../../tests/fixtures/config/core_documented_v3.json"),
     )
     .unwrap();
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone(), "camera-0".into())
+            .enter_production_mode(config_path.clone(), vec![binding])
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
     assert_eq!(
         application.client.start_production_inspection().await,
-        StartProductionInspectionResponse::NoFrame
+        StartProductionInspectionResponse::NoFrame(main.clone())
     );
 
     gate.publish();
-    while application.latest_frame.latest().is_none() {
+    while application.latest_frame.latest(&main).is_none() {
         tokio::task::yield_now().await;
     }
     let accepted = application.client.start_production_inspection().await;
@@ -262,8 +268,8 @@ async fn production_graph_completes_the_no_gui_workflow() {
             .as_ref()
             .expect("completed presentation");
         assert_eq!(
-            presentation.frame().frame_id(),
-            presentation.metadata().frame_id()
+            presentation.frame_set().get(&main).unwrap().frame_id(),
+            presentation.metadata().frame_ids()[&main]
         );
         assert_eq!(presentation.metadata().scheme_id().as_str(), "scheme_a");
         assert_eq!(presentation.metadata().scheme_revision(), 1);
@@ -279,18 +285,21 @@ async fn production_graph_completes_the_no_gui_workflow() {
         let InspectionPresentationOutcome::Completed(output) = presentation.outcome() else {
             panic!("completed output expected");
         };
-        assert_eq!(output.stage_outputs.len(), 1);
-        assert_eq!(output.stage_outputs[0].stage_id.as_str(), "color_check");
-        assert_eq!(output.stage_outputs[0].output.fields.len(), 11);
-        assert_eq!(output.measurements.len(), 10);
+        assert_eq!(output.channels[0].stage_outputs.len(), 1);
+        assert_eq!(
+            output.channels[0].stage_outputs[0].stage_id.as_str(),
+            "color_check"
+        );
+        assert_eq!(output.channels[0].stage_outputs[0].output.fields.len(), 11);
+        assert_eq!(output.channels[0].measurements.len(), 10);
         assert!(
-            output
+            output.channels[0]
                 .measurements
                 .iter()
                 .all(|measurement| measurement.stage_id.as_str() == "color_check")
         );
         assert!(matches!(
-            output.visualization,
+            output.channels[0].visualization,
             true_strike::inspection::result::Visualization::None
         ));
     }
@@ -312,6 +321,8 @@ async fn production_graph_completes_the_no_gui_workflow() {
 
 #[tokio::test]
 async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() {
+    let binding = marked::binding("main", "camera-0");
+    let main = binding.channel_id.clone();
     let gate = FrameGate::default();
     let mut application =
         start_application_with_camera_factory(Arc::new(MixedFactory(gate.clone()))).await;
@@ -324,13 +335,13 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone(), "camera-0".into())
+            .enter_production_mode(config_path.clone(), vec![binding])
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
 
     gate.publish();
-    while application.latest_frame.latest().is_none() {
+    while application.latest_frame.latest(&main).is_none() {
         tokio::task::yield_now().await;
     }
     let StartProductionInspectionResponse::InspectionAccepted(accepted) =
@@ -340,9 +351,9 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     };
 
     let mut changed_source = accepted_config.clone();
-    changed_source.stages[0].display_name = "Changed color".into();
-    changed_source.stages[1].display_name = "Changed shape".into();
-    changed_source.stages.reverse();
+    changed_source.channels[0].stages[0].display_name = "Changed color".into();
+    changed_source.channels[0].stages[1].display_name = "Changed shape".into();
+    changed_source.channels[0].stages.reverse();
     std::fs::write(&config_path, encode(&changed_source, &registry).unwrap()).unwrap();
 
     wait_for_snapshot(&mut application.snapshots, |snapshot| {
@@ -357,7 +368,8 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     })
     .await;
 
-    while application.latest_frame.latest().unwrap().frame_id() == accepted.frame_id() {
+    while application.latest_frame.latest(&main).unwrap().frame_id() == accepted.frame_ids()[&main]
+    {
         tokio::task::yield_now().await;
     }
 
@@ -367,10 +379,13 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     };
     let presentation = production.presentation.as_ref().unwrap();
     assert_eq!(presentation.metadata(), &accepted);
-    assert_eq!(presentation.frame().frame_id(), accepted.frame_id());
+    assert_eq!(
+        presentation.frame_set().get(&main).unwrap().frame_id(),
+        accepted.frame_ids()[&main]
+    );
     assert_ne!(
-        application.latest_frame.latest().unwrap().frame_id(),
-        accepted.frame_id(),
+        application.latest_frame.latest(&main).unwrap().frame_id(),
+        accepted.frame_ids()[&main],
         "camera must have advanced Latest Frame after acceptance"
     );
     assert_eq!(
@@ -389,14 +404,14 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
         unreachable!();
     };
     assert_eq!(
-        output
+        output.channels[0]
             .stage_outputs
             .iter()
             .map(|stage| stage.stage_id.as_str())
             .collect::<Vec<_>>(),
         ["color_check", "shape_check"]
     );
-    let Visualization::Primitives(primitives) = &output.visualization else {
+    let Visualization::Primitives(primitives) = &output.channels[0].visualization else {
         panic!("shape primitives expected");
     };
     assert_eq!(primitives.len(), 4);

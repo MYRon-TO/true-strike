@@ -1,16 +1,19 @@
+#[path = "../tests/support/channel.rs"]
+mod channel;
 use super::*;
 use crate::{
     app_controller::{
         message::{
             EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
-            ExtractShapeTemplateResponse, ModifyDraftResponse, ReturnHomeResponse,
+            ExtractShapeTemplateResponse, InspectionScope, ModifyDraftResponse, ReturnHomeResponse,
             SaveDraftResponse, ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
             StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
-        snapshot::{CameraStatus, CommandStatus, Screen},
+        snapshot::{CommandStatus, Screen},
         state::ApplicationLifecycle,
     },
     camera::{
+        CameraActorProjection,
         adapter::{
             CameraDevice, CameraDeviceFactory, CameraDeviceSummary, CameraEnumerationError,
             CameraOpenError,
@@ -31,8 +34,8 @@ use std::{
 };
 
 const VALID_EMPTY: &[u8] = br#"{
-    "format_version":2,"scheme_id":"empty_production","revision":1,"name":"Empty production",
-    "stages":[],"decision_rule":{"kind":"always_pass"}
+    "format_version":3,"scheme_id":"empty_production","revision":1,"name":"Empty production",
+    "channels":[{"channel_id":"main","display_name":"Main","stages":[]}],"decision_rule":{"kind":"always_pass"}
 }"#;
 
 #[derive(Default)]
@@ -62,13 +65,15 @@ async fn app_controller_startup_with_no_devices_is_running_home_without_camera_a
         ApplicationLifecycle::Running
     );
     assert!(matches!(started.snapshots.borrow().screen, Screen::Home));
-    assert_eq!(
-        started.snapshots.borrow().camera_status,
-        CameraStatus::Starting
-    );
+    assert!(started.snapshots.borrow().camera_status.is_empty());
     assert_eq!(factory.enumerate_calls.load(Ordering::SeqCst), 0);
     assert_eq!(factory.open_calls.load(Ordering::SeqCst), 0);
-    assert!(started.latest_frame.latest().is_none());
+    assert!(
+        started
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_none()
+    );
     started.runtime.cleanup_for_test().await;
 }
 
@@ -94,10 +99,11 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
     assert!(matches!(
         application
             .client
-            .enter_edit_mode(config.path().into(), "camera-0".into())
+            .enter_edit_mode(config.path().into())
             .await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
+    channel::open_main(&application).await;
     assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
     assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
 
@@ -113,14 +119,14 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
     assert_eq!(
         application
             .client
-            .enter_edit_mode(PathBuf::from("ignored"), "camera-0".into())
+            .enter_edit_mode(PathBuf::from("ignored"))
             .await,
         EnterEditModeResponse::ShuttingDown
     );
     assert_eq!(
         application
             .client
-            .enter_production_mode(PathBuf::from("ignored"), "camera-0".into())
+            .enter_production_mode(PathBuf::from("ignored"), channel::main_binding())
             .await,
         EnterProductionModeResponse::ShuttingDown
     );
@@ -152,6 +158,7 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
             .extract_shape_template(
                 0,
                 ShapeExtractionSource::NewStage {
+                    channel_id: channel::main_channel(),
                     search_roi: crate::scheme::NormalizedRoi {
                         x: 0.0,
                         y: 0.0,
@@ -168,7 +175,10 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
         ExtractShapeTemplateResponse::ShuttingDown
     );
     assert_eq!(
-        application.client.start_test_inspection().await,
+        application
+            .client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::ShuttingDown
     );
     assert_eq!(
@@ -244,17 +254,20 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         ShutdownOrigin::Edit => assert!(matches!(
             application
                 .client
-                .enter_edit_mode(config.path().into(), "camera-0".into())
+                .enter_edit_mode(config.path().into())
                 .await,
             EnterEditModeResponse::EnteredEditMode(_)
         )),
         ShutdownOrigin::Production => assert!(matches!(
             application
                 .client
-                .enter_production_mode(config.path().into(), "camera-0".into())
+                .enter_production_mode(config.path().into(), channel::main_binding())
                 .await,
             EnterProductionModeResponse::EnteredProductionMode(_)
         )),
+    }
+    if matches!(origin, ShutdownOrigin::Edit) {
+        channel::open_main(&application).await;
     }
     if !matches!(origin, ShutdownOrigin::Home) {
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
@@ -262,7 +275,12 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::ClockRead);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Converted);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Blocking);
-        assert!(application.latest_frame.latest().is_some());
+        assert!(
+            application
+                .latest_frame
+                .latest(&channel::main_channel())
+                .is_some()
+        );
     }
     let client = application.client.clone();
     let completed = tokio::spawn(async move { client.shutdown().await });
@@ -281,7 +299,10 @@ async fn shutdown_from(origin: ShutdownOrigin) {
             .snapshots
             .wait_for(|snapshot| {
                 snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
-                    && snapshot.camera_status == CameraStatus::Stopping
+                    && matches!(
+                        snapshot.camera_status.get(&channel::main_channel()),
+                        Some(CameraActorProjection::Stopping(_))
+                    )
             })
             .await
             .expect("camera did not reach Stopping");
@@ -289,7 +310,12 @@ async fn shutdown_from(origin: ShutdownOrigin) {
             application.snapshots.borrow().screen,
             Screen::Unavailable
         ));
-        assert!(application.latest_frame.latest().is_some());
+        assert!(
+            application
+                .latest_frame
+                .latest(&channel::main_channel())
+                .is_some()
+        );
         capture.release();
     }
     assert_eq!(completed.await.unwrap(), ShutdownCompleted);
@@ -313,7 +339,12 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         assert_eq!(stages.recv().await, Some(expected));
     }
     assert!(stages.try_recv().is_err());
-    assert!(application.latest_frame.latest().is_none());
+    assert!(
+        application
+            .latest_frame
+            .latest(&channel::main_channel())
+            .is_none()
+    );
     if !matches!(origin, ShutdownOrigin::Home) {
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::Released);
         assert_eq!(receipts.recv().unwrap(), FakeReceipt::ImageAcquired);

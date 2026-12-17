@@ -47,6 +47,7 @@ pub fn run_gui(config: AppConfig) -> true_strike_gui::RunResult {
 /// Starts the production graph with an injected camera adapter for automated verification.
 ///
 /// The factory is consumed by the Camera Actor and is never exposed through the application port.
+#[cfg(any(test, feature = "test-support"))]
 pub async fn start_application_with_camera_factory(
     camera_factory: Arc<dyn CameraDeviceFactory>,
 ) -> ApplicationPort {
@@ -54,7 +55,6 @@ pub async fn start_application_with_camera_factory(
 }
 
 #[cfg(test)]
-#[allow(dead_code)]
 pub(crate) async fn start_application_with_camera_factory_and_shutdown_receipts(
     camera_factory: Arc<dyn CameraDeviceFactory>,
     stage_receipts: tokio::sync::mpsc::UnboundedSender<ShutdownStage>,

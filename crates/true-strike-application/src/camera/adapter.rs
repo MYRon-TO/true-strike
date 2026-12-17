@@ -115,7 +115,7 @@ pub(crate) fn convert_to_packed_rgb8(
         match format {
             SourcePixelFormat::Rgb8 => output.extend_from_slice(pixels),
             SourcePixelFormat::Bgr8 => {
-                for pixel in pixels.chunks_exact(3) {
+                for pixel in pixels.as_chunks::<3>().0 {
                     output.extend_from_slice(&[pixel[2], pixel[1], pixel[0]]);
                 }
             }

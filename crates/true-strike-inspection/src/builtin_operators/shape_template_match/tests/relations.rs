@@ -143,7 +143,9 @@ fn reseal_raw(value: &mut ParameterValue, raw: &[u8], count: usize) {
     *template_field_mut(value, 4) = ParameterValue::Int64(count as i64);
     *template_field_mut(value, 5) = ParameterValue::String(STANDARD.encode(raw));
     let decoded = raw
-        .chunks_exact(4)
+        .as_chunks::<4>()
+        .0
+        .iter()
         .map(|bytes| EdgePoint {
             x: u16::from_le_bytes([bytes[0], bytes[1]]),
             y: u16::from_le_bytes([bytes[2], bytes[3]]),

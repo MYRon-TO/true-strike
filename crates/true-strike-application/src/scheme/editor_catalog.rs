@@ -62,7 +62,6 @@ impl OperatorEditorCatalog {
         }
     }
 
-    #[must_use]
     pub fn entries(&self) -> impl ExactSizeIterator<Item = &OperatorEditorEntry> {
         self.entries.iter()
     }

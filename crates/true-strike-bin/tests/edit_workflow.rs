@@ -1,3 +1,5 @@
+#[path = "support/channel.rs"]
+mod channel;
 #[allow(dead_code)]
 mod support;
 
@@ -8,8 +10,8 @@ use true_strike_application as true_strike;
 use true_strike::{
     app_controller::{
         message::{
-            EnterEditModeResponse, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
-            StartTestInspectionResponse, ValidateDraftResponse,
+            EnterEditModeResponse, InspectionScope, ModifyDraftResponse, ReturnHomeResponse,
+            SaveDraftResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::Screen,
     },
@@ -19,8 +21,9 @@ use true_strike::{
     domain::id::{DecisionFieldId, OperatorId, StageId},
     domain::time::UtcClock,
     inspection::{
-        message::InspectionKind, presentation::InspectionPresentationOutcome,
-        result::InspectionDecision,
+        message::InspectionKind,
+        presentation::InspectionPresentationOutcome,
+        result::{InspectionDecision, ScopeResult},
     },
     scheme::{
         ConfigLocation, DecisionRule, DraftMutation, Expression, OperatorRegistry, StageLocation,
@@ -101,7 +104,7 @@ async fn wait_for_test_result(
         let ready = matches!(&application.snapshots.borrow().screen,
             Screen::Edit(edit) if edit.presentation.as_ref().is_some_and(|p|
                 p.metadata().inspection_kind() == InspectionKind::Test
-                && matches!(p.outcome(), InspectionPresentationOutcome::Completed(output) if output.decision == InspectionDecision::Fail)));
+                && matches!(p.outcome(), InspectionPresentationOutcome::Completed(output) if output.scope_result == ScopeResult::Workpiece(InspectionDecision::Fail))));
         if ready {
             return;
         }
@@ -119,24 +122,20 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     support::write_utf8(
         &path,
         r#"{
-  "format_version": 2,
+  "format_version": 3,
   "scheme_id": "edit_scheme",
   "revision": 1,
   "name": "Original",
-  "stages": [
+  "channels":[{"channel_id":"main","display_name":"Main","stages": [
     {"stage_id":"stage_a","display_name":"Original stage","operator_id":"color_mean_match","enabled":false,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}},
     {"stage_id":"stage_b","display_name":"Second stage","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.2,"y":0.2,"width":0.6,"height":0.6},"target":{"h_deg":60.0,"s":0.4,"v":0.4},"tolerance":{"h_deg":5.0,"s":0.1,"v":0.1}}}
-  ],
+  ]}],
   "decision_rule": {"kind": "always_pass"}
 }"#,
     )
     .unwrap();
 
-    let session = match application
-        .client
-        .enter_edit_mode(path.clone(), "camera-0".into())
-        .await
-    {
+    let session = match application.client.enter_edit_mode(path.clone()).await {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -147,12 +146,16 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         };
         assert_eq!(initial.mode_session_id, session);
         assert_eq!(initial.draft.draft_version, 0);
-        initial.draft.stages[0].parameters.clone()
+        initial.draft.channels[0].stages[0].parameters.clone()
     };
 
+    channel::open_main(&application).await;
     assert_eq!(
-        application.client.start_test_inspection().await,
-        StartTestInspectionResponse::NoFrame
+        application
+            .client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
+        StartTestInspectionResponse::NoFrame(channel::main_channel())
     );
     assert_eq!(
         application
@@ -237,11 +240,15 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     );
 
     gate.publish();
-    while application.latest_frame.latest().is_none() {
+    while application
+        .latest_frame
+        .latest(&channel::main_channel())
+        .is_none()
+    {
         tokio::task::yield_now().await;
     }
     assert!(
-        matches!(application.client.start_test_inspection().await, StartTestInspectionResponse::InspectionAccepted(metadata) if metadata.inspection_kind() == InspectionKind::Test)
+        matches!(application.client.start_test_inspection(InspectionScope::Workpiece).await, StartTestInspectionResponse::InspectionAccepted(metadata) if metadata.inspection_kind() == InspectionKind::Test)
     );
     wait_for_test_result(&mut application).await;
 
@@ -263,15 +270,18 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     assert_eq!(config.revision, 2);
     assert_eq!(config.name, "Unsaved");
     assert_eq!(
-        config
+        config.channels[0]
             .stages
             .iter()
             .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
             .collect::<Vec<_>>(),
         [("stage_b", "Second stage"), ("stage_a", "Renamed stage")]
     );
-    assert!(config.stages.iter().all(|stage| !stage.enabled));
-    assert_eq!(config.stages[1].operator_id.as_str(), "color_mean_match");
+    assert!(config.channels[0].stages.iter().all(|stage| !stage.enabled));
+    assert_eq!(
+        config.channels[0].stages[1].operator_id.as_str(),
+        "color_mean_match"
+    );
     assert_eq!(config.decision_rule, DecisionRule::AlwaysFail);
 
     for (draft_version, stage_id) in [(7, "stage_b"), (8, "stage_a")] {
@@ -291,12 +301,15 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         ValidateDraftResponse::DraftValid
     );
     assert!(matches!(
-        application.client.start_test_inspection().await,
+        application
+            .client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
         StartTestInspectionResponse::InspectionAccepted(_)
     ));
     wait_for_test_result(&mut application).await;
 
-    // Returning home cancels the unsaved empty draft. Reloading must recover the saved v2 revision,
+    // Returning home cancels the unsaved empty draft. Reloading must recover the saved revision,
     // stage order, and display names rather than the discarded edits.
     assert_eq!(
         application.client.return_home().await,
@@ -307,10 +320,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         Screen::Home
     ));
     assert!(matches!(
-        application
-            .client
-            .enter_edit_mode(path, "camera-0".into())
-            .await,
+        application.client.enter_edit_mode(path).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {
@@ -320,8 +330,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         };
         assert_eq!(reloaded.draft.revision, 2);
         assert_eq!(
-            reloaded
-                .draft
+            reloaded.draft.channels[0]
                 .stages
                 .iter()
                 .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
@@ -356,7 +365,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
     assert!(matches!(
         invalid_name,
         ModifyDraftResponse::ConfigInvalid {
-            location: ConfigLocation::Stage {
+            location: ConfigLocation::Stage {channel_index:0,
                 index: 1,
                 location: StageLocation::DisplayName,
             },
@@ -371,7 +380,7 @@ async fn formal_graph_completes_edit_validate_test_save_and_return_home() {
         };
         assert_eq!(edit.draft.draft_version, 1);
         assert_eq!(
-            edit.draft
+            edit.draft.channels[0]
                 .stages
                 .iter()
                 .map(|stage| (stage.stage_id.as_str(), stage.display_name.as_str()))
@@ -405,24 +414,20 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
     support::write_utf8(
         &path,
         r#"{
-  "format_version": 2,
+  "format_version": 3,
   "scheme_id": "typed_reference",
   "revision": 1,
   "name": "Typed reference",
-  "stages": [
+  "channels":[{"channel_id":"main","display_name":"Main","stages": [
     {"stage_id":"stage_a","display_name":"First","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.1,"y":0.1,"width":0.8,"height":0.8},"target":{"h_deg":120.0,"s":0.5,"v":0.5},"tolerance":{"h_deg":10.0,"s":0.1,"v":0.1}}},
     {"stage_id":"stage_b","display_name":"Second","operator_id":"color_mean_match","enabled":true,"parameters":{"roi":{"x":0.2,"y":0.2,"width":0.6,"height":0.6},"target":{"h_deg":60.0,"s":0.4,"v":0.4},"tolerance":{"h_deg":5.0,"s":0.1,"v":0.1}}}
-  ],
+  ]}],
   "decision_rule": {"kind":"expression","expression":{"kind":"stage_output_ref","stage_id":"stage_b","field_id":"matched"}}
 }"#,
     )
     .unwrap();
 
-    let session = match application
-        .client
-        .enter_edit_mode(path.clone(), "camera-0".into())
-        .await
-    {
+    let session = match application.client.enter_edit_mode(path.clone()).await {
         EnterEditModeResponse::EnteredEditMode(session) => session,
         response => panic!("unexpected edit entry: {response:?}"),
     };
@@ -433,7 +438,7 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
         };
         assert_eq!(edit.mode_session_id, session);
         (
-            edit.draft.stages[0].parameters.clone(),
+            edit.draft.channels[0].stages[0].parameters.clone(),
             edit.draft.decision_rule.clone(),
         )
     };
@@ -457,10 +462,13 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
             panic!("Edit expected after rename");
         };
         assert_eq!(
-            edit.draft.stages[0].stage_id,
+            edit.draft.channels[0].stages[0].stage_id,
             StageId::new("stage_a").unwrap()
         );
-        assert_eq!(edit.draft.stages[0].parameters, original_parameters);
+        assert_eq!(
+            edit.draft.channels[0].stages[0].parameters,
+            original_parameters
+        );
         assert_eq!(edit.draft.decision_rule, original_rule);
     }
     assert_eq!(
@@ -477,9 +485,12 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
     ));
 
     let saved = decode(&std::fs::read(&path).unwrap()).unwrap();
-    assert_eq!(saved.stages[0].stage_id, StageId::new("stage_a").unwrap());
-    assert_eq!(saved.stages[0].display_name, "Renamed first");
-    assert_eq!(saved.stages[0].parameters, original_parameters);
+    assert_eq!(
+        saved.channels[0].stages[0].stage_id,
+        StageId::new("stage_a").unwrap()
+    );
+    assert_eq!(saved.channels[0].stages[0].display_name, "Renamed first");
+    assert_eq!(saved.channels[0].stages[0].parameters, original_parameters);
     assert!(matches!(
         saved.decision_rule,
         DecisionRule::Expression(Expression::StageOutputRef { stage_id, field_id })
@@ -493,10 +504,7 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
         ReturnHomeResponse::ReturnedHome
     );
     assert!(matches!(
-        application
-            .client
-            .enter_edit_mode(path, "camera-0".into())
-            .await,
+        application.client.enter_edit_mode(path).await,
         EnterEditModeResponse::EnteredEditMode(_)
     ));
     {
@@ -506,10 +514,13 @@ async fn typed_reference_and_stage_identity_survive_name_save_reload_cycle() {
         };
         assert_eq!(edit.draft.revision, 2);
         assert_eq!(
-            edit.draft.stages[0].stage_id,
+            edit.draft.channels[0].stages[0].stage_id,
             StageId::new("stage_a").unwrap()
         );
-        assert_eq!(edit.draft.stages[0].display_name, "Renamed first");
+        assert_eq!(
+            edit.draft.channels[0].stages[0].display_name,
+            "Renamed first"
+        );
         assert_eq!(edit.draft.decision_rule, original_rule);
     }
     assert_eq!(
