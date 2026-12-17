@@ -142,6 +142,8 @@ AppCommand
 
 除 `Shutdown` 外，ApplicationLifecycle 不是 `Running` 时先按生命周期规则处理；进入 `ShuttingDown` 后统一返回 `ShuttingDown`，不执行命令内容。首次 `Shutdown` 异步启动唯一关机流程，重复请求附着等待同一个 `ShutdownCompleted`。
 
+`ChannelsOpened(channel_ids)` 按草稿通道顺序返回本次请求的全部通道 ID，包括复用已有会话的通道。编辑模式下，空选择成功返回空列表，现有会话保持不变。
+
 `InspectionAccepted` 中的 metadata 可用于命令结果展示和诊断，但 App Controller 不以其中的 `inspection_id` 缓存 Inspection Actor 的运行状态，也不使用它发起返回 Home 取消。
 
 `DraftVersionConflict` 表示命令依据的草稿版本已经过期，不属于配置内容错误；App Controller 不执行 mutation，也不改变草稿、`draft_version` 或快照。`DraftModified` 和 `DraftSaved` 返回的 `draft_version` 标识各自已经提交的草稿版本。
