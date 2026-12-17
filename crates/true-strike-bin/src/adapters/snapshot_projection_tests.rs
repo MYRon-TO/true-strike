@@ -8,7 +8,6 @@ use crate::{
         },
         state::{AppState, ApplicationLifecycle, EditMode, ProductionMode},
     },
-    camera::message::CameraActorProjection,
     domain::id::{ModeSessionIdGenerator, OperatorId, SchemeId, StageId},
     inspection_runtime::message::InspectionActorProjection,
     scheme::{
@@ -64,7 +63,11 @@ fn production_state_with_stages(stages: Vec<StageConfig>) -> AppState {
         scheme_id: SchemeId::new("scheme").unwrap(),
         revision: 4,
         name: "Owned scheme".into(),
-        stages,
+        channels: vec![crate::scheme::ChannelConfig {
+            channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages,
+        }],
         decision_rule: DecisionRule::AlwaysPass,
     };
     let plan = build_inspection_plan(
@@ -89,7 +92,11 @@ fn edit_state() -> AppState {
             scheme_id: SchemeId::new("draft").unwrap(),
             revision: 1,
             name: "Draft scheme".into(),
-            stages: vec![],
+            channels: vec![crate::scheme::ChannelConfig {
+                channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+                display_name: "Main".into(),
+                stages: vec![],
+            }],
             decision_rule: DecisionRule::AlwaysPass,
         },
         draft_version: 3,
@@ -101,7 +108,7 @@ fn snapshot(state: &AppState) -> crate::app_controller::snapshot::AppViewSnapsho
     compose_snapshot(
         ApplicationLifecycle::Running,
         Some(state),
-        CameraActorProjection::Capturing,
+        CameraStatus::new(),
         &InspectionActorProjection::Idle,
         CommandStatus::Idle,
         &builtin_registry(),
@@ -113,12 +120,12 @@ fn migrated_snapshot_starting_and_production_owned_fields_are_composed() {
     let starting = compose_snapshot(
         ApplicationLifecycle::Starting,
         None,
-        CameraActorProjection::Capturing,
+        CameraStatus::new(),
         &InspectionActorProjection::Idle,
         CommandStatus::Idle,
         &builtin_registry(),
     );
-    assert_eq!(starting.camera_status, CameraStatus::Starting);
+    assert_eq!(starting.camera_status, CameraStatus::new());
 
     let state = production_state_with_stages(vec![]);
     let snapshot = snapshot(&state);
@@ -130,7 +137,7 @@ fn migrated_snapshot_starting_and_production_owned_fields_are_composed() {
     assert_eq!(screen.scheme_revision, 4);
     assert_eq!(screen.scheme_name, "Owned scheme");
     assert!(screen.presentation.is_none());
-    assert!(screen.stages.is_empty());
+    assert!(screen.channels[0].stages.is_empty());
 }
 
 #[test]
@@ -140,15 +147,39 @@ fn migrated_snapshot_filters_enabled_stages_preserving_order_roi_and_ownership()
         color_stage("disabled", false, 0.2),
         color_stage("last", true, 0.3),
     ]);
+    let AppState::ProductionMode(mode) = &mut state else {
+        unreachable!()
+    };
+    mode.loaded_config
+        .channels
+        .push(crate::scheme::ChannelConfig {
+            channel_id: crate::domain::id::ChannelId::new("other").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![color_stage("second_view", true, 0.4)],
+        });
     let snapshot = snapshot(&state);
     let Screen::Production(screen) = snapshot.screen else {
         panic!("production screen expected");
     };
-    assert_eq!(screen.stages.len(), 2);
-    assert_eq!(screen.stages[0].stage_id.as_str(), "first");
-    assert_eq!(screen.stages[0].display_name, "Stage first");
+    assert_eq!(screen.channels.len(), 2);
+    assert_eq!(screen.channels[0].channel_id.as_str(), "main");
+    assert_eq!(screen.channels[1].channel_id.as_str(), "other");
     assert_eq!(
-        screen.stages[0].visualization,
+        screen.channels[1].stages[0].stage_id.as_str(),
+        "second_view"
+    );
+    assert!(matches!(
+        screen.channels[1].stages[0].visualization,
+        ProductionStageVisualization::ColorRoi(crate::domain::geometry::NormalizedRoi {
+            x: 0.4,
+            ..
+        })
+    ));
+    assert_eq!(screen.channels[0].stages.len(), 2);
+    assert_eq!(screen.channels[0].stages[0].stage_id.as_str(), "first");
+    assert_eq!(screen.channels[0].stages[0].display_name, "Stage first");
+    assert_eq!(
+        screen.channels[0].stages[0].visualization,
         ProductionStageVisualization::ColorRoi(crate::domain::geometry::NormalizedRoi {
             x: 0.1,
             y: 0.0,
@@ -156,10 +187,10 @@ fn migrated_snapshot_filters_enabled_stages_preserving_order_roi_and_ownership()
             height: 0.3,
         })
     );
-    assert!(screen.stages[0].enabled);
-    assert_eq!(screen.stages[1].stage_id.as_str(), "last");
+    assert!(screen.channels[0].stages[0].enabled);
+    assert_eq!(screen.channels[0].stages[1].stage_id.as_str(), "last");
     assert!(matches!(
-        screen.stages[1].visualization,
+        screen.channels[0].stages[1].visualization,
         ProductionStageVisualization::ColorRoi(crate::domain::geometry::NormalizedRoi {
             x: 0.3,
             ..
@@ -169,8 +200,8 @@ fn migrated_snapshot_filters_enabled_stages_preserving_order_roi_and_ownership()
     let AppState::ProductionMode(mode) = &mut state else {
         unreachable!()
     };
-    mode.loaded_config.stages.clear();
-    assert_eq!(screen.stages.len(), 2);
+    mode.loaded_config.channels[0].stages.clear();
+    assert_eq!(screen.channels[0].stages.len(), 2);
 }
 
 #[test]
@@ -179,7 +210,7 @@ fn migrated_snapshot_unknown_operator_does_not_parse_parameters_and_has_no_visua
     let AppState::ProductionMode(mode) = &mut state else {
         unreachable!()
     };
-    mode.loaded_config.stages.push(StageConfig {
+    mode.loaded_config.channels[0].stages.push(StageConfig {
         stage_id: StageId::new("other").unwrap(),
         display_name: "Other visualization".into(),
         operator_id: OperatorId::new("registered_other").unwrap(),
@@ -191,9 +222,12 @@ fn migrated_snapshot_unknown_operator_does_not_parse_parameters_and_has_no_visua
     let Screen::Production(screen) = snapshot.screen else {
         panic!("production screen expected");
     };
-    assert_eq!(screen.stages[0].display_name, "Other visualization");
     assert_eq!(
-        screen.stages[0].visualization,
+        screen.channels[0].stages[0].display_name,
+        "Other visualization"
+    );
+    assert_eq!(
+        screen.channels[0].stages[0].visualization,
         ProductionStageVisualization::None
     );
 }
@@ -204,7 +238,7 @@ fn migrated_snapshot_edit_display_name_remains_owned_after_source_drop() {
     let AppState::EditMode(mode) = &mut state else {
         unreachable!()
     };
-    mode.draft_config
+    mode.draft_config.channels[0]
         .stages
         .push(color_stage("draft_stage", true, 0.1));
     let snapshot = snapshot(&state);
@@ -212,5 +246,8 @@ fn migrated_snapshot_edit_display_name_remains_owned_after_source_drop() {
     let Screen::Edit(screen) = snapshot.screen else {
         panic!("edit screen expected");
     };
-    assert_eq!(screen.draft.stages[0].display_name, "Stage draft_stage");
+    assert_eq!(
+        screen.draft.channels[0].stages[0].display_name,
+        "Stage draft_stage"
+    );
 }

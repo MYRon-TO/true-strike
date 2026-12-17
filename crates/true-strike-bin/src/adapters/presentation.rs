@@ -122,12 +122,14 @@ impl OperatorEditingAdapter for ColorProjector {
                 })
             }
             EditRequest::InsertColor {
+                channel_id,
                 operator_id,
                 stage_id,
                 display_name,
                 before_stage_id,
                 values,
             } => Ok(DraftMutation::InsertStage {
+                channel_id: channel_id.clone(),
                 before_stage_id: before_stage_id.clone(),
                 stage: StageConfig {
                     stage_id: stage_id.clone(),
@@ -137,14 +139,19 @@ impl OperatorEditingAdapter for ColorProjector {
                     parameters: color_parameters(values)?,
                 },
             }),
-            EditRequest::ConfirmColor { token } => {
+            EditRequest::ConfirmColor { token, channel_id } => {
                 let Some(AuthoringCandidate::Color(candidate)) = candidate else {
                     return Err("color candidate missing");
                 };
+                if candidate.token() != token || token.channel_id() != channel_id {
+                    return Err("color candidate source mismatch");
+                }
                 let stage_id = token.stage_id().ok_or("stage missing")?;
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .filter(|c| &c.channel_id == channel_id)
+                    .flat_map(|c| &c.stages)
                     .find(|stage| {
                         &stage.stage_id == stage_id && &stage.operator_id == token.operator_id()
                     })
@@ -234,8 +241,9 @@ impl OperatorEditingAdapter for ShapeProjector {
         match request {
             EditRequest::UpdateShape { stage_id, values } => {
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|c| &c.stages)
                     .find(|stage| &stage.stage_id == stage_id)
                     .ok_or("stage missing")?;
                 let parameters =
@@ -247,6 +255,7 @@ impl OperatorEditingAdapter for ShapeProjector {
                 })
             }
             EditRequest::ConfirmShape {
+                channel_id,
                 token,
                 stage_id,
                 display_name,
@@ -255,10 +264,18 @@ impl OperatorEditingAdapter for ShapeProjector {
                 let Some(AuthoringCandidate::Shape(candidate)) = candidate else {
                     return Err("shape candidate missing");
                 };
+                if candidate.token() != token
+                    || token.channel_id() != channel_id
+                    || token.stage_id().is_some_and(|id| id != stage_id)
+                {
+                    return Err("shape candidate source mismatch");
+                }
                 if let Some(source_stage_id) = token.stage_id() {
                     let stage = config
-                        .stages
+                        .channels
                         .iter()
+                        .filter(|c| &c.channel_id == channel_id)
+                        .flat_map(|c| &c.stages)
                         .find(|stage| {
                             &stage.stage_id == source_stage_id
                                 && &stage.operator_id == token.operator_id()
@@ -291,6 +308,7 @@ impl OperatorEditingAdapter for ShapeProjector {
                     )
                     .map_err(|_| "invalid shape parameters")?;
                     Ok(DraftMutation::InsertStage {
+                        channel_id: channel_id.clone(),
                         before_stage_id: None,
                         stage: StageConfig {
                             stage_id: stage_id.clone(),

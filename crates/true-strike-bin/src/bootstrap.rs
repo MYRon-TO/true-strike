@@ -11,7 +11,7 @@ use crate::{
         id::FrameIdGenerator,
         time::{SystemTimeDriver, SystemUtcClock},
     },
-    frame_store::latest_frame_store_with_shutdown,
+    frame_store::ChannelFrameStore,
     inspection_runtime::actor::spawn as spawn_inspection,
     scheme::{OperatorEditorCatalog, OperatorRegistry, SchemeManager},
 };
@@ -77,7 +77,8 @@ async fn start_application_with_config(
     let presentation_registry = Arc::new(crate::adapters::presentation::builtin_registry());
     let plan_builder = Arc::new(InspectionPlanBuilder::new(Arc::clone(&registry)));
     let scheme_manager = SchemeManager::new(plan_builder);
-    let (writer, latest_frame, store_shutdown) = latest_frame_store_with_shutdown();
+    let store = ChannelFrameStore::default();
+    let latest_frame = store.reader();
 
     let time = Arc::new(SystemTimeDriver::new());
     let inspection = spawn_inspection(
@@ -92,8 +93,6 @@ async fn start_application_with_config(
 
     let camera = CameraSessionDependencies::new(
         camera_factory,
-        writer,
-        store_shutdown.clone(),
         Arc::new(SystemUtcClock),
         Arc::new(FrameIdGenerator::new()),
     );
@@ -102,7 +101,7 @@ async fn start_application_with_config(
     let mut controller = spawn_app_controller(
         camera,
         scheme_manager,
-        latest_frame.clone(),
+        store,
         inspection_handle.client,
         Arc::new(crate::adapters::authoring::BuiltinAuthoringAdapter),
         presentation_registry,
@@ -113,7 +112,6 @@ async fn start_application_with_config(
                 inspection_client,
                 inspection_handle.driver,
                 inspection_worker,
-                store_shutdown,
                 config,
             );
             #[cfg(test)]

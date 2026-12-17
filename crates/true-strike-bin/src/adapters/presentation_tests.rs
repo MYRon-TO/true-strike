@@ -43,16 +43,20 @@ fn config() -> InspectionSchemeConfig {
         revision: 1,
         name: "Draft".into(),
         decision_rule: DecisionRule::AlwaysPass,
-        stages: vec![StageConfig {
-            stage_id: StageId::new("shape").unwrap(),
-            display_name: "Original".into(),
-            operator_id: shape_template_match::descriptor().config.operator_id,
-            enabled: false,
-            parameters: shape_template_match::authoring::build_new_parameters(
-                template(0),
-                shape_values(values()),
-            )
-            .unwrap(),
+        channels: vec![crate::scheme::ChannelConfig {
+            channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
+            display_name: "Main".into(),
+            stages: vec![StageConfig {
+                stage_id: StageId::new("shape").unwrap(),
+                display_name: "Original".into(),
+                operator_id: shape_template_match::descriptor().config.operator_id,
+                enabled: false,
+                parameters: shape_template_match::authoring::build_new_parameters(
+                    template(0),
+                    shape_values(values()),
+                )
+                .unwrap(),
+            }],
         }],
     }
 }
@@ -66,6 +70,7 @@ fn candidate(stage_id: Option<StageId>) -> ShapeTemplateCandidate {
         AuthoringToken::new(
             ModeSessionIdGenerator::new().next(),
             4,
+            crate::domain::id::ChannelId::new("main").unwrap(),
             frame.frame_id(),
             shape_template_match::descriptor().config.operator_id,
             stage_id,
@@ -104,7 +109,7 @@ fn ordinary_shape_edit_preserves_template_and_projects_typed_values() {
     let mut changed = values();
     changed.maximum_rotation_deg = 7.0;
     let request = EditRequest::UpdateShape {
-        stage_id: config.stages[0].stage_id.clone(),
+        stage_id: config.channels[0].stages[0].stage_id.clone(),
         values: changed,
     };
     let DraftMutation::ReplaceStageParameters { parameters, .. } =
@@ -115,7 +120,7 @@ fn ordinary_shape_edit_preserves_template_and_projects_typed_values() {
     let parsed = shape_template_match::authoring::parse_authoring_parameters(&parameters).unwrap();
     assert_eq!(parsed.template, template(0));
     assert_eq!(parsed.match_parameters.maximum_rotation_deg, 7.0);
-    let mut stage = config.stages[0].clone();
+    let mut stage = config.channels[0].stages[0].clone();
     stage.parameters = parameters;
     let EditorValues::Shape(projected, summary) = builtin_registry().editor_values(&stage) else {
         panic!();
@@ -127,12 +132,13 @@ fn ordinary_shape_edit_preserves_template_and_projects_typed_values() {
 #[test]
 fn existing_shape_confirmation_is_one_replacement_preserving_six_match_values() {
     let config = config();
-    let candidate = candidate(Some(config.stages[0].stage_id.clone()));
+    let candidate = candidate(Some(config.channels[0].stages[0].stage_id.clone()));
     let mut local = values();
     local.maximum_rotation_deg = 7.0;
     let request = EditRequest::ConfirmShape {
+        channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
         token: candidate.token().clone(),
-        stage_id: config.stages[0].stage_id.clone(),
+        stage_id: config.channels[0].stages[0].stage_id.clone(),
         display_name: "ignored".into(),
         values: local,
     };
@@ -147,14 +153,14 @@ fn existing_shape_confirmation_is_one_replacement_preserving_six_match_values() 
         panic!();
     };
     let parsed = shape_template_match::authoring::parse_authoring_parameters(&parameters).unwrap();
-    assert_eq!(stage_id, config.stages[0].stage_id);
+    assert_eq!(stage_id, config.channels[0].stages[0].stage_id);
     assert_eq!(parsed.template, template(1));
     assert_eq!(
         parsed.match_parameters,
         shape_values(values()).match_parameters
     );
-    assert_eq!(config.stages[0].display_name, "Original");
-    assert!(!config.stages[0].enabled);
+    assert_eq!(config.channels[0].stages[0].display_name, "Original");
+    assert!(!config.channels[0].stages[0].enabled);
 }
 
 #[test]
@@ -166,12 +172,24 @@ fn new_shape_confirmation_pins_roi_and_thresholds_and_builds_one_insert() {
     let mut local = values();
     local.maximum_rotation_deg = 7.0;
     let request = |values| EditRequest::ConfirmShape {
+        channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
         token: candidate.token().clone(),
         stage_id: stage_id.clone(),
         display_name: "New".into(),
         values,
     };
+    let mut wrong_channel = request(local);
+    let EditRequest::ConfirmShape { channel_id, .. } = &mut wrong_channel else {
+        unreachable!()
+    };
+    *channel_id = crate::domain::id::ChannelId::new("other").unwrap();
+    assert!(
+        builtin_registry()
+            .edit(&config, &wrong_channel, Some(&stored))
+            .is_err()
+    );
     let DraftMutation::InsertStage {
+        channel_id,
         stage,
         before_stage_id,
     } = builtin_registry()
@@ -180,6 +198,7 @@ fn new_shape_confirmation_pins_roi_and_thresholds_and_builds_one_insert() {
     else {
         panic!();
     };
+    assert_eq!(channel_id.as_str(), "main");
     assert!(before_stage_id.is_none());
     assert_eq!(stage.stage_id, stage_id);
     assert!(stage.enabled);

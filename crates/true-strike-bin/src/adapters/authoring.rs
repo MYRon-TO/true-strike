@@ -25,11 +25,12 @@ impl AuthoringService for BuiltinAuthoringAdapter {
         let expected_operator_id =
             OperatorId::new(color_mean_match::OPERATOR_ID).expect("static operator id");
         let (stage_id, existing_stage_id, roi) = match source {
-            ColorExtractionSource::NewStage { stage_id, roi } => (stage_id.clone(), None, *roi),
+            ColorExtractionSource::NewStage { stage_id, roi, .. } => (stage_id.clone(), None, *roi),
             ColorExtractionSource::ExistingStage { stage_id } => {
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|c| &c.stages)
                     .find(|stage| stage.stage_id == *stage_id)
                     .expect("driver checked stage existence");
                 if stage.operator_id.as_str() != color_mean_match::OPERATOR_ID {
@@ -71,6 +72,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
                 AuthoringToken::new(
                     context.mode_session_id,
                     context.draft_version,
+                    context.channel_id,
                     context.frame.frame_id(),
                     OperatorId::new(color_mean_match::OPERATOR_ID).expect("static operator id"),
                     Some(prepared.stage_id),
@@ -103,6 +105,7 @@ impl AuthoringService for BuiltinAuthoringAdapter {
             ShapeExtractionSource::NewStage {
                 search_roi,
                 preprocessing,
+                ..
             } => (None, *search_roi, *preprocessing),
             ShapeExtractionSource::ExistingStage {
                 stage_id,
@@ -110,8 +113,9 @@ impl AuthoringService for BuiltinAuthoringAdapter {
                 preprocessing,
             } => {
                 let stage = config
-                    .stages
+                    .channels
                     .iter()
+                    .flat_map(|c| &c.stages)
                     .find(|stage| stage.stage_id == *stage_id)
                     .expect("driver checked stage existence");
                 if stage.operator_id.as_str() != shape_template_match::OPERATOR_ID {
@@ -195,6 +199,7 @@ pub(crate) fn map_shape(
                 AuthoringToken::new(
                     context.mode_session_id,
                     context.draft_version,
+                    context.channel_id,
                     context.frame.frame_id(),
                     OperatorId::new(shape_template_match::OPERATOR_ID).expect("static operator id"),
                     prepared.source_stage_id,
@@ -418,6 +423,7 @@ mod tests {
         let candidate = BuiltinAuthoringAdapter
             .extract_color(
                 AuthoringContext {
+                    channel_id: crate::domain::id::ChannelId::new("main").unwrap(),
                     mode_session_id: ModeSessionIdGenerator::new().next(),
                     draft_version: 3,
                     frame: frame.clone(),
@@ -436,6 +442,7 @@ mod tests {
             )
             .unwrap();
 
+        assert_eq!(candidate.channel_id().as_str(), "main");
         assert_eq!(candidate.token().frame_id(), frame_id);
         assert_eq!(candidate.mean_r, 64.0 / 255.0);
         assert_eq!(candidate.mean_g, 64.0 / 255.0);
