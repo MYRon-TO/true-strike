@@ -129,6 +129,30 @@ fn opening_failure_retains_path_devices_and_selection_and_late_results_are_ignor
 }
 
 #[test]
+fn changed_production_channels_require_a_new_query_but_duplicate_devices_can_be_corrected() {
+    use crate::app_controller::binding::{BindingInvalid, BindingInvalidReason::*};
+    for reason in [MissingChannel, UnknownChannel, DuplicateDevice] {
+        let mut shell = home(HomeRequest::Production);
+        let channel_id = ChannelId::new("left").unwrap();
+        shell.devices.available.push(device("a"));
+        shell
+            .devices
+            .selected
+            .insert(channel_id.clone(), "a".into());
+        let response =
+            EnterProductionModeResponse::BindingInvalid(BindingInvalid { channel_id, reason });
+        assert_eq!(update(&mut shell, Message::Entered(0, response)).units(), 0);
+        let stale = reason != DuplicateDevice;
+        assert_eq!(shell.home_channels.is_empty(), stale);
+        assert_eq!(shell.devices.available.is_empty(), stale);
+        assert_eq!(shell.devices.selected.is_empty(), stale);
+        assert_eq!(shell.notice.unwrap().contains("重新查询生产通道"), stale);
+        assert_eq!(shell.candidate_path, Some("scheme.json".into()));
+        assert!(!shell.command_in_flight);
+    }
+}
+
+#[test]
 fn successful_entry_and_return_home_clear_devices_and_require_reselection() {
     let mut shell = home(HomeRequest::Production);
     shell.devices.available.push(device("a"));

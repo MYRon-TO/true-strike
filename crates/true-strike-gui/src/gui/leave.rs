@@ -15,10 +15,11 @@ pub enum LeaveState {
 }
 
 pub fn request(shell: &mut Shell, intent: LeaveIntent) -> Task<Message> {
-    if shell.leave_state.is_some() || shell.modify_observation.is_some() {
+    if shell.leave_state.is_some() {
         return Task::none();
     }
-    if shell.command_in_flight && shell.unsaved_changes {
+    if shell.modify_observation.is_some() || (shell.command_in_flight && shell.unsaved_changes) {
+        shell.notice = Some("操作尚未完成，请等待完成后重试。".into());
         return Task::none();
     }
     if shell.unsaved_changes
@@ -31,6 +32,7 @@ pub fn request(shell: &mut Shell, intent: LeaveIntent) -> Task<Message> {
         )
     {
         shell.leave_state = Some(LeaveState::Confirming(intent));
+        shell.leave_save_error = None;
         shell.notice = None;
         shell.roi_selection.cancel();
         Task::none()
@@ -47,6 +49,7 @@ pub fn save_and_continue(shell: &mut Shell) -> Task<Message> {
         return Task::none();
     };
     shell.leave_state = Some(LeaveState::Saving(intent));
+    shell.leave_save_error = None;
     shell.command_in_flight = true;
     let client = runtime.client.clone();
     Task::perform(async move { client.save_draft().await }, Message::Saved)
@@ -57,12 +60,14 @@ pub fn discard_and_continue(shell: &mut Shell) -> Task<Message> {
         return Task::none();
     };
     shell.unsaved_changes = false;
+    shell.leave_save_error = None;
     commit(shell, intent)
 }
 
 pub fn cancel(shell: &mut Shell) {
     if matches!(shell.leave_state, Some(LeaveState::Confirming(_))) {
         shell.leave_state = None;
+        shell.leave_save_error = None;
     }
 }
 
@@ -109,6 +114,50 @@ pub fn commit(shell: &mut Shell, intent: LeaveIntent) -> Task<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_leave_prompts_for_retry_without_queuing_or_starting_shutdown() {
+        for message in [Message::Exit, Message::WindowClose, Message::ReturnHome] {
+            for modifying in [true, false] {
+                let mut shell = Shell {
+                    modify_observation: modifying.then(ModifyObservation::start),
+                    command_in_flight: true,
+                    unsaved_changes: !modifying,
+                    ..Shell::default()
+                };
+                assert_eq!(update(&mut shell, message.clone()).units(), 0);
+                assert!(shell.notice.as_deref().unwrap().contains("重试"));
+                assert!(shell.leave_state.is_none());
+                assert!(shell.command_in_flight);
+                assert_eq!(shell.modify_observation.is_some(), modifying);
+                assert_eq!(shell.unsaved_changes, !modifying);
+                assert_eq!(shell.shutdown, Shell::default().shutdown);
+            }
+        }
+    }
+
+    #[test]
+    fn failed_leave_save_outlives_toasts_and_is_cleared_on_cancel() {
+        let mut shell = Shell {
+            leave_state: Some(LeaveState::Saving(LeaveIntent::Shutdown)),
+            command_in_flight: true,
+            unsaved_changes: true,
+            notice: Some("旧提示".into()),
+            ..Shell::default()
+        };
+        let response = SaveDraftResponse::ShuttingDown;
+        let error = texts::save_response_text(&response);
+        assert_eq!(update(&mut shell, Message::Saved(response)).units(), 0);
+        shell.reconcile_notice(None, Instant::now() + TOAST_DURATION);
+        assert_eq!(shell.leave_save_error.as_ref(), Some(&error));
+        assert_eq!(
+            shell.leave_state,
+            Some(LeaveState::Confirming(LeaveIntent::Shutdown))
+        );
+        cancel(&mut shell);
+        assert!(shell.leave_save_error.is_none());
+        assert!(shell.unsaved_changes);
+    }
 
     #[test]
     fn cancel_only_closes_confirmation() {

@@ -128,6 +128,9 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
         Message::Saved(response) => {
             shell.notice = Some(save_response_text(&response));
             let continuation = leave::observe_save(shell, &response);
+            if matches!(shell.leave_state, Some(LeaveState::Confirming(_))) {
+                shell.leave_save_error = shell.notice.clone();
+            }
             let _ = refresh::latest_values(shell);
             if let SaveDraftResponse::ConfigInvalid { location, .. } = &response {
                 focus_error(shell, location);

@@ -171,9 +171,23 @@ pub(super) fn test_response_text(response: &StartTestInspectionResponse) -> Stri
     }
 }
 
+pub(super) fn production_channels_changed(response: &EnterProductionModeResponse) -> bool {
+    use crate::app_controller::binding::BindingInvalidReason::{MissingChannel, UnknownChannel};
+    matches!(response, EnterProductionModeResponse::BindingInvalid(error)
+        if matches!(error.reason, MissingChannel | UnknownChannel))
+}
+
 pub(super) fn enter_response_text(response: &EnterProductionModeResponse) -> String {
     match response {
         EnterProductionModeResponse::EnteredProductionMode(_) => "已进入生产模式".into(),
+        EnterProductionModeResponse::BindingInvalid(error)
+            if production_channels_changed(response) =>
+        {
+            format!(
+                "方案通道已变化（{}），请重新查询生产通道并选择摄像头",
+                error.channel_id.as_str()
+            )
+        }
         EnterProductionModeResponse::ShuttingDown => shutting_down_text(),
         EnterProductionModeResponse::InvalidMode(_) => {
             "当前模式无法进入生产模式，请返回主页后重试".into()

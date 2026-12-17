@@ -325,6 +325,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             ) {
                 clear_home_camera(shell);
             } else {
+                if texts::production_channels_changed(&response) {
+                    clear_home_camera(shell);
+                }
                 shell.notice = Some(enter_response_text(&response));
             }
             refresh::latest_values(shell)

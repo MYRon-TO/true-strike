@@ -15,7 +15,7 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         return centered_message("True Strike", "正在启动…");
     };
     if let Some(state) = shell.leave_state {
-        return leave_confirmation_view(state, shell.notice.as_deref());
+        return leave_confirmation_view(state, shell.leave_save_error.as_deref());
     }
 
     let header = container(
@@ -343,12 +343,15 @@ pub(super) fn production_stage_label(
     )
 }
 
-fn leave_confirmation_view<'a>(state: LeaveState, notice: Option<&'a str>) -> Element<'a, Message> {
+fn leave_confirmation_view<'a>(
+    state: LeaveState,
+    save_error: Option<&'a str>,
+) -> Element<'a, Message> {
     let content = match state {
         LeaveState::Confirming(_) => column![
             style::page_title("存在未保存修改"),
             style::body("请选择如何处理已提交但尚未保存的草稿修改。"),
-            style::muted(notice.unwrap_or("")),
+            style::error(save_error.unwrap_or("")),
             row![
                 style::primary_action("保存并继续", Some(Message::LeaveSave)),
                 style::action("放弃修改并继续", Some(Message::LeaveDiscard)),
