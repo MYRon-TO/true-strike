@@ -223,6 +223,7 @@ mod tests {
     #[test]
     fn dispatch_without_injected_catalog_is_inert_and_preserves_form_defaults() {
         let mut color = Shell {
+            edit_channel: Some(ChannelId::new("main").unwrap()),
             selected_new_operator: Some(operator_id("color_mean_match")),
             ..Shell::default()
         };
@@ -238,6 +239,7 @@ mod tests {
         assert!(color.modify_observation.is_none());
 
         let mut unknown = Shell {
+            edit_channel: Some(ChannelId::new("main").unwrap()),
             selected_new_operator: Some(operator_id("future_operator")),
             ..Shell::default()
         };
