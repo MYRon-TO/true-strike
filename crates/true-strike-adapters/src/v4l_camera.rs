@@ -23,7 +23,7 @@ use true_strike_domain::time::UtcClock;
 
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 720;
-const FRAME_RATE: u32 = 10;
+const FRAME_RATE: u32 = 15;
 const BUFFER_COUNT: u32 = 4;
 const MAX_LOGGED_DEVICES: usize = 16;
 fn mjpeg() -> FourCC {
@@ -333,10 +333,10 @@ mod tests {
                 Err(CameraOpenError::UnsupportedMode)
             );
         }
-        for (n, d) in [(1, 10), (100, 1000)] {
+        for (n, d) in [(1, 15), (100, 1500)] {
             assert_eq!(verify_interval(Fraction::new(n, d)), Ok(()));
         }
-        for (n, d) in [(0, 0), (1, 0), (1, 30), (100, 1001), (u32::MAX, 1)] {
+        for (n, d) in [(0, 0), (1, 0), (1, 10), (1, 30), (100, 1501), (u32::MAX, 1)] {
             assert_eq!(
                 verify_interval(Fraction::new(n, d)),
                 Err(CameraOpenError::UnsupportedMode)

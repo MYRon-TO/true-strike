@@ -593,7 +593,7 @@ StopCamera -> CameraStopped
 
 - App Controller 为每个待打开的通道创建新的 Camera Actor，并在独立阻塞执行环境按用户所选 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
 - `NotStarted` 收到 `OpenCamera(device_id)` 后临时取得后端资源；成功启动采集循环、提交 `Capturing` 后返回 `CameraCapturing`，不等待首帧。
-- 后端必须设置并核验 MJPG、1280 × 720 和设备端 10 帧/秒。实际协商结果不符时返回 `UnsupportedMode`。
+- 后端必须设置并核验 MJPG、1280 × 720 和设备端 15 帧/秒。实际协商结果不符时返回 `UnsupportedMode`。
 - 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将错误关联到对应通道，生产进入失败保持 Home，编辑增开失败保留原会话。底层 diagnostic 只写 tracing，不进入响应分类。
 - 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
 - 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。

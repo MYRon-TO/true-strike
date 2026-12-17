@@ -114,7 +114,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err(format!("failed to open {}: {response:?}", options.device).into());
     }
     println!(
-        "verified {}: MJPG 1280x720 @ 10 fps (device)",
+        "verified {}: MJPG 1280x720 @ 15 fps (device)",
         options.device
     );
     assert_eq!(*projection.borrow(), CameraActorProjection::Capturing);

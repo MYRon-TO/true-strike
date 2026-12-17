@@ -117,7 +117,7 @@
 
 由现场人员从终端启动程序，保存标准输出和错误输出；例如在源码开发环境运行 `cargo run -p true-strike-bin >现场.log 2>&1`，每次更换文件名。各组合分别记录构建版本、CPU、USB 控制器和集线器接线、相机型号、本次通道与节点映射、方案修订号、光照和样件预期。保留日志和结果截图。
 
-+ *采集*：从单路到所需组合逐组试。按同一进程的 `opening`、`channel`、`device` 查找 `V4L stream started`，核实 MJPG、1280 × 720、帧间隔 `interval_num / interval_den` 等效 1/10 秒。`capture progress` 在持续出帧时约每 10 秒报告累计成功帧数 `frames` 和观察毫秒 `elapsed_ms`；`capture stopped` 给出最终累计值和停止原因。
++ *采集*：从单路到所需组合逐组试。按同一进程的 `opening`、`channel`、`device` 查找 `V4L stream started`，核实 MJPG、1280 × 720、帧间隔 `interval_num / interval_den` 等效 1/15 秒。`capture progress` 在持续出帧时约每 10 秒报告累计成功帧数 `frames` 和观察毫秒 `elapsed_ms`；`capture stopped` 给出最终累计值和停止原因。
 + *帧率*：在所有通道稳定采集的共同时间段内，等每路至少有两条汇总后再统计。按日志时间选每路最接近起止点的两条汇总，注明实际起止与偏差。记录不足时延长观察或重新测量。帧率 = 成功帧数差 × 1000 ÷ 观察毫秒差。不能跨次打开相减，也不能用全局帧号差或屏幕刷新次数代替。
 + *换件与恢复*：交替放置合格和不合格样品，记录检查编号、各路固定帧号、颜色与轮廓结果、预期和实际、换件数和错件数。记录启动失败、断流原因与恢复步骤，验证返回主页或退出后能重新打开。换 USB 接口后重新枚举，核实未沿用旧选择。
 + *耗时*：按 `controller inspection` 的 `session_id`、`inspection_id` 对应本次会话和结果编号。`elapsed_us` 为单调时钟微秒，从控制器开始处理请求到发布结果，不含界面绘制。按编辑测试或生产（`kind`）、本通道或整件（`scope`）和结果（`outcome`）分组，分别报告样本数、中位数和最大值。`success` 包括正常判为不合格，`failed` 表示执行失败。超时 `timeout` 计至收到通知，取消 `cancelled` 计至返回主页或进入关机状态，拒绝 `rejected` 计至决定拒绝且没有新检查编号；三者单列。未测组合标为未验证。

@@ -92,7 +92,7 @@ cargo run -p true-strike-bin
 
 按 [R、M、H 清单](docs/plan/v3/acceptance.md)分开记录离线回归、界面操作和实机验证。可从终端运行 `cargo run -p true-strike-bin >现场.log 2>&1`（每次换文件名），保留默认 INFO 日志及结果截图。每组注明构建、CPU、USB 控制器/集线器接线、相机型号、通道与节点映射、方案修订号、样件预期和光照。
 
-- **采集**：从单路到实际组合逐组启动。按本次进程的 `capture` 中 `opening`、`channel`、`device` 关联 `V4L stream started`（MJPG、1280 × 720、`interval_num / interval_den` 等效 1/10 秒）、`capture progress` 和 `capture stopped`。只统计成功采集，不是显示帧数。每路成功帧到达时约每 10 秒报一次累计 `frames`、`elapsed_ms`，停止时另报总数和 `reason`。在全部通道稳定采集的共同时间段内，等每路至少有两条汇总后再统计。按日志时间选取各路最接近起止点的两条记录，注明实际窗口与偏差。同一次打开内 fps = `1000 × Δframes / Δelapsed_ms`。记录不足时延长观察或重新测量。记录打开失败、断流、恢复及重新打开结果。
+- **采集**：从单路到实际组合逐组启动。按本次进程的 `capture` 中 `opening`、`channel`、`device` 关联 `V4L stream started`（MJPG、1280 × 720、`interval_num / interval_den` 等效 1/15 秒）、`capture progress` 和 `capture stopped`。只统计成功采集，不是显示帧数。每路成功帧到达时约每 10 秒报一次累计 `frames`、`elapsed_ms`，停止时另报总数和 `reason`。在全部通道稳定采集的共同时间段内，等每路至少有两条汇总后再统计。按日志时间选取各路最接近起止点的两条记录，注明实际窗口与偏差。同一次打开内 fps = `1000 × Δframes / Δelapsed_ms`。记录不足时延长观察或重新测量。记录打开失败、断流、恢复及重新打开结果。
 - **检查**：交替换件，对照“上一次结果”编号、固定帧、阶段输出和预期统计错件。`controller inspection` 按进程、`session_id`、`inspection_id` 对应；`elapsed_us` 用单调时钟从 Controller 取出请求开始处理到发布结果，含编辑建计划和取图，不含此前排队及界面绘制。按 `kind`（Test / Production）、`scope`（Channel / Workpiece）和 `outcome` 分组统计样本数、中位数和最大值。`success` 包括正常判为不合格；`failed` 为执行失败。`timeout` 计至收到超时事件，`cancelled` 计至返回主页或关机状态提交，`rejected` 计至决定拒绝并记录原因，无新检查 ID（忙时也不借用在途 ID）。后三类单列，不混入完成耗时。未测组合标注未验证。
 
 ## 工具
