@@ -5,5 +5,7 @@ tmp
 AGENTS.md
 /.pi
 /result
+/docs/plan/
+/docs/plan/**
 
 __pycache__
