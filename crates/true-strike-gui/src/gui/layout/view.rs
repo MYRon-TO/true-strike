@@ -1,16 +1,16 @@
 use iced::{
     Center, Element, Fill,
-    widget::{Row, column, container, opaque, responsive, row, scrollable, stack},
+    widget::{Row, column, container, responsive, row, scrollable, stack},
 };
 
 use super::{
-    MIN,
     Message::{self, *},
     ORDER,
     Panel::{self, *},
-    RAIL, State,
+    State,
     Visibility::*,
     divider::Divider,
+    shield::shield,
 };
 use crate::gui::style::{
     self,
@@ -29,14 +29,19 @@ impl Panel {
     }
 }
 
-fn action<'a>(label: &str, msg: Message) -> Element<'a, Message> {
-    controls::action_button(label, Action::Secondary)
-        .padding([FIELD, GROUP])
-        .on_press(msg)
-        .into()
-}
-
 impl State {
+    fn action<'a>(&self, label: &str, msg: Message) -> Element<'a, Message> {
+        let padding = if self.touch {
+            controls::TOUCH_PADDING
+        } else {
+            [FIELD, GROUP]
+        };
+        controls::action_button(label, Action::Secondary)
+            .padding(padding)
+            .on_press(msg)
+            .into()
+    }
+
     pub(super) fn dispatch(&self, panel: Panel) -> Message {
         if self.overlay(panel).is_some() {
             OpenOverlay(panel)
@@ -51,7 +56,7 @@ impl State {
     pub fn dispatcher<'a>(&self, pending: impl Fn(Panel) -> bool) -> Element<'a, Message> {
         let mut entries = Row::new().spacing(GROUP);
         if self.maximized.is_some() {
-            entries = entries.push(action("恢复", Restore));
+            entries = entries.push(self.action("恢复", Restore));
         }
         for panel in ORDER {
             let visible = self.visibility(panel);
@@ -60,21 +65,29 @@ impl State {
             let suffix = if pending(panel) { " · 待处理" } else { "" };
             let label = format!("{symbol}{}{suffix}", panel.title());
             let message = self.dispatch(panel);
-            let mut entry =
-                row![controls::selectable(label, visible == Expanded).on_press(message)];
+            let mut entry = row![
+                controls::selectable(label, visible == Expanded)
+                    .padding([(self.target() - 32.0) / 2.0, 0.0])
+                    .on_press(message)
+            ];
             if panel != Observation {
                 entry = entry.push(if overlay {
-                    action("平铺", OpenBase(panel))
+                    self.action("平铺", OpenBase(panel))
                 } else {
-                    action("覆盖", OpenOverlay(panel))
+                    self.action("覆盖", OpenOverlay(panel))
                 });
             }
             entries = entries.push(entry);
         }
+        // Keep the scrollbar in the spare eight pixels, clear of button targets.
         scrollable(entries)
-            .horizontal()
+            .direction(scrollable::Direction::Horizontal(
+                scrollable::Scrollbar::new()
+                    .width(GROUP)
+                    .scroller_width(GROUP),
+            ))
             .width(Fill)
-            .height(controls::BAR_HEIGHT)
+            .height(controls::BAR_HEIGHT + self.target() - 32.0)
             .into()
     }
 
@@ -88,17 +101,26 @@ impl State {
         responsive(move |size| {
             let width = size.width;
             if let Some(panel) = self.maximized {
-                return fit(self.panel(panel, map, &body), width);
+                return self.fit(self.panel(panel, map, &body), width);
             }
             let mut base = Row::new().height(Fill);
             let mut has_base = false;
             for panel in self.base_panels() {
                 if has_base {
                     let pair = self.split_before(panel);
-                    base = base.push(Element::new(Divider { pair, width }).map(map));
+                    base = base.push(
+                        Element::new(Divider {
+                            pair,
+                            width,
+                            grip: self.target(),
+                            scrollable: width < self.minimum(),
+                        })
+                        .map(map),
+                    );
                 }
                 let content = if self.overlay(panel).is_some() {
-                    action(&format!("{} · 已覆盖", panel.title()), OpenOverlay(panel)).map(map)
+                    self.action(&format!("{} · 已覆盖", panel.title()), OpenOverlay(panel))
+                        .map(map)
                 } else {
                     self.panel(panel, map, &body)
                 };
@@ -127,7 +149,7 @@ impl State {
             let mut layers = stack![base];
             for &(panel, visibility) in &self.overlays {
                 let w = if visibility == Collapsed {
-                    RAIL
+                    self.rail()
                 } else {
                     width.min(480.0)
                 };
@@ -135,7 +157,7 @@ impl State {
                 let frame = if visibility == Collapsed {
                     frame
                 } else {
-                    fit(frame, w - 2.0)
+                    self.fit(frame, w - 2.0)
                 };
                 let overlay = container(frame)
                     .padding(1)
@@ -145,7 +167,7 @@ impl State {
                         border: iced::border::color(style::LINE_STRONG).width(1),
                         ..container::background(style::SURFACE)
                     });
-                layers = layers.push(container(opaque(overlay)).align_right(Fill));
+                layers = layers.push(container(shield(overlay, w)).align_right(Fill));
             }
             layers.into()
         })
@@ -158,7 +180,7 @@ impl State {
         map: impl Fn(Message) -> M + Copy + 'a,
         body: &impl Fn(Panel) -> Element<'a, M>,
     ) -> Element<'a, M> {
-        let close = action("关闭", Close(panel));
+        let close = self.action("关闭", Close(panel));
         let title = style::section_title(panel.title());
         if self.visibility(panel) == Collapsed {
             let expand = if self.overlay(panel).is_some() {
@@ -166,7 +188,7 @@ impl State {
             } else {
                 OpenBase(panel)
             };
-            let rail: Element<'_, Message> = column![title, action("展开", expand), close]
+            let rail: Element<'_, Message> = column![title, self.action("展开", expand), close]
                 .spacing(GROUP)
                 .align_x(Center)
                 .width(Fill)
@@ -175,11 +197,11 @@ impl State {
         }
         let mut header = row![title.width(Fill)].align_y(Center);
         header = if self.maximized.is_some() {
-            header.push(action("恢复", Restore))
+            header.push(self.action("恢复", Restore))
         } else {
             header
-                .push(action("折叠", Collapse(panel)))
-                .push(action("最大化", Maximize(panel)))
+                .push(self.action("折叠", Collapse(panel)))
+                .push(self.action("最大化", Maximize(panel)))
         };
         let header: Element<'_, Message> = header.push(close).padding(FIELD).spacing(FIELD).into();
         container(column![header.map(map), controls::separator(), body(panel)])
@@ -188,16 +210,16 @@ impl State {
             .style(|_| container::background(style::SURFACE))
             .into()
     }
-}
 
-fn fit<'a, M: 'a>(panel: Element<'a, M>, width: f32) -> Element<'a, M> {
-    if width >= MIN {
-        panel
-    } else {
-        scrollable(container(panel).width(MIN))
-            .horizontal()
-            .width(Fill)
-            .height(Fill)
-            .into()
+    fn fit<'a, M: 'a>(&self, panel: Element<'a, M>, width: f32) -> Element<'a, M> {
+        if width >= self.panel_min() {
+            panel
+        } else {
+            scrollable(container(panel).width(self.panel_min()))
+                .horizontal()
+                .width(Fill)
+                .height(Fill)
+                .into()
+        }
     }
 }

@@ -1,5 +1,6 @@
 //! Presentation only. Panel drafts and business messages belong to the caller.
 mod divider;
+mod shield;
 #[cfg(test)]
 mod tests;
 mod view;
@@ -17,7 +18,6 @@ use Panel::*;
 const ORDER: [Panel; 5] = [Feedback, Observation, Channels, Stages, Decision];
 const MIN: f32 = 256.0;
 const RAIL: f32 = 64.0;
-const GRIP: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Visibility {
@@ -52,6 +52,7 @@ pub struct State {
     // Back to front. Lifting an existing Base panel reserves its exact space.
     overlays: Vec<(Panel, Visibility)>,
     maximized: Option<Panel>,
+    touch: bool,
 }
 
 impl Default for State {
@@ -61,11 +62,30 @@ impl Default for State {
             shares: [1.0; 5],
             overlays: Vec::new(),
             maximized: None,
+            touch: false,
         }
     }
 }
 
 impl State {
+    /// Enlarge both the controls and the space allocated to them without
+    /// resetting the user's panel choices or split proportions.
+    pub fn set_touch_mode(&mut self, touch: bool) {
+        self.touch = touch;
+    }
+
+    fn target(&self) -> f32 {
+        if self.touch { 44.0 } else { 32.0 }
+    }
+
+    fn panel_min(&self) -> f32 {
+        if self.touch { 320.0 } else { MIN }
+    }
+
+    fn rail(&self) -> f32 {
+        if self.touch { 80.0 } else { RAIL }
+    }
+
     fn overlay(&self, panel: Panel) -> Option<Visibility> {
         self.overlays
             .iter()
@@ -125,12 +145,12 @@ impl State {
     fn minimum(&self) -> f32 {
         let mut widths = self.base_panels().map(|p| {
             if self.base[p as usize] == Expanded {
-                MIN
+                self.panel_min()
             } else {
-                RAIL
+                self.rail()
             }
         });
-        widths.next().unwrap_or_default() + widths.map(|w| GRIP + w).sum::<f32>()
+        widths.next().unwrap_or_default() + widths.map(|w| self.target() + w).sum::<f32>()
     }
 
     fn unit(&self, width: f32) -> f32 {
@@ -148,8 +168,8 @@ impl State {
 
     fn base_width(&self, panel: Panel, width: f32) -> f32 {
         match self.base[panel as usize] {
-            Expanded => MIN + self.shares[panel as usize] * self.unit(width),
-            Collapsed => RAIL,
+            Expanded => self.panel_min() + self.shares[panel as usize] * self.unit(width),
+            Collapsed => self.rail(),
             Hidden => 0.0,
         }
     }
@@ -173,7 +193,7 @@ impl State {
         }
         let shrinking = if delta < 0.0 { left } else { right };
         let unit = self.unit(width);
-        if self.base_width(shrinking, width) - delta.abs() <= MIN {
+        if self.base_width(shrinking, width) - delta.abs() <= self.panel_min() {
             self.base[shrinking as usize] = Collapsed;
         } else {
             self.shares[left as usize] += delta / unit;
