@@ -111,18 +111,35 @@ pub(super) fn channel_output<'a>(
     }
 }
 
-pub(super) fn presentation_view<'a>(
-    presentation: Option<&'a InspectionPresentation>,
-    shell: &'a Shell,
-) -> Element<'a, Message> {
+pub(super) fn presentation_view(shell: &Shell) -> Element<'_, Message> {
+    let screen = &shell.started.as_ref().expect("mode screen").snapshot.screen;
+    let (latest, source, draft) = match screen {
+        Screen::Edit(edit) => (
+            edit.latest_accepted.as_ref(),
+            edit.presentation_source.as_ref(),
+            Some(edit.draft.draft_content_id),
+        ),
+        Screen::Production(production) => (
+            production.latest_accepted.as_ref(),
+            production.presentation_source.as_ref(),
+            None,
+        ),
+        _ => unreachable!(),
+    };
+    let request = shell.inspection_request.as_ref();
     let mut result = column![].spacing(8);
-    if let Some(error) = &shell.request_error {
-        result = result.push(style::error(error));
+    if let Some(request) = request {
+        result = result.push(style::body(request.summary(latest)));
     }
-    let Some(presentation) = presentation else {
+    let (Some(presentation), Some(source)) = (frames::presentation(screen), source) else {
         return result.push(style::muted("最近检查：暂无")).into();
     };
     let metadata = presentation.metadata();
+    let stale = source.draft_content_id != draft;
+    let current = !stale && request.is_some_and(|r| r.owns_result(latest, metadata));
+    if stale {
+        result = result.push(style::body("草稿已变更，结果仅供参考，请重新测试"));
+    }
     let inspection = metadata.inspection_id();
     let scope = match metadata.scope() {
         InspectionScope::Workpiece => "整件".to_owned(),
@@ -130,17 +147,26 @@ pub(super) fn presentation_view<'a>(
     };
     result = result
         .push(style::body(format!(
-            "上一次结果 #{} · {} · {} · {} 修订 {}",
+            "{} #{} · {} · {} · {} 修订 {}",
+            if current {
+                "本次结果"
+            } else {
+                "上次结果"
+            },
             inspection.get(),
             inspection_kind_text(metadata.inspection_kind()),
             scope,
             metadata.scheme_id().as_str(),
             metadata.scheme_revision()
         )))
-        .push(result_banner(
-            result_tone(presentation),
-            shell.result_flash.tone().is_some(),
-        ));
+        .push(if current {
+            result_banner(
+                result_tone(presentation),
+                shell.result_flash.tone().is_some(),
+            )
+        } else {
+            style::muted(format!("上次：{}", result_tone(presentation).label())).into()
+        });
     if let InspectionPresentationOutcome::Failed(error) = presentation.outcome() {
         let (summary, code) = inspection_error_display(error);
         if let InspectionError::OperatorExecutionFailed {
@@ -164,9 +190,10 @@ pub(super) fn presentation_view<'a>(
         .as_ref()
         .filter(|image| image.inspection == inspection);
     let mut tabs = row![].spacing(4);
-    for channel in presentation.frame_set().channel_ids() {
+    for summary in &source.channels {
+        let channel = &summary.channel_id;
         tabs = tabs.push(style::choice_action(
-            channel.as_str(),
+            format!("{} ({})", summary.display_name, channel.as_str()),
             Some(Message::SelectResult(inspection, channel.clone())),
             image.is_some_and(|image| &image.channel == channel),
         ));

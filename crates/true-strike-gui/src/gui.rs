@@ -10,6 +10,7 @@ mod expression_reference_view;
 mod expression_selection;
 pub mod form;
 mod frames;
+mod inspection_request;
 mod interaction;
 mod leave;
 mod operator_editor;
@@ -151,7 +152,8 @@ struct Shell {
     previews: BTreeMap<ChannelId, frames::LivePreview>,
     production_stages: BTreeMap<ChannelId, StageId>,
     presentation: Option<frames::PinnedImage>,
-    request_error: Option<String>,
+    inspection_request: Option<inspection_request::Request>,
+    request_sequence: u64,
     stage_selection: StageSelection,
     roi_selection: RoiSelection,
     result_flash: ResultFlash,
@@ -261,7 +263,8 @@ impl Shell {
             previews: BTreeMap::new(),
             production_stages: BTreeMap::new(),
             presentation: None,
-            request_error: None,
+            inspection_request: None,
+            request_sequence: 0,
             stage_selection: StageSelection::default(),
             roi_selection: RoiSelection::default(),
             result_flash: ResultFlash::default(),
@@ -285,7 +288,7 @@ impl Shell {
         self.channel_form = Default::default();
         self.previews.clear();
         self.production_stages.clear();
-        self.request_error = None;
+        self.inspection_request = None;
         self.presentation = None;
         self.result_flash.clear();
         self.roi_selection.cancel();
@@ -366,7 +369,10 @@ enum Message {
     SelectExpressionNode(Vec<usize>),
     ReplaceExpressionNode(ExpressionNodeKind),
     AddExpressionOperand(Vec<usize>),
-    RemoveExpressionOperand { parent: Vec<usize>, index: usize },
+    RemoveExpressionOperand {
+        parent: Vec<usize>,
+        index: usize,
+    },
     SetLiteralKind(expression::LiteralKind),
     EditExpressionValue(String),
     SelectExpressionStage(StageId),
@@ -397,9 +403,12 @@ enum Message {
     SaveDraft,
     Saved(SaveDraftResponse),
     StartTestInspection(InspectionScope),
-    TestInspectionStarted(StartTestInspectionResponse),
+    TestInspectionStarted(inspection_request::RequestKey, StartTestInspectionResponse),
     StartInspection,
-    InspectionStarted(StartProductionInspectionResponse),
+    InspectionStarted(
+        inspection_request::RequestKey,
+        StartProductionInspectionResponse,
+    ),
     ReturnHome,
     ReturnedHome(ReturnHomeResponse),
     RoiPressed(iced::Point),
@@ -495,9 +504,9 @@ impl fmt::Debug for Message {
             Self::SaveDraft => "SaveDraft",
             Self::Saved(_) => "Saved",
             Self::StartTestInspection(_) => "StartTestInspection",
-            Self::TestInspectionStarted(_) => "TestInspectionStarted",
+            Self::TestInspectionStarted(..) => "TestInspectionStarted",
             Self::StartInspection => "StartInspection",
-            Self::InspectionStarted(_) => "InspectionStarted",
+            Self::InspectionStarted(..) => "InspectionStarted",
             Self::ReturnHome => "ReturnHome",
             Self::ReturnedHome(_) => "ReturnedHome",
             Self::RoiPressed(_) => "RoiPressed",

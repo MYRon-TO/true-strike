@@ -8,6 +8,7 @@ use crate::{
 
 fn snapshot(stages: Vec<crate::scheme::StageConfig>) -> DraftConfigSnapshot {
     DraftConfigSnapshot {
+        draft_content_id: Default::default(),
         editors: Default::default(),
         draft_version: 1,
         scheme_id: SchemeId::new("scheme").unwrap(),

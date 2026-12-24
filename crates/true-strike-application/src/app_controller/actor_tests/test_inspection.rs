@@ -109,15 +109,52 @@ async fn accepted_test_plan_identity_survives_later_draft_display_name_edit() {
             .await,
         ModifyDraftResponse::DraftModified(1)
     );
+    let content = || {
+        let snapshot = app.snapshots.borrow();
+        let crate::app_controller::snapshot::Screen::Edit(edit) = &snapshot.screen else {
+            panic!()
+        };
+        edit.draft.draft_content_id
+    };
+    let modified = content();
+    assert_ne!(modified, Default::default());
+    assert_eq!(
+        app.client
+            .modify_draft(
+                1,
+                DraftMutation::SetChannelDisplayName {
+                    channel_id: main_channel(),
+                    display_name: "Main".into()
+                }
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(2)
+    );
+    assert_eq!(content(), modified);
+    assert_eq!(
+        app.client
+            .modify_draft(
+                2,
+                DraftMutation::SetChannelDisplayName {
+                    channel_id: main_channel(),
+                    display_name: "Renamed".into()
+                }
+            )
+            .await,
+        ModifyDraftResponse::DraftModified(3)
+    );
+    let renamed = content();
+    assert_ne!(renamed, modified);
     writer.publish(frame(22));
     assert!(matches!(
         app.client.save_draft().await,
         SaveDraftResponse::DraftSaved {
             revision: 2,
-            draft_version: 2,
+            draft_version: 4,
             ..
         }
     ));
+    assert_eq!(content(), renamed);
     assert_eq!(accepted_plan.revision(), 1);
     assert!(Arc::ptr_eq(
         inspection.requests.lock().unwrap()[0]
@@ -145,6 +182,13 @@ async fn accepted_test_plan_identity_survives_later_draft_display_name_edit() {
                 && edit.presentation.as_ref().is_some_and(|presentation|
                     presentation.stage_identities()[0].display_name() == "Accepted name"));
         if ready {
+            let snapshot = app.snapshots.borrow();
+            let crate::app_controller::snapshot::Screen::Edit(edit) = &snapshot.screen else {
+                panic!()
+            };
+            let source = edit.presentation_source.as_ref().unwrap();
+            assert_eq!(source.channels[0].display_name, "Main");
+            assert_eq!(source.draft_content_id, Some(Default::default()));
             break;
         }
     }

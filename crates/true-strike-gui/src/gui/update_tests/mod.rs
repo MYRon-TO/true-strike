@@ -186,6 +186,7 @@ fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
     let mut values = shape_values();
     values.thresholds = crate::shape::preprocess::EdgeThresholds { low: 10, high: 20 };
     super::project_test_draft(crate::app_controller::snapshot::DraftConfigSnapshot {
+        draft_content_id: Default::default(),
         editors: Default::default(),
         draft_version: 4,
         scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),

@@ -138,24 +138,29 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             continuation.unwrap_or_else(Task::none)
         }
         Message::StartTestInspection(scope) => {
-            if !matches!(
-                shell.started.as_ref().map(|r| &r.snapshot.screen),
-                Some(Screen::Edit(_))
-            ) || matches!(&scope,InspectionScope::Channel(id) if shell.edit_channel.as_ref()!=Some(id))
+            let Some(Screen::Edit(edit)) = shell.started.as_ref().map(|r| &r.snapshot.screen)
+            else {
+                return Task::none();
+            };
+            if shell.command_in_flight
+                || shell.modify_observation.is_some()
+                || matches!(&scope,InspectionScope::Channel(id) if shell.edit_channel.as_ref()!=Some(id))
             {
                 return Task::none();
             }
+            let key = shell.begin_inspection(edit.mode_session_id, scope.clone());
             command_task(shell, move |client| async move {
-                Message::TestInspectionStarted(client.start_test_inspection(scope).await)
+                Message::TestInspectionStarted(key, client.start_test_inspection(scope).await)
             })
         }
-        Message::TestInspectionStarted(response) => {
-            shell.command_in_flight = false;
-            let text = test_response_text(&response);
-            shell.request_error =
-                (!matches!(response, StartTestInspectionResponse::InspectionAccepted(_)))
-                    .then(|| format!("申请未受理：{text}"));
-            shell.notice = Some(shell.request_error.clone().unwrap_or(text));
+        Message::TestInspectionStarted(key, response) => {
+            let result = match &response {
+                StartTestInspectionResponse::InspectionAccepted(metadata) => Ok(metadata),
+                _ => Err(test_response_text(&response)),
+            };
+            if !shell.inspection_reply(key, result) {
+                return Task::none();
+            }
             shell.edit_error = None;
             if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response {
                 focus_error(shell, location);
@@ -163,29 +168,26 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             Task::none()
         }
         Message::StartInspection => {
-            let Some(runtime) = shell.started.as_ref() else {
+            let Some(Screen::Production(production)) =
+                shell.started.as_ref().map(|r| &r.snapshot.screen)
+            else {
                 return Task::none();
             };
-            if shell.command_in_flight || !matches!(&runtime.snapshot.screen, Screen::Production(_))
-            {
+            if shell.command_in_flight || shell.modify_observation.is_some() {
                 return Task::none();
             }
-            shell.command_in_flight = true;
-            let client = runtime.client.clone();
-            Task::perform(
-                async move { client.start_production_inspection().await },
-                Message::InspectionStarted,
-            )
+            let key =
+                shell.begin_inspection(production.mode_session_id, InspectionScope::Workpiece);
+            command_task(shell, move |client| async move {
+                Message::InspectionStarted(key, client.start_production_inspection().await)
+            })
         }
-        Message::InspectionStarted(response) => {
-            shell.command_in_flight = false;
-            let text = inspection_response_text(&response);
-            shell.request_error = (!matches!(
-                response,
-                StartProductionInspectionResponse::InspectionAccepted(_)
-            ))
-            .then(|| format!("申请未受理：{text}"));
-            shell.notice = Some(shell.request_error.clone().unwrap_or(text));
+        Message::InspectionStarted(key, response) => {
+            let result = match &response {
+                StartProductionInspectionResponse::InspectionAccepted(metadata) => Ok(metadata),
+                _ => Err(inspection_response_text(&response)),
+            };
+            shell.inspection_reply(key, result);
             Task::none()
         }
         Message::ReturnHome => leave::request(shell, leave::LeaveIntent::ReturnHome),

@@ -188,6 +188,8 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         );
     app.wait_until_running().await;
     let (file, session) = enter_color(&app.client).await;
+    let presentation =
+        accept_before_extraction(&app, &writer, &inspection, session, frame(12)).await;
     let source = frame(64);
     let weak = Arc::downgrade(&source);
     let source_id = source.frame_id();
@@ -207,11 +209,8 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         std::thread::current().id()
     );
 
-    let presentation_frame = frame(12);
     events
-        .send(InspectionEvent::InspectionCompleted {
-            presentation: completed(metadata(session, &presentation_frame), presentation_frame),
-        })
+        .send(InspectionEvent::InspectionCompleted { presentation })
         .unwrap();
     loop {
         if matches!(&app.snapshots.borrow().screen,
@@ -275,7 +274,7 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
         .unwrap();
     barrier.release();
     assert_eq!(home.await.unwrap(), ReturnHomeResponse::ReturnedHome);
-    assert!(inspection.requests.lock().unwrap().is_empty());
+    assert_eq!(inspection.requests.lock().unwrap().len(), 1);
     assert_eq!(std::fs::read(file.path()).unwrap(), COLOR_STAGE);
     drop(candidate);
     assert!(weak.upgrade().is_none());

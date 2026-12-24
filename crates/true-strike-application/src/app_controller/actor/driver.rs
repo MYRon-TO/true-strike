@@ -3,6 +3,7 @@
 use super::*;
 
 use super::super::message::AppCommandKind;
+use super::super::snapshot::InspectionSource;
 use super::super::state::{EditMode, Home, ProductionMode};
 use super::sessions::prepare_production_mode;
 use super::shutdown::run_shutdown;
@@ -507,7 +508,8 @@ pub(super) async fn run_driver(
                         if let AppState::EditMode(edit) = &app_state {
                             let mode_session_id = edit.mode_session_id;
                             let config = edit.draft_config.clone();
-                            pending_command = Some(PendingCommand::Test { command_seq, respond, mode_session_id, timer });
+                            let source = InspectionSource::capture(&config, &scope, Some(edit.draft_content_id));
+                            pending_command = Some(PendingCommand::Test { source, command_seq, respond, mode_session_id, timer });
                             let manager = scheme_manager.clone();
                             scheme_task = Some(tokio::spawn(async move {
                                 InternalMessage::TestPlanBuilt { command_seq, result: manager.build_test_plan(config, scope).await }
@@ -519,14 +521,18 @@ pub(super) async fn run_driver(
                         }
                     }
                     Command::StartProductionInspection(respond) => {
-                        let result = if let AppState::ProductionMode(production) = &app_state {
+                        let result = if let AppState::ProductionMode(production) = &mut app_state {
                             let mode_session_id = production.mode_session_id;
                             let plan = InspectionTaskPlan::Workpiece(Arc::clone(&production.production_plan));
                             match prepare_inspection(&sessions, &status, mode_session_id, InspectionKind::Production, plan) {
                                 Err(PinError::Unavailable(error)) => StartProductionInspectionResponse::CameraUnavailable(error),
                                 Err(PinError::NoFrame(id)) => StartProductionInspectionResponse::NoFrame(id),
                                 Ok(request) => match inspection.submit(request).await {
-                                    SubmitInspectionResponse::Accepted(metadata) => StartProductionInspectionResponse::InspectionAccepted(metadata),
+                                    SubmitInspectionResponse::Accepted(metadata) => {
+                                        let source = InspectionSource::capture(&production.loaded_config, &InspectionScope::Workpiece, None);
+                                        production.feedback.accept(&metadata, source);
+                                        StartProductionInspectionResponse::InspectionAccepted(metadata)
+                                    },
                                     SubmitInspectionResponse::Busy(metadata) => StartProductionInspectionResponse::Busy(metadata),
                                 }
                             }
@@ -588,7 +594,7 @@ pub(super) async fn run_driver(
                         let response = match result {
                             Ok(loaded) => {
                                 let id = mode_sessions.next();
-                                app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: loaded.config_path, draft_config: loaded.config, draft_version: 0, presentation: None });
+                                app_state = AppState::EditMode(EditMode { mode_session_id: id, config_path: loaded.config_path, draft_config: loaded.config, draft_version: 0, draft_content_id: Default::default(), feedback: Default::default() });
                                 EnterEditModeResponse::EnteredEditMode(id)
                             }
                             Err(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic }) => EnterEditModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
@@ -629,7 +635,7 @@ pub(super) async fn run_driver(
                                     continue;
                                 }
                                 let id = mode_sessions.next();
-                                app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, presentation: None });
+                                app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, feedback: Default::default() });
                                 sessions.commit(batch, &mut store, &status);
                                 EnterProductionModeResponse::EnteredProductionMode(id)
                             }
@@ -667,7 +673,7 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("SaveDraft requester dropped response");
                     }
-                    (PendingCommand::Test { respond, mode_session_id, timer, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
+                    (PendingCommand::Test { source, respond, mode_session_id, timer, .. }, InternalMessage::TestPlanBuilt { result, .. }) => {
                         let response = match result {
                             Err(AppCommandError::ConfigInvalid { location, code, diagnostic }) => StartTestInspectionResponse::ConfigInvalid { location, code, diagnostic },
                             Err(error) => panic!("test plan returned unrelated error: {error:?}"),
@@ -675,7 +681,11 @@ pub(super) async fn run_driver(
                                 Err(PinError::Unavailable(error)) => StartTestInspectionResponse::CameraUnavailable(error),
                                 Err(PinError::NoFrame(id)) => StartTestInspectionResponse::NoFrame(id),
                                 Ok(request) => match inspection.submit(request).await {
-                                    SubmitInspectionResponse::Accepted(metadata) => StartTestInspectionResponse::InspectionAccepted(metadata),
+                                    SubmitInspectionResponse::Accepted(metadata) => {
+                                        let AppState::EditMode(edit) = &mut app_state else { unreachable!() };
+                                        edit.feedback.accept(&metadata, source);
+                                        StartTestInspectionResponse::InspectionAccepted(metadata)
+                                    },
                                     SubmitInspectionResponse::Busy(metadata) => StartTestInspectionResponse::Busy(metadata),
                                 }
                             },
@@ -748,27 +758,21 @@ pub(super) async fn run_driver(
             }
             event = inspection_events.recv() => {
                 let event = event.expect("inspection event channel closed unexpectedly");
-                let presentation = match event {
-                    InspectionEvent::InspectionCompleted { presentation } => Some((presentation, "success")),
-                    InspectionEvent::InspectionFailed { presentation } => Some((presentation, "failed")),
-                    InspectionEvent::InspectionTimedOut { metadata } => {
-                        timings.finish(metadata.mode_session_id(), metadata.inspection_id(), "timeout");
-                        None
-                    }
+                if lifecycle != ApplicationLifecycle::Running { continue; }
+                // An older task can finish after its display slot has been superseded.
+                let (metadata, outcome) = match &event {
+                    InspectionEvent::InspectionCompleted { presentation } => (presentation.metadata(), "success"),
+                    InspectionEvent::InspectionFailed { presentation } => (presentation.metadata(), "failed"),
+                    InspectionEvent::InspectionTimedOut { metadata } => (metadata, "timeout"),
                 };
-                if lifecycle == ApplicationLifecycle::Running && let Some((presentation, outcome)) = presentation {
-                    let session = presentation.metadata().mode_session_id();
-                    let slot = match &mut app_state {
-                        AppState::EditMode(edit) if edit.mode_session_id == session => Some(&mut edit.presentation),
-                        AppState::ProductionMode(production) if production.mode_session_id == session => Some(&mut production.presentation),
-                        _ => None,
-                    };
-                    if let Some(slot) = slot {
-                        let id = presentation.metadata().inspection_id();
-                        *slot = Some(Arc::new(presentation));
-                        publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
-                        timings.finish(session, id, outcome);
-                    }
+                timings.finish(metadata.mode_session_id(), metadata.inspection_id(), outcome);
+                let update = match &mut app_state {
+                    AppState::EditMode(edit) => edit.feedback.observe(edit.mode_session_id, event),
+                    AppState::ProductionMode(production) => production.feedback.observe(production.mode_session_id, event),
+                    AppState::Home(_) => false,
+                };
+                if update {
+                    publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
                 }
             }
         }

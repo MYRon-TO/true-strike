@@ -569,6 +569,7 @@ mod tests {
     #[test]
     fn snapshot_generator_uses_all_current_stages() {
         let snapshot = DraftConfigSnapshot {
+            draft_content_id: Default::default(),
             editors: Default::default(),
             draft_version: 0,
             scheme_id: SchemeId::new("scheme").unwrap(),

@@ -80,7 +80,7 @@ fn production_state_with_stages(stages: Vec<StageConfig>) -> AppState {
         config_path: PathBuf::from("scheme.json"),
         loaded_config: config,
         production_plan: Arc::new(plan),
-        presentation: None,
+        feedback: Default::default(),
     })
 }
 
@@ -100,7 +100,8 @@ fn edit_state() -> AppState {
             decision_rule: DecisionRule::AlwaysPass,
         },
         draft_version: 3,
-        presentation: None,
+        draft_content_id: Default::default(),
+        feedback: Default::default(),
     })
 }
 

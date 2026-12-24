@@ -170,7 +170,7 @@ async fn existing_stage_success_uses_explicit_roi_and_thresholds() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 3)]
 async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state() {
     let (shape, gate) = controlled(false);
-    let (mut app, camera, barrier, writer, _inspection, projection, events) =
+    let (mut app, camera, barrier, writer, inspection, projection, events) =
         recording_controller_with_shape(
             SchemeManager::from_registry(Arc::new(OperatorRegistry::formal(
                 crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
@@ -182,6 +182,8 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
     let session = enter_edit::enter_with_camera(&app.client, file.path()).await;
+    let presentation =
+        accept_before_extraction(&app, &writer, &inspection, session, frame(9)).await;
     let source = frame(55);
     let weak = Arc::downgrade(&source);
     let source_id = source.frame_id();
@@ -208,11 +210,8 @@ async fn blocked_extraction_pins_frame_processes_events_preserves_fifo_and_state
             ..
         }
     ));
-    let event_frame = frame(9);
     events
-        .send(InspectionEvent::InspectionCompleted {
-            presentation: completed(metadata(session, &event_frame), event_frame),
-        })
+        .send(InspectionEvent::InspectionCompleted { presentation })
         .unwrap();
     projection
         .send(InspectionActorProjection::Running(metadata(

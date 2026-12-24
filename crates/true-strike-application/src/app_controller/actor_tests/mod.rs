@@ -414,6 +414,7 @@ struct RecordingInspection {
     responses: Mutex<VecDeque<SubmitInspectionResponse>>,
     requests: Mutex<Vec<SubmitInspection>>,
     cancellations: Mutex<Vec<ModeSessionId>>,
+    submit_probe: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     cancel_probe: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
@@ -426,6 +427,9 @@ impl RecordingInspection {
 impl InspectionCommands for RecordingInspection {
     fn submit(&self, request: SubmitInspection) -> SubmitFuture<'_> {
         self.requests.lock().unwrap().push(request);
+        if let Some(probe) = self.submit_probe.lock().unwrap().take() {
+            probe();
+        }
         let response = self.responses.lock().unwrap().pop_front().unwrap();
         Box::pin(async move { response })
     }
@@ -689,16 +693,54 @@ fn metadata(
     session: ModeSessionId,
     frame: &Frame,
 ) -> crate::inspection::message::InspectionMetadata {
-    crate::inspection::message::InspectionMetadata::new(
-        InspectionIdGenerator::new().next(),
+    metadata_for(
         session,
+        frame,
+        InspectionIdGenerator::new().next(),
         InspectionKind::Production,
+    )
+}
+
+fn metadata_for(
+    session: ModeSessionId,
+    frame: &Frame,
+    id: crate::domain::id::InspectionId,
+    kind: InspectionKind,
+) -> crate::inspection::message::InspectionMetadata {
+    crate::inspection::message::InspectionMetadata::new(
+        id,
+        session,
+        kind,
         InspectionScope::Workpiece,
         [(main_channel(), frame.frame_id())].into(),
         SchemeId::new("empty_production").unwrap(),
         1,
         UtcTimestamp::new(2, 0).unwrap(),
     )
+}
+
+async fn accept_before_extraction(
+    app: &AppController,
+    writer: &TestChannelWriter,
+    inspection: &RecordingInspection,
+    session: ModeSessionId,
+    frame: Arc<Frame>,
+) -> InspectionPresentation {
+    let accepted = metadata_for(
+        session,
+        &frame,
+        InspectionIdGenerator::new().next(),
+        InspectionKind::Test,
+    );
+    writer.publish(frame.clone());
+    inspection.respond_with(SubmitInspectionResponse::Accepted(accepted.clone()));
+    assert_eq!(
+        app.client
+            .start_test_inspection(InspectionScope::Workpiece)
+            .await,
+        StartTestInspectionResponse::InspectionAccepted(accepted.clone())
+    );
+    completed(accepted, frame)
 }
 
 fn completed_outcome() -> InspectionPresentationOutcome {

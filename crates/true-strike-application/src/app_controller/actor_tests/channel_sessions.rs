@@ -534,6 +534,10 @@ async fn local_test_pins_only_its_channel_and_workpiece_requires_even_empty_chan
     let Screen::Edit(edit) = &ready.screen else {
         unreachable!()
     };
+    let source = edit.presentation_source.as_ref().unwrap();
+    assert_eq!(source.channels.len(), 1);
+    assert_eq!(source.channels[0].channel_id, main_channel());
+    assert_eq!(source.draft_content_id, Some(edit.draft.draft_content_id));
     let presentation = edit.presentation.as_ref().unwrap();
     assert_eq!(presentation.metadata(), &metadata);
     assert!(Arc::ptr_eq(
@@ -577,12 +581,12 @@ async fn production_enters_before_first_frame_and_pins_both_empty_channels_by_id
         None,
     );
     let (mut app, reader) = start(factory).await;
-    let file = scheme(&["main", "right"]);
+    let file = scheme(&["right", "main"]);
     assert!(matches!(
         app.client
             .enter_production_mode(
                 file.path().into(),
-                vec![binding("right", "b"), binding("main", "a")]
+                vec![binding("main", "a"), binding("right", "b")]
             )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
@@ -614,6 +618,22 @@ async fn production_enters_before_first_frame_and_pins_both_empty_channels_by_id
         ]
         .into()
     );
+    {
+        let snapshot = app.snapshots.borrow();
+        let Screen::Production(screen) = &snapshot.screen else {
+            panic!()
+        };
+        let source = &screen.latest_accepted.as_ref().unwrap().source;
+        assert_eq!(
+            source
+                .channels
+                .iter()
+                .map(|c| c.channel_id.as_str())
+                .collect::<Vec<_>>(),
+            ["right", "main"]
+        );
+        assert_eq!(source.draft_content_id, None);
+    }
     let client = app.client.clone();
     let home = tokio::spawn(async move { client.return_home().await });
     app.snapshots

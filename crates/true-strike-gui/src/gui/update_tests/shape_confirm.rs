@@ -3,6 +3,7 @@ use super::*;
 #[test]
 fn new_shape_confirmation_sends_one_token_request_without_template_payload() {
     let draft = crate::app_controller::snapshot::DraftConfigSnapshot {
+        draft_content_id: Default::default(),
         channels: test_channels(vec![]),
         ..draft_with_shape()
     };

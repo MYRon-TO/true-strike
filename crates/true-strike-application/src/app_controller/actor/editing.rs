@@ -17,6 +17,9 @@ impl DraftChange {
         let AppState::EditMode(edit) = state else {
             unreachable!()
         };
+        if edit.draft_config != self.config {
+            edit.draft_content_id.advance();
+        }
         edit.draft_config = self.config;
         edit.draft_version = self.version;
         candidates.clear();

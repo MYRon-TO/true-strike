@@ -6,7 +6,8 @@ fn completion_state(session: ModeSessionId, version: u64, config: &[u8]) -> AppS
         config_path: "synthetic.json".into(),
         draft_config: crate::scheme::codec::decode(config).unwrap(),
         draft_version: version,
-        presentation: None,
+        draft_content_id: Default::default(),
+        feedback: Default::default(),
     })
 }
 

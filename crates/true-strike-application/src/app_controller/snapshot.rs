@@ -50,6 +50,36 @@ pub enum Screen {
 }
 
 #[derive(Clone, Debug)]
+pub struct InspectionSource {
+    pub channels: Vec<super::message::ChannelSummary>,
+    pub draft_content_id: Option<DraftContentId>,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct DraftContentId(u64);
+
+impl DraftContentId {
+    pub(super) fn advance(&mut self) {
+        self.0 = self.0.checked_add(1).expect("draft content id exhausted");
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum AcceptedInspectionStatus {
+    Accepted,
+    Completed,
+    Failed,
+    TimedOut,
+}
+
+#[derive(Clone, Debug)]
+pub struct AcceptedInspectionView {
+    pub metadata: InspectionMetadata,
+    pub source: InspectionSource,
+    pub status: AcceptedInspectionStatus,
+}
+
+#[derive(Clone, Debug)]
 pub struct ProductionScreenSnapshot {
     pub mode_session_id: ModeSessionId,
     pub config_path: PathBuf,
@@ -57,6 +87,8 @@ pub struct ProductionScreenSnapshot {
     pub scheme_revision: u64,
     pub scheme_name: String,
     pub channels: Vec<ProductionChannelPreview>,
+    pub latest_accepted: Option<AcceptedInspectionView>,
+    pub presentation_source: Option<InspectionSource>,
     pub presentation: Option<Arc<InspectionPresentation>>,
 }
 
@@ -78,6 +110,7 @@ pub struct ProductionStagePreview {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DraftConfigSnapshot {
     pub draft_version: u64,
+    pub draft_content_id: DraftContentId,
     pub scheme_id: SchemeId,
     pub revision: u64,
     pub name: String,
@@ -91,6 +124,8 @@ pub struct EditScreenSnapshot {
     pub mode_session_id: ModeSessionId,
     pub config_path: PathBuf,
     pub draft: DraftConfigSnapshot,
+    pub latest_accepted: Option<AcceptedInspectionView>,
+    pub presentation_source: Option<InspectionSource>,
     pub presentation: Option<Arc<InspectionPresentation>>,
 }
 
@@ -170,6 +205,7 @@ fn compose_screen(
             config_path: state.config_path.clone(),
             draft: DraftConfigSnapshot {
                 draft_version: state.draft_version,
+                draft_content_id: state.draft_content_id,
                 scheme_id: state.draft_config.scheme_id.clone(),
                 revision: state.draft_config.revision,
                 name: state.draft_config.name.clone(),
@@ -188,7 +224,9 @@ fn compose_screen(
                     .collect(),
                 decision_rule: state.draft_config.decision_rule.clone(),
             },
-            presentation: state.presentation.clone(),
+            latest_accepted: state.feedback.latest_accepted.clone(),
+            presentation_source: state.feedback.presentation_source.clone(),
+            presentation: state.feedback.presentation.clone(),
         }),
         AppState::ProductionMode(state) => Screen::Production(ProductionScreenSnapshot {
             mode_session_id: state.mode_session_id,
@@ -216,7 +254,9 @@ fn compose_screen(
                         .collect(),
                 })
                 .collect(),
-            presentation: state.presentation.clone(),
+            latest_accepted: state.feedback.latest_accepted.clone(),
+            presentation_source: state.feedback.presentation_source.clone(),
+            presentation: state.feedback.presentation.clone(),
         }),
     }
 }
@@ -318,7 +358,7 @@ mod tests {
             config_path: PathBuf::from("scheme.json"),
             loaded_config: config,
             production_plan: Arc::new(plan),
-            presentation: None,
+            feedback: Default::default(),
         })
     }
 
@@ -338,7 +378,8 @@ mod tests {
                 decision_rule: DecisionRule::AlwaysPass,
             },
             draft_version: 3,
-            presentation: None,
+            draft_content_id: Default::default(),
+            feedback: Default::default(),
         })
     }
 

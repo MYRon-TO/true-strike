@@ -105,6 +105,7 @@ fn screen(
         mode_session_id: session,
         config_path: PathBuf::from("draft.json"),
         draft: DraftConfigSnapshot {
+            draft_content_id: Default::default(),
             editors: stage
                 .into_iter()
                 .filter(|(_, operator)| *operator == SHAPE_TEMPLATE_MATCH_OPERATOR_ID)
@@ -149,6 +150,8 @@ fn screen(
             ),
             decision_rule: DecisionRule::AlwaysPass,
         },
+        latest_accepted: None,
+        presentation_source: None,
         presentation: None,
     }
 }

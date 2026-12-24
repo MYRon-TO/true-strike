@@ -696,6 +696,8 @@ fn new_stage_local_roi_identity_is_not_tied_to_selected_stage() {
         mode_session_id: session,
         config_path: std::path::PathBuf::from("draft.json"),
         draft: draft_with_shape(),
+        latest_accepted: None,
+        presentation_source: None,
         presentation: None,
     };
     screen.draft.draft_version = 7;
@@ -817,6 +819,8 @@ fn authoritative_shape_selection_rebuilds_form_across_sessions_without_touching_
         mode_session_id: sessions.next(),
         config_path: std::path::PathBuf::from("one.json"),
         draft: draft.clone(),
+        latest_accepted: None,
+        presentation_source: None,
         presentation: None,
     };
     shell
@@ -949,6 +953,8 @@ fn color_insert_response_and_snapshot_orders_select_only_authoritative_stage_id(
                 mode_session_id: crate::domain::id::ModeSessionIdGenerator::new().next(),
                 config_path: std::path::PathBuf::from("draft.json"),
                 draft: draft.clone(),
+                latest_accepted: None,
+                presentation_source: None,
                 presentation: None,
             }),
             Some(&main_channel()),

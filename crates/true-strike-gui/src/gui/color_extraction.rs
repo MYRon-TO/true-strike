@@ -290,6 +290,7 @@ mod tests {
             mode_session_id: session,
             config_path: PathBuf::from("draft.json"),
             draft: DraftConfigSnapshot {
+                draft_content_id: Default::default(),
                 editors: [(
                     StageId::new("color").unwrap(),
                     if operator == COLOR_MEAN_MATCH_OPERATOR_ID {
@@ -317,6 +318,8 @@ mod tests {
                 }]),
                 decision_rule: DecisionRule::AlwaysPass,
             },
+            latest_accepted: None,
+            presentation_source: None,
             presentation: None,
         }
     }

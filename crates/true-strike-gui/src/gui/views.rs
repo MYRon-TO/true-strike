@@ -261,12 +261,9 @@ fn production_content<'a>(
                 "当前状态：{}",
                 inspection_status_text(&shell.started.as_ref().unwrap().snapshot.inspection_status)
             )),
-            scrollable(result_views::presentation_view(
-                screen.presentation.as_deref(),
-                shell
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill),
+            scrollable(result_views::presentation_view(shell))
+                .width(Length::Fill)
+                .height(Length::Fill),
         ]
         .spacing(8)
         .width(Length::Fill),

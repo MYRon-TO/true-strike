@@ -339,12 +339,9 @@ fn preview_panel<'a>(
         .height(Length::Fill),
         style::panel(
             "最近一次测试结果",
-            scrollable(result_views::presentation_view(
-                screen.presentation.as_deref(),
-                shell
-            ))
-            .width(Length::Fill)
-            .height(180),
+            scrollable(result_views::presentation_view(shell))
+                .width(Length::Fill)
+                .height(180),
         ),
     ]
     .spacing(10)

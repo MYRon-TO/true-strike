@@ -106,11 +106,21 @@ fn result_display_distinguishes_pass_fail_and_execution_failure() {
     assert_eq!(code, "decision.failed");
     assert!(!summary.contains("private"));
     let mut shell = Shell::default();
+    let key = shell.begin_inspection(
+        ModeSessionIdGenerator::new().next(),
+        InspectionScope::Workpiece,
+    );
     let _ = update(
         &mut shell,
-        Message::InspectionStarted(StartProductionInspectionResponse::NoFrame(id("left"))),
+        Message::InspectionStarted(key, StartProductionInspectionResponse::NoFrame(id("left"))),
     );
-    assert!(shell.request_error.unwrap().contains("申请未受理"));
+    assert!(
+        shell
+            .inspection_request
+            .unwrap()
+            .summary(None)
+            .contains("申请未受理")
+    );
     assert!(shell.presentation.is_none());
 }
 
@@ -191,9 +201,13 @@ fn result_stage_names_are_resolved_by_pinned_stage_id_even_when_names_repeat() {
         presentation: pinned,
         ..Shell::default()
     };
+    let key = shell.begin_inspection(
+        ModeSessionIdGenerator::new().next(),
+        InspectionScope::Workpiece,
+    );
     let _ = update(
         &mut shell,
-        Message::InspectionStarted(StartProductionInspectionResponse::NoFrame(id("right"))),
+        Message::InspectionStarted(key, StartProductionInspectionResponse::NoFrame(id("right"))),
     );
     assert_eq!(
         shell.presentation.as_ref().unwrap().frame_id,
@@ -280,4 +294,73 @@ fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it
     );
     flash.expire(started + result_views::RESULT_FLASH_DURATION);
     assert_eq!(flash.tone(), None);
+}
+
+#[test]
+fn inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot() {
+    use crate::app_controller::snapshot::{
+        AcceptedInspectionStatus, AcceptedInspectionView, InspectionSource,
+    };
+    let mut shell = Shell::default();
+    let active = metadata(InspectionKind::Production);
+    let session = active.mode_session_id();
+    let mut accepted = AcceptedInspectionView {
+        metadata: active.clone(),
+        source: InspectionSource {
+            channels: vec![],
+            draft_content_id: None,
+        },
+        status: AcceptedInspectionStatus::TimedOut,
+    };
+    let key = shell.begin_inspection(session, InspectionScope::Workpiece);
+    let waiting = shell.inspection_request.as_ref().unwrap();
+    assert!(waiting.summary(Some(&accepted)).contains("等待响应"));
+    assert!(!waiting.owns_result(Some(&accepted), &active));
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(
+            key,
+            StartProductionInspectionResponse::InspectionAccepted(active.clone()),
+        ),
+    );
+    let current = shell.inspection_request.as_ref().unwrap();
+    assert!(current.summary(None).contains("已受理"));
+    assert!(current.summary(Some(&accepted)).contains("已超时"));
+    assert!(!current.owns_result(Some(&accepted), &active));
+
+    let completed_key = shell.begin_inspection(session, InspectionScope::Workpiece);
+    assert!(shell.inspection_reply(completed_key, Ok(&active)));
+    accepted.status = AcceptedInspectionStatus::Completed;
+    let completed = shell.inspection_request.as_ref().unwrap();
+    assert!(completed.owns_result(Some(&accepted), &active));
+    let newer = shell.begin_inspection(session, InspectionScope::Workpiece);
+    shell.command_in_flight = true;
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(
+            key,
+            StartProductionInspectionResponse::InspectionAccepted(active.clone()),
+        ),
+    );
+    assert!(shell.command_in_flight);
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(
+            newer,
+            StartProductionInspectionResponse::Busy(active.clone()),
+        ),
+    );
+    let rejected = shell.inspection_request.as_ref().unwrap();
+    let summary = rejected.summary(Some(&accepted));
+    assert!(summary.contains("申请未受理") && !summary.contains('#'));
+    assert!(!rejected.owns_result(Some(&accepted), &active));
+    shell.reconcile_request(&Screen::Home);
+    let _ = update(
+        &mut shell,
+        Message::InspectionStarted(
+            newer,
+            StartProductionInspectionResponse::InspectionAccepted(active),
+        ),
+    );
+    assert!(shell.inspection_request.is_none());
 }

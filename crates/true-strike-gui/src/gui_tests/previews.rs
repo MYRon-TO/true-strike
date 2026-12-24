@@ -127,6 +127,7 @@ fn shape_edit_stage_is_not_mapped_to_the_color_parameter_form() {
     };
 
     let snapshot = DraftConfigSnapshot {
+        draft_content_id: Default::default(),
         editors: Default::default(),
         draft_version: 1,
         scheme_id: SchemeId::new("scheme").unwrap(),

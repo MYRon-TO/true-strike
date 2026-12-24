@@ -188,9 +188,9 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::SaveDraft
         | Message::Saved(_)
         | Message::StartTestInspection(_)
-        | Message::TestInspectionStarted(_)
+        | Message::TestInspectionStarted(..)
         | Message::StartInspection
-        | Message::InspectionStarted(_)
+        | Message::InspectionStarted(..)
         | Message::ReturnHome
         | Message::ReturnedHome(_) => update_flows(shell, message),
     }
@@ -351,6 +351,7 @@ mod tests {
             mode_session_id: crate::domain::id::ModeSessionIdGenerator::new().next(),
             config_path: std::path::PathBuf::new(),
             draft: crate::app_controller::snapshot::DraftConfigSnapshot {
+                draft_content_id: Default::default(),
                 draft_version: 0,
                 scheme_id: crate::domain::id::SchemeId::new("scheme").unwrap(),
                 revision: 0,
@@ -375,6 +376,8 @@ mod tests {
                 editors: Default::default(),
                 decision_rule: crate::scheme::DecisionRule::AlwaysPass,
             },
+            latest_accepted: None,
+            presentation_source: None,
             presentation: None,
         });
 

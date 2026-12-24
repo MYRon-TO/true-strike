@@ -31,6 +31,8 @@ pub(super) fn fixture() -> (Shell, watch::Sender<AppViewSnapshot>) {
         mode_session_id: ModeSessionIdGenerator::new().next(),
         config_path: "edit.json".into(),
         draft,
+        latest_accepted: None,
+        presentation_source: None,
         presentation: None,
     });
     sender.send_replace(snapshot);
@@ -49,11 +51,19 @@ async fn local_test_only_targets_selection_but_complete_test_is_independent() {
     assert_eq!(update(&mut shell, local.clone()).units(), 0);
     let _ = update(&mut shell, Message::Channel(Action::Select(main_channel())));
     assert_eq!(update(&mut shell, local.clone()).units(), 1);
+    let key = shell.inspection_request.as_ref().unwrap().key;
     let _ = update(
         &mut shell,
-        Message::TestInspectionStarted(StartTestInspectionResponse::NoFrame(main_channel())),
+        Message::TestInspectionStarted(key, StartTestInspectionResponse::NoFrame(main_channel())),
     );
-    assert!(shell.request_error.as_ref().unwrap().contains("main"));
+    assert!(
+        shell
+            .inspection_request
+            .as_ref()
+            .unwrap()
+            .summary(None)
+            .contains("main")
+    );
     let _ = update(&mut shell, Message::Channel(Action::Select(other())));
     assert_eq!(update(&mut shell, local).units(), 0);
     assert_eq!(

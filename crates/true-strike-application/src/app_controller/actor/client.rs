@@ -158,6 +158,7 @@ pub(super) enum PendingCommand {
         respond: oneshot::Sender<SaveDraftResponse>,
     },
     Test {
+        source: super::super::snapshot::InspectionSource,
         timer: RequestTimer,
         command_seq: CommandSeq,
         respond: oneshot::Sender<StartTestInspectionResponse>,

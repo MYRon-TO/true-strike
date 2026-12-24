@@ -11,6 +11,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     };
     if runtime.snapshots.has_changed().unwrap_or(false) {
         let next = runtime.snapshots.borrow_and_update().clone();
+        shell.reconcile_request(&next.screen);
         if let Screen::Edit(screen) = &next.screen {
             channels::reconcile(shell, screen);
         }

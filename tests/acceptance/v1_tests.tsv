@@ -99,3 +99,5 @@ true-strike-bin/edit_workflow	real_shape_loop::real_shape_extraction_commits_onl
 true-strike-bin/edit_workflow	shape_save::shape_save_reload_test_and_production_preserve_template_and_plan_gate	V3-R
 true-strike-bin/color_extraction_workflow	extraction_confirm_test_save_and_reload_is_one_authoritative_change	V3-R
 true-strike-bin/color_extraction_workflow	achromatic_matching_ignores_hue_but_still_rejects_value_error	V3-R
+true-strike-application/lib	app_controller::actor::tests::events::immediate_timeout_after_draft_change_preserves_the_previous_result_source	V3-1-WU03
+true-strike-gui/lib	gui::tests::results::inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot	V3-1-WU03
