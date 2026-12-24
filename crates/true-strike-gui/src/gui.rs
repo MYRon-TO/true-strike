@@ -88,12 +88,12 @@ use crate::scheme::DraftMutation;
 use crate::{
     app_controller::{
         actor::AppControllerClient,
-        binding::CameraBinding,
+        binding::ChannelAssignment,
         message::{
-            ChannelSummary, ColorExtractionSource, EnterEditModeResponse,
-            EnterProductionModeResponse, EnumerateCameraDevicesResponse,
-            ExtractColorTargetResponse, ExtractShapeTemplateResponse, InspectionScope,
-            ListSchemeChannelsResponse, ModifyDraftResponse, ReturnHomeResponse, SaveDraftResponse,
+            BeginPairingResponse, CancelPairingResponse, ChannelSummary, ColorExtractionSource,
+            EnterEditModeResponse, EnterProductionModeResponse, ExtractColorTargetResponse,
+            ExtractShapeTemplateResponse, InspectionScope, ListSchemeChannelsResponse,
+            ModifyDraftResponse, PairingId, PairingSource, ReturnHomeResponse, SaveDraftResponse,
             ShapeExtractionSource, ShapePreprocessing, ShutdownCompleted,
             StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
         },
@@ -187,6 +187,7 @@ enum HomeRequest {
 
 #[derive(Default)]
 struct DeviceChoices {
+    pairing: Option<PairingId>,
     generation: u64,
     available: Vec<CameraDeviceSummary>,
     selected: BTreeMap<ChannelId, String>,
@@ -194,21 +195,22 @@ struct DeviceChoices {
 
 impl DeviceChoices {
     fn reset(&mut self) {
+        self.pairing = None;
         self.generation += 1;
         self.available.clear();
         self.selected.clear();
     }
 
-    fn bindings(&self, channels: &[ChannelSummary]) -> Option<Vec<CameraBinding>> {
+    fn bindings(&self, channels: &[ChannelSummary]) -> Option<Vec<ChannelAssignment>> {
         if channels.is_empty() {
             return None;
         }
         channels
             .iter()
             .map(|channel| {
-                Some(CameraBinding {
+                Some(ChannelAssignment {
                     channel_id: channel.channel_id.clone(),
-                    device_id: self.selected.get(&channel.channel_id)?.clone(),
+                    device_id: Some(self.selected.get(&channel.channel_id)?.clone()),
                 })
             })
             .collect()
@@ -338,7 +340,8 @@ enum Message {
     SelectProductionStage(ChannelId, StageId),
     SelectResult(InspectionId, ChannelId),
     EnumerateCameras,
-    CamerasEnumerated(u64, EnumerateCameraDevicesResponse),
+    CamerasEnumerated(u64, BeginPairingResponse),
+    PairingCancelled(PairingId, Box<Message>, CancelPairingResponse),
     SelectCamera(u64, ChannelId, String),
     EnterEdit,
     EnteredEdit(u64, EnterEditModeResponse),
@@ -443,6 +446,7 @@ impl fmt::Debug for Message {
             Self::SelectResult(..) => "SelectResult",
             Self::EnumerateCameras => "EnumerateCameras",
             Self::CamerasEnumerated(..) => "CamerasEnumerated",
+            Self::PairingCancelled(..) => "PairingCancelled",
             Self::SelectCamera(..) => "SelectCamera",
             Self::EnterEdit => "EnterEdit",
             Self::EnteredEdit(..) => "EnteredEdit",

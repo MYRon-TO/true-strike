@@ -28,10 +28,10 @@ fn save_versions(revision: u64, draft_version: u64) -> impl FnOnce() -> (u64, u6
     }
 }
 
-fn wait_previews(command_seq: CommandSeq, stops: sessions::Stops) -> JoinHandle<InternalMessage> {
+fn wait_release(command_seq: CommandSeq, stops: sessions::Stops) -> JoinHandle<InternalMessage> {
     tokio::spawn(async move {
         sessions::wait_stops(stops).await;
-        InternalMessage::PreviewsStopped { command_seq }
+        InternalMessage::CapturesReleased { command_seq }
     })
 }
 
@@ -379,7 +379,7 @@ pub(super) async fn run_driver(
                             sessions.reap_interrupted(&mut store,&status);
                             let stops = sessions.stop_previews(Some(&device_id),&mut store,&status);
                             pending_command = Some(PendingCommand::StopDevicePreview {command_seq,respond});
-                            scheme_task = Some(wait_previews(command_seq,stops));
+                            scheme_task = Some(wait_release(command_seq,stops));
                             continue;
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -394,7 +394,7 @@ pub(super) async fn run_driver(
                             sessions.reap_interrupted(&mut store,&status);
                             let stops = sessions.stop_previews(None,&mut store,&status);
                             pending_command = Some(PendingCommand::CancelPairing {command_seq,respond});
-                            scheme_task = Some(wait_previews(command_seq,stops));
+                            scheme_task = Some(wait_release(command_seq,stops));
                             continue;
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -441,43 +441,34 @@ pub(super) async fn run_driver(
                             }));
                         }
                     }
-                    Command::OpenEditChannels { bindings, respond } => {
-                        if let AppState::EditMode(edit) = &app_state {
-                            if sessions.pairing_active() {
-                                finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                                respond.send(OpenEditChannelsResponse::PairingInvalid(PairingInvalid::AlreadyActive)).expect("OpenEditChannels requester dropped response");
-                                continue;
-                            }
-                            let ids: Vec<_> = edit.draft_config.channels.iter().map(|c| c.channel_id.clone()).collect();
-                            let active = sessions.bindings(&mut store, &status);
-                            match validate_bindings(&ids, &bindings, BindingScope::Edit { active: &active }) {
-                                Ok(selected) => {
-                                    let channel_ids = ids.into_iter().filter(|id| bindings.iter().any(|b| &b.channel_id == id)).collect();
-                                    pending_command = Some(PendingCommand::OpenEditChannels { command_seq, respond, channel_ids });
-                                    let camera = camera.clone();
-                                    let stops = sessions.stops();
-                                    scheme_task = Some(tokio::spawn(async move {
-                                        InternalMessage::EditOpened { command_seq, result: OpenBatch::open(camera, selected.to_open, selected.reused, stops).await }
-                                    }));
-                                }
-                                Err(error) => {
-                                    finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                                    respond.send(OpenEditChannelsResponse::BindingInvalid(error)).expect("OpenEditChannels requester dropped response");
+                    Command::ApplyEditBindings { pairing_id, expected_draft_version, assignments, respond } => {
+                        use ApplyEditBindingsResponse as Response;
+                        let response = if let AppState::EditMode(edit) = &app_state {
+                            if let Err(error) = sessions.check_pairing(pairing_id, &app_state, None) {
+                                Response::PairingInvalid(error)
+                            } else if edit.draft_version != expected_draft_version {
+                                Response::DraftVersionConflict { expected: expected_draft_version, actual: edit.draft_version }
+                            } else {
+                                let ids: Vec<_> = edit.draft_config.channels.iter().map(|c| c.channel_id.clone()).collect();
+                                let available = sessions.available(&mut store, &status);
+                                match validate_bindings(&ids, &assignments, BindingScope::Edit, &available.known) {
+                                    Ok(selected) => {
+                                        pending_command = Some(PendingCommand::ApplyEditBindings { command_seq, respond });
+                                        let camera = camera.clone();
+                                        scheme_task = Some(tokio::spawn(async move {
+                                            let result = OpenBatch::open(camera, selected, available).await;
+                                            InternalMessage::EditOpened { command_seq, result }
+                                        }));
+                                        continue;
+                                    }
+                                    Err(error) => Response::BindingInvalid(error),
                                 }
                             }
                         } else {
-                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                            respond.send(OpenEditChannelsResponse::InvalidMode(invalid_mode(AppCommandKind::OpenEditChannels, app_state.mode(), AppMode::EditMode))).expect("OpenEditChannels requester dropped response");
-                        }
-                    }
-                    Command::EnumerateCameraDevices(respond) => {
-                        if app_state.mode() == AppMode::ProductionMode {
-                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                            respond.send(EnumerateCameraDevicesResponse::InvalidMode(InvalidMode { command: AppCommandKind::EnumerateCameraDevices, actual: app_state.mode(), expected: &[AppMode::Home, AppMode::EditMode] })).expect("EnumerateCameraDevices requester dropped response");
-                        } else {
-                            pending_command = Some(PendingCommand::Enumerate { command_seq, respond });
-                            scheme_task = Some(enumerate());
-                        }
+                            Response::InvalidMode(invalid_mode(AppCommandKind::ApplyEditBindings, app_state.mode(), AppMode::EditMode))
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("ApplyEditBindings requester dropped response");
                     }
                     Command::EnterEditMode { path, respond } => {
                         if app_state.mode() != AppMode::Home {
@@ -497,21 +488,22 @@ pub(super) async fn run_driver(
                             }));
                         }
                     }
-                    Command::EnterProductionMode { path, bindings, respond } => {
+                    Command::EnterProductionMode { path, pairing_id, assignments, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
-                        } else if sessions.pairing_active() {
+                        } else if let Err(error) = sessions.check_production(pairing_id, &app_state, &path) {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                            respond.send(EnterProductionModeResponse::PairingInvalid(PairingInvalid::AlreadyActive)).expect("EnterProductionMode requester dropped response");
+                            respond.send(EnterProductionModeResponse::PairingInvalid(error)).expect("EnterProductionMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
                             let manager = scheme_manager.clone();
                             let camera = camera.clone();
+                            let available = sessions.available(&mut store, &status);
                             scheme_task = Some(tokio::spawn(async move {
                                 InternalMessage::ProductionPrepared {
                                     command_seq,
-                                    result: prepare_production_mode(manager, camera, path, bindings).await,
+                                    result: prepare_production_mode(manager, camera, path, assignments, available).await,
                                 }
                             }));
                         }
@@ -687,21 +679,21 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartDevicePreview requester dropped response");
                     }
-                    (PendingCommand::StopDevicePreview {respond,..},InternalMessage::PreviewsStopped {..}) => {
+                    (PendingCommand::StopDevicePreview {respond,..},InternalMessage::CapturesReleased {..}) => {
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(StopDevicePreviewResponse::PreviewStopped).expect("StopDevicePreview requester dropped response");
                     }
-                    (PendingCommand::CancelPairing {respond,..},InternalMessage::PreviewsStopped {..}) => {
+                    (PendingCommand::CancelPairing {respond,..},InternalMessage::CapturesReleased {..}) => {
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(CancelPairingResponse::PairingCancelled).expect("CancelPairing requester dropped response");
                     }
-                    (PendingCommand::Enumerate { respond, .. }, InternalMessage::CameraDevicesEnumerated { result, .. }) => {
-                        let response = match result {
-                            Ok(devices) => EnumerateCameraDevicesResponse::Devices(devices),
-                            Err(error) => EnumerateCameraDevicesResponse::EnumerationFailed(error),
-                        };
+                    (PendingCommand::EditCommitted {respond,bindings,..},InternalMessage::CapturesReleased {..}) => {
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                        respond.send(response).expect("EnumerateCameraDevices requester dropped response");
+                        respond.send(ApplyEditBindingsResponse::EditBindingsApplied(bindings)).expect("ApplyEditBindings requester dropped response");
+                    }
+                    (PendingCommand::ProductionCommitted {respond,id,..},InternalMessage::CapturesReleased {..}) => {
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(EnterProductionModeResponse::EnteredProductionMode(id)).expect("EnterProductionMode requester dropped response");
                     }
                     (PendingCommand::ListSchemeChannels { respond, .. }, InternalMessage::ChannelsListed { result, .. }) => {
                         let response = match result {
@@ -727,28 +719,32 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("EnterEditMode requester dropped response");
                     }
-                    (PendingCommand::OpenEditChannels { respond, command_seq, channel_ids }, InternalMessage::EditOpened { result, .. }) => {
+                    (PendingCommand::ApplyEditBindings { respond, command_seq }, InternalMessage::EditOpened { result, .. }) => {
                         let response = match result {
                             Ok(batch) => {
+                                sessions.reap_interrupted(&mut store, &status);
                                 if let Some(error) = sessions.interrupted(&batch) {
-                                    pending_command = Some(PendingCommand::OpenEditChannels { command_seq, respond, channel_ids });
+                                    pending_command = Some(PendingCommand::ApplyEditBindings { command_seq, respond });
                                     scheme_task = Some(tokio::spawn(async move {
                                         batch.rollback().await;
                                         InternalMessage::EditOpened { command_seq, result: Err(error) }
                                     }));
                                     continue;
                                 }
-                                sessions.commit(batch, &mut store, &status);
-                                OpenEditChannelsResponse::ChannelsOpened(channel_ids)
+                                let bindings = sessions.commit(batch, &mut store, &status);
+                                pending_command = Some(PendingCommand::EditCommitted { command_seq, respond, bindings });
+                                scheme_task = Some(wait_release(command_seq, sessions.stops()));
+                                continue;
                             }
-                            Err(error) => OpenEditChannelsResponse::CameraUnavailable(error),
+                            Err(error) => ApplyEditBindingsResponse::CameraUnavailable(error),
                         };
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                        respond.send(response).expect("OpenEditChannels requester dropped response");
+                        respond.send(response).expect("ApplyEditBindings requester dropped response");
                     }
                     (PendingCommand::EnterProduction { respond, command_seq }, InternalMessage::ProductionPrepared { result, .. }) => {
                         let response = match result {
                             Ok((loaded, batch)) => {
+                                sessions.reap_interrupted(&mut store, &status);
                                 if let Some(error) = sessions.interrupted(&batch) {
                                     pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
                                     scheme_task = Some(tokio::spawn(async move {
@@ -760,7 +756,9 @@ pub(super) async fn run_driver(
                                 let id = mode_sessions.next();
                                 app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, feedback: Default::default() });
                                 sessions.commit(batch, &mut store, &status);
-                                EnterProductionModeResponse::EnteredProductionMode(id)
+                                pending_command = Some(PendingCommand::ProductionCommitted { command_seq, respond, id });
+                                scheme_task = Some(wait_release(command_seq, sessions.stops()));
+                                continue;
                             }
                             Err(ModePreparationError::Scheme(AppCommandError::ConfigLoadFailed { config_path, phase, diagnostic })) => EnterProductionModeResponse::ConfigLoadFailed { config_path, phase, diagnostic },
                             Err(ModePreparationError::Scheme(AppCommandError::ConfigInvalid { location, code, diagnostic })) => EnterProductionModeResponse::ConfigInvalid { location, code, diagnostic },

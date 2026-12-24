@@ -189,7 +189,11 @@ async fn shutdown_stays_fifo_queued_behind_in_flight_scheme_manager_command() {
         .mailbox
         .send(Command::EnterProductionMode {
             path: PathBuf::from("missing.json"),
-            bindings: main_bindings(),
+            pairing_id: app
+                .client
+                .pair(PairingSource::Production("missing.json".into()))
+                .await,
+            assignments: online(main_bindings()),
             respond: enter_respond,
         })
         .await

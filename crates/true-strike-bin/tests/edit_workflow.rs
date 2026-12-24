@@ -60,6 +60,9 @@ impl FrameGate {
 }
 struct FakeFactory(FrameGate);
 impl CameraDeviceFactory for FakeFactory {
+    fn enumerate(&self) -> support::Enumeration {
+        support::cameras()
+    }
     fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }

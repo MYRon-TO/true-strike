@@ -14,7 +14,7 @@ use crate::{
 };
 
 use super::{
-    binding::{BindingInvalid, CameraBinding},
+    binding::{BindingInvalid, CameraBinding, ChannelAssignment},
     state::AppMode,
 };
 use crate::domain::id::ChannelId;
@@ -29,8 +29,7 @@ pub enum AppCommandKind {
     StopDevicePreview,
     CancelPairing,
     ListSchemeChannels,
-    OpenEditChannels,
-    EnumerateCameraDevices,
+    ApplyEditBindings,
     EnterEditMode,
     EnterProductionMode,
     ModifyDraft,
@@ -65,16 +64,18 @@ pub enum AppCommand {
     ListSchemeChannels {
         config_path: PathBuf,
     },
-    OpenEditChannels {
-        bindings: Vec<CameraBinding>,
+    ApplyEditBindings {
+        pairing_id: PairingId,
+        expected_draft_version: u64,
+        assignments: Vec<ChannelAssignment>,
     },
-    EnumerateCameraDevices,
     EnterEditMode {
         config_path: PathBuf,
     },
     EnterProductionMode {
         config_path: PathBuf,
-        bindings: Vec<CameraBinding>,
+        pairing_id: PairingId,
+        assignments: Vec<ChannelAssignment>,
     },
     ModifyDraft {
         expected_draft_version: u64,
@@ -107,8 +108,7 @@ impl AppCommand {
             Self::EditDraft { .. } | Self::CancelAuthoring(_) => AppCommandKind::ModifyDraft,
             Self::ConfirmColorForInsert(_) => AppCommandKind::ExtractColorTarget,
             Self::ListSchemeChannels { .. } => AppCommandKind::ListSchemeChannels,
-            Self::OpenEditChannels { .. } => AppCommandKind::OpenEditChannels,
-            Self::EnumerateCameraDevices => AppCommandKind::EnumerateCameraDevices,
+            Self::ApplyEditBindings { .. } => AppCommandKind::ApplyEditBindings,
             Self::EnterEditMode { .. } => AppCommandKind::EnterEditMode,
             Self::EnterProductionMode { .. } => AppCommandKind::EnterProductionMode,
             Self::ModifyDraft { .. } => AppCommandKind::ModifyDraft,
@@ -186,14 +186,6 @@ pub enum CancelPairingResponse {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum EnumerateCameraDevicesResponse {
-    Devices(Vec<CameraDeviceSummary>),
-    ShuttingDown,
-    InvalidMode(InvalidMode),
-    EnumerationFailed(CameraEnumerationError),
-}
-
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct CameraUnavailable {
     pub channel_id: ChannelId,
     pub reason: CameraUnavailableReason,
@@ -207,9 +199,10 @@ pub enum CameraUnavailableReason {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub enum OpenEditChannelsResponse {
+pub enum ApplyEditBindingsResponse {
     PairingInvalid(PairingInvalid),
-    ChannelsOpened(Vec<ChannelId>),
+    DraftVersionConflict { expected: u64, actual: u64 },
+    EditBindingsApplied(Vec<CameraBinding>),
     ShuttingDown,
     InvalidMode(InvalidMode),
     BindingInvalid(BindingInvalid),

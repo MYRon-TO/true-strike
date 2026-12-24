@@ -40,16 +40,16 @@ use crate::{
 };
 
 use super::{
-    binding::{BindingInvalid, BindingScope, CameraBinding, validate_bindings},
+    binding::{BindingInvalid, BindingScope, CameraBinding, ChannelAssignment, validate_bindings},
     message::{
-        BeginPairingResponse, CameraUnavailable, CameraUnavailableReason, CancelPairingResponse,
-        CaptureId, ChannelSummary, ColorExtractionSource, EnterEditModeResponse,
-        EnterProductionModeResponse, EnumerateCameraDevicesResponse, ExtractColorTargetResponse,
-        ExtractShapeTemplateResponse, InvalidMode, ListSchemeChannelsResponse, ModifyDraftResponse,
-        OpenEditChannelsResponse, PairingId, PairingInvalid, PairingSource, ReturnHomeResponse,
-        SaveDraftResponse, ShapeExtractionSource, ShutdownCompleted, StartDevicePreviewResponse,
-        StartProductionInspectionResponse, StartTestInspectionResponse, StopDevicePreviewResponse,
-        ValidateDraftResponse,
+        ApplyEditBindingsResponse, BeginPairingResponse, CameraUnavailable,
+        CameraUnavailableReason, CancelPairingResponse, CaptureId, ChannelSummary,
+        ColorExtractionSource, EnterEditModeResponse, EnterProductionModeResponse,
+        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode,
+        ListSchemeChannelsResponse, ModifyDraftResponse, PairingId, PairingInvalid, PairingSource,
+        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShutdownCompleted,
+        StartDevicePreviewResponse, StartProductionInspectionResponse, StartTestInspectionResponse,
+        StopDevicePreviewResponse, ValidateDraftResponse,
     },
     snapshot::{
         AppViewSnapshot, CameraSessionStatus, CameraStatus, CommandStatus, ForegroundOperation,
@@ -330,8 +330,7 @@ const fn operation(command: &Command) -> ForegroundOperation {
         Command::StopDevicePreview { .. } => ForegroundOperation::StoppingDevicePreview,
         Command::CancelPairing { .. } => ForegroundOperation::CancellingPairing,
         Command::ListSchemeChannels { .. } => ForegroundOperation::ListingSchemeChannels,
-        Command::OpenEditChannels { .. } => ForegroundOperation::OpeningCamera,
-        Command::EnumerateCameraDevices(_) => ForegroundOperation::EnumeratingCameraDevices,
+        Command::ApplyEditBindings { .. } => ForegroundOperation::ApplyingEditBindings,
         Command::EnterEditMode { .. } => ForegroundOperation::EnteringEditMode,
         Command::EnterProductionMode { .. } => ForegroundOperation::EnteringProductionMode,
         Command::ModifyDraft { .. } | Command::CancelAuthoring { .. } => {
@@ -354,7 +353,7 @@ const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
     match message {
         InternalMessage::ChannelsListed { command_seq, .. }
         | InternalMessage::PreviewOpened { command_seq, .. }
-        | InternalMessage::PreviewsStopped { command_seq }
+        | InternalMessage::CapturesReleased { command_seq }
         | InternalMessage::EditOpened { command_seq, .. }
         | InternalMessage::CameraDevicesEnumerated { command_seq, .. }
         | InternalMessage::EditPrepared { command_seq, .. }

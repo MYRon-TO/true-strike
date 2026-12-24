@@ -9,7 +9,7 @@ async fn valid_scheme_is_atomically_committed_before_response() {
 
     let response = app
         .client
-        .enter_production_mode(file.path().to_path_buf(), main_bindings())
+        .pair_production(file.path().to_path_buf(), main_bindings())
         .await;
     let mode_session_id = match response {
         EnterProductionModeResponse::EnteredProductionMode(id) => id,
@@ -32,9 +32,13 @@ async fn load_failure_keeps_home_and_invalid_mode_does_not_reload() {
     let missing = tempfile::tempdir().unwrap().path().join("missing.json");
     let (mut app, camera, barrier, _projection, _events) = controller();
     app.wait_until_running().await;
+    let missing_id = app
+        .client
+        .pair(PairingSource::Production(missing.clone()))
+        .await;
     assert!(matches!(
         app.client
-            .enter_production_mode(missing, main_bindings())
+            .enter_production_mode(missing, missing_id, online(main_bindings()))
             .await,
         EnterProductionModeResponse::ConfigLoadFailed {
             phase: crate::scheme::ConfigLoadPhase::Open,
@@ -48,13 +52,18 @@ async fn load_failure_keeps_home_and_invalid_mode_does_not_reload() {
 
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
+    app.client.cancel_pairing(missing_id).await;
+    let id = app
+        .client
+        .pair(PairingSource::Production(file.path().into()))
+        .await;
     app.client
-        .enter_production_mode(file.path().to_path_buf(), main_bindings())
+        .enter_production_mode(file.path().into(), id, online(main_bindings()))
         .await;
     std::fs::remove_file(file.path()).unwrap();
     assert!(matches!(
         app.client
-            .enter_production_mode(file.path().to_path_buf(), main_bindings())
+            .enter_production_mode(file.path().into(), id, online(main_bindings()))
             .await,
         EnterProductionModeResponse::InvalidMode(_)
     ));

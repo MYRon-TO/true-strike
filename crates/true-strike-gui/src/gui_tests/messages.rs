@@ -58,8 +58,7 @@ fn status_text_maps_every_closed_variant_without_internal_ids() {
     let sequence = CommandSeqGenerator::new().next();
     let operations = [
         ForegroundOperation::ListingSchemeChannels,
-        ForegroundOperation::OpeningCamera,
-        ForegroundOperation::EnumeratingCameraDevices,
+        ForegroundOperation::ApplyingEditBindings,
         ForegroundOperation::EnteringEditMode,
         ForegroundOperation::EnteringProductionMode,
         ForegroundOperation::ReturningHome,

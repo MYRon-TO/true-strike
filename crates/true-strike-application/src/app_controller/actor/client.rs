@@ -33,18 +33,20 @@ pub(super) enum Command {
         path: PathBuf,
         respond: oneshot::Sender<ListSchemeChannelsResponse>,
     },
-    OpenEditChannels {
-        bindings: Vec<CameraBinding>,
-        respond: oneshot::Sender<OpenEditChannelsResponse>,
+    ApplyEditBindings {
+        pairing_id: PairingId,
+        expected_draft_version: u64,
+        assignments: Vec<ChannelAssignment>,
+        respond: oneshot::Sender<ApplyEditBindingsResponse>,
     },
-    EnumerateCameraDevices(oneshot::Sender<EnumerateCameraDevicesResponse>),
     EnterEditMode {
         path: PathBuf,
         respond: oneshot::Sender<EnterEditModeResponse>,
     },
     EnterProductionMode {
         path: PathBuf,
-        bindings: Vec<CameraBinding>,
+        pairing_id: PairingId,
+        assignments: Vec<ChannelAssignment>,
         respond: oneshot::Sender<EnterProductionModeResponse>,
     },
     ModifyDraft {
@@ -78,7 +80,7 @@ pub(super) enum InternalMessage {
         command_seq: CommandSeq,
         result: Result<crate::camera::actor::CameraSession, CameraUnavailableReason>,
     },
-    PreviewsStopped {
+    CapturesReleased {
         command_seq: CommandSeq,
     },
     ChannelsListed {
@@ -133,7 +135,7 @@ impl std::fmt::Debug for InternalMessage {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
             Self::PreviewOpened { .. } => "PreviewOpened",
-            Self::PreviewsStopped { .. } => "PreviewsStopped",
+            Self::CapturesReleased { .. } => "CapturesReleased",
             Self::ChannelsListed { .. } => "ChannelsListed",
             Self::EditOpened { .. } => "EditOpened",
             Self::CameraDevicesEnumerated { .. } => "CameraDevicesEnumerated",
@@ -177,14 +179,19 @@ pub(super) enum PendingCommand {
         command_seq: CommandSeq,
         respond: oneshot::Sender<ListSchemeChannelsResponse>,
     },
-    OpenEditChannels {
+    ApplyEditBindings {
         command_seq: CommandSeq,
-        channel_ids: Vec<ChannelId>,
-        respond: oneshot::Sender<OpenEditChannelsResponse>,
+        respond: oneshot::Sender<ApplyEditBindingsResponse>,
     },
-    Enumerate {
+    EditCommitted {
         command_seq: CommandSeq,
-        respond: oneshot::Sender<EnumerateCameraDevicesResponse>,
+        respond: oneshot::Sender<ApplyEditBindingsResponse>,
+        bindings: Vec<CameraBinding>,
+    },
+    ProductionCommitted {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<EnterProductionModeResponse>,
+        id: crate::domain::id::ModeSessionId,
     },
     EnterEdit {
         command_seq: CommandSeq,
@@ -243,8 +250,9 @@ impl PendingCommand {
             | Self::StopDevicePreview { command_seq, .. }
             | Self::CancelPairing { command_seq, .. }
             | Self::ListSchemeChannels { command_seq, .. }
-            | Self::OpenEditChannels { command_seq, .. }
-            | Self::Enumerate { command_seq, .. }
+            | Self::ApplyEditBindings { command_seq, .. }
+            | Self::EditCommitted { command_seq, .. }
+            | Self::ProductionCommitted { command_seq, .. }
             | Self::EnterEdit { command_seq, .. }
             | Self::EnterProduction { command_seq, .. }
             | Self::Validate { command_seq, .. }
@@ -366,29 +374,19 @@ impl AppControllerClient {
             .expect("app controller dropped ListSchemeChannels response")
     }
 
-    pub async fn open_edit_channels(
+    pub async fn apply_edit_bindings(
         &self,
-        bindings: Vec<CameraBinding>,
-    ) -> OpenEditChannelsResponse {
-        let (respond, response) = oneshot::channel();
-        self.mailbox
-            .send(Command::OpenEditChannels { bindings, respond })
-            .await
-            .expect("app controller command mailbox closed unexpectedly");
-        response
-            .await
-            .expect("app controller dropped OpenEditChannels response")
-    }
-
-    pub async fn enumerate_camera_devices(&self) -> EnumerateCameraDevicesResponse {
-        let (respond, response) = oneshot::channel();
-        self.mailbox
-            .send(Command::EnumerateCameraDevices(respond))
-            .await
-            .expect("app controller command mailbox closed unexpectedly");
-        response
-            .await
-            .expect("app controller dropped EnumerateCameraDevices response")
+        pairing_id: PairingId,
+        expected_draft_version: u64,
+        assignments: Vec<ChannelAssignment>,
+    ) -> ApplyEditBindingsResponse {
+        self.request(|respond| Command::ApplyEditBindings {
+            pairing_id,
+            expected_draft_version,
+            assignments,
+            respond,
+        })
+        .await
     }
 
     pub async fn enter_edit_mode(&self, path: PathBuf) -> EnterEditModeResponse {
@@ -521,13 +519,15 @@ impl AppControllerClient {
     pub async fn enter_production_mode(
         &self,
         path: PathBuf,
-        bindings: Vec<CameraBinding>,
+        pairing_id: PairingId,
+        assignments: Vec<ChannelAssignment>,
     ) -> EnterProductionModeResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox
             .send(Command::EnterProductionMode {
                 path,
-                bindings,
+                pairing_id,
+                assignments,
                 respond,
             })
             .await

@@ -486,6 +486,42 @@ fn main_bindings() -> Vec<CameraBinding> {
     }]
 }
 
+fn online(bindings: Vec<CameraBinding>) -> Vec<ChannelAssignment> {
+    bindings.into_iter().map(Into::into).collect()
+}
+
+impl AppControllerClient {
+    async fn pair(&self, source: PairingSource) -> PairingId {
+        match self.begin_pairing(source).await {
+            BeginPairingResponse::PairingStarted { pairing_id, .. } => pairing_id,
+            error => panic!("pairing failed: {error:?}"),
+        }
+    }
+    async fn pair_production(
+        &self,
+        path: PathBuf,
+        bindings: Vec<CameraBinding>,
+    ) -> EnterProductionModeResponse {
+        let id = self.pair(PairingSource::Production(path.clone())).await;
+        self.enter_production_mode(path, id, online(bindings)).await
+    }
+    async fn pair_edit(
+        &self,
+        session: ModeSessionId,
+        version: u64,
+        bindings: Vec<CameraBinding>,
+        offline: &[&str],
+    ) -> ApplyEditBindingsResponse {
+        let id = self.pair(PairingSource::Edit(session)).await;
+        let mut assignments = online(bindings);
+        assignments.extend(offline.iter().map(|id| ChannelAssignment {
+            channel_id: ChannelId::new(*id).unwrap(),
+            device_id: None,
+        }));
+        self.apply_edit_bindings(id, version, assignments).await
+    }
+}
+
 struct TestCameraRuntime {
     completion: JoinHandle<()>,
 }

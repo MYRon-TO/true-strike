@@ -12,7 +12,8 @@ use true_strike_application as true_strike;
 use true_strike::{
     app_controller::{
         message::{
-            EnterProductionModeResponse, ReturnHomeResponse, StartProductionInspectionResponse,
+            BeginPairingResponse, EnterProductionModeResponse, PairingId, PairingSource,
+            ReturnHomeResponse, StartProductionInspectionResponse,
         },
         snapshot::{InspectionStatus, Screen},
     },
@@ -54,8 +55,24 @@ impl FrameGate {
 }
 
 struct FakeFactory(FrameGate);
+async fn pairing(
+    application: &true_strike::application::runtime::ApplicationPort,
+    path: &std::path::Path,
+) -> PairingId {
+    let BeginPairingResponse::PairingStarted { pairing_id, .. } = application
+        .client
+        .begin_pairing(PairingSource::Production(path.into()))
+        .await
+    else {
+        panic!()
+    };
+    pairing_id
+}
 
 impl CameraDeviceFactory for FakeFactory {
+    fn enumerate(&self) -> support::Enumeration {
+        support::cameras()
+    }
     fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
@@ -87,6 +104,9 @@ impl CameraDevice for FakeCamera {
 struct MixedFactory(FrameGate);
 
 impl CameraDeviceFactory for MixedFactory {
+    fn enumerate(&self) -> support::Enumeration {
+        support::cameras()
+    }
     fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(MixedCamera(self.0.clone())))
     }
@@ -225,7 +245,11 @@ async fn production_graph_completes_the_no_gui_workflow() {
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone(), vec![binding])
+            .enter_production_mode(
+                config_path.clone(),
+                pairing(&application, &config_path).await,
+                vec![binding.into()]
+            )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
@@ -335,7 +359,11 @@ async fn accepted_mixed_plan_pins_frame_identity_outputs_and_shape_primitives() 
     assert!(matches!(
         application
             .client
-            .enter_production_mode(config_path.clone(), vec![binding])
+            .enter_production_mode(
+                config_path.clone(),
+                pairing(&application, &config_path).await,
+                vec![binding.into()]
+            )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));

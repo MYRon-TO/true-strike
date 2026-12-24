@@ -8,15 +8,30 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
+    let id = app
+        .client
+        .pair(PairingSource::Production("missing-one.json".into()))
+        .await;
     app.snapshots.borrow_and_update();
 
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-one.json"), main_bindings())
+            .enter_production_mode("missing-one.json".into(), id, online(main_bindings()))
             .await
     });
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|s| {
+            matches!(
+                s.command_status,
+                CommandStatus::Executing {
+                    operation: ForegroundOperation::EnteringProductionMode,
+                    ..
+                }
+            )
+        })
+        .await
+        .unwrap();
     let first = match app.snapshots.borrow_and_update().command_status {
         CommandStatus::Executing { command_seq, .. } => command_seq,
         status => panic!("expected Executing, got {status:?}"),
@@ -34,10 +49,21 @@ async fn executing_idle_response_order_and_increasing_sequences() {
     let client = app.client.clone();
     let response = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing-two.json"), main_bindings())
+            .enter_production_mode("missing-one.json".into(), id, online(main_bindings()))
             .await
     });
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|s| {
+            matches!(
+                s.command_status,
+                CommandStatus::Executing {
+                    operation: ForegroundOperation::EnteringProductionMode,
+                    ..
+                }
+            )
+        })
+        .await
+        .unwrap();
     let second = match app.snapshots.borrow_and_update().command_status {
         CommandStatus::Executing { command_seq, .. } => command_seq,
         status => panic!("expected Executing, got {status:?}"),
@@ -63,14 +89,29 @@ async fn unfinished_command_prevents_fifo_successor_from_starting() {
     .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, _projection, _events) = controller_with_manager(manager);
     app.wait_until_running().await;
+    let id = app
+        .client
+        .pair(PairingSource::Production("scheme.json".into()))
+        .await;
     app.snapshots.borrow_and_update();
     let client = app.client.clone();
     let current = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("scheme.json"), main_bindings())
+            .enter_production_mode("scheme.json".into(), id, online(main_bindings()))
             .await
     });
-    app.snapshots.changed().await.unwrap();
+    app.snapshots
+        .wait_for(|s| {
+            matches!(
+                s.command_status,
+                CommandStatus::Executing {
+                    operation: ForegroundOperation::EnteringProductionMode,
+                    ..
+                }
+            )
+        })
+        .await
+        .unwrap();
     let client = app.client.clone();
     let queued = tokio::spawn(async move { client.return_home().await });
     tokio::task::yield_now().await;

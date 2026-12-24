@@ -285,12 +285,9 @@ pub(super) fn reject_during_shutdown(
         Command::ListSchemeChannels { respond, .. } => respond
             .send(ListSchemeChannelsResponse::ShuttingDown)
             .expect("ListSchemeChannels requester dropped response"),
-        Command::OpenEditChannels { respond, .. } => respond
-            .send(OpenEditChannelsResponse::ShuttingDown)
-            .expect("OpenEditChannels requester dropped response"),
-        Command::EnumerateCameraDevices(respond) => respond
-            .send(EnumerateCameraDevicesResponse::ShuttingDown)
-            .expect("EnumerateCameraDevices requester dropped response"),
+        Command::ApplyEditBindings { respond, .. } => respond
+            .send(ApplyEditBindingsResponse::ShuttingDown)
+            .expect("ApplyEditBindings requester dropped response"),
         Command::EnterEditMode { respond, .. } => respond
             .send(EnterEditModeResponse::ShuttingDown)
             .expect("EnterEditMode requester dropped response"),

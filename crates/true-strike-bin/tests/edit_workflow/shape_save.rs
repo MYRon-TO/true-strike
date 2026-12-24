@@ -198,7 +198,18 @@ async fn shape_save_reload_test_and_production_preserve_template_and_plan_gate()
     assert!(matches!(
         application
             .client
-            .enter_production_mode(path.clone(), channel::main_binding())
+            .enter_production_mode(
+                path.clone(),
+                channel::begin(
+                    &application,
+                    channel::PairingSource::Production(path.clone())
+                )
+                .await,
+                channel::main_binding()
+                    .into_iter()
+                    .map(Into::into)
+                    .collect()
+            )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));

@@ -53,7 +53,11 @@ async fn enumeration_success_failure_and_refresh_require_fresh_manual_selections
         &mut shell,
         Message::Started(Arc::new(Mutex::new(Some(port)))),
     );
-    let devices = EnumerateCameraDevicesResponse::Devices(vec![device("a"), device("b")]);
+    let pairing_id = crate::domain::id::PairingIdGenerator::new().next();
+    let devices = BeginPairingResponse::PairingStarted {
+        pairing_id,
+        devices: vec![device("a"), device("b")],
+    };
     let _ = update(&mut shell, Message::CamerasEnumerated(0, devices.clone()));
     assert!(shell.devices.selected.is_empty());
     assert_ne!(
@@ -68,9 +72,23 @@ async fn enumeration_success_failure_and_refresh_require_fresh_manual_selections
     }
     let bindings = shell.devices.bindings(&shell.home_channels).unwrap();
     assert_eq!(bindings[0].channel_id.as_str(), "right");
-    assert_eq!(bindings[0].device_id, "a");
-    assert_eq!(bindings[1].device_id, "b");
+    assert_eq!(bindings[0].device_id.as_deref(), Some("a"));
+    assert_eq!(bindings[1].device_id.as_deref(), Some("b"));
     assert_eq!(update(&mut shell, Message::EnumerateCameras).units(), 1);
+    assert!(shell.devices.pairing.is_some());
+    assert_eq!(
+        update(
+            &mut shell,
+            Message::PairingCancelled(
+                pairing_id,
+                Box::new(Message::EnumerateCameras),
+                CancelPairingResponse::PairingCancelled
+            )
+        )
+        .units(),
+        1
+    );
+    assert!(shell.devices.pairing.is_none());
     assert!(shell.devices.selected.is_empty());
     let generation = shell.devices.generation;
     let _ = update(&mut shell, Message::CamerasEnumerated(0, devices));
@@ -80,7 +98,7 @@ async fn enumeration_success_failure_and_refresh_require_fresh_manual_selections
         &mut shell,
         Message::CamerasEnumerated(
             generation,
-            EnumerateCameraDevicesResponse::EnumerationFailed(
+            BeginPairingResponse::EnumerationFailed(
                 CameraEnumerationError::BackendInitializationFailed,
             ),
         ),
@@ -120,7 +138,10 @@ fn opening_failure_retains_path_devices_and_selection_and_late_results_are_ignor
         &mut shell,
         Message::CamerasEnumerated(
             0,
-            EnumerateCameraDevicesResponse::Devices(vec![device("late")]),
+            BeginPairingResponse::PairingStarted {
+                pairing_id: crate::domain::id::PairingIdGenerator::new().next(),
+                devices: vec![device("late")],
+            },
         ),
     );
     assert_eq!(shell.devices.available, vec![device("a")]);

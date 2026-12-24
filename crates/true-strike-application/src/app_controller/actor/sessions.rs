@@ -10,6 +10,9 @@ use tokio::task::JoinSet;
 
 mod pairing;
 
+#[cfg(test)]
+mod tests;
+
 pub(super) type Stops = HashMap<String, watch::Receiver<bool>>;
 
 pub(super) async fn wait_stops(stops: Stops) {
@@ -53,7 +56,8 @@ pub(super) async fn prepare_production_mode(
     manager: SchemeManager,
     camera: CameraSessionDependencies,
     path: PathBuf,
-    bindings: Vec<CameraBinding>,
+    assignments: Vec<ChannelAssignment>,
+    available: Available,
 ) -> Result<(LoadedProductionScheme, OpenBatch), ModePreparationError> {
     let loaded = manager
         .load_for_production(path)
@@ -65,36 +69,50 @@ pub(super) async fn prepare_production_mode(
         .iter()
         .map(|c| c.channel_id().clone())
         .collect();
-    let selected = validate_bindings(&channels, &bindings, BindingScope::Production)
-        .map_err(ModePreparationError::Binding)?;
-    let opened = OpenBatch::open(camera, selected.to_open, selected.reused, Stops::new())
+    let selected = validate_bindings(
+        &channels,
+        &assignments,
+        BindingScope::Production,
+        &available.known,
+    )
+    .map_err(ModePreparationError::Binding)?;
+    let opened = OpenBatch::open(camera, selected, available)
         .await
         .map_err(ModePreparationError::Camera)?;
     Ok((loaded, opened))
 }
 
-struct Opening {
-    binding: CameraBinding,
-    session: CameraSession,
+pub(super) struct Available {
+    pub known: HashSet<String>,
+    captures: HashMap<String, CaptureId>,
+    stops: Stops,
 }
 
 pub(super) struct OpenBatch {
-    opened: Vec<Opening>,
-    reused: Vec<CameraBinding>,
+    opened: HashMap<CaptureId, CameraSession>,
+    targets: Vec<(CameraBinding, CaptureId)>,
 }
 
 impl OpenBatch {
     pub(super) async fn open(
         camera: CameraSessionDependencies,
         bindings: Vec<CameraBinding>,
-        reused: Vec<CameraBinding>,
-        mut stops: Stops,
+        available: Available,
     ) -> Result<Self, CameraUnavailable> {
+        let Available {
+            captures,
+            mut stops,
+            ..
+        } = available;
         let mut batch = Self {
-            opened: Vec::new(),
-            reused,
+            opened: HashMap::new(),
+            targets: Vec::new(),
         };
         for binding in bindings {
+            if let Some(&id) = captures.get(&binding.device_id) {
+                batch.targets.push((binding, id));
+                continue;
+            }
             if let Some(mut stopped) = stops.remove(&binding.device_id) {
                 stopped
                     .wait_for(|done| *done)
@@ -102,7 +120,11 @@ impl OpenBatch {
                     .expect("camera stop task dropped confirmation");
             }
             match open_device(&camera, &binding.device_id).await {
-                Ok(session) => batch.opened.push(Opening { binding, session }),
+                Ok(session) => {
+                    let id = session.frames.capture_id();
+                    batch.opened.insert(id, session);
+                    batch.targets.push((binding, id));
+                }
                 Err(reason) => {
                     batch.rollback().await;
                     return Err(CameraUnavailable {
@@ -117,9 +139,8 @@ impl OpenBatch {
 
     pub(super) async fn rollback(self) {
         let mut stops = JoinSet::new();
-        for opening in self.opened {
+        for session in self.opened.into_values() {
             stops.spawn(async move {
-                let session = opening.session;
                 stop(&session.actor).await;
                 session.stopping.await.expect("camera dropped stop notice");
                 release(session.actor).await;
@@ -196,19 +217,41 @@ impl Sessions {
         }
     }
 
-    pub(super) fn bindings(
+    pub(super) fn available(
         &mut self,
         store: &mut ChannelFrameStore,
         status: &watch::Sender<CameraProjection>,
-    ) -> Vec<CameraBinding> {
+    ) -> Available {
         self.reap_interrupted(store, status);
-        self.bindings
-            .iter()
-            .map(|(channel, id)| CameraBinding {
-                channel_id: channel.clone(),
-                device_id: self.active[id].device.clone(),
-            })
-            .collect()
+        let mut known = self.pairing.as_ref().unwrap().devices.clone();
+        known.extend(
+            self.bindings
+                .values()
+                .map(|id| self.active[id].device.clone()),
+        );
+        Available {
+            known,
+            captures: self
+                .active
+                .iter()
+                .map(|(id, c)| (c.device.clone(), *id))
+                .collect(),
+            stops: self.stops(),
+        }
+    }
+
+    pub(super) fn check_production(
+        &self,
+        id: PairingId,
+        state: &AppState,
+        path: &std::path::Path,
+    ) -> Result<(), PairingInvalid> {
+        self.check_pairing(id, state, None)?;
+        if !matches!(&self.pairing.as_ref().unwrap().source, PairingSource::Production(source) if source == path)
+        {
+            return Err(PairingInvalid::SourceMismatch);
+        }
+        Ok(())
     }
 
     pub(super) fn reader(&self, id: &ChannelId) -> Option<&LatestFrameReader> {
@@ -217,17 +260,21 @@ impl Sessions {
 
     pub(super) fn interrupted(&self, batch: &OpenBatch) -> Option<CameraUnavailable> {
         batch
-            .opened
+            .targets
             .iter()
-            .find(|o| o.session.frames.interrupted())
-            .map(|o| &o.binding)
-            .or_else(|| {
-                batch.reused.iter().find(|b| {
-                    self.reader(&b.channel_id)
-                        .is_none_or(LatestFrameReader::interrupted)
+            .find(|(binding, id)| {
+                let session = batch.opened.get(id).or_else(|| {
+                    self.active
+                        .get(id)
+                        .filter(|c| c.device == binding.device_id)
+                        .map(|c| &c.session)
+                });
+                session.is_none_or(|s| {
+                    s.frames.interrupted()
+                        || *s.actor.client.projection().borrow() != CameraActorProjection::Capturing
                 })
             })
-            .map(|binding| CameraUnavailable {
+            .map(|(binding, _)| CameraUnavailable {
                 channel_id: binding.channel_id.clone(),
                 reason: CameraUnavailableReason::CaptureInterrupted,
             })
@@ -246,22 +293,24 @@ impl Sessions {
 
     pub(super) fn commit(
         &mut self,
-        batch: OpenBatch,
+        mut batch: OpenBatch,
         store: &mut ChannelFrameStore,
         status: &watch::Sender<CameraProjection>,
-    ) {
-        let mut projection = status.borrow().clone();
-        for Opening { binding, session } in batch.opened {
+    ) -> Vec<CameraBinding> {
+        let mut projection = CameraProjection::default();
+        self.pairing = None;
+        self.bindings.clear();
+        let mut applied = Vec::new();
+        for (binding, capture_id) in batch.targets {
             let CameraBinding {
                 channel_id,
                 device_id,
-            } = binding;
-            let capture_id = self.insert(device_id.clone(), session);
-            assert!(
-                self.bindings
-                    .insert(channel_id.clone(), capture_id)
-                    .is_none()
-            );
+            } = binding.clone();
+            if let Some(session) = batch.opened.remove(&capture_id) {
+                self.insert(device_id.clone(), session);
+            }
+            self.bindings.insert(channel_id.clone(), capture_id);
+            applied.push(binding);
             projection.channels.insert(
                 channel_id,
                 CameraSessionStatus {
@@ -271,8 +320,19 @@ impl Sessions {
                 },
             );
         }
+        let retained: HashSet<_> = self.bindings.values().copied().collect();
+        for id in self
+            .active
+            .keys()
+            .copied()
+            .filter(|id| !retained.contains(id))
+            .collect::<Vec<_>>()
+        {
+            self.start_stop(id, status, false, CameraStopReason::Requested);
+        }
         self.publish(store);
         status.send_replace(projection);
+        applied
     }
 
     fn interrupted_capture(

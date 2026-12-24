@@ -1,6 +1,14 @@
 //! Helpers shared by bin-owned composition integration tests.
 
 use std::{fs, io, path::Path};
+use true_strike_application::camera::adapter::{CameraDeviceSummary, CameraEnumerationError};
+pub type Enumeration = Result<Vec<CameraDeviceSummary>, CameraEnumerationError>;
+pub fn cameras() -> Enumeration {
+    Ok(vec![CameraDeviceSummary {
+        device_id: "camera-0".into(),
+        display_name: "Fake".into(),
+    }])
+}
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct SmallRgbImage {

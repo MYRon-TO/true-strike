@@ -37,9 +37,14 @@ true-strike-application/lib	app_controller::actor::tests::channel_sessions::pair
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::edit_previews_share_bindings_but_never_supply_offline_inputs	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::interrupted_preview_reopens_after_close_and_shutdown_drains_replacement	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::interruption_during_second_open_rolls_back_before_home_response	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::production_handles_interruption_while_waiting_for_unused_preview_release	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::late_close_cannot_retire_replacement_or_skip_home_cleanup	V3-A1
+true-strike-application/lib	app_controller::actor::sessions::tests::delayed_interruption_completion_cannot_retire_same_device_reopened_as_binding	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::shutdown_requests_all_stops_before_waiting_and_attaches_repeat	V3-A1
-true-strike-application/lib	app_controller::actor::tests::channel_sessions::edit_open_reports_requested_ids_in_draft_order_including_reuse	V3-A1
+true-strike-application/lib	app_controller::binding::tests::only_edit_accepts_explicit_offline_and_both_require_known_devices	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::edit_swaps_devices_in_draft_order_and_reuses_both_captures	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::edit_replaces_then_unbinds_after_physical_release_without_stale_frames	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::production_retry_keeps_preview_and_rechecks_its_capture_before_commit	V3-A1
 true-strike-application/lib	scheme::manager::tests::edit_load_build_and_atomic_save_are_stateless	V3-A2
 true-strike-application/lib	app_controller::message::tests::command_set_includes_shutdown_without_a_foreground_operation	V3-A2
 true-strike-application/lib	app_controller::actor::driver::tests::validation_precedes_version_overflow_and_overflow_never_writes	V3-A2

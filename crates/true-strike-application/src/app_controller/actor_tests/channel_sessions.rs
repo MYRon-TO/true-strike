@@ -89,16 +89,20 @@ async fn ordered_query_and_stale_selection_never_open_devices() {
                 .collect()
         )
     );
+    let id = app
+        .client
+        .pair(PairingSource::Production(path.clone()))
+        .await;
     for changed in [scheme(&["right"]), scheme(&["right", "left", "top"])] {
         std::fs::copy(changed.path(), &path).unwrap();
         assert!(matches!(
             app.client
-                .enter_production_mode(path.clone(), bindings.clone())
+                .enter_production_mode(path.clone(), id, online(bindings.clone()))
                 .await,
             EnterProductionModeResponse::BindingInvalid(_)
         ));
     }
-    assert_eq!(factory.counters(), (0, 0, 0));
+    assert_eq!(factory.counters(), (1, 0, 0));
     assert!(matches!(app.snapshots.borrow().screen, Screen::Home));
     app.client.shutdown().await;
     app.completion.await.unwrap();
@@ -138,18 +142,16 @@ async fn failed_batches_release_only_new_openings_before_responding() {
             scheme(&["left", "right"])
         };
         let path = file.path().to_owned();
+        let mut edit_session = None;
         let pinned = if edit {
-            enter_edit::enter(&app.client, &path).await;
-            assert!(matches!(
-                app.client.enumerate_camera_devices().await,
-                EnumerateCameraDevicesResponse::Devices(_)
-            ));
+            let session = enter_edit::enter(&app.client, &path).await;
+            edit_session = Some(session);
             for _ in 0..2 {
                 assert!(matches!(
                     app.client
-                        .open_edit_channels(vec![binding("main", "a")])
+                        .pair_edit(session, 0, vec![binding("main", "a")], &["left", "right"])
                         .await,
-                    OpenEditChannelsResponse::ChannelsOpened(_)
+                    ApplyEditBindingsResponse::EditBindingsApplied(_)
                 ));
             }
             wait(&original_events, FakeReceipt::Blocking);
@@ -165,15 +167,16 @@ async fn failed_batches_release_only_new_openings_before_responding() {
         };
         let client = app.client.clone();
         let request = tokio::spawn(async move {
-            let bindings = vec![binding("right", "c"), binding("left", "b")];
-            if edit {
+            let mut bindings = vec![binding("right", "c"), binding("left", "b")];
+            if let Some(session) = edit_session {
+                bindings.push(binding("main", "a"));
                 assert!(matches!(
-                    client.open_edit_channels(bindings).await,
-                    OpenEditChannelsResponse::CameraUnavailable(_)
+                    client.pair_edit(session, 1, bindings, &[]).await,
+                    ApplyEditBindingsResponse::CameraUnavailable(_)
                 ));
             } else {
                 assert!(matches!(
-                    client.enter_production_mode(path, bindings).await,
+                    client.pair_production(path, bindings).await,
                     EnterProductionModeResponse::CameraUnavailable(_)
                 ));
             }
@@ -219,7 +222,7 @@ async fn interruption_during_second_open_rolls_back_before_home_response() {
     let client = app.client.clone();
     let request = tokio::spawn(async move {
         client
-            .enter_production_mode(
+            .pair_production(
                 file.path().into(),
                 vec![binding("left", "b"), binding("main", "a")],
             )
@@ -238,7 +241,7 @@ async fn interruption_during_second_open_rolls_back_before_home_response() {
             reason: CameraUnavailableReason::CaptureInterrupted
         })
     );
-    assert_eq!(factory.counters(), (0, 2, 0));
+    assert_eq!(factory.counters(), (1, 2, 0));
     assert!(matches!(app.snapshots.borrow().screen, Screen::Home));
     app.client.shutdown().await;
     app.completion.await.unwrap();
@@ -273,12 +276,12 @@ async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
     );
     let (mut app, reader) = start(factory.clone()).await;
     let file = scheme(&["main"]);
-    enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
     assert!(matches!(
         app.client
-            .open_edit_channels(vec![binding("main", "a")])
+            .pair_edit(session, 0, vec![binding("main", "a")], &[])
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(_)
+        ApplyEditBindingsResponse::EditBindingsApplied(_)
     ));
     wait(&first, FakeReceipt::Blocking);
     let old = reader.latest(&main_channel()).unwrap();
@@ -303,22 +306,27 @@ async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
             reason: CameraUnavailableReason::CaptureInterrupted
         })
     );
-    assert!(matches!(
-        app.client
-            .open_edit_channels(vec![binding("main", "b")])
-            .await,
-        OpenEditChannelsResponse::ChannelsOpened(_)
-    ));
+    let client = app.client.clone();
+    let replacement = tokio::spawn(async move {
+        client
+            .pair_edit(session, 0, vec![binding("main", "b")], &[])
+            .await
+    });
     wait(&second, FakeReceipt::Blocking);
-    let new = reader.latest(&main_channel()).unwrap();
-    assert_ne!(old.frame_id(), new.frame_id());
+    assert!(!replacement.is_finished());
     closing.release();
     wait(&first, FakeReceipt::Closed);
     assert!(matches!(
+        replacement.await.unwrap(),
+        ApplyEditBindingsResponse::EditBindingsApplied(_)
+    ));
+    let new = reader.latest(&main_channel()).unwrap();
+    assert_ne!(old.frame_id(), new.frame_id());
+    assert!(matches!(
         app.client
-            .open_edit_channels(vec![binding("main", "b")])
+            .pair_edit(session, 0, vec![binding("main", "b")], &[])
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(_)
+        ApplyEditBindingsResponse::EditBindingsApplied(_)
     ));
     assert_eq!(
         app.snapshots.borrow().camera_status[&main_channel()].actor,
@@ -326,7 +334,7 @@ async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
     );
     assert!(Arc::ptr_eq(&new, &reader.latest(&main_channel()).unwrap()));
     return_home_after_camera_stop_boundary(&mut app, &capture).await;
-    assert_eq!(factory.counters(), (0, 2, 0));
+    assert_eq!(factory.counters(), (3, 2, 0));
     app.client.shutdown().await;
     app.completion.await.unwrap();
 }
@@ -347,11 +355,16 @@ async fn shutdown_requests_all_stops_before_waiting_and_attaches_repeat() {
     }
     let (mut app, _) = start(factory.clone()).await;
     let file = scheme(&["main", "left"]);
+    let id = app
+        .client
+        .pair(PairingSource::Production(file.path().into()))
+        .await;
     assert!(matches!(
         app.client
             .enter_production_mode(
                 file.path().into(),
-                vec![binding("main", "a"), binding("left", "b")]
+                id,
+                online(vec![binding("main", "a"), binding("left", "b")])
             )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
@@ -389,8 +402,8 @@ async fn shutdown_requests_all_stops_before_waiting_and_attaches_repeat() {
         .await
         .unwrap();
     assert_eq!(
-        app.client.open_edit_channels(vec![]).await,
-        OpenEditChannelsResponse::ShuttingDown
+        app.client.apply_edit_bindings(id, 0, vec![]).await,
+        ApplyEditBindingsResponse::ShuttingDown
     );
     assert_eq!(
         app.client.list_scheme_channels(file.path().into()).await,
@@ -408,11 +421,11 @@ async fn shutdown_requests_all_stops_before_waiting_and_attaches_repeat() {
     first_response.await.unwrap();
     repeat_response.await.unwrap();
     app.completion.await.unwrap();
-    assert_eq!(factory.counters(), (0, 2, 0));
+    assert_eq!(factory.counters(), (1, 2, 0));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn edit_open_reports_requested_ids_in_draft_order_including_reuse() {
+async fn edit_swaps_devices_in_draft_order_and_reuses_both_captures() {
     let (factory, _) =
         MultiDeviceFakeFactory::new([("a", "Camera"), ("b", "Camera"), ("c", "Camera")]);
     let factory = Arc::new(factory);
@@ -428,29 +441,46 @@ async fn edit_open_reports_requested_ids_in_draft_order_including_reuse() {
     }
     let (mut app, _) = start(factory.clone()).await;
     let file = scheme(&["right", "main", "left"]);
-    enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
     let right = binding("right", "a");
     let main = binding("main", "b");
     let left = binding("left", "c");
     assert_eq!(
         app.client
-            .open_edit_channels(vec![main.clone(), right.clone()])
+            .pair_edit(session, 0, vec![main.clone(), right.clone()], &["left"])
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![right.channel_id.clone(), main.channel_id])
-    );
-    assert_eq!(
-        app.client
-            .open_edit_channels(vec![left.clone(), right.clone()])
-            .await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![right.channel_id, left.channel_id])
+        ApplyEditBindingsResponse::EditBindingsApplied(vec![right.clone(), main.clone()])
     );
     let before = app.snapshots.borrow().camera_status.clone();
+    let id = app.client.pair(PairingSource::Edit(session)).await;
     assert_eq!(
-        app.client.open_edit_channels(vec![]).await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![])
+        app.client.apply_edit_bindings(id, 9, vec![]).await,
+        ApplyEditBindingsResponse::DraftVersionConflict {
+            expected: 9,
+            actual: 0
+        }
     );
+    assert!(matches!(
+        app.client.apply_edit_bindings(id, 0, vec![]).await,
+        ApplyEditBindingsResponse::BindingInvalid(_)
+    ));
     assert_eq!(app.snapshots.borrow().camera_status, before);
-    assert_eq!(factory.counters(), (0, 3, 3));
+    let swapped = vec![binding("right", "b"), binding("main", "a"), left];
+    assert_eq!(
+        app.client
+            .apply_edit_bindings(id, 0, online(swapped.clone()))
+            .await,
+        ApplyEditBindingsResponse::EditBindingsApplied(swapped)
+    );
+    assert_eq!(
+        app.snapshots.borrow().camera_status[&main.channel_id].capture_id,
+        before[&right.channel_id].capture_id
+    );
+    assert_eq!(
+        app.snapshots.borrow().camera_status[&right.channel_id].capture_id,
+        before[&main.channel_id].capture_id
+    );
+    assert_eq!(factory.counters(), (2, 3, 3));
     let client = app.client.clone();
     let home = tokio::spawn(async move { client.return_home().await });
     app.snapshots
@@ -464,7 +494,7 @@ async fn edit_open_reports_requested_ids_in_draft_order_including_reuse() {
         .unwrap();
     capture.release();
     assert_eq!(home.await.unwrap(), ReturnHomeResponse::ReturnedHome);
-    assert_eq!(factory.counters(), (0, 3, 0));
+    assert_eq!(factory.counters(), (2, 3, 0));
     app.client.shutdown().await;
     app.completion.await.unwrap();
 }
@@ -486,12 +516,12 @@ async fn local_test_pins_only_its_channel_and_workpiece_requires_even_empty_chan
     );
     let (mut app, reader) = start(factory).await;
     let file = scheme(&["right", "main", "left"]);
-    enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
     assert!(matches!(
         app.client
-            .open_edit_channels(vec![binding("main", "a")])
+            .pair_edit(session, 0, vec![binding("main", "a")], &["right", "left"])
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(_)
+        ApplyEditBindingsResponse::EditBindingsApplied(_)
     ));
     wait(&events, FakeReceipt::Blocking);
     let pinned = reader.latest(&main_channel()).unwrap();
@@ -584,7 +614,7 @@ async fn production_enters_before_first_frame_and_pins_both_empty_channels_by_id
     let file = scheme(&["right", "main"]);
     assert!(matches!(
         app.client
-            .enter_production_mode(
+            .pair_production(
                 file.path().into(),
                 vec![binding("main", "a"), binding("right", "b")]
             )

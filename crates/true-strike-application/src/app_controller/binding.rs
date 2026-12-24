@@ -10,10 +10,25 @@ pub struct CameraBinding {
     pub device_id: String,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ChannelAssignment {
+    pub channel_id: ChannelId,
+    pub device_id: Option<String>,
+}
+
+impl From<CameraBinding> for ChannelAssignment {
+    fn from(binding: CameraBinding) -> Self {
+        Self {
+            channel_id: binding.channel_id,
+            device_id: Some(binding.device_id),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
-pub enum BindingScope<'a> {
+pub enum BindingScope {
     Production,
-    Edit { active: &'a [CameraBinding] },
+    Edit,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -29,28 +44,18 @@ pub enum BindingInvalidReason {
     DuplicateChannel,
     EmptyDeviceId,
     DuplicateDevice,
-    ActiveConflict,
+    UnknownDevice,
+    OfflineInProduction,
 }
 
-#[derive(Clone, Debug, Default, Eq, PartialEq)]
-pub struct ValidatedBindings {
-    pub to_open: Vec<CameraBinding>,
-    pub reused: Vec<CameraBinding>,
-}
-
-/// Validate the entire request against the ordered, unique plan or draft IDs.
-/// Both result lists follow that order and omit unrequested edit channels.
+/// Validate the entire request before opening any devices. Return online targets in scheme order.
 pub fn validate_bindings(
     channels: &[ChannelId],
-    selected: &[CameraBinding],
-    scope: BindingScope<'_>,
-) -> Result<ValidatedBindings, BindingInvalid> {
+    selected: &[ChannelAssignment],
+    scope: BindingScope,
+    known: &HashSet<String>,
+) -> Result<Vec<CameraBinding>, BindingInvalid> {
     use BindingInvalidReason::*;
-
-    let active = match scope {
-        BindingScope::Production => &[][..],
-        BindingScope::Edit { active } => active,
-    };
     let mut by_channel = HashMap::new();
     let mut devices = HashSet::new();
     for binding in selected {
@@ -64,33 +69,33 @@ pub fn validate_bindings(
         if by_channel.insert(&binding.channel_id, binding).is_some() {
             return Err(invalid(DuplicateChannel));
         }
-        if binding.device_id.is_empty() {
+        let Some(device) = &binding.device_id else {
+            if matches!(scope, BindingScope::Production) {
+                return Err(invalid(OfflineInProduction));
+            }
+            continue;
+        };
+        if device.trim().is_empty() {
             return Err(invalid(EmptyDeviceId));
         }
-        if !devices.insert(&binding.device_id) {
+        if !devices.insert(device) {
             return Err(invalid(DuplicateDevice));
         }
-        if active.iter().any(|current| {
-            current != binding
-                && (current.channel_id == binding.channel_id
-                    || current.device_id == binding.device_id)
-        }) {
-            return Err(invalid(ActiveConflict));
+        if !known.contains(device) {
+            return Err(invalid(UnknownDevice));
         }
     }
-
-    let mut result = ValidatedBindings::default();
+    let mut result = Vec::new();
     for channel_id in channels {
-        match by_channel.get(channel_id).copied() {
-            Some(binding) if active.contains(binding) => result.reused.push(binding.clone()),
-            Some(binding) => result.to_open.push(binding.clone()),
-            None if matches!(scope, BindingScope::Production) => {
-                return Err(BindingInvalid {
-                    channel_id: channel_id.clone(),
-                    reason: MissingChannel,
-                });
-            }
-            None => {}
+        let assignment = by_channel.get(channel_id).ok_or_else(|| BindingInvalid {
+            channel_id: channel_id.clone(),
+            reason: MissingChannel,
+        })?;
+        if let Some(device_id) = &assignment.device_id {
+            result.push(CameraBinding {
+                channel_id: channel_id.clone(),
+                device_id: device_id.clone(),
+            });
         }
     }
     Ok(result)
@@ -113,9 +118,14 @@ mod tests {
         let channels = plan.clone().map(|b| b.channel_id);
         let mut selected = plan.clone();
         selected.reverse();
-        let result = validate_bindings(&channels, &selected, BindingScope::Production).unwrap();
-        assert_eq!(result.to_open, plan);
-        assert!(result.reused.is_empty());
+        let result = validate_bindings(
+            &channels,
+            &selected.map(Into::into),
+            BindingScope::Production,
+            &known(),
+        )
+        .unwrap();
+        assert_eq!(result, plan);
     }
 
     #[test]
@@ -132,7 +142,12 @@ mod tests {
             (vec![a, binding("b", "1")], "b", DuplicateDevice),
         ] {
             assert_eq!(
-                validate_bindings(&channels, &selected, BindingScope::Production),
+                validate_bindings(
+                    &channels,
+                    &selected.into_iter().map(Into::into).collect::<Vec<_>>(),
+                    BindingScope::Production,
+                    &known()
+                ),
                 Err(BindingInvalid {
                     channel_id: ChannelId::new(channel).unwrap(),
                     reason,
@@ -141,42 +156,41 @@ mod tests {
         }
     }
 
-    #[test]
-    fn edit_partitions_only_requested_channels_in_draft_order() {
-        let [a, b, c, d] = [
-            binding("a", "1"),
-            binding("b", "2"),
-            binding("c", "3"),
-            binding("d", "4"),
-        ];
-        let channels = [&a, &b, &c, &d].map(|b| b.channel_id.clone());
-        let active = [b.clone(), d];
-        let selected = [c.clone(), b.clone(), a.clone()];
-        let result =
-            validate_bindings(&channels, &selected, BindingScope::Edit { active: &active })
-                .unwrap();
-        assert_eq!(result.to_open, [a, c]);
-        assert_eq!(result.reused, [b]);
+    fn known() -> HashSet<String> {
+        ["1".into(), "2".into(), "3".into()].into()
     }
 
     #[test]
-    fn edit_rejects_reassignment_and_device_takeover_without_changing_active_bindings() {
-        let active = [binding("a", "1")];
-        let channels = ["a", "b", "c"].map(|id| ChannelId::new(id).unwrap());
-        for conflict in [binding("a", "2"), binding("b", "1")] {
-            let channel_id = conflict.channel_id.clone();
+    fn only_edit_accepts_explicit_offline_and_both_require_known_devices() {
+        let channel = ChannelId::new("a").unwrap();
+        let channels = [channel.clone()];
+        let offline = [ChannelAssignment {
+            channel_id: channel,
+            device_id: None,
+        }];
+        assert_eq!(
+            validate_bindings(&channels, &offline, BindingScope::Edit, &known()),
+            Ok(vec![])
+        );
+        assert_eq!(
+            validate_bindings(&channels, &offline, BindingScope::Production, &known())
+                .unwrap_err()
+                .reason,
+            BindingInvalidReason::OfflineInProduction
+        );
+        for scope in [BindingScope::Edit, BindingScope::Production] {
             assert_eq!(
-                validate_bindings(
-                    &channels,
-                    &[binding("c", "3"), conflict],
-                    BindingScope::Edit { active: &active }
-                ),
-                Err(BindingInvalid {
-                    channel_id,
-                    reason: BindingInvalidReason::ActiveConflict
-                })
+                validate_bindings(&channels, &[], scope, &known())
+                    .unwrap_err()
+                    .reason,
+                BindingInvalidReason::MissingChannel
             );
-            assert_eq!(active, [binding("a", "1")]);
+            assert_eq!(
+                validate_bindings(&channels, &[binding("a", "4").into()], scope, &known())
+                    .unwrap_err()
+                    .reason,
+                BindingInvalidReason::UnknownDevice
+            );
         }
     }
 }

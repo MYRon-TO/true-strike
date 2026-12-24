@@ -68,7 +68,10 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
     let (enumerated, mut enumeration) = oneshot::channel();
     app.client
         .mailbox
-        .send(Command::EnumerateCameraDevices(enumerated))
+        .send(Command::BeginPairing {
+            source: PairingSource::Production(file.path().into()),
+            respond: enumerated,
+        })
         .await
         .unwrap();
     assert!(matches!(
@@ -120,7 +123,7 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
     assert_eq!(returned.await.unwrap(), ReturnHomeResponse::ReturnedHome);
     assert!(matches!(
         enumeration.await.unwrap(),
-        EnumerateCameraDevicesResponse::Devices(_)
+        BeginPairingResponse::PairingStarted { .. }
     ));
     assert_eq!(&*inspection.cancellations.lock().unwrap(), &[old_session]);
 

@@ -76,7 +76,47 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             .started
             .as_ref()
             .is_some_and(|runtime| matches!(runtime.snapshot.screen, Screen::Home));
+    if let Some(id) = shell.devices.pairing
+        && !shell.command_in_flight
+        && ((home_ready
+            && matches!(
+                message,
+                Message::ListChannels | Message::EnumerateCameras | Message::EnterEdit
+            ))
+            || (shell.dialog_open
+                && matches!(
+                    message,
+                    Message::FileChosen(Some(_)) | Message::FileCreated(Some(Ok(_)))
+                )))
+    {
+        let client = shell.started.as_ref().unwrap().client.clone();
+        shell.command_in_flight = true;
+        return Task::perform(
+            async move { client.cancel_pairing(id).await },
+            move |response| Message::PairingCancelled(id, Box::new(message.clone()), response),
+        );
+    }
     match message {
+        Message::PairingCancelled(id, next, response) => {
+            if shell.devices.pairing != Some(id) || !shell.command_in_flight {
+                return Task::none();
+            }
+            shell.command_in_flight = false;
+            if matches!(
+                response,
+                CancelPairingResponse::PairingCancelled
+                    | CancelPairingResponse::PairingInvalid(
+                        crate::app_controller::message::PairingInvalid::StalePairing
+                    )
+            ) {
+                shell.devices.reset();
+                update_session(shell, *next)
+            } else {
+                shell.dialog_open = false;
+                shell.notice = Some("未能取消设备配对".into());
+                Task::none()
+            }
+        }
         Message::Start => {
             let launcher = Arc::clone(&shell.launcher);
             Task::perform(launch_application(launcher), Message::Started)
@@ -237,8 +277,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             shell.devices.reset();
             let generation = begin(shell, HomeRequest::Enumerate);
             let client = shell.started.as_ref().unwrap().client.clone();
+            let path = shell.candidate_path.clone().unwrap();
             Task::perform(
-                async move { client.enumerate_camera_devices().await },
+                async move { client.begin_pairing(PairingSource::Production(path)).await },
                 move |response| Message::CamerasEnumerated(generation, response),
             )
         }
@@ -247,21 +288,23 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 return Task::none();
             }
             match response {
-                EnumerateCameraDevicesResponse::Devices(devices) => {
+                BeginPairingResponse::PairingStarted {
+                    pairing_id,
+                    devices,
+                } => {
+                    shell.devices.pairing = Some(pairing_id);
                     if devices.is_empty() {
                         shell.notice = Some("未发现摄像头，请连接后重新枚举".into());
                     }
                     shell.devices.available = devices;
                 }
-                EnumerateCameraDevicesResponse::EnumerationFailed(_) => {
+                BeginPairingResponse::EnumerationFailed(_) => {
                     shell.notice = Some("枚举摄像头失败，请刷新后重试".into())
                 }
-                EnumerateCameraDevicesResponse::InvalidMode(_) => {
+                BeginPairingResponse::InvalidMode(_) | BeginPairingResponse::PairingInvalid(_) => {
                     shell.notice = Some("当前模式无法枚举摄像头".into())
                 }
-                EnumerateCameraDevicesResponse::ShuttingDown => {
-                    shell.notice = Some("系统正在关闭".into())
-                }
+                BeginPairingResponse::ShuttingDown => shell.notice = Some("系统正在关闭".into()),
             }
             Task::none()
         }
@@ -296,11 +339,19 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 shell.notice = Some("请为全部通道选择摄像头".into());
                 return Task::none();
             };
+            let Some(pairing_id) = shell.devices.pairing else {
+                shell.notice = Some("请重新枚举摄像头".into());
+                return Task::none();
+            };
             let generation = begin(shell, HomeRequest::Production);
             let client = shell.started.as_ref().unwrap().client.clone();
             let path = shell.candidate_path.clone().unwrap();
             Task::perform(
-                async move { client.enter_production_mode(path, bindings).await },
+                async move {
+                    client
+                        .enter_production_mode(path, pairing_id, bindings)
+                        .await
+                },
                 move |response| Message::Entered(generation, response),
             )
         }
@@ -326,7 +377,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 clear_home_camera(shell);
             } else {
                 if texts::production_channels_changed(&response) {
-                    clear_home_camera(shell);
+                    shell.home_channels.clear();
+                    shell.devices.available.clear();
+                    shell.devices.selected.clear();
                 }
                 shell.notice = Some(enter_response_text(&response));
             }

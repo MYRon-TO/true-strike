@@ -44,6 +44,9 @@ impl FrameLatch {
 struct FakeFactory(FrameLatch);
 
 impl CameraDeviceFactory for FakeFactory {
+    fn enumerate(&self) -> support::Enumeration {
+        support::cameras()
+    }
     fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(FakeCamera(self.0.clone())))
     }
@@ -177,7 +180,18 @@ async fn home_edit_unsaved_test_production_disk_save_reload_isolated_lifecycle()
     ));
     let production_session = match application
         .client
-        .enter_production_mode(path.clone(), channel::main_binding())
+        .enter_production_mode(
+            path.clone(),
+            channel::begin(
+                &application,
+                channel::PairingSource::Production(path.clone()),
+            )
+            .await,
+            channel::main_binding()
+                .into_iter()
+                .map(Into::into)
+                .collect(),
+        )
         .await
     {
         EnterProductionModeResponse::EnteredProductionMode(session) => session,

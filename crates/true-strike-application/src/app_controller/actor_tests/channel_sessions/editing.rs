@@ -50,7 +50,7 @@ async fn extraction_follows_stage_or_explicit_channel_and_rejects_cross_channel_
     let (mut app, reader) = start(Arc::new(factory)).await;
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), color_extraction::COLOR_STAGE).unwrap();
-    enter_edit::enter(&app.client, file.path()).await;
+    let session = enter_edit::enter(&app.client, file.path()).await;
     let other = ChannelId::new("other").unwrap();
     assert_eq!(
         app.client
@@ -68,9 +68,9 @@ async fn extraction_follows_stage_or_explicit_channel_and_rejects_cross_channel_
     let stage = StageId::new("color").unwrap();
     assert_eq!(
         app.client
-            .open_edit_channels(vec![binding("main", "b")])
+            .pair_edit(session, 1, vec![binding("main", "b")], &["other"])
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()])
+        ApplyEditBindingsResponse::EditBindingsApplied(vec![binding("main", "b")])
     );
     wait(&green, FakeReceipt::Blocking);
     let ExtractColorTargetResponse::Candidate(first) =
@@ -120,9 +120,17 @@ async fn extraction_follows_stage_or_explicit_channel_and_rejects_cross_channel_
     );
     assert_eq!(
         app.client
-            .open_edit_channels(vec![binding("other", "a")])
+            .pair_edit(
+                session,
+                1,
+                vec![binding("other", "a"), binding("main", "b")],
+                &[]
+            )
             .await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![other.clone()])
+        ApplyEditBindingsResponse::EditBindingsApplied(vec![
+            binding("other", "a"),
+            binding("main", "b")
+        ])
     );
     wait(&red, FakeReceipt::Blocking);
     let ExtractColorTargetResponse::Candidate(second) =
@@ -220,12 +228,17 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
         let right = capture(&factory, "b", [0, 255, 0], &remove);
         let (mut app, reader) = start(factory.clone()).await;
         let file = scheme(&["main", "other"]);
-        enter_edit::enter(&app.client, file.path()).await;
+        let session = enter_edit::enter(&app.client, file.path()).await;
         assert!(matches!(
             app.client
-                .open_edit_channels(vec![binding("main", "a"), binding("other", "b")])
+                .pair_edit(
+                    session,
+                    0,
+                    vec![binding("main", "a"), binding("other", "b")],
+                    &[]
+                )
                 .await,
-            OpenEditChannelsResponse::ChannelsOpened(_)
+            ApplyEditBindingsResponse::EditBindingsApplied(_)
         ));
         wait(&left, FakeReceipt::Blocking);
         wait(&right, FakeReceipt::Blocking);
@@ -345,7 +358,7 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
             ExtractColorTargetResponse::NoFrame
         );
         return_home_after_camera_stop_boundary(&mut app, &keep).await;
-        assert_eq!(factory.counters(), (0, 2, 0));
+        assert_eq!(factory.counters(), (1, 2, 0));
         app.client.shutdown().await;
         app.completion.await.unwrap();
     }

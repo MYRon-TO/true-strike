@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_controller::message::OpenEditChannelsResponse;
+use crate::app_controller::{binding::CameraBinding, message::ApplyEditBindingsResponse};
 use crate::scheme::{ChannelConfig, ConfigLocation, StageLocation};
 use channels::Action;
 
@@ -182,6 +182,7 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         1
     );
     let epoch = shell.devices.generation;
+    let pairing_id = crate::domain::id::PairingIdGenerator::new().next();
     let devices = ["a", "b"].map(|id| CameraDeviceSummary {
         device_id: id.into(),
         display_name: "Camera".into(),
@@ -190,7 +191,10 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         &mut shell,
         Message::Channel(Action::Enumerated(
             epoch,
-            EnumerateCameraDevicesResponse::Devices(devices.into()),
+            BeginPairingResponse::PairingStarted {
+                pairing_id,
+                devices: devices.into(),
+            },
         )),
     );
     let _ = update(
@@ -206,11 +210,30 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         1
     );
     let current = shell.devices.generation;
+    let assignments = |shell: &Shell, all| {
+        let snapshot = &shell.started.as_ref().unwrap().snapshot;
+        let Screen::Edit(screen) = &snapshot.screen else {
+            panic!()
+        };
+        channels::bindings(shell, screen, &snapshot.camera_status, all)
+            .unwrap()
+            .into_iter()
+            .map(|a| (a.channel_id, a.device_id))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        assignments(&shell, false),
+        [(main_channel(), Some("b".into())), (other(), None)]
+    );
     let _ = update(
         &mut shell,
         Message::Channel(Action::Opened(
             epoch,
-            OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()]),
+            pairing_id,
+            ApplyEditBindingsResponse::EditBindingsApplied(vec![CameraBinding {
+                channel_id: main_channel(),
+                device_id: "b".into(),
+            }]),
         )),
     );
     assert!(shell.command_in_flight);
@@ -218,7 +241,7 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         snapshot.camera_status.insert(
             main_channel(),
             crate::app_controller::snapshot::CameraSessionStatus {
-                device_id: "a".into(),
+                device_id: "b".into(),
                 capture_id: crate::domain::id::CaptureIdGenerator::new().next(),
                 actor: CameraActorProjection::Capturing,
             },
@@ -228,13 +251,24 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         &mut shell,
         Message::Channel(Action::Opened(
             current,
-            OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()]),
+            pairing_id,
+            ApplyEditBindingsResponse::EditBindingsApplied(vec![CameraBinding {
+                channel_id: main_channel(),
+                device_id: "b".into(),
+            }]),
         )),
     );
     assert!(shell.devices.selected.is_empty());
     let _ = update(
         &mut shell,
         Message::SelectCamera(current, other(), "a".into()),
+    );
+    assert_eq!(
+        assignments(&shell, true),
+        [
+            (main_channel(), Some("b".into())),
+            (other(), Some("a".into()))
+        ]
     );
     assert_eq!(shell.devices.selected.len(), 1);
     assert_eq!(
@@ -259,10 +293,13 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         &mut shell,
         Message::Channel(Action::Enumerated(
             pending,
-            EnumerateCameraDevicesResponse::Devices(vec![CameraDeviceSummary {
-                device_id: "stale".into(),
-                display_name: "Stale".into(),
-            }]),
+            BeginPairingResponse::PairingStarted {
+                pairing_id,
+                devices: vec![CameraDeviceSummary {
+                    device_id: "stale".into(),
+                    display_name: "Stale".into(),
+                }],
+            },
         )),
     );
     assert!(shell.devices.available.is_empty());

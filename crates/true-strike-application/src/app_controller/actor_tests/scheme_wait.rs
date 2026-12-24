@@ -9,12 +9,16 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
     .with_load_gate(Arc::clone(&gate));
     let (mut app, camera, barrier, projection, events) = controller_with_manager(manager);
     app.wait_until_running().await;
+    let id = app
+        .client
+        .pair(PairingSource::Production("missing.json".into()))
+        .await;
     app.snapshots.borrow_and_update();
 
     let client = app.client.clone();
     let entering = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("missing.json"), main_bindings())
+            .enter_production_mode("missing.json".into(), id, online(main_bindings()))
             .await
     });
     app.snapshots.changed().await.unwrap();
@@ -83,7 +87,7 @@ async fn scheme_manager_wait_task_panic_is_driver_fatal() {
     let client = app.client.clone();
     let request = tokio::spawn(async move {
         client
-            .enter_production_mode(PathBuf::from("unused.json"), main_bindings())
+            .pair_production(PathBuf::from("unused.json"), main_bindings())
             .await
     });
     let driver_error = app.completion.await.expect_err("driver must fail fatally");

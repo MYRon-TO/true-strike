@@ -53,8 +53,7 @@ pub(super) fn command_status_text(status: CommandStatus) -> &'static str {
 fn operation_text(operation: ForegroundOperation) -> &'static str {
     match operation {
         ForegroundOperation::ListingSchemeChannels => "正在查询方案通道",
-        ForegroundOperation::OpeningCamera => "正在打开摄像头",
-        ForegroundOperation::EnumeratingCameraDevices => "正在枚举摄像头设备",
+        ForegroundOperation::ApplyingEditBindings => "正在确认编辑设备配对",
         ForegroundOperation::BeginningPairing => "正在准备设备配对",
         ForegroundOperation::StartingDevicePreview => "正在启动设备预览",
         ForegroundOperation::StoppingDevicePreview => "正在停止设备预览",
@@ -242,7 +241,8 @@ pub(super) fn binding_error_text(error: &crate::app_controller::binding::Binding
         DuplicateChannel => "通道重复",
         EmptyDeviceId => "设备定位值为空",
         DuplicateDevice => "设备重复，请为各通道选择不同设备",
-        ActiveConflict => "与已打开设备冲突",
+        UnknownDevice => "设备不在本次枚举中",
+        OfflineInProduction => "生产通道不能离线",
     };
     format!("通道 {}：{reason}", error.channel_id.as_str())
 }

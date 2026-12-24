@@ -1,8 +1,8 @@
 use super::{marked::*, *};
 use true_strike::{
     app_controller::message::{
-        CameraUnavailable, CameraUnavailableReason, EnumerateCameraDevicesResponse,
-        ListSchemeChannelsResponse,
+        CameraUnavailable, CameraUnavailableReason, ListSchemeChannelsResponse,
+        StartDevicePreviewResponse,
     },
     application::runtime::ApplicationPort,
     camera::{
@@ -99,8 +99,13 @@ async fn same_named_devices_are_reselected_and_results_follow_the_session_pairin
             .collect::<Vec<_>>(),
         [("left", "左端"), ("right", "右端")]
     );
-    let EnumerateCameraDevicesResponse::Devices(devices) =
-        app.client.enumerate_camera_devices().await
+    let BeginPairingResponse::PairingStarted {
+        pairing_id,
+        devices,
+    } = app
+        .client
+        .begin_pairing(PairingSource::Production(path.clone()))
+        .await
     else {
         panic!("enumeration failed")
     };
@@ -113,11 +118,18 @@ async fn same_named_devices_are_reselected_and_results_follow_the_session_pairin
         ([b, a], [RED, GREEN], [BLACK, BLUE]),
     ];
     for (session, (pair, first_pixels, second_pixels)) in sessions.into_iter().enumerate() {
+        let id = if session == 0 {
+            pairing_id
+        } else {
+            pairing(&app, &path).await
+        };
         assert!(matches!(
-            app.client.enter_production_mode(path.clone(), vec![]).await,
+            app.client
+                .enter_production_mode(path.clone(), id, vec![])
+                .await,
             EnterProductionModeResponse::BindingInvalid(_)
         ));
-        assert_eq!(factory.counters(), (1, session * 2, 0));
+        assert_eq!(factory.counters(), (session + 1, session * 2, 0));
         let stop = FakeBarrier::new();
         let advance = FakeBarrier::new();
         let scripts = [(a, GREEN, BLUE), (b, RED, BLACK)].map(|(device, first, next)| {
@@ -134,10 +146,17 @@ async fn same_named_devices_are_reselected_and_results_follow_the_session_pairin
                 None,
             )
         });
-        let choices = vec![binding("right", pair[1]), binding("left", pair[0])];
+        let choices = vec![
+            binding("right", pair[1]).into(),
+            binding("left", pair[0]).into(),
+        ];
+        assert!(matches!(
+            app.client.start_device_preview(id, a.clone()).await,
+            StartDevicePreviewResponse::PreviewStarted(_)
+        ));
         assert!(matches!(
             app.client
-                .enter_production_mode(path.clone(), choices)
+                .enter_production_mode(path.clone(), id, choices)
                 .await,
             EnterProductionModeResponse::EnteredProductionMode(_)
         ));
@@ -163,7 +182,7 @@ async fn same_named_devices_are_reselected_and_results_follow_the_session_pairin
         assert_eq!(second.frame_ids(), &preview_ids);
         check_result(&mut app, second, second_pixels, InspectionDecision::Fail).await;
         return_home(&mut app, stop, 2).await;
-        assert_eq!(factory.counters(), (1, (session + 1) * 2, 0));
+        assert_eq!(factory.counters(), (session + 1, (session + 1) * 2, 0));
         assert_eq!(std::fs::read(&path).unwrap(), PRODUCT);
     }
     app.client.shutdown().await;
@@ -210,7 +229,11 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
     let right = binding("right", "b");
     assert!(matches!(
         app.client
-            .enter_production_mode(file.path().into(), vec![right.clone(), left.clone()])
+            .enter_production_mode(
+                file.path().into(),
+                pairing(&app, file.path()).await,
+                vec![right.clone().into(), left.clone().into()]
+            )
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
@@ -288,5 +311,5 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
         .unwrap();
     stop.release();
     shutdown.await.unwrap();
-    assert_eq!(factory.counters(), (0, 2, 0));
+    assert_eq!(factory.counters(), (1, 2, 0));
 }

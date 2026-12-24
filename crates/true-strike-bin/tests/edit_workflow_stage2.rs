@@ -4,8 +4,9 @@ use marked::{GREEN, PRODUCT, binding, factory, image, return_home, wait_blocked}
 use true_strike_application::{
     app_controller::{
         message::{
-            EnterEditModeResponse, InspectionScope, ModifyDraftResponse, OpenEditChannelsResponse,
-            SaveDraftResponse, StartTestInspectionResponse, ValidateDraftResponse,
+            ApplyEditBindingsResponse, BeginPairingResponse, EnterEditModeResponse,
+            InspectionScope, ModifyDraftResponse, PairingSource, SaveDraftResponse,
+            StartTestInspectionResponse, ValidateDraftResponse,
         },
         snapshot::Screen,
     },
@@ -34,16 +35,31 @@ async fn invalid_reference_draft_is_staged_but_rejected_by_validation_save_and_t
     let file = tempfile::NamedTempFile::new().unwrap();
     let path = file.path().to_owned();
     std::fs::write(&path, PRODUCT).unwrap();
-    assert!(matches!(
-        application.client.enter_edit_mode(path.clone()).await,
-        EnterEditModeResponse::EnteredEditMode(_)
-    ));
+    let EnterEditModeResponse::EnteredEditMode(session) =
+        application.client.enter_edit_mode(path.clone()).await
+    else {
+        panic!()
+    };
     assert_eq!(factory.counters(), (0, 0, 0));
     let choice = binding("left", "a");
     let left = choice.channel_id.clone();
+    let BeginPairingResponse::PairingStarted { pairing_id, .. } = application
+        .client
+        .begin_pairing(PairingSource::Edit(session))
+        .await
+    else {
+        panic!()
+    };
+    let offline = true_strike_application::app_controller::binding::ChannelAssignment {
+        channel_id: binding("right", "b").channel_id,
+        device_id: None,
+    };
     assert_eq!(
-        application.client.open_edit_channels(vec![choice]).await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![left.clone()])
+        application
+            .client
+            .apply_edit_bindings(pairing_id, 0, vec![choice.clone().into(), offline])
+            .await,
+        ApplyEditBindingsResponse::EditBindingsApplied(vec![choice])
     );
     wait_blocked(&events);
     assert_eq!(

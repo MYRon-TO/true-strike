@@ -123,7 +123,11 @@ async fn app_controller_enumeration_is_reliable_blocking_in_home_and_exactly_onc
     harness.app.snapshots.borrow_and_update();
 
     let client = harness.app.client.clone();
-    let response = tokio::spawn(async move { client.enumerate_camera_devices().await });
+    let response = tokio::spawn(async move {
+        client
+            .begin_pairing(PairingSource::Production("part".into()))
+            .await
+    });
     let enumeration_thread = started.await.unwrap();
     assert_ne!(enumeration_thread, std::thread::current().id());
     harness
@@ -133,7 +137,7 @@ async fn app_controller_enumeration_is_reliable_blocking_in_home_and_exactly_onc
             matches!(
                 snapshot.command_status,
                 CommandStatus::Executing {
-                    operation: ForegroundOperation::EnumeratingCameraDevices,
+                    operation: ForegroundOperation::BeginningPairing,
                     ..
                 }
             )
@@ -162,7 +166,7 @@ async fn app_controller_enumeration_is_reliable_blocking_in_home_and_exactly_onc
             ) && matches!(
                 snapshot.command_status,
                 CommandStatus::Executing {
-                    operation: ForegroundOperation::EnumeratingCameraDevices,
+                    operation: ForegroundOperation::BeginningPairing,
                     ..
                 }
             )
@@ -175,17 +179,21 @@ async fn app_controller_enumeration_is_reliable_blocking_in_home_and_exactly_onc
         device_id: "stable-camera-id".into(),
         display_name: "Stable camera name".into(),
     }];
-    assert_eq!(
-        response.await.unwrap(),
-        EnumerateCameraDevicesResponse::Devices(expected.clone())
-    );
+    let BeginPairingResponse::PairingStarted {
+        pairing_id,
+        devices,
+    } = response.await.unwrap()
+    else {
+        panic!()
+    };
+    assert_eq!(devices, expected);
     assert_eq!(
         harness.app.snapshots.borrow().command_status,
         CommandStatus::Idle
     );
-    assert_eq!(
-        harness.app.client.enumerate_camera_devices().await,
-        EnumerateCameraDevicesResponse::Devices(expected)
+    harness.app.client.cancel_pairing(pairing_id).await;
+    assert!(
+        matches!(harness.app.client.begin_pairing(PairingSource::Production("part".into())).await,BeginPairingResponse::PairingStarted{devices,..} if devices == expected)
     );
     assert_eq!(factory.enumerate_calls.load(Ordering::SeqCst), 2);
     assert_eq!(factory.open_calls.load(Ordering::SeqCst), 0);
@@ -217,8 +225,12 @@ async fn app_controller_enumeration_failure_has_one_reliable_response_and_return
     harness.app.wait_until_running().await;
 
     assert_eq!(
-        harness.app.client.enumerate_camera_devices().await,
-        EnumerateCameraDevicesResponse::EnumerationFailed(
+        harness
+            .app
+            .client
+            .begin_pairing(PairingSource::Production("part".into()))
+            .await,
+        BeginPairingResponse::EnumerationFailed(
             CameraEnumerationError::BackendInitializationFailed
         )
     );
@@ -267,20 +279,24 @@ async fn app_controller_enumeration_is_rejected_in_production_without_factory_ca
         harness
             .app
             .client
-            .enter_production_mode(file.path().into(), main_bindings())
+            .pair_production(file.path().into(), main_bindings())
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));
 
     assert!(matches!(
-        harness.app.client.enumerate_camera_devices().await,
-        EnumerateCameraDevicesResponse::InvalidMode(InvalidMode {
+        harness
+            .app
+            .client
+            .begin_pairing(PairingSource::Production("part".into()))
+            .await,
+        BeginPairingResponse::InvalidMode(InvalidMode {
             actual: AppMode::ProductionMode,
             expected: &[AppMode::Home, AppMode::EditMode],
             ..
         })
     ));
-    assert_eq!(factory.counters(), (0, 1, 1));
+    assert_eq!(factory.counters(), (1, 1, 1));
 
     assert_eq!(
         return_home_after_camera_stop_boundary(&mut harness.app, &barrier).await,
@@ -300,14 +316,20 @@ async fn app_controller_config_load_and_validation_failures_perform_zero_camera_
         harness.app.client.enter_edit_mode(missing.clone()).await,
         EnterEditModeResponse::ConfigLoadFailed { .. }
     ));
+    let id = harness
+        .app
+        .client
+        .pair(PairingSource::Production(missing.clone()))
+        .await;
     assert!(matches!(
         harness
             .app
             .client
-            .enter_production_mode(missing, main_bindings())
+            .enter_production_mode(missing, id, online(main_bindings()))
             .await,
         EnterProductionModeResponse::ConfigLoadFailed { .. }
     ));
+    harness.app.client.cancel_pairing(id).await;
 
     let invalid = tempfile::NamedTempFile::new().unwrap();
     let invalid_config = String::from_utf8(VALID_EMPTY.to_vec())
@@ -326,11 +348,11 @@ async fn app_controller_config_load_and_validation_failures_perform_zero_camera_
         harness
             .app
             .client
-            .enter_production_mode(invalid.path().into(), main_bindings())
+            .pair_production(invalid.path().into(), main_bindings())
             .await,
         EnterProductionModeResponse::ConfigInvalid { .. }
     ));
-    assert_eq!(factory.counters(), (0, 0, 0));
+    assert_eq!(factory.counters(), (2, 0, 0));
     assert!(matches!(
         harness.app.snapshots.borrow().screen,
         Screen::Home
@@ -387,15 +409,15 @@ async fn open_failures_preserve_edit_or_home_and_release_temporary_resources() {
             channel_id: main_channel(),
             reason: CameraUnavailableReason::OpenFailed(error),
         };
-        enter_edit::enter(&harness.app.client, file.path()).await;
+        let session = enter_edit::enter(&harness.app.client, file.path()).await;
         assert_eq!(factory.open_calls.load(Ordering::SeqCst), 0);
         assert_eq!(
             harness
                 .app
                 .client
-                .open_edit_channels(bindings.clone())
+                .pair_edit(session, 0, bindings.clone(), &[])
                 .await,
-            OpenEditChannelsResponse::CameraUnavailable(unavailable.clone())
+            ApplyEditBindingsResponse::CameraUnavailable(unavailable.clone())
         );
         assert!(matches!(
             harness.app.snapshots.borrow().screen,
@@ -412,7 +434,7 @@ async fn open_failures_preserve_edit_or_home_and_release_temporary_resources() {
             harness
                 .app
                 .client
-                .enter_production_mode(file.path().into(), bindings)
+                .pair_production(file.path().into(), bindings)
                 .await,
             EnterProductionModeResponse::CameraUnavailable(unavailable)
         );
@@ -474,15 +496,15 @@ async fn assert_atomic_entry(edit: bool) {
             match client.enter_edit_mode(path).await {
                 EnterEditModeResponse::EnteredEditMode(session) => {
                     assert_eq!(
-                        client.open_edit_channels(main_bindings()).await,
-                        OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()])
+                        client.pair_edit(session, 0, main_bindings(), &[]).await,
+                        ApplyEditBindingsResponse::EditBindingsApplied(main_bindings())
                     );
                     session
                 }
                 response => panic!("unexpected edit response: {response:?}"),
             }
         } else {
-            match client.enter_production_mode(path, main_bindings()).await {
+            match client.pair_production(path, main_bindings()).await {
                 EnterProductionModeResponse::EnteredProductionMode(session) => session,
                 response => panic!("unexpected production response: {response:?}"),
             }
@@ -502,7 +524,7 @@ async fn assert_atomic_entry(edit: bool) {
     assert!(matches!(
         harness.app.snapshots.borrow().command_status,
         CommandStatus::Executing {
-            operation: ForegroundOperation::OpeningCamera,
+            operation: ForegroundOperation::ApplyingEditBindings,
             ..
         } | CommandStatus::Executing {
             operation: ForegroundOperation::EnteringProductionMode,
@@ -568,14 +590,7 @@ async fn app_controller_first_frame_guards_keep_inspection_and_affected_extracti
     let file = tempfile::NamedTempFile::new().unwrap();
     std::fs::write(file.path(), VALID_EMPTY).unwrap();
 
-    assert!(matches!(
-        harness.app.client.enter_edit_mode(file.path().into()).await,
-        EnterEditModeResponse::EnteredEditMode(_)
-    ));
-    assert_eq!(
-        harness.app.client.open_edit_channels(main_bindings()).await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()])
-    );
+    enter_edit::enter_with_camera(&harness.app.client, file.path()).await;
     assert_eq!(
         harness
             .app
@@ -636,7 +651,7 @@ async fn app_controller_first_frame_guards_keep_inspection_and_affected_extracti
         harness
             .app
             .client
-            .enter_production_mode(file.path().into(), main_bindings())
+            .pair_production(file.path().into(), main_bindings())
             .await,
         EnterProductionModeResponse::EnteredProductionMode(_)
     ));

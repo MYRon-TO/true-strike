@@ -1,10 +1,7 @@
 use super::*;
 
 pub(super) async fn enter(app: &AppControllerClient, path: &std::path::Path) -> ModeSessionId {
-    match app
-        .enter_production_mode(path.into(), main_bindings())
-        .await
-    {
+    match app.pair_production(path.into(), main_bindings()).await {
         EnterProductionModeResponse::EnteredProductionMode(session) => session,
         response => panic!("unexpected response: {response:?}"),
     }

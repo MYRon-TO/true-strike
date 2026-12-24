@@ -125,6 +125,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::SelectResult(..)
         | Message::EnumerateCameras
         | Message::CamerasEnumerated(..)
+        | Message::PairingCancelled(..)
         | Message::SelectCamera(..)
         | Message::EnterProduction
         | Message::Entered(..)

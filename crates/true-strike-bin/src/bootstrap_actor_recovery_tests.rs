@@ -126,7 +126,11 @@ async fn shutdown_is_unique_rejects_commands_and_terminates_after_components_clo
     assert_eq!(
         application
             .client
-            .enter_production_mode(PathBuf::from("ignored"), channel::main_binding())
+            .enter_production_mode(
+                PathBuf::from("ignored"),
+                crate::domain::id::PairingIdGenerator::new().next(),
+                vec![]
+            )
             .await,
         EnterProductionModeResponse::ShuttingDown
     );
@@ -261,7 +265,18 @@ async fn shutdown_from(origin: ShutdownOrigin) {
         ShutdownOrigin::Production => assert!(matches!(
             application
                 .client
-                .enter_production_mode(config.path().into(), channel::main_binding())
+                .enter_production_mode(
+                    config.path().into(),
+                    channel::begin(
+                        &application,
+                        channel::PairingSource::Production(config.path().into())
+                    )
+                    .await,
+                    channel::main_binding()
+                        .into_iter()
+                        .map(Into::into)
+                        .collect()
+                )
                 .await,
             EnterProductionModeResponse::EnteredProductionMode(_)
         )),

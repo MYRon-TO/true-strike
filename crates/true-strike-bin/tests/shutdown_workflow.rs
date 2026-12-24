@@ -105,6 +105,12 @@ impl ControlledCameraFactory {
 }
 
 impl CameraDeviceFactory for ControlledCameraFactory {
+    fn enumerate(&self) -> Result<Vec<CameraDeviceSummary>, CameraEnumerationError> {
+        Ok(vec![CameraDeviceSummary {
+            device_id: "camera-0".into(),
+            display_name: "Fake".into(),
+        }])
+    }
     fn open(&self, _device_id: &str) -> Result<Box<dyn CameraDevice>, CameraOpenError> {
         Ok(Box::new(ControlledCamera {
             steps: self

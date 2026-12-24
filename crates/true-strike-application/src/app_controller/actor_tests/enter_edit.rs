@@ -13,8 +13,8 @@ pub(super) async fn enter_with_camera(
 ) -> ModeSessionId {
     let session = enter(app, path).await;
     assert_eq!(
-        app.open_edit_channels(main_bindings()).await,
-        OpenEditChannelsResponse::ChannelsOpened(vec![main_channel()])
+        app.pair_edit(session, 0, main_bindings(), &[]).await,
+        ApplyEditBindingsResponse::EditBindingsApplied(main_bindings())
     );
     session
 }
