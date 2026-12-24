@@ -535,3 +535,14 @@ mod shape_extraction_tests {
         }
     }
 }
+
+/// Labels shared by current and historical whole-workpiece results. Local
+/// statuses never use these labels or infer a verdict from a stage match.
+#[allow(dead_code)]
+pub(super) mod workpiece {
+    pub const PASS: &str = "整件合格";
+    pub const FAIL: &str = "整件不合格";
+    pub const NO_VERDICT: &str = "无整件结论";
+    pub const PREVIOUS: &str = "上次结果";
+    pub const RETEST: &str = "草稿已更改，请重新测试";
+}

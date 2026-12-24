@@ -5,7 +5,7 @@
 //! light scheme, so the GUI does not follow the system theme.
 
 use iced::{
-    Background, Border, Color, Length, Shadow, Theme, Vector,
+    Background, Border, Color, Font, Length, Pixels, Shadow, Theme, Vector, font,
     theme::{
         Style as WindowStyle,
         palette::{
@@ -17,12 +17,23 @@ use iced::{
 
 use super::Message;
 
+// Standalone until the workspaces adopt these controls in WU06–13.
+#[allow(dead_code)]
+pub(super) mod controls;
+#[allow(dead_code)]
+pub(super) mod results;
+
+const SEMIBOLD: Font = Font {
+    weight: font::Weight::Semibold,
+    ..Font::DEFAULT
+};
+
 /// Screen heading. Used once per screen.
 const PAGE_TITLE_SIZE: f32 = 24.0;
 /// Heading of a panel or of a grouped sub-section.
-const SECTION_TITLE_SIZE: f32 = 17.0;
+const SECTION_TITLE_SIZE: f32 = 18.0;
 /// Supporting text next to form fields, stage rows and status lines.
-const CAPTION_SIZE: f32 = 13.0;
+const CAPTION_SIZE: f32 = 14.0;
 /// Widest allowed feedback toast, so long messages still wrap.
 const TOAST_MAX_WIDTH: f32 = 720.0;
 /// Distance from the bottom edge that keeps the toast clear of the footer row.
@@ -34,48 +45,26 @@ const INSET_RADIUS: f32 = 4.0;
 /// Corner radius of a button or an input.
 const CONTROL_RADIUS: f32 = 2.0;
 
-/// Page background.
-const PAGE: Color = Color::from_rgb8(0xF0, 0xF2, 0xF1);
-/// Panels, tables and inputs.
-pub(super) const SURFACE: Color = Color::from_rgb8(0xFF, 0xFF, 0xFF);
-/// Table headers, inset regions, read-only fields and code blocks.
-const SURFACE_RECESSED: Color = Color::from_rgb8(0xE4, 0xE8, 0xE6);
-/// Structural lines and table row lines.
-const LINE: Color = Color::from_rgb8(0xC9, 0xD1, 0xCE);
-/// Strong structural lines and input borders.
-const LINE_STRONG: Color = Color::from_rgb8(0x9B, 0xA7, 0xA3);
-/// Primary text.
-const TEXT: Color = Color::from_rgb8(0x10, 0x16, 0x19);
-/// Secondary text and body copy.
-const TEXT_SECONDARY: Color = Color::from_rgb8(0x46, 0x54, 0x5A);
-/// Meta information, field labels and timestamps.
-const TEXT_METADATA: Color = Color::from_rgb8(0x63, 0x70, 0x77);
-/// Links, primary actions, selected states and unread markers.
-const PRIMARY: Color = Color::from_rgb8(0x1D, 0x4E, 0x77);
-/// Hovered primary actions.
-const PRIMARY_HOVER: Color = Color::from_rgb8(0x16, 0x3D, 0x5E);
-/// Selected row background and informational notice background.
-const PRIMARY_SURFACE: Color = Color::from_rgb8(0xE3, 0xEB, 0xF2);
-/// Link underlines and primary borders.
-const PRIMARY_BORDER: Color = Color::from_rgb8(0xA8, 0xC0, 0xD4);
-/// High attention, failure and irreversible operations.
-pub(super) const DANGER: Color = Color::from_rgb8(0xA8, 0x2A, 0x1E);
-/// Hovered destructive operations.
-const DANGER_HOVER: Color = Color::from_rgb8(0x8C, 0x22, 0x18);
-/// Danger notice background and failed row background.
-pub(super) const DANGER_SURFACE: Color = Color::from_rgb8(0xF7, 0xE7, 0xE4);
-/// States that need attention.
-pub(super) const WARNING: Color = Color::from_rgb8(0x8A, 0x64, 0x10);
-/// Warning notice background.
-pub(super) const WARNING_SURFACE: Color = Color::from_rgb8(0xF6, 0xEE, 0xDC);
-/// Successful operations and available resources.
-pub(super) const SUCCESS: Color = Color::from_rgb8(0x1F, 0x6B, 0x3F);
-/// Success notice background.
-pub(super) const SUCCESS_SURFACE: Color = Color::from_rgb8(0xE5, 0xEF, 0xE8);
-/// Focus outline, and the border of a hovered or focused control.
+// Fixed sRGB pairs from VisualDesign.md. Strong status colors are reserved
+// for current whole-workpiece results and final destructive confirmations.
+pub(super) const PAGE: Color = Color::from_rgb8(0xF2, 0xF5, 0xF7);
+pub(super) const SURFACE: Color = Color::WHITE;
+const SURFACE_RECESSED: Color = PAGE;
+pub(super) const LINE: Color = Color::from_rgb8(0xD3, 0xDB, 0xE1);
+pub(super) const LINE_STRONG: Color = Color::from_rgb8(0x69, 0x7A, 0x88);
+pub(super) const TEXT: Color = Color::from_rgb8(0x19, 0x26, 0x30);
+pub(super) const TEXT_SECONDARY: Color = Color::from_rgb8(0x47, 0x58, 0x66);
+const TEXT_METADATA: Color = TEXT_SECONDARY;
+pub(super) const PRIMARY: Color = Color::from_rgb8(0x15, 0x57, 0x91);
+pub(super) const PRIMARY_SURFACE: Color = Color::from_rgb8(0xE7, 0xF1, 0xFC);
+pub(super) const DANGER: Color = Color::from_rgb8(0xAA, 0x20, 0x26);
+pub(super) const DANGER_SURFACE: Color = Color::from_rgb8(0xFD, 0xED, 0xEC);
+pub(super) const WARNING: Color = Color::from_rgb8(0x85, 0x48, 0x00);
+pub(super) const WARNING_SURFACE: Color = Color::from_rgb8(0xFF, 0xF3, 0xD6);
+pub(super) const SUCCESS: Color = Color::from_rgb8(0x14, 0x64, 0x3F);
+pub(super) const SUCCESS_SURFACE: Color = Color::from_rgb8(0xE9, 0xF6, 0xED);
 const FOCUS: Color = PRIMARY;
-/// Text selection.
-const SELECTION: Color = Color::from_rgb8(0xD3, 0xE0, 0xEC);
+const SELECTION: Color = PRIMARY_SURFACE;
 
 /// Builds the fixed light theme of the GUI.
 ///
@@ -114,7 +103,7 @@ pub(super) fn theme() -> Theme {
             },
             secondary: Secondary {
                 base: pair(TEXT_METADATA, SURFACE),
-                weak: pair(TEXT_SECONDARY, TEXT),
+                weak: pair(PAGE, TEXT),
                 strong: pair(TEXT, SURFACE),
             },
             success: Success {
@@ -130,7 +119,7 @@ pub(super) fn theme() -> Theme {
             danger: Danger {
                 base: pair(DANGER, SURFACE),
                 weak: pair(DANGER_SURFACE, DANGER),
-                strong: pair(DANGER_HOVER, SURFACE),
+                strong: pair(DANGER, SURFACE),
             },
             is_dark: false,
         },
@@ -184,7 +173,7 @@ pub(super) fn notice_style(_theme: &Theme) -> container::Style {
         background: Some(Background::Color(PRIMARY_SURFACE)),
         text_color: Some(TEXT),
         border: Border {
-            color: PRIMARY_BORDER,
+            color: PRIMARY,
             width: 1.0,
             radius: PANEL_RADIUS.into(),
         },
@@ -213,56 +202,49 @@ pub(super) fn selection_outline_style(_theme: &Theme) -> container::Style {
     }
 }
 
-/// Screen heading text.
-pub(super) fn page_title<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(PAGE_TITLE_SIZE)
+fn label<'a>(value: impl Into<String>, size: f32, height: f32) -> Text<'a> {
+    text(value.into())
+        .size(size)
+        .line_height(text::LineHeight::Absolute(Pixels(height)))
+        .font(Font::DEFAULT)
+        .shaping(text::Shaping::Advanced)
+}
+
+pub(super) fn page_title<'a>(value: impl Into<String>) -> Text<'a> {
+    label(value, PAGE_TITLE_SIZE, 32.0)
+        .font(SEMIBOLD)
         .style(colored(TEXT))
 }
 
-/// Panel or sub-section heading text.
-pub(super) fn section_title<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(SECTION_TITLE_SIZE)
+pub(super) fn section_title<'a>(value: impl Into<String>) -> Text<'a> {
+    label(value, SECTION_TITLE_SIZE, 26.0)
+        .font(SEMIBOLD)
         .style(colored(TEXT))
 }
 
-/// Body text in the secondary color.
-pub(super) fn body<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into()).style(colored(TEXT_SECONDARY))
+pub(super) fn body<'a>(value: impl Into<String>) -> Text<'a> {
+    label(value, 16.0, 24.0).style(colored(TEXT))
 }
 
-/// Supporting text in the secondary color.
-pub(super) fn caption<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(CAPTION_SIZE)
-        .style(colored(TEXT_SECONDARY))
+pub(super) fn caption<'a>(value: impl Into<String>) -> Text<'a> {
+    label(value, CAPTION_SIZE, 20.0).style(colored(TEXT_SECONDARY))
 }
 
-/// Supporting text in the metadata color.
-pub(super) fn muted<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(CAPTION_SIZE)
-        .style(colored(TEXT_METADATA))
+pub(super) fn muted<'a>(value: impl Into<String>) -> Text<'a> {
+    caption(value)
 }
 
-/// Supporting text for a state that needs attention but is not a failure.
-pub(super) fn warning<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(CAPTION_SIZE)
-        .style(colored(WARNING))
+pub(super) fn warning<'a>(value: impl Into<String>) -> Text<'a> {
+    caption(value).style(colored(WARNING))
 }
 
-/// Supporting text for a failure reason.
-pub(super) fn error<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into()).size(CAPTION_SIZE).style(colored(DANGER))
+pub(super) fn error<'a>(value: impl Into<String>) -> Text<'a> {
+    warning(value)
 }
 
-/// Supporting text for a completed operation.
-pub(super) fn success<'a>(label: impl Into<String>) -> Text<'a> {
-    text(label.into())
-        .size(CAPTION_SIZE)
-        .style(colored(SUCCESS))
+/// A completed local operation (e.g. saving) is not a workpiece verdict.
+pub(super) fn success<'a>(value: impl Into<String>) -> Text<'a> {
+    caption(value)
 }
 
 /// Text input that stays visible but reads as not editable.
@@ -302,7 +284,7 @@ pub(super) fn plain_panel<'a>(
 ) -> Container<'a, Message> {
     container(content)
         .style(panel_style)
-        .padding(12)
+        .padding(controls::PANEL_PADDING)
         .width(Length::Fill)
 }
 
@@ -355,38 +337,21 @@ fn button_style(background: Option<Color>, text_color: Color) -> button::Style {
     }
 }
 
-/// Style of an action that carries its own surface color. A disabled action falls
-/// back to the recessed surface and metadata text.
-fn filled(
-    background: Color,
-    hovered: Color,
-    text_color: Color,
+fn action_style(
+    background: Option<Color>,
+    foreground: Color,
 ) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let (background, text_color) = match status {
-            button::Status::Hovered => (Some(hovered), text_color),
-            button::Status::Disabled => (Some(SURFACE_RECESSED), TEXT_METADATA),
-            button::Status::Active | button::Status::Pressed => (Some(background), text_color),
-        };
-        button_style(background, text_color)
-    }
-}
-
-/// Style of an action that stays on the surface of its parent and only takes a
-/// background while it is pointed at.
-fn quiet(
-    text_color: Color,
-    hovered_text_color: Color,
-) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |_theme, status| {
-        let (background, text_color) = match status {
-            button::Status::Hovered | button::Status::Pressed => {
-                (Some(PRIMARY_SURFACE), hovered_text_color)
-            }
-            button::Status::Disabled => (None, TEXT_METADATA),
-            button::Status::Active => (None, text_color),
-        };
-        button_style(background, text_color)
+    move |_, status| match status {
+        button::Status::Disabled => button_style(Some(PAGE), TEXT_SECONDARY),
+        button::Status::Hovered | button::Status::Pressed => button_style(
+            Some(if foreground == SURFACE {
+                TEXT_SECONDARY
+            } else {
+                PAGE
+            }),
+            foreground,
+        ),
+        button::Status::Active => button_style(background, foreground),
     }
 }
 
@@ -397,52 +362,31 @@ pub(super) fn choice_action(
     on_press: Option<Message>,
     selected: bool,
 ) -> Button<'static, Message> {
-    button(text(label.into()))
-        .padding([5, 10])
-        .style(row_style(selected))
-        .on_press_maybe(on_press)
+    controls::selectable(label, selected).on_press_maybe(on_press)
 }
 
-/// Button style for a full-width selectable row. The selected row takes the
-/// selection background, the other rows stay on the surface of their panel.
 pub(super) fn row_style(selected: bool) -> impl Fn(&Theme, button::Status) -> button::Style {
-    move |theme, status| {
-        if selected {
-            filled(PRIMARY_SURFACE, PRIMARY_BORDER, PRIMARY)(theme, status)
-        } else {
-            filled(SURFACE, SURFACE_RECESSED, TEXT)(theme, status)
-        }
+    if selected {
+        action_style(Some(PRIMARY_SURFACE), PRIMARY)
+    } else {
+        action_style(Some(SURFACE), TEXT)
     }
 }
 
-/// Compact action inside a dense row, such as stage ordering or node editing.
 pub(super) fn compact_action<'a>(label: &'a str, on_press: Option<Message>) -> Button<'a, Message> {
-    button(label)
-        .padding([3, 8])
-        .style(quiet(PRIMARY, PRIMARY_HOVER))
+    controls::action_button(label, controls::Action::Secondary)
+        .padding([4, 8])
         .on_press_maybe(on_press)
 }
 
-/// Panel-level action that is not the main action of the screen.
 pub(super) fn action<'a>(label: &'a str, on_press: Option<Message>) -> Button<'a, Message> {
-    button(label)
-        .padding([5, 12])
-        .style(filled(LINE, LINE_STRONG, TEXT))
-        .on_press_maybe(on_press)
+    controls::action_button(label, controls::Action::Secondary).on_press_maybe(on_press)
 }
 
-/// Main action of the screen or panel.
 pub(super) fn primary_action<'a>(label: &'a str, on_press: Option<Message>) -> Button<'a, Message> {
-    button(label)
-        .padding([5, 12])
-        .style(filled(PRIMARY, PRIMARY_HOVER, SURFACE))
-        .on_press_maybe(on_press)
+    controls::action_button(label, controls::Action::Primary).on_press_maybe(on_press)
 }
 
-/// Action that discards or removes existing data.
 pub(super) fn danger_action<'a>(label: &'a str, on_press: Option<Message>) -> Button<'a, Message> {
-    button(label)
-        .padding([3, 8])
-        .style(filled(DANGER, DANGER_HOVER, SURFACE))
-        .on_press_maybe(on_press)
+    controls::action_button(label, controls::Action::ConfirmDestructive).on_press_maybe(on_press)
 }
