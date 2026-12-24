@@ -235,7 +235,8 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         1
     );
     let epoch = shell.devices.generation;
-    let pairing_id = crate::domain::id::PairingIdGenerator::new().next();
+    let ids = crate::domain::id::PairingIdGenerator::new();
+    let pairing_id = ids.next();
     let devices = ["a", "b"].map(|id| CameraDeviceSummary {
         device_id: id.into(),
         display_name: "Camera".into(),
@@ -246,7 +247,7 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
             epoch,
             BeginPairingResponse::PairingStarted {
                 pairing_id,
-                devices: devices.into(),
+                devices: devices.to_vec(),
             },
         )),
     );
@@ -258,22 +259,31 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
         0
     );
+    let _ = update(
+        &mut shell,
+        Message::SelectCamera(epoch, other(), "a".into()),
+    );
+    assert_eq!(shell.devices.selected.len(), 2);
     assert_eq!(
         update(&mut shell, Message::Channel(Action::OpenCurrent)).units(),
         1
     );
     let current = shell.devices.generation;
-    let assignments = |shell: &Shell, all| {
+    let batch = |shell: &Shell, all| {
         let snapshot = &shell.started.as_ref().unwrap().snapshot;
         let Screen::Edit(screen) = &snapshot.screen else {
             panic!()
         };
-        channels::bindings(shell, screen, &snapshot.camera_status, all)
-            .unwrap()
+        channels::bindings(shell, screen, &snapshot.camera_status, all).unwrap()
+    };
+    let assignments = |shell: &Shell, all| {
+        batch(shell, all)
+            .assignments
             .into_iter()
             .map(|a| (a.channel_id, a.device_id))
             .collect::<Vec<_>>()
     };
+    assert!(batch(&shell, false).retained.is_empty());
     assert_eq!(
         assignments(&shell, false),
         [(main_channel(), Some("b".into())), (other(), None)]
@@ -290,12 +300,13 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         )),
     );
     assert!(shell.command_in_flight);
+    let capture_id = crate::domain::id::CaptureIdGenerator::new().next();
     sender.send_modify(|snapshot| {
         snapshot.camera_status.insert(
             main_channel(),
             crate::app_controller::snapshot::CameraSessionStatus {
                 device_id: "b".into(),
-                capture_id: crate::domain::id::CaptureIdGenerator::new().next(),
+                capture_id,
                 actor: CameraActorProjection::Capturing,
             },
         );
@@ -312,10 +323,38 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
         )),
     );
     assert!(shell.devices.selected.is_empty());
+    assert!(shell.devices.available.is_empty());
+    assert!(shell.devices.pairing.is_none());
+    assert_eq!(
+        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
+        0
+    );
+    assert_eq!(
+        update(&mut shell, Message::Channel(Action::Enumerate)).units(),
+        1
+    );
+    let next = shell.devices.generation;
+    let _ = update(
+        &mut shell,
+        Message::Channel(Action::Enumerated(
+            next,
+            BeginPairingResponse::PairingStarted {
+                pairing_id: ids.next(),
+                devices: devices.into(),
+            },
+        )),
+    );
     let _ = update(
         &mut shell,
         Message::SelectCamera(current, other(), "a".into()),
     );
+    assert!(shell.devices.selected.is_empty());
+    assert_eq!(
+        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
+        0
+    );
+    let _ = update(&mut shell, Message::SelectCamera(next, other(), "a".into()));
+    assert_eq!(batch(&shell, true).retained, [(main_channel(), capture_id)]);
     assert_eq!(
         assignments(&shell, true),
         [

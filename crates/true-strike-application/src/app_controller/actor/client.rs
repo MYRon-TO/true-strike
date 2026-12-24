@@ -37,6 +37,7 @@ pub(super) enum Command {
         pairing_id: PairingId,
         expected_draft_version: u64,
         assignments: Vec<ChannelAssignment>,
+        retained: Vec<(ChannelId, CaptureId)>,
         respond: oneshot::Sender<ApplyEditBindingsResponse>,
     },
     EnterEditMode {
@@ -380,10 +381,28 @@ impl AppControllerClient {
         expected_draft_version: u64,
         assignments: Vec<ChannelAssignment>,
     ) -> ApplyEditBindingsResponse {
+        self.apply_edit_bindings_with_retained(
+            pairing_id,
+            expected_draft_version,
+            assignments,
+            Vec::new(),
+        )
+        .await
+    }
+
+    /// Automatically retained channels must still use the observed capture and device.
+    pub async fn apply_edit_bindings_with_retained(
+        &self,
+        pairing_id: PairingId,
+        expected_draft_version: u64,
+        assignments: Vec<ChannelAssignment>,
+        retained: Vec<(ChannelId, CaptureId)>,
+    ) -> ApplyEditBindingsResponse {
         self.request(|respond| Command::ApplyEditBindings {
             pairing_id,
             expected_draft_version,
             assignments,
+            retained,
             respond,
         })
         .await

@@ -116,6 +116,8 @@ AppCommand
 
 `assignments` 是 `ChannelAssignment { channel_id: ChannelId, device_id: Option<String> }[]`。草稿或生产方案每通道恰一项，仅编辑允许用 `None` 显式解除或保持离线。设备须在本次枚举中或仍有有效正式绑定。缺少、未知或重复通道，生产离线，设备定位值为空、未知或重复使用，均返回 `BindingInvalid(channel_id, reason)`。按完整目标映射判重，允许换机和互换。
 
+编辑界面自动沿用正式绑定时，随 `ApplyEditBindings` 附加各沿用通道的 `(ChannelId, CaptureId)` 前提。正式绑定、采集身份或目标设备不再匹配时，返回 `CameraUnavailable(channel_id, CaptureInterrupted)`，不自动重开。用户明确选择的设备不附加此前提，仍可按整批分配重新打开。
+
 `CameraUnavailable(channel_id, reason)` 区分 `OpenFailed(CameraOpenError)`、`NotOpened` 和 `CaptureInterrupted`。临时预览启动失败用 `PreviewUnavailable(device_id, reason)`。枚举和打开均不自动重试。后端诊断仅写 tracing，GUI 按错误类别展示原因。
 
 `AppCommand` 是公共命令接口。`ModifyDraft` 和 `AppControllerClient::modify_draft` 接受单个 `DraftMutation`。GUI 通过 `EditDraft` 提交编辑 DTO，Controller 调用注入的适配器生成并执行一次 `DraftMutation`。`expected_draft_version` 标识提交所依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。

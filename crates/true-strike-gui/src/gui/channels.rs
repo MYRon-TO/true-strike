@@ -49,18 +49,28 @@ fn needs_device(status: &CameraStatus, id: &ChannelId) -> bool {
     )
 }
 
+pub(super) struct EditBindings {
+    pairing_id: PairingId,
+    pub(super) assignments: Vec<ChannelAssignment>,
+    pub(super) retained: Vec<(ChannelId, crate::domain::id::CaptureId)>,
+}
+
 pub(super) fn bindings(
     shell: &Shell,
     screen: &EditScreenSnapshot,
     status: &CameraStatus,
     all: bool,
-) -> Option<Vec<ChannelAssignment>> {
+) -> Option<EditBindings> {
+    let pairing_id = shell.devices.pairing?;
+    let mut retained = Vec::new();
     let mut requested = false;
     let mut assignments = Vec::new();
     for c in &screen.draft.channels {
         let id = &c.channel_id;
         let device_id = if !needs_device(status, id) {
-            Some(status.get(id)?.device_id.clone())
+            let active = status.get(id)?;
+            retained.push((id.clone(), active.capture_id));
+            Some(active.device_id.clone())
         } else if all || Some(id) == shell.edit_channel.as_ref() {
             requested = true;
             Some(shell.devices.selected.get(id)?.clone())
@@ -72,7 +82,11 @@ pub(super) fn bindings(
             device_id,
         });
     }
-    requested.then_some(assignments)
+    requested.then_some(EditBindings {
+        pairing_id,
+        assignments,
+        retained,
+    })
 }
 
 pub(super) fn view<'a>(
@@ -307,6 +321,12 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
         shell.channel_form.pending_devices = None;
         shell.command_in_flight = false;
         if (session, version) != context || pending != shell.devices.generation {
+            if let Action::Opened(_, id, ApplyEditBindingsResponse::EditBindingsApplied(_)) =
+                &action
+                && shell.devices.pairing == Some(*id)
+            {
+                shell.devices.reset();
+            }
             if session == context.0
                 && let Action::Enumerated(
                     _,
@@ -402,25 +422,18 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
                                 client.begin_pairing(PairingSource::Edit(context.0)).await,
                             )
                         }
-                        Some(batch) => {
-                            let id = match pairing {
-                                Some(id) => id,
-                                None => {
-                                    match client.begin_pairing(PairingSource::Edit(context.0)).await
-                                    {
-                                        BeginPairingResponse::PairingStarted {
-                                            pairing_id, ..
-                                        } => pairing_id,
-                                        error => return Action::Enumerated(generation, error),
-                                    }
-                                }
-                            };
-                            Action::Opened(
-                                generation,
-                                id,
-                                client.apply_edit_bindings(id, context.1, batch).await,
-                            )
-                        }
+                        Some(batch) => Action::Opened(
+                            generation,
+                            batch.pairing_id,
+                            client
+                                .apply_edit_bindings_with_retained(
+                                    batch.pairing_id,
+                                    context.1,
+                                    batch.assignments,
+                                    batch.retained,
+                                )
+                                .await,
+                        ),
                     }
                 },
                 Message::Channel,
@@ -447,22 +460,21 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
                 }
             }
         }
-        Action::Opened(_, id, result) => {
+        Action::Opened(_, _, result) => {
             use ApplyEditBindingsResponse as Response;
-            shell.devices.pairing = Some(id);
             shell.notice = Some(match result {
                 Response::EditBindingsApplied(bindings) => {
-                    shell.devices.pairing = None;
-                    for binding in &bindings {
-                        shell.devices.selected.remove(&binding.channel_id);
-                    }
+                    shell.devices.reset();
                     format!("已打开 {} 路摄像头", bindings.len())
                 }
                 Response::DraftVersionConflict { .. } => "草稿已变化，请重新确认".into(),
                 Response::BindingInvalid(error) => texts::binding_error_text(&error),
                 Response::CameraUnavailable(error) => texts::camera_unavailable_text(&error),
                 Response::ShuttingDown => "系统正在关闭".into(),
-                Response::PairingInvalid(_) => "请重新枚举摄像头".into(),
+                Response::PairingInvalid(_) => {
+                    shell.devices.reset();
+                    "请重新枚举摄像头".into()
+                }
                 Response::InvalidMode(_) => "当前模式不能打开摄像头".into(),
             });
             return refresh::latest_values(shell);

@@ -1,4 +1,5 @@
 use super::*;
+use crate::app_controller::snapshot::{InspectionStatus, Screen};
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn events_are_processed_and_successor_stays_queued_while_loading() {
@@ -13,7 +14,6 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
         .client
         .pair(PairingSource::Production("missing.json".into()))
         .await;
-    app.snapshots.borrow_and_update();
 
     let client = app.client.clone();
     let entering = tokio::spawn(async move {
@@ -21,8 +21,23 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
             .enter_production_mode("missing.json".into(), id, online(main_bindings()))
             .await
     });
-    app.snapshots.changed().await.unwrap();
-    app.snapshots.borrow_and_update();
+    let timeout = std::time::Duration::from_secs(5);
+    let loading = tokio::time::timeout(
+        timeout,
+        app.snapshots.wait_for(|snapshot| {
+            matches!(
+                snapshot.command_status,
+                CommandStatus::Executing {
+                    operation: ForegroundOperation::EnteringProductionMode,
+                    ..
+                }
+            )
+        }),
+    )
+    .await
+    .expect("production loading did not start")
+    .unwrap()
+    .command_status;
     let client = app.client.clone();
     let queued = tokio::spawn(async move { client.return_home().await });
 
@@ -48,18 +63,26 @@ async fn events_are_processed_and_successor_stays_queued_while_loading() {
     // A filtered timeout intentionally publishes no snapshot. Drive an independently
     // observable projection change to prove the owner remained responsive while loading.
     projection
-        .send(InspectionActorProjection::Running(metadata))
+        .send(InspectionActorProjection::Running(metadata.clone()))
         .unwrap();
-    app.snapshots.changed().await.unwrap();
-    assert!(matches!(
-        app.snapshots.borrow().screen,
-        crate::app_controller::snapshot::Screen::Home
-    ));
-    assert!(matches!(
-        app.snapshots.borrow().command_status,
-        CommandStatus::Executing { .. }
-    ));
-    assert!(!queued.is_finished());
+    {
+        let snapshot = tokio::time::timeout(
+            timeout,
+            app.snapshots.wait_for(|snapshot| {
+                matches!(
+                    &snapshot.inspection_status,
+                    InspectionStatus::BusyWithPreviousSession { metadata: observed, .. }
+                        if observed == &metadata
+                )
+            }),
+        )
+        .await
+        .expect("inspection projection was not processed while loading")
+        .unwrap();
+        assert_eq!(snapshot.command_status, loading);
+        assert!(matches!(snapshot.screen, Screen::Home));
+        assert!(!queued.is_finished());
+    }
 
     gate.add_permits(1);
     assert!(matches!(

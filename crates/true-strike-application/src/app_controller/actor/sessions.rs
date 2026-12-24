@@ -242,6 +242,30 @@ impl Sessions {
         }
     }
 
+    pub(super) fn check_retained(
+        &self,
+        assignments: &[ChannelAssignment],
+        retained: &[(ChannelId, CaptureId)],
+    ) -> Result<(), CameraUnavailable> {
+        for (channel, expected) in retained {
+            let device = assignments
+                .iter()
+                .find(|a| &a.channel_id == channel)
+                .and_then(|a| a.device_id.as_ref());
+            if self.bindings.get(channel) != Some(expected)
+                || !self.active.get(expected).is_some_and(|capture| {
+                    Some(&capture.device) == device && !capture.session.frames.interrupted()
+                })
+            {
+                return Err(CameraUnavailable {
+                    channel_id: channel.clone(),
+                    reason: CameraUnavailableReason::CaptureInterrupted,
+                });
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn check_production(
         &self,
         id: PairingId,

@@ -118,3 +118,5 @@ true-strike-gui/lib	gui::layout::tests::narrow_base_keeps_order_and_all_recovery
 true-strike-gui/lib	gui::layout::tests::overlay_preserves_geometry_and_maximize_is_reversible	V3-1-WU06
 true-strike-gui/lib	gui::update_tests::edit_channels::test_rejection_focuses_only_the_current_request_error	V3-1-CP1-C4
 true-strike-gui/lib	gui::layout::divider::scrollbar_touch_scrolls_without_dragging_the_divider	V3-1-CP1-C4
+true-strike-gui/lib	gui::update_tests::edit_channels::edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices	V3-1-CP1-C3
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::retained_edit_requires_the_original_capture_but_explicit_selection_can_reopen	V3-1-CP1-C3

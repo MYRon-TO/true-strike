@@ -433,7 +433,7 @@ pub(super) async fn run_driver(
                             }));
                         }
                     }
-                    Command::ApplyEditBindings { pairing_id, expected_draft_version, assignments, respond } => {
+                    Command::ApplyEditBindings { pairing_id, expected_draft_version, assignments, retained, respond } => {
                         use ApplyEditBindingsResponse as Response;
                         let response = if let AppState::EditMode(edit) = &app_state {
                             if let Err(error) = sessions.check_pairing(pairing_id, &app_state, None) {
@@ -443,7 +443,11 @@ pub(super) async fn run_driver(
                             } else {
                                 let ids: Vec<_> = edit.draft_config.channels.iter().map(|c| c.channel_id.clone()).collect();
                                 let available = sessions.available(&mut store, &status);
-                                match validate_bindings(&ids, &assignments, BindingScope::Edit, &available.known) {
+                                let selection = sessions.check_retained(&assignments, &retained)
+                                    .map_err(Response::CameraUnavailable)
+                                    .and_then(|()| validate_bindings(&ids, &assignments, BindingScope::Edit, &available.known)
+                                        .map_err(Response::BindingInvalid));
+                                match selection {
                                     Ok(selected) => {
                                         pending_command = Some(PendingCommand::ApplyEditBindings { command_seq, respond });
                                         let camera = camera.clone();
@@ -453,7 +457,7 @@ pub(super) async fn run_driver(
                                         }));
                                         continue;
                                     }
-                                    Err(error) => Response::BindingInvalid(error),
+                                    Err(response) => response,
                                 }
                             }
                         } else {

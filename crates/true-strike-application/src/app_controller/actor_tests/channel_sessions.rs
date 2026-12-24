@@ -248,6 +248,72 @@ async fn interruption_during_second_open_rolls_back_before_home_response() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn retained_edit_requires_the_original_capture_but_explicit_selection_can_reopen() {
+    let (factory, _) = MultiDeviceFakeFactory::new([("a", "Camera"), ("b", "Camera")]);
+    let factory = Arc::new(factory);
+    let interrupt = FakeBarrier::new();
+    let first = factory.push_controlled_script(
+        "a",
+        [
+            FakeCaptureStep::Block(interrupt.clone()),
+            FakeCaptureStep::Fail,
+        ],
+        None,
+        None,
+    );
+    let capture = FakeBarrier::new();
+    factory.push_script(
+        "a",
+        [
+            FakeCaptureStep::Block(capture.clone()),
+            FakeCaptureStep::Image(terminal_camera_image()),
+        ],
+    );
+    let (mut app, _) = start(factory.clone()).await;
+    let file = scheme(&["main"]);
+    let session = enter_edit::enter(&app.client, file.path()).await;
+    let target = vec![binding("main", "a")];
+    let applied = ApplyEditBindingsResponse::EditBindingsApplied(target.clone());
+    assert_eq!(
+        app.client.pair_edit(session, 0, target.clone(), &[]).await,
+        applied
+    );
+    wait(&first, FakeReceipt::Blocking);
+    let original = app.snapshots.borrow().camera_status[&main_channel()].capture_id;
+    let id = app.client.pair(PairingSource::Edit(session)).await;
+    let rejected = ApplyEditBindingsResponse::CameraUnavailable(CameraUnavailable {
+        channel_id: main_channel(),
+        reason: CameraUnavailableReason::CaptureInterrupted,
+    });
+    let retained = |id, device: &str, expected| {
+        app.client.apply_edit_bindings_with_retained(
+            id,
+            0,
+            online(vec![binding("main", device)]),
+            vec![(main_channel(), expected)],
+        )
+    };
+    assert_eq!(retained(id, "b", original).await, rejected);
+    interrupt.release();
+    wait(&first, FakeReceipt::Closed);
+    assert_eq!(retained(id, "a", original).await, rejected);
+    assert_eq!(factory.counters(), (2, 1, 0));
+    assert_eq!(
+        app.client.apply_edit_bindings(id, 0, online(target)).await,
+        applied
+    );
+    let replacement = app.snapshots.borrow().camera_status[&main_channel()].capture_id;
+    assert_ne!(replacement, original);
+    let id = app.client.pair(PairingSource::Edit(session)).await;
+    assert_eq!(retained(id, "a", original).await, rejected);
+    assert_eq!(retained(id, "a", replacement).await, applied);
+    assert_eq!(factory.counters(), (3, 2, 1));
+    return_home_after_camera_stop_boundary(&mut app, &capture).await;
+    app.client.shutdown().await;
+    app.completion.await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
     let (factory, _) = MultiDeviceFakeFactory::new([("a", "Camera"), ("b", "Camera")]);
     let factory = Arc::new(factory);
