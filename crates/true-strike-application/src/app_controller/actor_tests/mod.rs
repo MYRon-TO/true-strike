@@ -529,7 +529,7 @@ async fn return_home_after_camera_stop_boundary(
     app.snapshots
         .wait_for(|snapshot| {
             matches!(
-                snapshot.camera_status.get(&main_channel()),
+                snapshot.camera_status.get(&main_channel()).map(|s| s.actor),
                 Some(CameraActorProjection::Stopping(_))
             )
         })

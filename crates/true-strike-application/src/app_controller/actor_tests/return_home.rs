@@ -53,7 +53,7 @@ async fn return_home_strict_order_clears_store_cancels_before_response_and_prese
     app.snapshots
         .wait_for(|snapshot| {
             matches!(
-                snapshot.camera_status.get(&main_channel()),
+                snapshot.camera_status.get(&main_channel()).map(|s| s.actor),
                 Some(CameraActorProjection::Stopping(_))
             )
         })

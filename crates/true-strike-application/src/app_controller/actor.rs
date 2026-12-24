@@ -42,20 +42,29 @@ use crate::{
 use super::{
     binding::{BindingInvalid, BindingScope, CameraBinding, validate_bindings},
     message::{
-        CameraUnavailable, CameraUnavailableReason, ChannelSummary, ColorExtractionSource,
-        EnterEditModeResponse, EnterProductionModeResponse, EnumerateCameraDevicesResponse,
-        ExtractColorTargetResponse, ExtractShapeTemplateResponse, InvalidMode,
-        ListSchemeChannelsResponse, ModifyDraftResponse, OpenEditChannelsResponse,
-        ReturnHomeResponse, SaveDraftResponse, ShapeExtractionSource, ShutdownCompleted,
-        StartProductionInspectionResponse, StartTestInspectionResponse, ValidateDraftResponse,
+        BeginPairingResponse, CameraUnavailable, CameraUnavailableReason, CancelPairingResponse,
+        CaptureId, ChannelSummary, ColorExtractionSource, EnterEditModeResponse,
+        EnterProductionModeResponse, EnumerateCameraDevicesResponse, ExtractColorTargetResponse,
+        ExtractShapeTemplateResponse, InvalidMode, ListSchemeChannelsResponse, ModifyDraftResponse,
+        OpenEditChannelsResponse, PairingId, PairingInvalid, PairingSource, ReturnHomeResponse,
+        SaveDraftResponse, ShapeExtractionSource, ShutdownCompleted, StartDevicePreviewResponse,
+        StartProductionInspectionResponse, StartTestInspectionResponse, StopDevicePreviewResponse,
+        ValidateDraftResponse,
     },
     snapshot::{
-        AppViewSnapshot, CameraStatus, CommandStatus, ForegroundOperation, compose_snapshot,
+        AppViewSnapshot, CameraSessionStatus, CameraStatus, CommandStatus, ForegroundOperation,
+        PairingStatus, PreviewStatus, compose_snapshot,
     },
     state::{AppMode, AppState, ApplicationLifecycle},
 };
 
 const COMMAND_MAILBOX_CAPACITY: usize = 16;
+
+#[derive(Clone, Default)]
+struct CameraProjection {
+    channels: CameraStatus,
+    pairing: Option<PairingStatus>,
+}
 
 type SubmitFuture<'a> = Pin<Box<dyn Future<Output = SubmitInspectionResponse> + Send + 'a>>;
 
@@ -316,6 +325,10 @@ fn spawn_app_controller_with_commands(
 
 const fn operation(command: &Command) -> ForegroundOperation {
     match command {
+        Command::BeginPairing { .. } => ForegroundOperation::BeginningPairing,
+        Command::StartDevicePreview { .. } => ForegroundOperation::StartingDevicePreview,
+        Command::StopDevicePreview { .. } => ForegroundOperation::StoppingDevicePreview,
+        Command::CancelPairing { .. } => ForegroundOperation::CancellingPairing,
         Command::ListSchemeChannels { .. } => ForegroundOperation::ListingSchemeChannels,
         Command::OpenEditChannels { .. } => ForegroundOperation::OpeningCamera,
         Command::EnumerateCameraDevices(_) => ForegroundOperation::EnumeratingCameraDevices,
@@ -340,6 +353,8 @@ const fn operation(command: &Command) -> ForegroundOperation {
 const fn internal_command_seq(message: &InternalMessage) -> CommandSeq {
     match message {
         InternalMessage::ChannelsListed { command_seq, .. }
+        | InternalMessage::PreviewOpened { command_seq, .. }
+        | InternalMessage::PreviewsStopped { command_seq }
         | InternalMessage::EditOpened { command_seq, .. }
         | InternalMessage::CameraDevicesEnumerated { command_seq, .. }
         | InternalMessage::EditPrepared { command_seq, .. }
@@ -374,7 +389,7 @@ fn finish(
     presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
-    camera_projection: &watch::Receiver<CameraStatus>,
+    camera_projection: &watch::Receiver<CameraProjection>,
     inspection_projection: &watch::Receiver<InspectionActorProjection>,
     command_status: &mut CommandStatus,
 ) {
@@ -395,18 +410,20 @@ fn publish(
     presentation_registry: &OperatorPresentationRegistry,
     lifecycle: ApplicationLifecycle,
     app_state: &AppState,
-    camera_projection: CameraStatus,
+    camera_projection: CameraProjection,
     inspection_projection: &InspectionActorProjection,
     command_status: CommandStatus,
 ) {
-    snapshots.send_replace(compose_snapshot(
+    let mut snapshot = compose_snapshot(
         lifecycle,
         Some(app_state),
-        camera_projection,
+        camera_projection.channels,
         inspection_projection,
         command_status,
         presentation_registry,
-    ));
+    );
+    snapshot.pairing_status = camera_projection.pairing;
+    snapshots.send_replace(snapshot);
 }
 
 #[cfg(test)]

@@ -85,6 +85,7 @@ pub fn fake_application_port() -> ApplicationPort {
         lifecycle: ApplicationLifecycle::Starting,
         screen: Screen::Unavailable,
         camera_status: CameraStatus::new(),
+        pairing_status: None,
         inspection_status: InspectionStatus::Unavailable,
         command_status: CommandStatus::Idle,
     });

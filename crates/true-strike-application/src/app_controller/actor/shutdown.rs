@@ -21,10 +21,10 @@ fn record_stage(
 pub(super) async fn run_shutdown(
     mut cameras: Sessions,
     mut store: ChannelFrameStore,
-    status: watch::Sender<CameraStatus>,
+    status: watch::Sender<CameraProjection>,
     timings: Timings,
     mut commands: mpsc::Receiver<Command>,
-    mut camera_projection: watch::Receiver<CameraStatus>,
+    mut camera_projection: watch::Receiver<CameraProjection>,
     mut inspection_projection: watch::Receiver<InspectionActorProjection>,
     mut inspection_events: mpsc::UnboundedReceiver<InspectionEvent>,
     snapshots: watch::Sender<AppViewSnapshot>,
@@ -34,6 +34,7 @@ pub(super) async fn run_shutdown(
 ) {
     #[cfg(any(test, feature = "test-support"))]
     let stage_receipts = shutdown.stage_receipts.clone();
+    cameras.end_pairing(&mut store, &status);
     publish_shutdown_snapshot(&snapshots, &camera_projection, &inspection_projection);
     timings.cancel("Shutdown");
     info!("shutdown: ShuttingDown committed");
@@ -180,7 +181,7 @@ pub(super) async fn wait_with_deadline<T>(
     stage: &'static str,
     commands: &mut mpsc::Receiver<Command>,
     events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
-    camera_projection: &mut watch::Receiver<CameraStatus>,
+    camera_projection: &mut watch::Receiver<CameraProjection>,
     inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
     snapshots: &watch::Sender<AppViewSnapshot>,
     waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
@@ -215,7 +216,7 @@ pub(super) async fn wait_without_deadline<T>(
     future: &mut (impl Future<Output = T> + Unpin),
     commands: &mut mpsc::Receiver<Command>,
     events: &mut mpsc::UnboundedReceiver<InspectionEvent>,
-    camera_projection: &mut watch::Receiver<CameraStatus>,
+    camera_projection: &mut watch::Receiver<CameraProjection>,
     inspection_projection: &mut watch::Receiver<InspectionActorProjection>,
     snapshots: &watch::Sender<AppViewSnapshot>,
     waiters: &mut Vec<oneshot::Sender<ShutdownCompleted>>,
@@ -240,13 +241,13 @@ pub(super) async fn wait_without_deadline<T>(
 
 fn publish_shutdown_snapshot(
     snapshots: &watch::Sender<AppViewSnapshot>,
-    camera_projection: &watch::Receiver<CameraStatus>,
+    camera_projection: &watch::Receiver<CameraProjection>,
     inspection_projection: &watch::Receiver<InspectionActorProjection>,
 ) {
     snapshots.send_replace(compose_snapshot(
         ApplicationLifecycle::ShuttingDown,
         None,
-        camera_projection.borrow().clone(),
+        camera_projection.borrow().channels.clone(),
         &inspection_projection.borrow(),
         CommandStatus::Idle,
         &crate::application::presentation::OperatorPresentationRegistry::default(),
@@ -260,6 +261,18 @@ pub(super) fn reject_during_shutdown(
     let started = std::time::Instant::now();
     let command = command.expect("app controller command mailbox closed during shutdown");
     match command {
+        Command::BeginPairing { respond, .. } => respond
+            .send(BeginPairingResponse::ShuttingDown)
+            .expect("BeginPairing requester dropped response"),
+        Command::StartDevicePreview { respond, .. } => respond
+            .send(StartDevicePreviewResponse::ShuttingDown)
+            .expect("StartDevicePreview requester dropped response"),
+        Command::StopDevicePreview { respond, .. } => respond
+            .send(StopDevicePreviewResponse::ShuttingDown)
+            .expect("StopDevicePreview requester dropped response"),
+        Command::CancelPairing { respond, .. } => respond
+            .send(CancelPairingResponse::ShuttingDown)
+            .expect("CancelPairing requester dropped response"),
         Command::ConfirmColorForInsert { respond, .. } => respond
             .send(Err(
                 crate::application::editing::AuthoringConfirmationFailure::ShuttingDown,

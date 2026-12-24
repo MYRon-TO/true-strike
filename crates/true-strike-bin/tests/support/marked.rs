@@ -54,7 +54,7 @@ pub async fn return_home(app: &mut ApplicationPort, stop: FakeBarrier, count: us
             s.camera_status.len() == count
                 && s.camera_status
                     .values()
-                    .all(|status| matches!(status, CameraActorProjection::Stopping(_)))
+                    .all(|status| matches!(status.actor, CameraActorProjection::Stopping(_)))
         })
         .await
         .unwrap();

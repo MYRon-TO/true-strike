@@ -286,7 +286,7 @@ async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
     wait(&first, FakeReceipt::Closing);
     app.snapshots
         .wait_for(|s| {
-            s.camera_status.get(&main_channel())
+            s.camera_status.get(&main_channel()).map(|s| &s.actor)
                 == Some(&CameraActorProjection::Stopping(
                     CameraStopReason::CaptureInterrupted,
                 ))
@@ -321,7 +321,7 @@ async fn late_close_cannot_retire_replacement_or_skip_home_cleanup() {
         OpenEditChannelsResponse::ChannelsOpened(_)
     ));
     assert_eq!(
-        app.snapshots.borrow().camera_status[&main_channel()],
+        app.snapshots.borrow().camera_status[&main_channel()].actor,
         CameraActorProjection::Capturing
     );
     assert!(Arc::ptr_eq(&new, &reader.latest(&main_channel()).unwrap()));
@@ -368,7 +368,7 @@ async fn shutdown_requests_all_stops_before_waiting_and_attaches_repeat() {
                 && s.camera_status.len() == 2
                 && s.camera_status
                     .values()
-                    .all(|v| matches!(v, CameraActorProjection::Stopping(_)))
+                    .all(|v| matches!(v.actor, CameraActorProjection::Stopping(_)))
         })
         .await
         .unwrap();
@@ -382,7 +382,7 @@ async fn shutdown_requests_all_stops_before_waiting_and_attaches_repeat() {
     app.snapshots
         .wait_for(|s| {
             matches!(
-                s.camera_status.get(&main_channel()),
+                s.camera_status.get(&main_channel()).map(|s| &s.actor),
                 Some(CameraActorProjection::Stopped(_))
             )
         })
@@ -458,7 +458,7 @@ async fn edit_open_reports_requested_ids_in_draft_order_including_reuse() {
             s.camera_status.len() == 3
                 && s.camera_status
                     .values()
-                    .all(|v| matches!(v, CameraActorProjection::Stopping(_)))
+                    .all(|v| matches!(v.actor, CameraActorProjection::Stopping(_)))
         })
         .await
         .unwrap();
@@ -641,7 +641,7 @@ async fn production_enters_before_first_frame_and_pins_both_empty_channels_by_id
             s.camera_status.len() == 2
                 && s.camera_status
                     .values()
-                    .all(|status| matches!(status, CameraActorProjection::Stopping(_)))
+                    .all(|status| matches!(status.actor, CameraActorProjection::Stopping(_)))
         })
         .await
         .unwrap();
@@ -652,3 +652,4 @@ async fn production_enters_before_first_frame_and_pins_both_empty_channels_by_id
 }
 
 mod editing;
+mod pairing;

@@ -98,6 +98,7 @@ pub(super) fn resize_rgb8_to_rgba(
 
 #[derive(Default)]
 pub(super) struct LivePreview {
+    capture: Option<crate::domain::id::CaptureId>,
     slot: PreviewFrameSlot,
     pub image: Option<PreviewImage>,
 }
@@ -108,7 +109,11 @@ impl LivePreview {
         let mut slot = PreviewFrameSlot::new();
         let image = Some(preview_frame_image(&frame));
         slot.refresh(Some(frame));
-        Self { slot, image }
+        Self {
+            slot,
+            image,
+            capture: None,
+        }
     }
     pub fn source_size(&self) -> Option<(u32, u32)> {
         self.slot
@@ -122,16 +127,21 @@ pub(super) fn refresh_live(
     status: &CameraStatus,
     reader: &ChannelFrameReader,
 ) {
-    previews.retain(|id, _| matches!(status.get(id), Some(CameraActorProjection::Capturing)));
+    previews.retain(|id, preview| {
+        status.get(id).is_some_and(|s| {
+            s.actor == CameraActorProjection::Capturing && Some(s.capture_id) == preview.capture
+        })
+    });
     for (id, state) in status {
-        if *state != CameraActorProjection::Capturing {
+        if state.actor != CameraActorProjection::Capturing {
             continue;
         }
-        let Some(frame) = reader.latest(id) else {
+        let Some(frame) = reader.latest_for_channel(id, state.capture_id) else {
             previews.remove(id);
             continue;
         };
         let preview = previews.entry(id.clone()).or_default();
+        preview.capture = Some(state.capture_id);
         if preview.slot.refresh(Some(frame)) == PreviewFrameRefresh::Replaced {
             preview.image = preview.slot.frame().map(|frame| preview_frame_image(frame));
         }

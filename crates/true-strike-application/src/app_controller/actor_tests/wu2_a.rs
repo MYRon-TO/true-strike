@@ -224,6 +224,18 @@ async fn app_controller_enumeration_failure_has_one_reliable_response_and_return
     );
     assert_eq!(factory.calls.load(Ordering::SeqCst), 1);
     assert_eq!(
+        harness
+            .app
+            .client
+            .begin_pairing(PairingSource::Production("part".into()))
+            .await,
+        BeginPairingResponse::EnumerationFailed(
+            CameraEnumerationError::BackendInitializationFailed
+        )
+    );
+    assert_eq!(factory.calls.load(Ordering::SeqCst), 2);
+    assert!(harness.app.snapshots.borrow().pairing_status.is_none());
+    assert_eq!(
         harness.app.snapshots.borrow().command_status,
         CommandStatus::Idle
     );
@@ -502,9 +514,10 @@ async fn assert_atomic_entry(edit: bool) {
     let session = entering.await.unwrap();
     assert_eq!(factory.open_calls.load(Ordering::SeqCst), 1);
     assert_eq!(receipts.recv().unwrap(), FakeReceipt::Started);
+    assert_eq!(harness.app.snapshots.borrow().camera_status.len(), 1);
     assert_eq!(
-        harness.app.snapshots.borrow().camera_status,
-        CameraStatus::from([(main_channel(), CameraActorProjection::Capturing)])
+        harness.app.snapshots.borrow().camera_status[&main_channel()].actor,
+        CameraActorProjection::Capturing
     );
     if edit {
         assert!(matches!(

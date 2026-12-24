@@ -215,9 +215,14 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
     );
     assert!(shell.command_in_flight);
     sender.send_modify(|snapshot| {
-        snapshot
-            .camera_status
-            .insert(main_channel(), CameraActorProjection::Capturing);
+        snapshot.camera_status.insert(
+            main_channel(),
+            crate::app_controller::snapshot::CameraSessionStatus {
+                device_id: "a".into(),
+                capture_id: crate::domain::id::CaptureIdGenerator::new().next(),
+                actor: CameraActorProjection::Capturing,
+            },
+        );
     });
     let _ = update(
         &mut shell,
@@ -238,7 +243,7 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
     );
     assert!(shell.devices.selected.is_empty());
     assert_eq!(
-        shell.started.as_ref().unwrap().snapshot.camera_status[&main_channel()],
+        shell.started.as_ref().unwrap().snapshot.camera_status[&main_channel()].actor,
         CameraActorProjection::Capturing
     );
     let pending = shell.devices.generation;

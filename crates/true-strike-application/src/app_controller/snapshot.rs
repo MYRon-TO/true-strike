@@ -17,6 +17,10 @@ use super::state::{AppState, ApplicationLifecycle};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ForegroundOperation {
+    BeginningPairing,
+    StartingDevicePreview,
+    StoppingDevicePreview,
+    CancellingPairing,
     ListingSchemeChannels,
     OpeningCamera,
     EnumeratingCameraDevices,
@@ -129,8 +133,27 @@ pub struct EditScreenSnapshot {
     pub presentation: Option<Arc<InspectionPresentation>>,
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct CameraSessionStatus {
+    pub device_id: String,
+    pub capture_id: crate::domain::id::CaptureId,
+    pub actor: CameraActorProjection,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PreviewStatus {
+    pub capture_id: crate::domain::id::CaptureId,
+    pub actor: CameraActorProjection,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PairingStatus {
+    pub pairing_id: crate::domain::id::PairingId,
+    pub previews: std::collections::HashMap<String, PreviewStatus>,
+}
+
 pub type CameraStatus =
-    std::collections::HashMap<crate::domain::id::ChannelId, CameraActorProjection>;
+    std::collections::HashMap<crate::domain::id::ChannelId, CameraSessionStatus>;
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum PreviousSessionActivity {
@@ -158,6 +181,7 @@ pub struct AppViewSnapshot {
     pub lifecycle: ApplicationLifecycle,
     pub screen: Screen,
     pub camera_status: CameraStatus,
+    pub pairing_status: Option<PairingStatus>,
     pub inspection_status: InspectionStatus,
     pub command_status: CommandStatus,
 }
@@ -183,6 +207,7 @@ pub fn compose_snapshot(
             compose_screen(state, presentation_registry)
         }),
         camera_status: camera_projection,
+        pairing_status: None,
         inspection_status: running_state.map_or(InspectionStatus::Unavailable, |state| {
             compose_inspection_status(state, inspection_projection)
         }),

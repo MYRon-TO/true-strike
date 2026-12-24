@@ -229,7 +229,7 @@ fn production_content<'a>(
                 "{} ({}) · {}",
                 channel.display_name,
                 id.as_str(),
-                camera_status_text(status.get(id).copied())
+                camera_status_text(status.get(id).map(|s| s.actor))
             );
             tiles = tiles.push(
                 style::panel(

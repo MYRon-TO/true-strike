@@ -18,11 +18,16 @@ use super::{
     state::AppMode,
 };
 use crate::domain::id::ChannelId;
+pub use crate::domain::id::{CaptureId, PairingId};
 pub use crate::inspection::message::InspectionScope;
 pub use crate::scheme::manager::ChannelSummary;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum AppCommandKind {
+    BeginPairing,
+    StartDevicePreview,
+    StopDevicePreview,
+    CancelPairing,
     ListSchemeChannels,
     OpenEditChannels,
     EnumerateCameraDevices,
@@ -41,6 +46,16 @@ pub enum AppCommandKind {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum AppCommand {
+    BeginPairing(PairingSource),
+    StartDevicePreview {
+        pairing_id: PairingId,
+        device_id: String,
+    },
+    StopDevicePreview {
+        pairing_id: PairingId,
+        device_id: String,
+    },
+    CancelPairing(PairingId),
     EditDraft {
         expected_draft_version: u64,
         request: crate::application::editing::EditRequest,
@@ -85,6 +100,10 @@ impl AppCommand {
     #[must_use]
     pub const fn kind(&self) -> AppCommandKind {
         match self {
+            Self::BeginPairing(_) => AppCommandKind::BeginPairing,
+            Self::StartDevicePreview { .. } => AppCommandKind::StartDevicePreview,
+            Self::StopDevicePreview { .. } => AppCommandKind::StopDevicePreview,
+            Self::CancelPairing(_) => AppCommandKind::CancelPairing,
             Self::EditDraft { .. } | Self::CancelAuthoring(_) => AppCommandKind::ModifyDraft,
             Self::ConfirmColorForInsert(_) => AppCommandKind::ExtractColorTarget,
             Self::ListSchemeChannels { .. } => AppCommandKind::ListSchemeChannels,
@@ -113,6 +132,60 @@ pub struct InvalidMode {
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PairingSource {
+    Production(PathBuf),
+    Edit(ModeSessionId),
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PairingInvalid {
+    AlreadyActive,
+    SourceMismatch,
+    StalePairing,
+    UnknownDevice,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum BeginPairingResponse {
+    PairingStarted {
+        pairing_id: PairingId,
+        devices: Vec<CameraDeviceSummary>,
+    },
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    PairingInvalid(PairingInvalid),
+    EnumerationFailed(CameraEnumerationError),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StartDevicePreviewResponse {
+    PreviewStarted(CaptureId),
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    PairingInvalid(PairingInvalid),
+    PreviewUnavailable {
+        device_id: String,
+        reason: CameraUnavailableReason,
+    },
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum StopDevicePreviewResponse {
+    PreviewStopped,
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    PairingInvalid(PairingInvalid),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CancelPairingResponse {
+    PairingCancelled,
+    ShuttingDown,
+    InvalidMode(InvalidMode),
+    PairingInvalid(PairingInvalid),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnumerateCameraDevicesResponse {
     Devices(Vec<CameraDeviceSummary>),
     ShuttingDown,
@@ -135,6 +208,7 @@ pub enum CameraUnavailableReason {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum OpenEditChannelsResponse {
+    PairingInvalid(PairingInvalid),
     ChannelsOpened(Vec<ChannelId>),
     ShuttingDown,
     InvalidMode(InvalidMode),
@@ -161,6 +235,7 @@ pub enum ListSchemeChannelsResponse {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterEditModeResponse {
+    PairingInvalid(PairingInvalid),
     EnteredEditMode(ModeSessionId),
     ShuttingDown,
     InvalidMode(InvalidMode),
@@ -178,6 +253,7 @@ pub enum EnterEditModeResponse {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EnterProductionModeResponse {
+    PairingInvalid(PairingInvalid),
     EnteredProductionMode(ModeSessionId),
     ShuttingDown,
     InvalidMode(InvalidMode),

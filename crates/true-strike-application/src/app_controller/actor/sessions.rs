@@ -4,8 +4,44 @@ use crate::camera::{
     actor::{CameraActor, CameraSession, spawn_camera_session},
     message::{CameraStopReason, OpenCameraResponse, StopCameraResponse},
 };
+use std::collections::HashSet;
 use std::{collections::HashMap, task::Poll};
-use tokio::task::{Id, JoinSet};
+use tokio::task::JoinSet;
+
+mod pairing;
+
+pub(super) type Stops = HashMap<String, watch::Receiver<bool>>;
+
+pub(super) async fn wait_stops(stops: Stops) {
+    for mut stopped in stops.into_values() {
+        stopped
+            .wait_for(|done| *done)
+            .await
+            .expect("camera stop task dropped confirmation");
+    }
+}
+
+pub(super) async fn open_device(
+    camera: &CameraSessionDependencies,
+    device: &str,
+) -> Result<CameraSession, CameraUnavailableReason> {
+    let session = spawn_camera_session(
+        camera.factory.clone(),
+        camera.clock.clone(),
+        camera.frame_ids.clone(),
+    );
+    match session.actor.client.open(device.to_owned()).await {
+        OpenCameraResponse::CameraCapturing => Ok(session),
+        OpenCameraResponse::CameraOpenFailed(error) => {
+            session
+                .actor
+                .completion
+                .await
+                .expect("failed camera actor panicked or was cancelled");
+            Err(CameraUnavailableReason::OpenFailed(error))
+        }
+    }
+}
 
 pub(super) enum ModePreparationError {
     Scheme(AppCommandError),
@@ -31,7 +67,7 @@ pub(super) async fn prepare_production_mode(
         .collect();
     let selected = validate_bindings(&channels, &bindings, BindingScope::Production)
         .map_err(ModePreparationError::Binding)?;
-    let opened = OpenBatch::open(camera, selected.to_open, selected.reused)
+    let opened = OpenBatch::open(camera, selected.to_open, selected.reused, Stops::new())
         .await
         .map_err(ModePreparationError::Camera)?;
     Ok((loaded, opened))
@@ -52,36 +88,26 @@ impl OpenBatch {
         camera: CameraSessionDependencies,
         bindings: Vec<CameraBinding>,
         reused: Vec<CameraBinding>,
+        mut stops: Stops,
     ) -> Result<Self, CameraUnavailable> {
         let mut batch = Self {
             opened: Vec::new(),
             reused,
         };
         for binding in bindings {
-            let session = spawn_camera_session(
-                camera.factory.clone(),
-                camera.clock.clone(),
-                camera.frame_ids.clone(),
-            );
-            match session
-                .actor
-                .client
-                .open_for_channel(binding.device_id.clone(), Some(binding.channel_id.clone()))
-                .await
-            {
-                OpenCameraResponse::CameraCapturing => {
-                    batch.opened.push(Opening { binding, session })
-                }
-                OpenCameraResponse::CameraOpenFailed(error) => {
-                    session
-                        .actor
-                        .completion
-                        .await
-                        .expect("failed camera actor panicked or was cancelled");
+            if let Some(mut stopped) = stops.remove(&binding.device_id) {
+                stopped
+                    .wait_for(|done| *done)
+                    .await
+                    .expect("camera stop task dropped confirmation");
+            }
+            match open_device(&camera, &binding.device_id).await {
+                Ok(session) => batch.opened.push(Opening { binding, session }),
+                Err(reason) => {
                     batch.rollback().await;
                     return Err(CameraUnavailable {
                         channel_id: binding.channel_id,
-                        reason: CameraUnavailableReason::OpenFailed(error),
+                        reason,
                     });
                 }
             }
@@ -111,219 +137,325 @@ async fn release(actor: CameraActor) {
     actor.shutdown.finish(actor.completion).await;
 }
 
+struct Capture {
+    device: String,
+    session: CameraSession,
+}
+
+struct Pairing {
+    id: PairingId,
+    source: PairingSource,
+    devices: HashSet<String>,
+    previews: HashMap<String, CaptureId>,
+    // Revoked previews can still owe a reliable device-close acknowledgement.
+    interrupted: HashMap<String, CaptureId>,
+}
+
 #[derive(Default)]
 pub(super) struct Sessions {
-    active: HashMap<ChannelId, Opening>,
-    // A replacement may be committed while its predecessor is still closing.
-    retiring: JoinSet<(ChannelId, CameraActor)>,
-    latest_retirement: HashMap<ChannelId, Id>,
+    active: HashMap<CaptureId, Capture>,
+    bindings: HashMap<ChannelId, CaptureId>,
+    pairing: Option<Pairing>,
+    retiring: JoinSet<(CaptureId, String, CameraActor)>,
+    closing: HashMap<String, (CaptureId, watch::Receiver<bool>)>,
     releasing: JoinSet<()>,
 }
 
 impl Sessions {
-    pub(super) fn bindings(
+    fn publish(&self, store: &mut ChannelFrameStore) {
+        store.publish(
+            self.bindings.clone(),
+            self.active
+                .iter()
+                .map(|(id, c)| (*id, c.session.frames.clone()))
+                .collect(),
+            self.pairing.as_ref().map(|p| (p.id, p.previews.clone())),
+        );
+    }
+
+    pub(super) fn stops(&self) -> Stops {
+        self.closing
+            .iter()
+            .map(|(device, (_, rx))| (device.clone(), rx.clone()))
+            .collect()
+    }
+
+    pub(super) fn reap_interrupted(
         &mut self,
         store: &mut ChannelFrameStore,
-        status: &watch::Sender<CameraStatus>,
-    ) -> Vec<CameraBinding> {
-        // A command and a notice can become ready in the same select turn.
+        status: &watch::Sender<CameraProjection>,
+    ) {
         let interrupted: Vec<_> = self
             .active
             .iter()
-            .filter(|(_, opening)| opening.session.frames.interrupted())
-            .map(|(id, _)| id.clone())
+            .filter(|(_, c)| c.session.frames.interrupted())
+            .map(|(id, _)| *id)
             .collect();
         for id in interrupted {
-            self.retire(id, store, status, false);
+            self.interrupted_capture(id, store, status, false);
         }
-        self.active
-            .values()
-            .map(|opening| opening.binding.clone())
+    }
+
+    pub(super) fn bindings(
+        &mut self,
+        store: &mut ChannelFrameStore,
+        status: &watch::Sender<CameraProjection>,
+    ) -> Vec<CameraBinding> {
+        self.reap_interrupted(store, status);
+        self.bindings
+            .iter()
+            .map(|(channel, id)| CameraBinding {
+                channel_id: channel.clone(),
+                device_id: self.active[id].device.clone(),
+            })
             .collect()
     }
 
     pub(super) fn reader(&self, id: &ChannelId) -> Option<&LatestFrameReader> {
-        self.active.get(id).map(|opening| &opening.session.frames)
+        Some(&self.active.get(self.bindings.get(id)?)?.session.frames)
     }
 
     pub(super) fn interrupted(&self, batch: &OpenBatch) -> Option<CameraUnavailable> {
-        // The capture thread invalidates its position before sending `stopping`.
-        let failed = batch
+        batch
             .opened
             .iter()
-            .find(|opening| opening.session.frames.interrupted())
-            .map(|opening| &opening.binding)
+            .find(|o| o.session.frames.interrupted())
+            .map(|o| &o.binding)
             .or_else(|| {
-                batch.reused.iter().find(|binding| {
-                    self.reader(&binding.channel_id)
-                        .is_none_or(|reader| reader.interrupted())
+                batch.reused.iter().find(|b| {
+                    self.reader(&b.channel_id)
+                        .is_none_or(LatestFrameReader::interrupted)
                 })
-            });
-        failed.map(|binding| CameraUnavailable {
-            channel_id: binding.channel_id.clone(),
-            reason: CameraUnavailableReason::CaptureInterrupted,
-        })
+            })
+            .map(|binding| CameraUnavailable {
+                channel_id: binding.channel_id.clone(),
+                reason: CameraUnavailableReason::CaptureInterrupted,
+            })
+    }
+
+    fn insert(&mut self, device: String, session: CameraSession) -> CaptureId {
+        let id = session.frames.capture_id();
+        assert!(!self.active.values().any(|c| c.device == device));
+        assert!(
+            self.active
+                .insert(id, Capture { device, session })
+                .is_none()
+        );
+        id
     }
 
     pub(super) fn commit(
         &mut self,
         batch: OpenBatch,
         store: &mut ChannelFrameStore,
-        status: &watch::Sender<CameraStatus>,
+        status: &watch::Sender<CameraProjection>,
     ) {
-        if batch.opened.is_empty() {
-            return;
-        }
         let mut projection = status.borrow().clone();
-        for opening in batch.opened {
-            let id = opening.binding.channel_id.clone();
-            self.latest_retirement.remove(&id);
-            projection.insert(id.clone(), CameraActorProjection::Capturing);
-            assert!(self.active.insert(id, opening).is_none());
+        for Opening { binding, session } in batch.opened {
+            let CameraBinding {
+                channel_id,
+                device_id,
+            } = binding;
+            let capture_id = self.insert(device_id.clone(), session);
+            assert!(
+                self.bindings
+                    .insert(channel_id.clone(), capture_id)
+                    .is_none()
+            );
+            projection.channels.insert(
+                channel_id,
+                CameraSessionStatus {
+                    device_id,
+                    capture_id,
+                    actor: CameraActorProjection::Capturing,
+                },
+            );
         }
-        store.commit(
-            self.active
-                .iter()
-                .map(|(id, opening)| (id.clone(), opening.session.frames.clone()))
-                .collect(),
-        );
+        self.publish(store);
         status.send_replace(projection);
     }
 
-    fn retire(
+    fn interrupted_capture(
         &mut self,
-        id: ChannelId,
+        id: CaptureId,
         store: &mut ChannelFrameStore,
-        status: &watch::Sender<CameraStatus>,
+        status: &watch::Sender<CameraProjection>,
         notified: bool,
     ) {
-        let opening = self.active.remove(&id).unwrap();
-        assert!(store.remove_if_current(&id, &opening.session.frames));
-        status.send_modify(|map| {
-            map.insert(
-                id.clone(),
-                CameraActorProjection::Stopping(CameraStopReason::CaptureInterrupted),
-            );
-        });
-        let channel = id.clone();
-        let task = self.retiring.spawn(async move {
-            if !notified {
-                assert_eq!(
-                    opening
-                        .session
-                        .stopping
-                        .await
-                        .expect("camera dropped stop notice"),
-                    CameraStopReason::CaptureInterrupted
-                );
-            }
-            stop(&opening.session.actor).await;
-            (channel, opening.session.actor)
-        });
-        self.latest_retirement.insert(id, task.id());
-    }
-
-    fn stopped(
-        &mut self,
-        task: Id,
-        (id, actor): (ChannelId, CameraActor),
-        status: &watch::Sender<CameraStatus>,
-    ) {
-        if self.latest_retirement.get(&id) == Some(&task) {
-            self.latest_retirement.remove(&id);
-            let stopped = *actor.client.projection().borrow();
-            status.send_modify(|map| {
-                map.insert(id, stopped);
-            });
+        self.bindings.retain(|_, capture| *capture != id);
+        let device = &self.active[&id].device;
+        if let Some(p) = &mut self.pairing
+            && p.previews.remove(device) == Some(id)
+        {
+            p.interrupted.insert(device.clone(), id);
         }
-        self.releasing.spawn(release(actor));
+        self.start_stop(id, status, notified, CameraStopReason::CaptureInterrupted);
+        self.publish(store);
     }
 
-    // Poll only the exact opening owned by this map. No queued notice can be
-    // reinterpreted as a notification about a later use of the same channel.
-    pub(super) async fn event(
-        &mut self,
-        store: &mut ChannelFrameStore,
-        status: &watch::Sender<CameraStatus>,
+    fn project(
+        status: &watch::Sender<CameraProjection>,
+        id: CaptureId,
+        actor: CameraActorProjection,
     ) {
-        tokio::select! {
-            id = std::future::poll_fn(|cx| {
-                for (id, opening) in &mut self.active {
-                    if let Poll::Ready(reason) = Pin::new(&mut opening.session.stopping).poll(cx) {
-                        assert_eq!(reason.expect("camera dropped stop notice"), CameraStopReason::CaptureInterrupted);
-                        return Poll::Ready(id.clone());
-                    }
+        status.send_modify(|projection| {
+            for channel in projection
+                .channels
+                .values_mut()
+                .filter(|c| c.capture_id == id)
+            {
+                channel.actor = actor;
+            }
+            if let Some(p) = &mut projection.pairing {
+                for preview in p.previews.values_mut().filter(|c| c.capture_id == id) {
+                    preview.actor = actor;
                 }
-                Poll::Pending
-            }) => self.retire(id, store, status, true),
-            result = self.retiring.join_next_with_id(), if !self.retiring.is_empty() => {
-                let (task, stopped) = result.unwrap().expect("camera stop task failed");
-                self.stopped(task, stopped, status);
             }
-            result = self.releasing.join_next(), if !self.releasing.is_empty() => result.unwrap().expect("camera release failed"),
-        }
+        });
     }
 
     fn start_stop(
         &mut self,
-        id: ChannelId,
-        opening: Opening,
-        projection: watch::Sender<CameraStatus>,
+        id: CaptureId,
+        status: &watch::Sender<CameraProjection>,
+        notified: bool,
+        reason: CameraStopReason,
     ) {
-        let channel = id.clone();
-        let task = self.retiring.spawn(async move {
-            let session = opening.session;
-            let mut states = session.actor.client.projection();
+        let Capture { device, session } = self.active.remove(&id).unwrap();
+        let (done, rx) = watch::channel(false);
+        self.closing.insert(device.clone(), (id, rx));
+        let projection = status.clone();
+        if reason == CameraStopReason::CaptureInterrupted {
+            Self::project(status, id, CameraActorProjection::Stopping(reason));
+        }
+        self.retiring.spawn(async move {
+            // Requested stops are not observable until the actor has stopped publishing.
             let observe = async {
-                let state = *states
-                    .wait_for(|s| {
-                        matches!(
-                            s,
-                            CameraActorProjection::Stopping(_) | CameraActorProjection::Stopped(_)
-                        )
-                    })
-                    .await
-                    .expect("camera closed before stop");
-                projection.send_modify(|map| {
-                    map.insert(channel.clone(), state);
-                });
+                if reason == CameraStopReason::Requested {
+                    let mut states = session.actor.client.projection();
+                    let actor = *states
+                        .wait_for(|state| {
+                            matches!(
+                                state,
+                                CameraActorProjection::Stopping(_)
+                                    | CameraActorProjection::Stopped(_)
+                            )
+                        })
+                        .await
+                        .expect("camera closed before stop");
+                    Self::project(&projection, id, actor);
+                }
             };
             tokio::join!(stop(&session.actor), observe);
-            session.stopping.await.expect("camera dropped stop notice");
-            (channel, session.actor)
+            if !notified {
+                session.stopping.await.expect("camera dropped stop notice");
+            }
+            done.send_replace(true);
+            (id, device, session.actor)
         });
-        self.latest_retirement.insert(id, task.id());
+    }
+
+    fn stopped(
+        &mut self,
+        (id, device, actor): (CaptureId, String, CameraActor),
+        status: &watch::Sender<CameraProjection>,
+    ) {
+        if self
+            .closing
+            .get(&device)
+            .is_some_and(|(current, _)| *current == id)
+        {
+            self.closing.remove(&device);
+        }
+        if let Some(p) = &mut self.pairing
+            && p.interrupted.get(&device) == Some(&id)
+        {
+            p.interrupted.remove(&device);
+        }
+        Self::project(status, id, *actor.client.projection().borrow());
+        self.releasing.spawn(release(actor));
+    }
+
+    // Each reliable notice is polled only with the capture that owns its receiver.
+    pub(super) async fn event(
+        &mut self,
+        store: &mut ChannelFrameStore,
+        status: &watch::Sender<CameraProjection>,
+    ) {
+        tokio::select! {
+            id = std::future::poll_fn(|cx| {
+                for (id,c) in &mut self.active {
+                    if let Poll::Ready(reason) = Pin::new(&mut c.session.stopping).poll(cx) {
+                        assert_eq!(reason.expect("camera dropped stop notice"),CameraStopReason::CaptureInterrupted);
+                        return Poll::Ready(*id);
+                    }
+                }
+                Poll::Pending
+            }) => self.interrupted_capture(id,store,status,true),
+            result = self.retiring.join_next(), if !self.retiring.is_empty() => self.stopped(result.unwrap().expect("camera stop task failed"),status),
+            result = self.releasing.join_next(), if !self.releasing.is_empty() => result.unwrap().expect("camera release failed"),
+        }
     }
 
     pub(super) fn remove_channel(
         &mut self,
-        id: &ChannelId,
+        channel: &ChannelId,
         store: &mut ChannelFrameStore,
-        status: &watch::Sender<CameraStatus>,
+        status: &watch::Sender<CameraProjection>,
     ) {
-        if let Some(opening) = self.active.remove(id) {
-            assert!(store.remove_if_current(id, &opening.session.frames));
-            self.start_stop(id.clone(), opening, status.clone());
+        if let Some(id) = self.bindings.remove(channel) {
+            let device = &self.active[&id].device;
+            if let Some(pairing) = &mut self.pairing
+                && pairing.previews.remove(device).is_some()
+            {
+                status.send_modify(|p| {
+                    p.pairing.as_mut().unwrap().previews.remove(device);
+                });
+            }
+            self.start_stop(id, status, false, CameraStopReason::Requested);
+            self.publish(store);
         }
     }
 
-    pub(super) fn retiring(&self, id: &ChannelId) -> bool {
-        self.latest_retirement.contains_key(id)
+    pub(super) fn retiring(
+        &self,
+        channel: &ChannelId,
+        status: &watch::Sender<CameraProjection>,
+    ) -> bool {
+        status.borrow().channels.get(channel).is_some_and(|c| {
+            self.closing
+                .get(&c.device_id)
+                .is_some_and(|(id, _)| *id == c.capture_id)
+        })
     }
 
     pub(super) fn has_stops(&self) -> bool {
         !self.active.is_empty() || !self.retiring.is_empty()
     }
 
-    // Start every request before awaiting any confirmation. Actor communication
-    // release is separate from Stopped and is not subject to the stop deadline.
-    pub(super) async fn stop_all(&mut self, status: watch::Sender<CameraStatus>) {
-        for (id, opening) in std::mem::take(&mut self.active) {
-            self.start_stop(id, opening, status.clone());
+    // Revoke preview access immediately. Keep ownership until stop_all joins every actor.
+    pub(super) fn end_pairing(
+        &mut self,
+        store: &mut ChannelFrameStore,
+        status: &watch::Sender<CameraProjection>,
+    ) {
+        if self.pairing.take().is_some() {
+            store.commit(
+                self.bindings
+                    .iter()
+                    .map(|(channel, id)| (channel.clone(), self.active[id].session.frames.clone()))
+                    .collect(),
+            );
+            status.send_modify(|p| p.pairing = None);
         }
-        while let Some(result) = self.retiring.join_next_with_id().await {
-            let (task, stopped) = result.expect("camera stop task failed");
-            self.stopped(task, stopped, &status);
+    }
+
+    pub(super) async fn stop_all(&mut self, status: watch::Sender<CameraProjection>) {
+        for id in self.active.keys().copied().collect::<Vec<_>>() {
+            self.start_stop(id, &status, false, CameraStopReason::Requested);
+        }
+        while let Some(result) = self.retiring.join_next().await {
+            self.stopped(result.expect("camera stop task failed"), &status);
         }
     }
 

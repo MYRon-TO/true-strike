@@ -3,6 +3,24 @@
 use super::*;
 
 pub(super) enum Command {
+    BeginPairing {
+        source: PairingSource,
+        respond: oneshot::Sender<BeginPairingResponse>,
+    },
+    StartDevicePreview {
+        pairing_id: PairingId,
+        device_id: String,
+        respond: oneshot::Sender<StartDevicePreviewResponse>,
+    },
+    StopDevicePreview {
+        pairing_id: PairingId,
+        device_id: String,
+        respond: oneshot::Sender<StopDevicePreviewResponse>,
+    },
+    CancelPairing {
+        pairing_id: PairingId,
+        respond: oneshot::Sender<CancelPairingResponse>,
+    },
     ConfirmColorForInsert {
         request: crate::application::authoring::ConfirmAuthoring,
         respond: oneshot::Sender<crate::application::editing::ConfirmColorFormResponse>,
@@ -56,6 +74,13 @@ pub(super) enum Command {
 }
 
 pub(super) enum InternalMessage {
+    PreviewOpened {
+        command_seq: CommandSeq,
+        result: Result<crate::camera::actor::CameraSession, CameraUnavailableReason>,
+    },
+    PreviewsStopped {
+        command_seq: CommandSeq,
+    },
     ChannelsListed {
         command_seq: CommandSeq,
         result: Result<Vec<ChannelSummary>, AppCommandError>,
@@ -107,6 +132,8 @@ pub(super) enum InternalMessage {
 impl std::fmt::Debug for InternalMessage {
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         formatter.write_str(match self {
+            Self::PreviewOpened { .. } => "PreviewOpened",
+            Self::PreviewsStopped { .. } => "PreviewsStopped",
             Self::ChannelsListed { .. } => "ChannelsListed",
             Self::EditOpened { .. } => "EditOpened",
             Self::CameraDevicesEnumerated { .. } => "CameraDevicesEnumerated",
@@ -123,6 +150,24 @@ impl std::fmt::Debug for InternalMessage {
 }
 
 pub(super) enum PendingCommand {
+    BeginPairing {
+        command_seq: CommandSeq,
+        source: PairingSource,
+        respond: oneshot::Sender<BeginPairingResponse>,
+    },
+    StartDevicePreview {
+        command_seq: CommandSeq,
+        device_id: String,
+        respond: oneshot::Sender<StartDevicePreviewResponse>,
+    },
+    StopDevicePreview {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<StopDevicePreviewResponse>,
+    },
+    CancelPairing {
+        command_seq: CommandSeq,
+        respond: oneshot::Sender<CancelPairingResponse>,
+    },
     RemoveChannel {
         command_seq: CommandSeq,
         respond: oneshot::Sender<ModifyDraftResponse>,
@@ -185,7 +230,7 @@ pub(super) enum PendingCommand {
     ReturnHome {
         command_seq: CommandSeq,
         respond: oneshot::Sender<ReturnHomeResponse>,
-        mode_session_id: crate::domain::id::ModeSessionId,
+        mode_session_id: Option<crate::domain::id::ModeSessionId>,
     },
 }
 
@@ -193,6 +238,10 @@ impl PendingCommand {
     pub(super) const fn command_seq(&self) -> CommandSeq {
         match self {
             Self::RemoveChannel { command_seq, .. }
+            | Self::BeginPairing { command_seq, .. }
+            | Self::StartDevicePreview { command_seq, .. }
+            | Self::StopDevicePreview { command_seq, .. }
+            | Self::CancelPairing { command_seq, .. }
             | Self::ListSchemeChannels { command_seq, .. }
             | Self::OpenEditChannels { command_seq, .. }
             | Self::Enumerate { command_seq, .. }
@@ -215,6 +264,52 @@ pub struct AppControllerClient {
 }
 
 impl AppControllerClient {
+    async fn request<T>(&self, command: impl FnOnce(oneshot::Sender<T>) -> Command) -> T {
+        let (respond, response) = oneshot::channel();
+        self.mailbox
+            .send(command(respond))
+            .await
+            .expect("app controller command mailbox closed unexpectedly");
+        response
+            .await
+            .expect("app controller dropped pairing response")
+    }
+
+    pub async fn begin_pairing(&self, source: PairingSource) -> BeginPairingResponse {
+        self.request(|respond| Command::BeginPairing { source, respond })
+            .await
+    }
+    pub async fn start_device_preview(
+        &self,
+        pairing_id: PairingId,
+        device_id: String,
+    ) -> StartDevicePreviewResponse {
+        self.request(|respond| Command::StartDevicePreview {
+            pairing_id,
+            device_id,
+            respond,
+        })
+        .await
+    }
+    pub async fn stop_device_preview(
+        &self,
+        pairing_id: PairingId,
+        device_id: String,
+    ) -> StopDevicePreviewResponse {
+        self.request(|respond| Command::StopDevicePreview {
+            pairing_id,
+            device_id,
+            respond,
+        })
+        .await
+    }
+    pub async fn cancel_pairing(&self, pairing_id: PairingId) -> CancelPairingResponse {
+        self.request(|respond| Command::CancelPairing {
+            pairing_id,
+            respond,
+        })
+        .await
+    }
     #[cfg(any(test, feature = "test-support"))]
     pub(crate) fn disconnected_for_test() -> Self {
         let (mailbox, receiver) = mpsc::channel(1);

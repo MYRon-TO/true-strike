@@ -24,7 +24,7 @@ use crate::{
     },
     domain::{
         frame::{Frame, Rgb8Image},
-        id::{ChannelId, FrameIdGenerator},
+        id::FrameIdGenerator,
         time::UtcClock,
     },
     frame_store::{LatestFrameReader, LatestFrameShutdown, LatestFrameWriter, latest_frame_store},
@@ -34,11 +34,7 @@ const MAILBOX_CAPACITY: usize = 2;
 const CAPTURE_THREAD_NAME: &str = "camera-capture";
 
 enum ActorMessage {
-    Open(
-        String,
-        Option<ChannelId>,
-        oneshot::Sender<OpenCameraResponse>,
-    ),
+    Open(String, oneshot::Sender<OpenCameraResponse>),
     Stop(oneshot::Sender<StopCameraResponse>),
     Captured(CapturedImage, oneshot::Sender<()>),
     Interrupted(oneshot::Sender<()>),
@@ -56,17 +52,9 @@ pub struct CameraActorClient {
 impl CameraActorClient {
     /// Opens the selected stable device ID for this one-shot session.
     pub async fn open(&self, device_id: String) -> OpenCameraResponse {
-        self.open_for_channel(device_id, None).await
-    }
-
-    pub(crate) async fn open_for_channel(
-        &self,
-        device_id: String,
-        channel: Option<ChannelId>,
-    ) -> OpenCameraResponse {
         let (respond, response) = oneshot::channel();
         self.mailbox
-            .send(ActorMessage::Open(device_id, channel, respond))
+            .send(ActorMessage::Open(device_id, respond))
             .await
             .expect("camera actor mailbox closed unexpectedly");
         response.await.expect("camera actor dropped Open response")
@@ -199,7 +187,7 @@ async fn run_actor(
     let mut stop_waiters = Vec::new();
     while let Some(message) = receiver.recv().await {
         match message {
-            ActorMessage::Open(device_id, channel, respond) => match state {
+            ActorMessage::Open(device_id, respond) => match state {
                 CameraActorProjection::NotStarted => {
                     let (started, started_receiver) = oneshot::channel();
                     let signal = Arc::new(AtomicBool::new(false));
@@ -209,7 +197,6 @@ async fn run_actor(
                         clock.clone(),
                         mailbox.clone(),
                         CaptureControl {
-                            channel,
                             stop: signal.clone(),
                             frames: writer.shutdown(),
                             notify: notify.take(),
@@ -337,7 +324,6 @@ async fn run_actor(
 }
 
 struct CaptureControl {
-    channel: Option<ChannelId>,
     stop: Arc<AtomicBool>,
     frames: LatestFrameShutdown,
     notify: Option<oneshot::Sender<CameraStopReason>>,
@@ -357,7 +343,7 @@ fn spawn_capture_thread(
             static NEXT_OPENING: AtomicU64 = AtomicU64::new(1);
             let _opening = tracing::info_span!("capture",
                 opening = NEXT_OPENING.fetch_add(1, Ordering::Relaxed),
-                channel = control.channel.as_ref().map(ChannelId::as_str),
+                capture_id = control.frames.capture_id().get(),
                 device = %device_id,
             )
             .entered();
@@ -390,12 +376,7 @@ fn spawn_capture_thread(
                         Err(CameraAdapterError::CaptureFailed) => {
                             // The preceding publish handshake has completed. No frame
                             // can race this clear, even if the actor mailbox is full.
-                            if control.notify.is_some() {
-                                control.frames.interrupt();
-                            } else {
-                                // The legacy Controller still reuses its single store.
-                                control.frames.clear();
-                            }
+                            control.frames.interrupt();
                             break CameraStopReason::CaptureInterrupted;
                         }
                         Err(error) => panic!("camera capture failed: {error:?}"),

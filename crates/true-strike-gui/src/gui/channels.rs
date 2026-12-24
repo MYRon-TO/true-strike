@@ -43,7 +43,10 @@ pub(super) fn can_select_device(shell: &Shell, id: &ChannelId) -> bool {
 }
 
 fn needs_device(status: &CameraStatus, id: &ChannelId) -> bool {
-    !matches!(status.get(id), Some(CameraActorProjection::Capturing))
+    !matches!(
+        status.get(id).map(|s| s.actor),
+        Some(CameraActorProjection::Capturing)
+    )
 }
 
 fn bindings(
@@ -93,7 +96,7 @@ pub(super) fn view<'a>(
             i + 1,
             c.display_name,
             id.as_str(),
-            texts::camera_status_text(status.get(id).copied())
+            texts::camera_status_text(status.get(id).map(|s| s.actor))
         );
         list = list.push(
             style::choice_action(label, action(Action::Select(id.clone())), selected)
@@ -405,6 +408,7 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
                     texts::camera_unavailable_text(&error)
                 }
                 OpenEditChannelsResponse::ShuttingDown => "系统正在关闭".into(),
+                OpenEditChannelsResponse::PairingInvalid(_) => "请先结束当前设备配对".into(),
                 OpenEditChannelsResponse::InvalidMode(_) => "当前模式不能打开摄像头".into(),
             });
             return refresh::latest_values(shell);

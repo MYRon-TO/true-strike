@@ -55,6 +55,10 @@ fn operation_text(operation: ForegroundOperation) -> &'static str {
         ForegroundOperation::ListingSchemeChannels => "正在查询方案通道",
         ForegroundOperation::OpeningCamera => "正在打开摄像头",
         ForegroundOperation::EnumeratingCameraDevices => "正在枚举摄像头设备",
+        ForegroundOperation::BeginningPairing => "正在准备设备配对",
+        ForegroundOperation::StartingDevicePreview => "正在启动设备预览",
+        ForegroundOperation::StoppingDevicePreview => "正在停止设备预览",
+        ForegroundOperation::CancellingPairing => "正在取消设备配对",
         ForegroundOperation::EnteringEditMode => "正在进入编辑模式",
         ForegroundOperation::EnteringProductionMode => "正在进入生产模式",
         ForegroundOperation::ReturningHome => "正在返回主页",
@@ -82,6 +86,7 @@ pub(super) fn enter_edit_response_text(response: &EnterEditModeResponse) -> Stri
     match response {
         EnterEditModeResponse::EnteredEditMode(_) => "已进入编辑模式".into(),
         EnterEditModeResponse::ShuttingDown => shutting_down_text(),
+        EnterEditModeResponse::PairingInvalid(_) => "请先结束当前设备配对".into(),
         EnterEditModeResponse::InvalidMode(_) => {
             "当前模式无法进入编辑模式，请返回主页后重试".into()
         }
@@ -189,6 +194,7 @@ pub(super) fn enter_response_text(response: &EnterProductionModeResponse) -> Str
             )
         }
         EnterProductionModeResponse::ShuttingDown => shutting_down_text(),
+        EnterProductionModeResponse::PairingInvalid(_) => "请先结束当前设备配对".into(),
         EnterProductionModeResponse::InvalidMode(_) => {
             "当前模式无法进入生产模式，请返回主页后重试".into()
         }

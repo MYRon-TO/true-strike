@@ -266,7 +266,7 @@ async fn waiting_keeps_executing_processes_events_pins_frame_and_preserves_fifo(
     app.snapshots
         .wait_for(|snapshot| {
             matches!(
-                snapshot.camera_status.get(&main_channel()),
+                snapshot.camera_status.get(&main_channel()).map(|s| s.actor),
                 Some(CameraActorProjection::Stopping(_))
             )
         })

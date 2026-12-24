@@ -10,9 +10,20 @@ use std::{
 
 use arc_swap::{ArcSwap, ArcSwapOption};
 
-use crate::domain::{frame::Frame, id::ChannelId};
+use crate::domain::{
+    frame::Frame,
+    id::{CaptureId, CaptureIdGenerator, ChannelId, PairingId},
+};
 
-type CommittedReaders = Arc<ArcSwap<HashMap<ChannelId, LatestFrameReader>>>;
+static CAPTURE_IDS: CaptureIdGenerator = CaptureIdGenerator::new();
+
+#[derive(Default)]
+struct Published {
+    channels: HashMap<ChannelId, CaptureId>,
+    captures: HashMap<CaptureId, LatestFrameReader>,
+    previews: Option<(PairingId, HashMap<String, CaptureId>)>,
+}
+type CommittedReaders = Arc<ArcSwap<Published>>;
 
 #[cfg(test)]
 pub(crate) struct TestChannelWriter(CommittedReaders, ChannelId);
@@ -21,7 +32,7 @@ pub(crate) struct TestChannelWriter(CommittedReaders, ChannelId);
 impl TestChannelWriter {
     pub(crate) fn publish(&self, frame: Arc<Frame>) {
         let readers = self.0.load();
-        let reader = readers.get(&self.1).expect("test channel not committed");
+        let reader = &readers.captures[&readers.channels[&self.1]];
         assert!(!reader.interrupted());
         reader.latest.frame.store(Some(frame));
     }
@@ -48,21 +59,47 @@ impl ChannelFrameStore {
 
     /// Atomically publishes the complete committed set, never a partial open batch.
     pub fn commit(&mut self, readers: HashMap<ChannelId, LatestFrameReader>) {
-        self.readers.store(Arc::new(readers));
+        let channels = readers
+            .iter()
+            .map(|(key, reader)| (key.clone(), reader.capture_id()))
+            .collect();
+        let captures = readers
+            .into_values()
+            .map(|reader| (reader.capture_id(), reader))
+            .collect();
+        self.publish(channels, captures, None);
     }
 
-    /// A late event from a previous opening must not remove its replacement.
+    pub(crate) fn publish(
+        &mut self,
+        channels: HashMap<ChannelId, CaptureId>,
+        captures: HashMap<CaptureId, LatestFrameReader>,
+        previews: Option<(PairingId, HashMap<String, CaptureId>)>,
+    ) {
+        self.readers.store(Arc::new(Published {
+            channels,
+            captures,
+            previews,
+        }));
+    }
+
     pub fn remove_if_current(&mut self, channel: &ChannelId, session: &LatestFrameReader) -> bool {
         let current = self.readers.load();
-        if !current
-            .get(channel)
-            .is_some_and(|reader| Arc::ptr_eq(&reader.latest, &session.latest))
-        {
+        if current.channels.get(channel) != Some(&session.capture_id()) {
             return false;
         }
-        let mut remaining = (**current).clone();
-        remaining.remove(channel);
-        self.commit(remaining);
+        let mut channels = current.channels.clone();
+        channels.remove(channel);
+        let mut captures = current.captures.clone();
+        if !channels.values().any(|id| *id == session.capture_id())
+            && !current
+                .previews
+                .as_ref()
+                .is_some_and(|(_, p)| p.values().any(|id| *id == session.capture_id()))
+        {
+            captures.remove(&session.capture_id());
+        }
+        self.publish(channels, captures, current.previews.clone());
         true
     }
 }
@@ -75,12 +112,46 @@ pub struct ChannelFrameReader {
 impl ChannelFrameReader {
     #[must_use]
     pub fn latest(&self, channel: &ChannelId) -> Option<Arc<Frame>> {
-        self.readers.load().get(channel)?.latest()
+        let current = self.readers.load();
+        current
+            .captures
+            .get(current.channels.get(channel)?)?
+            .latest()
+    }
+
+    #[must_use]
+    pub fn latest_for_channel(
+        &self,
+        channel: &ChannelId,
+        capture: CaptureId,
+    ) -> Option<Arc<Frame>> {
+        let current = self.readers.load();
+        (current.channels.get(channel) == Some(&capture)).then_some(())?;
+        current.captures.get(&capture)?.latest()
+    }
+
+    #[must_use]
+    pub fn latest_for_preview(
+        &self,
+        pairing: PairingId,
+        device: &str,
+        capture: CaptureId,
+    ) -> Option<Arc<Frame>> {
+        let current = self.readers.load();
+        let (id, previews) = current.previews.as_ref()?;
+        (*id == pairing && previews.get(device) == Some(&capture)).then_some(())?;
+        current.captures.get(&capture)?.latest()
+    }
+
+    #[must_use]
+    pub fn latest_for_capture(&self, capture: CaptureId) -> Option<Arc<Frame>> {
+        self.readers.load().captures.get(&capture)?.latest()
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct FramePosition {
+    capture_id: CaptureId,
     frame: ArcSwapOption<Frame>,
     interrupted: AtomicBool,
 }
@@ -101,7 +172,11 @@ pub fn latest_frame_store() -> (LatestFrameWriter, LatestFrameReader) {
 #[must_use]
 pub fn latest_frame_store_with_shutdown()
 -> (LatestFrameWriter, LatestFrameReader, LatestFrameShutdown) {
-    let latest = Arc::new(FramePosition::default());
+    let latest = Arc::new(FramePosition {
+        capture_id: CAPTURE_IDS.next(),
+        frame: Default::default(),
+        interrupted: AtomicBool::new(false),
+    });
     (
         LatestFrameWriter {
             latest: Arc::clone(&latest),
@@ -139,6 +214,9 @@ pub struct LatestFrameShutdown {
 }
 
 impl LatestFrameShutdown {
+    pub(crate) fn capture_id(&self) -> CaptureId {
+        self.latest.capture_id
+    }
     /// A one-shot position cannot become available again after interruption.
     pub(crate) fn interrupt(&self) {
         self.latest.interrupted.store(true, Ordering::Release);
@@ -158,6 +236,10 @@ pub struct LatestFrameReader {
 }
 
 impl LatestFrameReader {
+    #[must_use]
+    pub fn capture_id(&self) -> CaptureId {
+        self.latest.capture_id
+    }
     pub(crate) fn interrupted(&self) -> bool {
         self.latest.interrupted.load(Ordering::Acquire)
     }

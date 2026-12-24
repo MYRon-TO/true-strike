@@ -28,6 +28,13 @@ fn save_versions(revision: u64, draft_version: u64) -> impl FnOnce() -> (u64, u6
     }
 }
 
+fn wait_previews(command_seq: CommandSeq, stops: sessions::Stops) -> JoinHandle<InternalMessage> {
+    tokio::spawn(async move {
+        sessions::wait_stops(stops).await;
+        InternalMessage::PreviewsStopped { command_seq }
+    })
+}
+
 #[derive(Debug)]
 enum PinError {
     Unavailable(CameraUnavailable),
@@ -36,7 +43,7 @@ enum PinError {
 
 fn prepare_inspection(
     sessions: &Sessions,
-    status: &watch::Sender<CameraStatus>,
+    status: &watch::Sender<CameraProjection>,
     mode_session_id: crate::domain::id::ModeSessionId,
     inspection_kind: InspectionKind,
     plan: InspectionTaskPlan,
@@ -53,7 +60,7 @@ fn prepare_inspection(
             sessions.reader(id).ok_or_else(|| {
                 // Retirement removes the reader but retains the interruption in this mode.
                 use crate::camera::CameraStopReason::CaptureInterrupted;
-                match status.borrow().get(id) {
+                match status.borrow().channels.get(id).map(|c| c.actor) {
                     Some(
                         CameraActorProjection::Stopping(CaptureInterrupted)
                         | CameraActorProjection::Stopped(CaptureInterrupted),
@@ -261,7 +268,7 @@ pub(super) async fn run_driver(
     // Home and Running become valid together; no AppState exists before this boundary.
     let lifecycle = ApplicationLifecycle::Running;
     let mut app_state = AppState::Home(Home);
-    let (status, mut camera_projection) = watch::channel(CameraStatus::new());
+    let (status, mut camera_projection) = watch::channel(CameraProjection::default());
     let mut command_status = CommandStatus::Idle;
     publish(
         &snapshots,
@@ -279,6 +286,7 @@ pub(super) async fn run_driver(
 
     let command_sequences = CommandSeqGenerator::new();
     let mode_sessions = ModeSessionIdGenerator::new();
+    let pairing_ids = crate::domain::id::PairingIdGenerator::new();
     let mut pending_command: Option<PendingCommand> = None;
     let mut scheme_task: Option<JoinHandle<InternalMessage>> = None;
     let mut authoring_candidate = crate::application::editing::CandidateStore::default();
@@ -287,8 +295,8 @@ pub(super) async fn run_driver(
             () = sessions.event(&mut store, &status) => {
                 if let Some(PendingCommand::RemoveChannel { change, .. }) = &pending_command
                     && let Some(id) = &change.removed
-                    && !sessions.retiring(id) {
-                    status.send_modify(|map| { map.remove(id); });
+                    && !sessions.retiring(id,&status) {
+                    status.send_modify(|map| { map.channels.remove(id); });
                     let Some(PendingCommand::RemoveChannel { change, respond, .. }) = pending_command.take() else { unreachable!() };
                     let response = change.commit(&mut app_state, &mut authoring_candidate);
                     finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -319,7 +327,79 @@ pub(super) async fn run_driver(
                 command_status = CommandStatus::Executing { command_seq, operation };
                 publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow().clone(), &inspection_projection.borrow(), command_status);
                 tokio::task::yield_now().await;
+                let pairing_mode = |command| InvalidMode { command, actual:app_state.mode(),expected:&[AppMode::Home,AppMode::EditMode] };
+                let enumerate = || {
+                    let factory = Arc::clone(&camera.factory);
+                    tokio::task::spawn_blocking(move || InternalMessage::CameraDevicesEnumerated {command_seq,result:factory.enumerate()})
+                };
                 match command {
+                    Command::BeginPairing {source,respond} => {
+                        let response = if app_state.mode() == AppMode::ProductionMode {
+                            BeginPairingResponse::InvalidMode(pairing_mode(AppCommandKind::BeginPairing))
+                        } else if let Err(error) = sessions.check_begin(&source,&app_state) {
+                            BeginPairingResponse::PairingInvalid(error)
+                        } else {
+                            pending_command = Some(PendingCommand::BeginPairing {command_seq,source,respond});
+                            scheme_task = Some(enumerate());
+                            continue;
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("BeginPairing requester dropped response");
+                    }
+                    Command::StartDevicePreview {pairing_id,device_id,respond} => {
+                        let response = if app_state.mode() == AppMode::ProductionMode {
+                            StartDevicePreviewResponse::InvalidMode(pairing_mode(AppCommandKind::StartDevicePreview))
+                        } else if let Err(error) = sessions.check_pairing(pairing_id,&app_state,Some(&device_id)) {
+                            StartDevicePreviewResponse::PairingInvalid(error)
+                        } else {
+                            sessions.reap_interrupted(&mut store,&status);
+                            if let Some(id) = sessions.preview(&device_id,None,&mut store,&status) {
+                                StartDevicePreviewResponse::PreviewStarted(id)
+                            } else {
+                                let camera = camera.clone();
+                                let mut stops = sessions.stops();
+                                stops.retain(|device,_| device == &device_id);
+                                pending_command = Some(PendingCommand::StartDevicePreview {command_seq,device_id:device_id.clone(),respond});
+                                scheme_task = Some(tokio::spawn(async move {
+                                    sessions::wait_stops(stops).await;
+                                    InternalMessage::PreviewOpened { command_seq,result:sessions::open_device(&camera,&device_id).await }
+                                }));
+                                continue;
+                            }
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("StartDevicePreview requester dropped response");
+                    }
+                    Command::StopDevicePreview {pairing_id,device_id,respond} => {
+                        let response = if app_state.mode() == AppMode::ProductionMode {
+                            StopDevicePreviewResponse::InvalidMode(pairing_mode(AppCommandKind::StopDevicePreview))
+                        } else if let Err(error) = sessions.check_pairing(pairing_id,&app_state,Some(&device_id)) {
+                            StopDevicePreviewResponse::PairingInvalid(error)
+                        } else {
+                            sessions.reap_interrupted(&mut store,&status);
+                            let stops = sessions.stop_previews(Some(&device_id),&mut store,&status);
+                            pending_command = Some(PendingCommand::StopDevicePreview {command_seq,respond});
+                            scheme_task = Some(wait_previews(command_seq,stops));
+                            continue;
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("StopDevicePreview requester dropped response");
+                    }
+                    Command::CancelPairing {pairing_id,respond} => {
+                        let response = if app_state.mode() == AppMode::ProductionMode {
+                            CancelPairingResponse::InvalidMode(pairing_mode(AppCommandKind::CancelPairing))
+                        } else if let Err(error) = sessions.check_pairing(pairing_id,&app_state,None) {
+                            CancelPairingResponse::PairingInvalid(error)
+                        } else {
+                            sessions.reap_interrupted(&mut store,&status);
+                            let stops = sessions.stop_previews(None,&mut store,&status);
+                            pending_command = Some(PendingCommand::CancelPairing {command_seq,respond});
+                            scheme_task = Some(wait_previews(command_seq,stops));
+                            continue;
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("CancelPairing requester dropped response");
+                    }
                     Command::ConfirmColorForInsert { request, respond } => {
                         let response = super::editing::confirm_color_for_insert(&app_state, &request, &mut authoring_candidate);
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
@@ -331,11 +411,11 @@ pub(super) async fn run_driver(
                             Ok(change) => {
                                 if let Some(id) = &change.removed {
                                     sessions.remove_channel(id, &mut store, &status);
-                                    if sessions.retiring(id) {
+                                    if sessions.retiring(id,&status) {
                                         pending_command = Some(PendingCommand::RemoveChannel { command_seq, respond, change });
                                         continue;
                                     }
-                                    status.send_modify(|map| { map.remove(id); });
+                                    status.send_modify(|map| { map.channels.remove(id); });
                                 }
                                 change.commit(&mut app_state, &mut authoring_candidate)
                             }
@@ -363,6 +443,11 @@ pub(super) async fn run_driver(
                     }
                     Command::OpenEditChannels { bindings, respond } => {
                         if let AppState::EditMode(edit) = &app_state {
+                            if sessions.pairing_active() {
+                                finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                                respond.send(OpenEditChannelsResponse::PairingInvalid(PairingInvalid::AlreadyActive)).expect("OpenEditChannels requester dropped response");
+                                continue;
+                            }
                             let ids: Vec<_> = edit.draft_config.channels.iter().map(|c| c.channel_id.clone()).collect();
                             let active = sessions.bindings(&mut store, &status);
                             match validate_bindings(&ids, &bindings, BindingScope::Edit { active: &active }) {
@@ -370,8 +455,9 @@ pub(super) async fn run_driver(
                                     let channel_ids = ids.into_iter().filter(|id| bindings.iter().any(|b| &b.channel_id == id)).collect();
                                     pending_command = Some(PendingCommand::OpenEditChannels { command_seq, respond, channel_ids });
                                     let camera = camera.clone();
+                                    let stops = sessions.stops();
                                     scheme_task = Some(tokio::spawn(async move {
-                                        InternalMessage::EditOpened { command_seq, result: OpenBatch::open(camera, selected.to_open, selected.reused).await }
+                                        InternalMessage::EditOpened { command_seq, result: OpenBatch::open(camera, selected.to_open, selected.reused, stops).await }
                                     }));
                                 }
                                 Err(error) => {
@@ -390,16 +476,16 @@ pub(super) async fn run_driver(
                             respond.send(EnumerateCameraDevicesResponse::InvalidMode(InvalidMode { command: AppCommandKind::EnumerateCameraDevices, actual: app_state.mode(), expected: &[AppMode::Home, AppMode::EditMode] })).expect("EnumerateCameraDevices requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::Enumerate { command_seq, respond });
-                            let factory = Arc::clone(&camera.factory);
-                            scheme_task = Some(tokio::task::spawn_blocking(move || {
-                                InternalMessage::CameraDevicesEnumerated { command_seq, result: factory.enumerate() }
-                            }));
+                            scheme_task = Some(enumerate());
                         }
                     }
                     Command::EnterEditMode { path, respond } => {
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterEditModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterEditMode, app_state.mode(), AppMode::Home))).expect("EnterEditMode requester dropped response");
+                        } else if sessions.pairing_active() {
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnterEditModeResponse::PairingInvalid(PairingInvalid::AlreadyActive)).expect("EnterEditMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterEdit { command_seq, respond });
                             let manager = scheme_manager.clone();
@@ -415,6 +501,9 @@ pub(super) async fn run_driver(
                         if app_state.mode() != AppMode::Home {
                             finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                             respond.send(EnterProductionModeResponse::InvalidMode(invalid_mode(AppCommandKind::EnterProductionMode, app_state.mode(), AppMode::Home))).expect("EnterProductionMode requester dropped response");
+                        } else if sessions.pairing_active() {
+                            finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                            respond.send(EnterProductionModeResponse::PairingInvalid(PairingInvalid::AlreadyActive)).expect("EnterProductionMode requester dropped response");
                         } else {
                             pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
                             let manager = scheme_manager.clone();
@@ -545,7 +634,9 @@ pub(super) async fn run_driver(
                     }
                     Command::ReturnHome(respond) => {
                         authoring_candidate.clear();
-                        if let Some(mode_session_id) = app_state.mode_session_id() {
+                        let mode_session_id = app_state.mode_session_id();
+                        if mode_session_id.is_some() || sessions.pairing_active() || sessions.has_stops() {
+                            sessions.end_pairing(&mut store,&status);
                             let mut closing = std::mem::take(&mut sessions);
                             let status = status.clone();
                             pending_command = Some(PendingCommand::ReturnHome {
@@ -572,6 +663,38 @@ pub(super) async fn run_driver(
                 let pending = pending_command.take().expect("Scheme Manager completion without current command");
                 assert_eq!(pending.command_seq(), internal_command_seq(&message), "Scheme Manager completion generation mismatch");
                 match (pending, message) {
+                    (PendingCommand::BeginPairing {source,respond,..}, InternalMessage::CameraDevicesEnumerated {result,..}) => {
+                        let response = match result {
+                            Ok(devices) => {
+                                let pairing_id = pairing_ids.next();
+                                sessions.begin(pairing_id,source,&devices,&status);
+                                BeginPairingResponse::PairingStarted {pairing_id,devices}
+                            }
+                            Err(error) => BeginPairingResponse::EnumerationFailed(error),
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("BeginPairing requester dropped response");
+                    }
+                    (PendingCommand::StartDevicePreview {device_id,respond,..},InternalMessage::PreviewOpened {result,..}) => {
+                        let response = match result {
+                            Ok(session) => {
+                                let id = sessions.preview(&device_id,Some(session),&mut store,&status).unwrap();
+                                sessions.reap_interrupted(&mut store,&status);
+                                StartDevicePreviewResponse::PreviewStarted(id)
+                            }
+                            Err(reason) => StartDevicePreviewResponse::PreviewUnavailable {device_id,reason},
+                        };
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("StartDevicePreview requester dropped response");
+                    }
+                    (PendingCommand::StopDevicePreview {respond,..},InternalMessage::PreviewsStopped {..}) => {
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(StopDevicePreviewResponse::PreviewStopped).expect("StopDevicePreview requester dropped response");
+                    }
+                    (PendingCommand::CancelPairing {respond,..},InternalMessage::PreviewsStopped {..}) => {
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(CancelPairingResponse::PairingCancelled).expect("CancelPairing requester dropped response");
+                    }
                     (PendingCommand::Enumerate { respond, .. }, InternalMessage::CameraDevicesEnumerated { result, .. }) => {
                         let response = match result {
                             Ok(devices) => EnumerateCameraDevicesResponse::Devices(devices),
@@ -730,7 +853,7 @@ pub(super) async fn run_driver(
                     (PendingCommand::ReturnHome { respond, mode_session_id, .. }, InternalMessage::CameraSessionStopped { .. }) => {
                         store.commit(Default::default());
                         app_state = AppState::Home(Home);
-                        status.send_replace(CameraStatus::new());
+                        status.send_replace(CameraProjection::default());
                         publish(
                             &snapshots,
                             &presentation_registry,
@@ -741,7 +864,7 @@ pub(super) async fn run_driver(
                             command_status,
                         );
                         std::mem::take(&mut timings).cancel("ReturnHome");
-                        inspection.cancel_for_session(CancelInspectionForSession { mode_session_id });
+                        if let Some(mode_session_id) = mode_session_id { inspection.cancel_for_session(CancelInspectionForSession { mode_session_id }); }
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(ReturnHomeResponse::ReturnedHome).expect("ReturnHome requester dropped response");
                     }

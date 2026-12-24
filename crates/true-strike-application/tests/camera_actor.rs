@@ -87,10 +87,23 @@ fn committed_channels_ignore_stale_writers_and_removal_after_reopen() {
     let (writer, reopened) = latest_frame_store();
     store.commit([(channel.clone(), reopened.clone())].into());
     old_writer.publish(frame());
+    assert_ne!(old.capture_id(), reopened.capture_id());
+    assert!(preview.latest_for_capture(old.capture_id()).is_none());
     assert!(preview.latest(&channel).is_none());
     let fresh = frame();
     writer.publish(fresh.clone());
     assert!(!store.remove_if_current(&channel, &old));
+    assert!(
+        preview
+            .latest_for_channel(&channel, old.capture_id())
+            .is_none()
+    );
+    assert!(Arc::ptr_eq(
+        &preview
+            .latest_for_channel(&channel, reopened.capture_id())
+            .unwrap(),
+        &fresh
+    ));
     assert!(Arc::ptr_eq(&preview.latest(&channel).unwrap(), &fresh));
     assert_ne!(fresh.frame_id(), pinned.frame_id());
     assert!(store.remove_if_current(&channel, &reopened));

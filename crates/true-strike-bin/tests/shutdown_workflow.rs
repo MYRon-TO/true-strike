@@ -260,7 +260,10 @@ async fn formal_graph_shutdown_releases_core_resources_without_waiting_for_retai
         .wait_for(|snapshot| {
             snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
                 && matches!(
-                    snapshot.camera_status.get(&channel::main_channel()),
+                    snapshot
+                        .camera_status
+                        .get(&channel::main_channel())
+                        .map(|s| s.actor),
                     Some(CameraActorProjection::Stopping(_))
                 )
         })
@@ -308,7 +311,10 @@ async fn camera_close_failure_panics_and_never_completes_shutdown() {
         .wait_for(|snapshot| {
             snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
                 && matches!(
-                    snapshot.camera_status.get(&channel::main_channel()),
+                    snapshot
+                        .camera_status
+                        .get(&channel::main_channel())
+                        .map(|s| s.actor),
                     Some(CameraActorProjection::Stopping(_))
                 )
         })

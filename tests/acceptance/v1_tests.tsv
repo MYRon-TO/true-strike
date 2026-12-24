@@ -33,6 +33,9 @@ true-strike-application/lib	app_controller::actor::tests::enter_edit::edit_entry
 true-strike-application/lib	app_controller::actor::tests::enter_production::load_failure_keeps_home_and_invalid_mode_does_not_reload	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::ordered_query_and_stale_selection_never_open_devices	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::failed_batches_release_only_new_openings_before_responding	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::pairing_guards_batches_refresh_and_home_release	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::edit_previews_share_bindings_but_never_supply_offline_inputs	V3-A1
+true-strike-application/lib	app_controller::actor::tests::channel_sessions::pairing::interrupted_preview_reopens_after_close_and_shutdown_drains_replacement	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::interruption_during_second_open_rolls_back_before_home_response	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::late_close_cannot_retire_replacement_or_skip_home_cleanup	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::shutdown_requests_all_stops_before_waiting_and_attaches_repeat	V3-A1

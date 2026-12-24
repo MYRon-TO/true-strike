@@ -239,18 +239,40 @@ fn refreshing_and_clearing_live_channels_never_replaces_the_pinned_frame() {
     let (writer, reader, stop) = crate::frame_store::latest_frame_store_with_shutdown();
     let (other_writer, other_reader) = crate::frame_store::latest_frame_store();
     let mut store = crate::frame_store::ChannelFrameStore::default();
-    store.commit([(id("left"), other_reader), (id("right"), reader)].into());
+    let session = |device: &str, capture_id| crate::app_controller::snapshot::CameraSessionStatus {
+        device_id: device.into(),
+        capture_id,
+        actor: CameraActorProjection::Capturing,
+    };
     let mut status: CameraStatus = [
-        (id("right"), CameraActorProjection::Capturing),
-        (id("left"), CameraActorProjection::Capturing),
+        (id("right"), session("a", reader.capture_id())),
+        (id("left"), session("b", other_reader.capture_id())),
     ]
     .into();
+    store.commit(
+        [
+            (id("left"), other_reader.clone()),
+            (id("right"), reader.clone()),
+        ]
+        .into(),
+    );
     let mut live = BTreeMap::new();
     writer.publish(frame(&ids, 4));
     other_writer.publish(left);
     frames::refresh_live(&mut live, &status, &store.reader());
     assert_eq!(live[&id("right")].source_size(), Some((4, 1)));
     assert_eq!(live[&id("left")].source_size(), Some((1, 1)));
+    // A skipped unbind snapshot must not permit reuse across capture identities,
+    // even with the same frame number in the replacement position.
+    let (replacement, reopened) = crate::frame_store::latest_frame_store();
+    replacement.publish(frame(&FrameIdGenerator::new(), 3));
+    status.insert(id("left"), session("b", reopened.capture_id()));
+    store.commit([(id("left"), reopened), (id("right"), reader.clone())].into());
+    frames::refresh_live(&mut live, &status, &store.reader());
+    assert_eq!(live[&id("left")].source_size(), Some((3, 1)));
+    store.commit([(id("left"), other_reader), (id("right"), reader)].into());
+    frames::refresh_live(&mut live, &status, &store.reader());
+    assert!(!live.contains_key(&id("left")));
     stop.clear();
     frames::refresh_live(&mut live, &status, &store.reader());
     assert!(!live.contains_key(&id("right")));

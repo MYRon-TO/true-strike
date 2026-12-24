@@ -238,7 +238,7 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
             .snapshots
             .wait_for(|s| {
                 matches!(
-                    s.camera_status.get(&right.channel_id),
+                    s.camera_status.get(&right.channel_id).map(|s| s.actor),
                     Some(CameraActorProjection::Stopped(
                         CameraStopReason::CaptureInterrupted
                     ))
@@ -280,7 +280,7 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
     app.snapshots
         .wait_for(|s| {
             matches!(
-                s.camera_status.get(&left.channel_id),
+                s.camera_status.get(&left.channel_id).map(|s| s.actor),
                 Some(CameraActorProjection::Stopping(_))
             )
         })

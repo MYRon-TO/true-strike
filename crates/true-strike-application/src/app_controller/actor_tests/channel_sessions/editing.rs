@@ -297,7 +297,7 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
                 .snapshots
                 .wait_for(|s| {
                     matches!(
-                        s.camera_status.get(&other),
+                        s.camera_status.get(&other).map(|s| s.actor),
                         Some(CameraActorProjection::Stopping(_))
                     )
                 })

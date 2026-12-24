@@ -300,7 +300,10 @@ async fn shutdown_from(origin: ShutdownOrigin) {
             .wait_for(|snapshot| {
                 snapshot.lifecycle == ApplicationLifecycle::ShuttingDown
                     && matches!(
-                        snapshot.camera_status.get(&channel::main_channel()),
+                        snapshot
+                            .camera_status
+                            .get(&channel::main_channel())
+                            .map(|s| s.actor),
                         Some(CameraActorProjection::Stopping(_))
                     )
             })

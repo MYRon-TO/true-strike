@@ -106,6 +106,8 @@ macro_rules! identifier {
 }
 
 identifier!(ModeSessionId, ModeSessionIdGenerator);
+identifier!(CaptureId, CaptureIdGenerator);
+identifier!(PairingId, PairingIdGenerator);
 identifier!(InspectionId, InspectionIdGenerator);
 identifier!(FrameId, FrameIdGenerator);
 identifier!(CommandSeq, CommandSeqGenerator);
@@ -125,6 +127,8 @@ mod tests {
     #[test]
     fn each_generator_starts_at_one_and_increases_independently() {
         let modes = ModeSessionIdGenerator::new();
+        assert_eq!(CaptureIdGenerator::with_next_for_test(2).next().get(), 2);
+        assert_eq!(PairingIdGenerator::with_next_for_test(3).next().get(), 3);
         let inspections = InspectionIdGenerator::new();
         let frames = FrameIdGenerator::new();
         let commands = CommandSeqGenerator::new();
