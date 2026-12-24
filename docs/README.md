@@ -49,6 +49,10 @@
 - [用户使用指南（Typst）](./tutorial/user-guide.typ)：从双击启动开始，完成方案建立、测试保存与日常生产检查。
 
 - [系统范围（v3）](./core/Scope/v3.md)：静止工件的多摄像头协同检查、采集要求和现场验证范围；
+- [UX/UI 目标系统](./core/UXUI/README.md)：编辑、设备配对与生产工作空间的构成及入口；
+  - [UX/UI 基本规约](./core/UXUI/BasicRules.md)：对象导航、面板调度、布局与设备配对的交互约束；
+  - [编辑面板信息展示](./core/UXUI/PanelPresentation.md)：五个面板的信息层级、布局示例和跨面板反馈；
+  - [视觉设计](./core/UXUI/VisualDesign.md)：工业状态语义、配色、信息分组、图像标注与现场复核；
 - [workspace 职责](./workspace.md)：crate、公开边界、bootstrap、adapter 与 tools 隔离；
 - [qualification 维护](./qualification/README.md)：Shape 样本、调优纪律和报告检查；
 - [系统架构](./core/Architecture.md)：多通道工件检查、组件职责、状态所有权和执行边界；
