@@ -1,6 +1,6 @@
 use super::*;
 
-fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation) {
+fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation, message: String) {
     use crate::scheme::{ConfigLocation, DecisionRuleLocation, ExpressionPathSegment};
     let Some(screen) = shell
         .started
@@ -46,7 +46,7 @@ fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation) {
     }
     shell.edit_error = Some(EditError {
         target: edit::error_target(location),
-        message: shell.notice.clone().unwrap_or_default(),
+        message,
     });
 }
 pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -102,9 +102,9 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                     shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
                 ModifyOutcome::Failed(error) => {
-                    finish_modify(shell, false, Some(error));
+                    finish_modify(shell, false, Some(error.clone()));
                     if let ModifyDraftResponse::ConfigInvalid { location, .. } = &response {
-                        focus_error(shell, location);
+                        focus_error(shell, location, error);
                     }
                 }
             }
@@ -115,10 +115,11 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
         }),
         Message::Validated(response) => {
             shell.command_in_flight = false;
-            shell.notice = Some(validate_response_text(&response));
+            let message = validate_response_text(&response);
+            shell.notice = Some(message.clone());
             shell.edit_error = None;
             if let ValidateDraftResponse::ConfigInvalid { location, .. } = &response {
-                focus_error(shell, location);
+                focus_error(shell, location, message);
             }
             Task::none()
         }
@@ -126,14 +127,15 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             Message::Saved(client.save_draft().await)
         }),
         Message::Saved(response) => {
-            shell.notice = Some(save_response_text(&response));
+            let message = save_response_text(&response);
+            shell.notice = Some(message.clone());
             let continuation = leave::observe_save(shell, &response);
             if matches!(shell.leave_state, Some(LeaveState::Confirming(_))) {
                 shell.leave_save_error = shell.notice.clone();
             }
             let _ = refresh::latest_values(shell);
             if let SaveDraftResponse::ConfigInvalid { location, .. } = &response {
-                focus_error(shell, location);
+                focus_error(shell, location, message);
             }
             continuation.unwrap_or_else(Task::none)
         }
@@ -158,12 +160,14 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 StartTestInspectionResponse::InspectionAccepted(metadata) => Ok(metadata),
                 _ => Err(test_response_text(&response)),
             };
-            if !shell.inspection_reply(key, result) {
+            if !shell.inspection_reply(key, result.clone()) {
                 return Task::none();
             }
             shell.edit_error = None;
-            if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response {
-                focus_error(shell, location);
+            if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response
+                && let Err(message) = result
+            {
+                focus_error(shell, location, message);
             }
             Task::none()
         }

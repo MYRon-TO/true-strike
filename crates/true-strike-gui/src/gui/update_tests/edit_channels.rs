@@ -45,6 +45,59 @@ pub(super) async fn cleanup(shell: Shell) {
 }
 
 #[tokio::test]
+async fn test_rejection_focuses_only_the_current_request_error() {
+    let (mut shell, _sender) = fixture();
+    let location = ConfigLocation::Stage {
+        channel_index: 0,
+        index: 0,
+        location: StageLocation::DisplayName,
+    };
+    let reject = |key, code: &str| {
+        Message::TestInspectionStarted(
+            key,
+            StartTestInspectionResponse::ConfigInvalid {
+                location: location.clone(),
+                code: code.into(),
+                diagnostic: "internal".into(),
+            },
+        )
+    };
+    let mut previous = None;
+    for (notice, code) in [
+        (Some("草稿修改成功".to_owned()), "stage.name"),
+        (None, "stage.empty"),
+    ] {
+        shell.notice = notice.clone();
+        let _ = update(
+            &mut shell,
+            Message::StartTestInspection(InspectionScope::Workpiece),
+        );
+        let key = shell.inspection_request.as_ref().unwrap().key;
+        if let Some(old) = previous {
+            let _ = update(&mut shell, reject(old, "stale"));
+            assert!(shell.command_in_flight);
+            assert!(!shell.edit_error.as_ref().unwrap().message.contains("stale"));
+        }
+        let _ = update(&mut shell, reject(key, code));
+        let error = shell.edit_error.as_ref().unwrap();
+        assert_eq!(error.target, edit::error_target(&location));
+        assert!(error.message.contains(code));
+        assert!(!error.message.contains("internal"));
+        assert!(
+            shell
+                .inspection_request
+                .as_ref()
+                .unwrap()
+                .summary(None)
+                .ends_with(&error.message)
+        );
+        assert_eq!(shell.notice, notice);
+        previous = Some(key);
+    }
+    cleanup(shell).await;
+}
+
+#[tokio::test]
 async fn local_test_only_targets_selection_but_complete_test_is_independent() {
     let (mut shell, _sender) = fixture();
     let local = Message::StartTestInspection(InspectionScope::Channel(main_channel()));

@@ -1,8 +1,7 @@
 use iced::{
-    Event, Length, Rectangle, Renderer, Size, Theme,
+    Event, Length, Rectangle, Size, Theme,
     advanced::{
-        Clipboard, Layout, Shell, Widget, layout,
-        renderer::{self, Renderer as _},
+        Clipboard, Layout, Shell, Widget, layout, renderer,
         widget::{Tree, tree},
     },
     mouse, touch, window,
@@ -58,6 +57,10 @@ impl Divider {
                 return;
             }
             Event::Touch(FingerPressed { id, position }) if drag.is_none() => {
+                // Scrollable still forwards presses claimed by its scrollbar.
+                if shell.is_event_captured() || cursor.is_levitating() {
+                    return;
+                }
                 // Scrollable translates the cursor but not the event coordinates.
                 let hit = if self.scrollable {
                     cursor.position().unwrap_or(position)
@@ -112,7 +115,7 @@ impl Divider {
     }
 }
 
-impl Widget<Message, Theme, Renderer> for Divider {
+impl<R: renderer::Renderer> Widget<Message, Theme, R> for Divider {
     fn tag(&self) -> tree::Tag {
         tree::Tag::of::<Capture>()
     }
@@ -128,7 +131,7 @@ impl Widget<Message, Theme, Renderer> for Divider {
     fn size(&self) -> Size<Length> {
         Size::new(self.grip.into(), Length::Fill)
     }
-    fn layout(&mut self, _: &mut Tree, _: &Renderer, limits: &layout::Limits) -> layout::Node {
+    fn layout(&mut self, _: &mut Tree, _: &R, limits: &layout::Limits) -> layout::Node {
         layout::atomic(limits, self.grip, Length::Fill)
     }
     fn update(
@@ -137,7 +140,7 @@ impl Widget<Message, Theme, Renderer> for Divider {
         event: &Event,
         layout: Layout<'_>,
         cursor: mouse::Cursor,
-        _: &Renderer,
+        _: &R,
         _: &mut dyn Clipboard,
         shell: &mut Shell<'_, Message>,
         _: &Rectangle,
@@ -156,7 +159,7 @@ impl Widget<Message, Theme, Renderer> for Divider {
         layout: Layout<'_>,
         cursor: mouse::Cursor,
         _: &Rectangle,
-        _: &Renderer,
+        _: &R,
     ) -> mouse::Interaction {
         if self.pair.is_some()
             && (cursor.is_over(layout.bounds()) || tree.state.downcast_ref::<Capture>().is_some())
@@ -169,7 +172,7 @@ impl Widget<Message, Theme, Renderer> for Divider {
     fn draw(
         &self,
         tree: &Tree,
-        renderer: &mut Renderer,
+        renderer: &mut R,
         _: &Theme,
         _: &renderer::Style,
         layout: Layout<'_>,
@@ -201,7 +204,7 @@ impl Widget<Message, Theme, Renderer> for Divider {
 #[test]
 fn captured_motion_outside_grip_stops_at_collapse_or_release() {
     use super::{Panel::*, State, Visibility::*};
-    use iced::Point;
+    use iced::{Point, Renderer};
     use mouse::Event::*;
     let mut state = State::default();
     let width = state.minimum() + 300.0;
@@ -305,4 +308,70 @@ fn captured_motion_outside_grip_stops_at_collapse_or_release() {
         });
         assert_eq!(state.base_width(Feedback, width), start - 45.0);
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn scrollbar_touch_scrolls_without_dragging_the_divider() {
+    use iced::{
+        Element, Fill, Point,
+        advanced::clipboard,
+        widget::{Space, row, scrollable},
+    };
+    use touch::Event::*;
+
+    let divider = Divider {
+        pair: Some((Panel::Feedback, Panel::Observation)),
+        width: 200.0,
+        grip: 20.0,
+        scrollable: true,
+    };
+    let content = row![
+        Space::new().width(80),
+        Element::new(divider),
+        Space::new().width(300),
+    ]
+    .height(Fill);
+    let mut view: Element<'_, Message, Theme, ()> = scrollable(content)
+        .horizontal()
+        .width(Fill)
+        .height(Fill)
+        .into();
+    let mut tree = Tree::new(&view);
+    let widget = view.as_widget_mut();
+    let size = Size::new(200.0, 80.0);
+    let node = widget.layout(&mut tree, &(), &layout::Limits::new(Size::ZERO, size));
+    let id = touch::Finger(1);
+    let mut send = |event: touch::Event| {
+        let position = match event {
+            FingerPressed { position, .. }
+            | FingerMoved { position, .. }
+            | FingerLifted { position, .. }
+            | FingerLost { position, .. } => position,
+        };
+        let mut messages = Vec::new();
+        widget.update(
+            &mut tree,
+            &Event::Touch(event),
+            Layout::new(&node),
+            mouse::Cursor::Available(position),
+            &(),
+            &mut clipboard::Null,
+            &mut Shell::new(&mut messages),
+            &Rectangle::with_size(size),
+        );
+        messages
+    };
+    // Drag the thumb directly over the grip. Moving it 20 px scrolls 40 px.
+    let press = |position| FingerPressed { id, position };
+    let drag = |position| FingerMoved { id, position };
+    let position = Point::new(110.0, 76.0);
+    assert!(send(press(Point::new(90.0, 76.0))).is_empty());
+    assert!(send(drag(position)).is_empty());
+    assert!(send(FingerLifted { id, position }).is_empty());
+    assert!(send(press(Point::new(50.0, 40.0))).is_empty());
+    assert!(matches!(
+        send(drag(Point::new(62.0, 40.0))).as_slice(),
+        [Message::Resize { delta: 12.0, .. }]
+    ));
 }
