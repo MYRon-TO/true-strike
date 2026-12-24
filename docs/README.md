@@ -55,9 +55,9 @@
   - [视觉设计](./core/UXUI/VisualDesign.md)：工业状态语义、配色、信息分组、图像标注与现场复核；
 - [workspace 职责](./workspace.md)：crate、公开边界、bootstrap、adapter 与 tools 隔离；
 - [qualification 维护](./qualification/README.md)：Shape 样本、调优纪律和报告检查；
-- [系统架构](./core/Architecture.md)：多通道工件检查、组件职责、状态所有权和执行边界；
+- [系统架构](./core/Architecture.md)：[设备采集与通道绑定](./core/Architecture.md#44-配对与绑定提交)、多通道工件检查、组件职责、状态所有权和执行边界；
 - [行为规约](./core/Contract.md)：行为规约索引、基础约束和系统级不变量；
-  - [用例与命令](./core/Contract/UseCases.md)：每次进入工作模式的设备选择、端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
+  - [用例与命令](./core/Contract/UseCases.md)：[设备预览和配对](./core/Contract/UseCases.md#11-选择通道和设备)、端到端用例、命令边界和错误顺序，包括颜色目标提取及 GUI 单次确认协议；
   - [状态机](./core/Contract/StateMachines.md)：应用生命周期、应用模式和 Actor 状态转换；
   - [消息规约](./core/Contract/Messages.md)：异步消息、请求响应、领域事件、投影、只读目录注入和组件控制消息；
   - [资源生命周期](./core/Contract/Resources.md)：运行期资源的创建、持有、共享、转移和释放边界，包括颜色候选固定 Frame；

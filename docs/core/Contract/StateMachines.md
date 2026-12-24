@@ -57,7 +57,7 @@ Starting → Running → ShuttingDown → Terminated
 
 关机采用异步、严格分阶段的协调流程。等待是逻辑异步等待，不得阻塞 GUI、Actor 或异步运行时的执行线程：
 
-1. 请求全部活动 Camera Actor 停止采集并关闭设备，使用同一应用级固定截止等待全部 `Stopped`；无设备则跳过；
+1. 结束配对，请求全部活动 Camera Actor（含临时预览）停止采集并关闭设备，使用同一应用级固定截止等待全部 `Stopped`；无设备则跳过；
 2. Camera Actor 停止后，发送 `CancelCurrentForShutdown` 并等待 `InspectionBecameIdle`；Actor 已为 `Idle` 时立即响应，检查取消继续使用既定取消宽限期；
 3. 关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同一阶段内无依赖的关闭操作可以并行发起并统一等待；
 4. 释放原 AppState、Latest Frame Store、状态发布边界及其他核心应用资源；
@@ -83,26 +83,26 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 
 | 当前状态 | 输入 | 下一状态 | 条件 |
 | --- | --- | --- | --- |
-| Home | 进入编辑模式 | EditMode | 产品方案读取、校验及草稿创建成功，设备按需开启 |
-| Home | 进入生产模式 | ProductionMode | 完整 Plan 构建、本次全部通道选择校验和设备打开均成功 |
-| Home | 返回主页 | Home | 幂等成功 |
-| EditMode | 返回主页 | Home | 无 |
-| ProductionMode | 返回主页 | Home | 无 |
+| Home | 进入编辑模式 | EditMode | 无配对，读取、校验及草稿创建成功，初始无绑定 |
+| Home | 进入生产模式 | ProductionMode | 配对匹配，重读方案、构建 Plan 和整批确认成功 |
+| Home | 返回主页 | Home | 有配对先结束并等待临时资源回收，否则幂等成功 |
+| EditMode | 返回主页 | Home | 结束配对，等待全部采集停止，释放绑定和模式资源 |
+| ProductionMode | 返回主页 | Home | 等待全部采集停止，释放绑定和模式资源 |
 
-进入模式时在状态外准备资源，成功后一次提交目标 AppState 和设备会话集合。进入失败时释放所有临时资源并保持 Home。EditMode 从空集合开始，按需追加会话，打开失败只回收本批新增资源。生产按本次选择一次打开全部所需设备。绑定随会话生效，退出模式时清除。
-
-采集中断不切换模式。中断通道停止采集、清空最新帧、释放绑定，其他通道继续采集。编辑时可为中断通道重新选设备，生产时通过返回 Home 后重新进入恢复。检查无需额外的视野确认状态。
+配对不是新模式。Controller 持有至多一个配对上下文和按设备管理的采集会话，正式映射由 `ChannelId` 指向采集会话。GUI 持有暂存分配。编辑配对沿用原 `ModeSessionId` 和草稿，生产配对不提前提交生产方案。
 
 ### 3.1 命令与状态矩阵
 
 | 命令 | Home | EditMode | ProductionMode |
 | --- | --- | --- | --- |
-| 进入编辑模式 | 执行 | `InvalidMode` | `InvalidMode` |
-| 进入生产模式 | 执行 | `InvalidMode` | `InvalidMode` |
-| 返回主页 | 幂等成功 | 执行 | 执行 |
-| 查询方案通道 | 执行 | `InvalidMode` | `InvalidMode` |
-| 枚举摄像头设备 | 执行 | 执行 | `InvalidMode` |
-| 打开编辑通道 | `InvalidMode` | 执行 | `InvalidMode` |
+| `EnterEditMode` | 无配对时执行 | `InvalidMode` | `InvalidMode` |
+| `EnterProductionMode` | 确认生产配对 | `InvalidMode` | `InvalidMode` |
+| `ReturnHome` | 回收配对或幂等成功 | 执行 | 执行 |
+| `ListSchemeChannels` | 只查询 | `InvalidMode` | `InvalidMode` |
+| `BeginPairing` | `Production(config_path)` | `Edit(mode_session_id)` | `InvalidMode` |
+| `StartDevicePreview`、`StopDevicePreview` | 当前生产配对 | 当前编辑配对 | `InvalidMode` |
+| `CancelPairing` | 当前生产配对 | 当前编辑配对 | `InvalidMode` |
+| `ApplyEditBindings` | `InvalidMode` | 确认编辑配对 | `InvalidMode` |
 | 修改草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 校验草稿 | `InvalidMode` | 执行 | `InvalidMode` |
 | 保存草稿 | `InvalidMode` | 执行 | `InvalidMode` |
@@ -111,9 +111,29 @@ ProductionMode(mode_session_id, config_path, loaded_config, production_plan, opt
 
 表中的“执行”仍可产生对应命令定义的业务错误。`InvalidMode` 至少应包含命令、实际模式和允许的模式集合。ApplicationLifecycle 不是 `Running` 时，先按生命周期规则拒绝命令，不进入本矩阵裁决。
 
+模式通过后按下列顺序检查配对守卫，失败返回 `PairingInvalid(reason)`，不改变上下文。无关命令沿用原守卫。
+
+- 已有配对时再次开始，或 Home 未先取消配对就进入编辑：`AlreadyActive`。
+- 携带 `pairing_id` 但上下文不存在或 ID 不匹配：`StalePairing`。
+- 来源与当前模式、编辑会话或生产路径不匹配：`SourceMismatch`。
+- 预览设备既不在本次枚举中，也非仍有效的正式设备：`UnknownDevice`。正式分配未知设备属 `BindingInvalid`。
+
+| 当前配对 | 输入 | 下一配对 | 条件与动作 |
+| --- | --- | --- | --- |
+| 无 | 开始 | 活动 | 只枚举，成功分配唯一 `PairingId`；失败仍无配对 |
+| 活动 | 启动预览 | 活动 | 复用活动会话或打开设备；重复启动返回同一 `CaptureId`，打开失败不影响其他预览 |
+| 活动 | 停止预览 | 活动 | 只释放临时占用，无正式绑定时停止该采集；重复停止成功，切批保留暂存 |
+| 活动 | 取消 | 无 | 回收临时资源，清除暂存；保留仍有效的正式绑定，不回滚草稿 |
+| 活动 | 确认成功 | 无 | 原子切换完整映射，编辑保持原会话，生产同时进入新模式；等待回收多余会话后响应 |
+| 活动 | 确认失败 | 活动 | 只回收本次新增资源，保留原模式、暂存及仍有效的旧绑定和预览 |
+
+确认先核对草稿版本或重读生产方案，再校验每通道恰一项、设备不重复的完整映射，仅编辑允许显式离线。可整批换机、互换或解除，复用目标会话，只打开缺少的设备。提取和检查只读正式映射。删除草稿通道立即移除对应绑定和暂存，停止关联采集；重建同 ID 不恢复绑定。
+
+采集中断独立使关联预览和正式绑定失效，清空该采集的最新帧，不切换模式，不影响其他会话或已固定输入。重开须人工重选，生产须返回 Home 全量重配。检查无需额外的视野确认状态。
+
 ### 3.2 Home 文件选择状态
 
-Home 不持有文件选择结果。文件选择对话框状态、候选路径和取消结果属于 GUI 本地交互状态。进入编辑模式或生产模式时，GUI 将选定路径作为命令输入提交；只有转换成功后，路径才由新模式持有。
+文件选择对话框状态、候选路径和取消结果属于 GUI。Home 不持有方案数据；生产配对上下文仅以选定路径标识来源。刷新或换方案须先取消再开始，清除暂存。进入编辑或生产成功后，路径由新模式持有。
 
 ### 3.3 GUI 可观察状态投影
 
@@ -147,7 +167,8 @@ AppViewSnapshot
 │       ├── scheme_revision
 │       ├── scheme_name
 │       └── optional_presentation
-├── camera_status: ChannelId → CameraActorProjection
+├── camera_status: ChannelId → CameraSessionStatus
+├── pairing_status: Option<PairingStatus>
 ├── inspection_status: InspectionStatus
 └── command_status
 ```
@@ -160,6 +181,7 @@ AppViewSnapshot
 - GUI 只在单次 `view` 构造期间读取其本地快照，不持有领域状态的锁或借用；
 - 快照使用替换式最新值语义，允许跳过中间版本，不得积压状态更新；
 - 一次性命令结果和提示使用可靠响应或事件传递；当前模式、摄像头状态、检查状态和当前前台命令使用最新值快照；`command_status` 不得用于证明命令成功、失败或完成；
+- `camera_status` 按通道提供设备、采集身份和状态；`pairing_status` 提供当前配对 ID 和按设备的预览状态，无配对时为 `None`。详情见[消息规约](./Messages.md#93-appviewsnapshot)；
 - 高频预览帧不放入完整快照，GUI 按刷新节奏从 Latest Frame Store 取得不可变 Frame 的共享引用；
 - `inspection_status` 的完整类型及组合规则由[消息规约](./Messages.md#93-appviewsnapshot)定义；从旧模式返回 Home 后仍在取消的任务，以及随后进入新模式时遗留任务造成的占用，必须投影为携带原任务 metadata 和实际活动种类的 `BusyWithPreviousSession`，不得错误显示为可发起检查；
 - ApplicationLifecycle 为 `Starting`、`ShuttingDown` 或 `Terminated` 时，不提供可操作的业务模式界面，且 `command_status` 为 `Idle`；
@@ -231,7 +253,7 @@ Worker 成功接收任务即定义为 Worker 接受任务，不增加 `Submittin
 
 `ModeSessionId` 用于模式事件隔离，并在返回 Home 时限定取消意图；`inspection_id` 用于唯一标识具体任务、Worker 输出和计时器。两者不得互相替代。
 
-返回 Home 时，App Controller 离开原模式并无条件发送：
+从编辑或生产返回 Home 时，App Controller 离开原模式并无条件发送：
 
 ```text
 CancelInspectionForSession(mode_session_id, ReturnHome)
@@ -298,12 +320,12 @@ Worker 对每个任务只产生一个终止输出：`Completed`、`Failed` 或 `
 
 ## 5. Camera Actor
 
-模式会话内每个活动通道创建独立 Camera Actor：
+同一设备至多一个活动采集会话。每次打开创建独立 Camera Actor，以唯一 `CaptureId` 单写该会话的最新帧。临时预览和正式绑定可复用同一会话：
 
 ```text
 NotStarted → Capturing → Stopping → Stopped
 ```
 
-`NotStarted` 按本次选择的设备定位值执行一次打开；成功才进入 `Capturing`。打开失败完成内部清理并终止该临时 Actor，以封闭业务错误返回，不能进入活动 AppState。`Stopping` 停止发布并关闭采集循环和 SDK；`Stopped` 表示资源已释放且本 Actor 不可重启。再次进入模式创建新 Actor，因此“Stopped 不可重启”不限制建立新会话。
+`NotStarted` 按本次选择的设备定位值执行一次打开；成功才进入 `Capturing`。打开失败完成内部清理并终止该临时 Actor，以封闭业务错误返回，不能进入活动 AppState。`Stopping` 停止发布并关闭采集循环和 SDK；`Stopped` 表示资源已释放且本 Actor 不可重启。重新打开须创建新 Actor 和新的帧位置。
 
-枚举不是 Actor 状态转换，不创建采集流。打开、枚举、采集和关闭等阻塞后端调用必须位于独立阻塞执行环境。迟到采集结果在 `Stopping/Stopped` 丢弃。打开错误仅为 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；不得解析 diagnostic 分支或自动重试。
+枚举不是 Actor 状态转换，不创建采集流。打开、枚举、采集和关闭等阻塞后端调用必须位于独立阻塞执行环境。`Stopping/Stopped` 或 `CaptureId` 不匹配时丢弃迟到采集结果。打开错误仅为 `DeviceNotFound | DeviceBusy | UnsupportedMode | BackendInitializationFailed`；不得解析 diagnostic 分支或自动重试。

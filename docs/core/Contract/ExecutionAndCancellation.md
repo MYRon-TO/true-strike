@@ -10,7 +10,7 @@
 
 以下组件分别拥有独立的串行裁决边界：
 
-- App Controller 串行处理应用命令和 InspectionEvent，并唯一裁决 `ApplicationLifecycle` 与 `AppState`；
+- App Controller 串行处理应用命令和 InspectionEvent，并唯一裁决 `ApplicationLifecycle`、`AppState`、配对上下文和正式映射；
 - Inspection Actor 串行处理检查申请、取消、计时器消息和 WorkerOutcome，并唯一裁决 InspectionTaskState；
 - Camera Actor 串行处理启动、停止和采集事件，并唯一裁决摄像头状态；
 - 每个状态所有者一次只提交一个逻辑状态转换，转换中的状态与资源变化必须保持一致。
@@ -31,13 +31,20 @@
 - `ExtractShapeTemplate` 同样在固定会话、版本、显式来源 ROI/阈值和最新完整 Frame 后，于独立阻塞执行环境调用 `true-strike-inspection` 暴露的生产 Shape authoring API；不得在 GUI、App Controller Actor 处理线程或 Inspection Actor/Worker 遍历像素，也不建立 Authoring Actor；
 - 轮廓提取等待期间保持同一 `Executing(ExtractingShapeTemplate)`，事件与投影可继续处理，后续应用命令保持 FIFO；GUI 取消仅放弃本地请求，不新增取消命令，迟到候选释放；显式提取错误可靠返回，阻塞任务 panic 或 Join 失败直接 `panic`。
 
-- 摄像头设备枚举与按本次选择打开设备同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。
+- 配对枚举与设备打开（预览或正式提交）同样必须在独立阻塞执行环境完成；不得在 GUI、App Controller driver、Actor 消息处理或异步运行时执行线程调用阻塞后端。二者不自动重试。
 
 ### 1.3 顺序定义
 
 同一状态所有者收到的竞争输入，以该所有者的实际处理顺序裁决，不以发送时间、业务 UTC 时间或不同线程上的实际发生时间裁决。
 
 不同发送方之间不定义全局消息顺序。状态投影可以合并或跳过中间版本，不得用于证明请求完成、任务终止或组件关闭；这些边界必须由对应响应或终止输出证明。
+
+### 1.4 配对与采集会话
+
+- 配对命令仍按应用命令顺序执行。确认时依次校验生命周期、模式、配对身份和来源、草稿版本或重读的生产方案、完整目标映射。等待枚举、打开或停止期间，后续命令不得越过。
+- App Controller 复用有效目标会话，只打开缺少的设备。全部就绪后原子切换映射并结束配对，等待多余会话停止后响应。失败时只回收本次新增资源并等待释放，保留原配对及仍有效的绑定与预览；独立发生的断流不得回滚。
+- 停止预览或取消配对只回收不再被正式绑定占用的临时会话；删除编辑通道时立即回收其绑定会话，即使正在预览。需停止的会话均须等到停止确认后才完成命令。
+- 迟到的帧或断流通知不得影响其他 `CaptureId`。提取和检查只按已提交映射匹配有效采集身份并固定帧，不使用 GUI 暂存分配。
 
 ## 2. 任务接受与时间语义
 
@@ -132,7 +139,7 @@ WorkerOutcome 产生后，Worker 释放自身持有的 Frame、Inspection Plan�
 
 返回 Home 的取消是无需响应的会话级通知，只匹配 Actor 当前唯一任务，不表示取消一个任务集合。迟到的旧会话取消不得影响新会话任务。
 
-采集中断不触发检查取消。已受理任务使用固定帧组继续执行；之后发生的返回 Home、超时或关机仍按上表裁决。
+配对取消、绑定变更、删除通道或采集中断均不触发检查取消。已受理任务使用固定帧组继续执行；之后发生的返回 Home、超时或关机仍按上表裁决。
 
 ## 5. 进入和保持 Cancelling
 
@@ -244,7 +251,9 @@ Inspection Actor 在 `Cancelling` 中：
 
 ## 8. 返回 Home 的并发规则
 
-App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，停止并等待全部活动 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，最后发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待检查取消完成。ReturnHome 可靠响应仅在设备释放与 Home 提交后完成。
+App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionId`，结束配对，停止并等待全部临时和正式 Camera Actor 释放设备，清空 Latest Frame Store，再提交 Home、释放模式资源，最后发送 CancelInspectionForSession；不查询 Inspection Actor 投影，也不等待检查取消完成。ReturnHome 可靠响应仅在设备释放与 Home 提交后完成。
+
+已在 Home 时，仍须结束配对并等待临时会话释放、清空对应帧位置后才响应；无配对则直接响应。两者均不发送检查取消。
 
 检查事件和 ReturnHome 由 App Controller 按实际处理顺序裁决：
 
@@ -259,7 +268,7 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 
 关机严格按以下顺序推进：
 
-1. 对所有活动 Camera Actor 发出停止请求，在同一应用级固定截止前等待全部 `CameraStopped`；无活动设备则跳过；
+1. 结束配对，对所有活动 Camera Actor（含仅供预览的会话）发出停止请求，在同一应用级固定截止前等待全部 `CameraStopped`；无活动设备则跳过；
 2. 摄像头停止后发送 CancelCurrentForShutdown，异步等待 `InspectionBecameIdle`；
 3. Actor 已为 `Idle` 后关闭 Inspection Worker 和各 Actor，并分别启动应用级固定关闭截止；同阶段无依赖的关闭可以并行发起并统一等待；
 4. 释放 AppState、Latest Frame Store、状态发布边界及核心所有者持有的其他运行期资源；

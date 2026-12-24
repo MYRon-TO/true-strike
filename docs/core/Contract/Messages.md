@@ -54,7 +54,8 @@ Scheme Manager 的配置读取、校验、方案构建和保存属于同步组�
 - `ModeSessionId` 由 App Controller 在每次进入 EditMode 或 ProductionMode 时生成，用于模式事件隔离和返回 Home 时的会话级取消；
 - `inspection_id` 由 Inspection Actor 接受检查申请时生成，是具体任务、Worker 输出和计时器的唯一关联标识；
 - `frame_id` 由 Camera Actor 生成；
-- 三类标识在同一应用运行期间均必须唯一且不得复用；标识空间耗尽或无法保证唯一时直接 `panic`。
+- `PairingId` 标识一次配对，`CaptureId` 标识一次设备打开；复用采集会话沿用原 `CaptureId`，重开必须换新；
+- 上述各类标识在同一应用运行期间均必须唯一且不得复用；标识空间耗尽或无法保证唯一时直接 `panic`。
 
 `ModeSessionId` 不替代 `inspection_id` 标识具体检查；会话级取消只匹配 Actor 当前唯一任务，不表示取消该会话及以前的任务集合。
 
@@ -90,10 +91,13 @@ CancellationReason
 ```text
 AppCommand
 ├── ListSchemeChannels(config_path)
-├── EnumerateCameraDevices
-├── OpenEditChannels(bindings)
+├── BeginPairing(source)
+├── StartDevicePreview(pairing_id, device_id)
+├── StopDevicePreview(pairing_id, device_id)
+├── CancelPairing(pairing_id)
+├── ApplyEditBindings(pairing_id, expected_draft_version, assignments)
 ├── EnterEditMode(config_path)
-├── EnterProductionMode(config_path, bindings)
+├── EnterProductionMode(config_path, pairing_id, assignments)
 ├── ReturnHome
 ├── ModifyDraft(expected_draft_version, mutation)
 ├── EditDraft(expected_draft_version, request: EditRequest)
@@ -108,11 +112,11 @@ AppCommand
 └── Shutdown
 ```
 
-`ListSchemeChannels` 返回按方案顺序排列的 `ChannelSummary { channel_id, display_name }[]`。`EnumerateCameraDevices` 返回按后端顺序排列的 `CameraDeviceSummary { device_id, display_name }[]`。`device_id` 是当前设备定位值，允许使用当前视频节点路径。GUI 展示名称和定位值以区分同名设备。
+`ListSchemeChannels` 只查询，按方案顺序返回 `ChannelSummary { channel_id, display_name }[]`。`BeginPairing` 在 Home 接受 `Production(config_path)`，在 EditMode 接受 `Edit(mode_session_id)`。它只枚举不开流，`devices` 按后端顺序列出 `CameraDeviceSummary { device_id, display_name }`。GUI 同时展示名称和定位值 `device_id`（可为当前视频节点路径）。
 
-`bindings` 是本次选择的 `CameraBinding { channel_id: ChannelId, device_id: String }[]`。生产进入要求精确覆盖方案全部通道；编辑打开只涉及指定的草稿通道。校验与复用规则见[设备选择用例](./UseCases.md#11-选择通道和设备)。`BindingInvalid(channel_id, reason)` 区分缺少、未知或重复通道、设备定位值为空、重复使用设备和与活动绑定冲突。
+`assignments` 是 `ChannelAssignment { channel_id: ChannelId, device_id: Option<String> }[]`。草稿或生产方案每通道恰一项，仅编辑允许用 `None` 显式解除或保持离线。设备须在本次枚举中或仍有有效正式绑定。缺少、未知或重复通道，生产离线，设备定位值为空、未知或重复使用，均返回 `BindingInvalid(channel_id, reason)`。按完整目标映射判重，允许换机和互换。
 
-`CameraUnavailable(channel_id, reason)` 区分 `OpenFailed(CameraOpenError)`、`NotOpened` 和 `CaptureInterrupted`。枚举和打开均不自动重试。后端诊断仅写 tracing，GUI 按错误类别展示原因。
+`CameraUnavailable(channel_id, reason)` 区分 `OpenFailed(CameraOpenError)`、`NotOpened` 和 `CaptureInterrupted`。临时预览启动失败用 `PreviewUnavailable(device_id, reason)`。枚举和打开均不自动重试。后端诊断仅写 tracing，GUI 按错误类别展示原因。
 
 `AppCommand` 是公共命令接口。`ModifyDraft` 和 `AppControllerClient::modify_draft` 接受单个 `DraftMutation`。GUI 通过 `EditDraft` 提交编辑 DTO，Controller 调用注入的适配器生成并执行一次 `DraftMutation`。`expected_draft_version` 标识提交所依据的草稿版本。文件选择对话框及候选路径属于 GUI 本地状态。
 
@@ -123,10 +127,13 @@ AppCommand
 | 命令 | 成功响应 | 业务失败响应 |
 | --- | --- | --- |
 | `ListSchemeChannels` | `SchemeChannels(channels)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
-| `EnumerateCameraDevices` | `Devices(devices)` | `InvalidMode`、`EnumerationFailed` |
-| `OpenEditChannels` | `ChannelsOpened(channel_ids)` | `InvalidMode`、`BindingInvalid`、`CameraUnavailable` |
-| `EnterEditMode` | `EnteredEditMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid` |
-| `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`ConfigLoadFailed`、`ConfigInvalid`、`BindingInvalid`、`CameraUnavailable` |
+| `BeginPairing` | `PairingStarted(pairing_id, devices)` | `InvalidMode`、`PairingInvalid`、`EnumerationFailed` |
+| `StartDevicePreview` | `PreviewStarted(capture_id)` | `InvalidMode`、`PairingInvalid`、`PreviewUnavailable` |
+| `StopDevicePreview` | `PreviewStopped` | `InvalidMode`、`PairingInvalid` |
+| `CancelPairing` | `PairingCancelled` | `InvalidMode`、`PairingInvalid` |
+| `ApplyEditBindings` | `EditBindingsApplied(bindings)` | `InvalidMode`、`PairingInvalid`、`DraftVersionConflict`、`BindingInvalid`、`CameraUnavailable` |
+| `EnterEditMode` | `EnteredEditMode(mode_session_id)` | `InvalidMode`、`PairingInvalid(AlreadyActive)`、`ConfigLoadFailed`、`ConfigInvalid` |
+| `EnterProductionMode` | `EnteredProductionMode(mode_session_id)` | `InvalidMode`、`PairingInvalid`、`ConfigLoadFailed`、`ConfigInvalid`、`BindingInvalid`、`CameraUnavailable` |
 | `ReturnHome` | `ReturnedHome` | 无 |
 | `ModifyDraft` | `DraftModified(draft_version)` | `InvalidMode`、`DraftVersionConflict(expected, actual)`、`ConfigInvalid` |
 | `EditDraft` | `DraftModified(draft_version)` | `ShuttingDown`、`InvalidMode`、`DraftVersionConflict`、`ConfigInvalid` |
@@ -142,7 +149,13 @@ AppCommand
 
 除 `Shutdown` 外，ApplicationLifecycle 不是 `Running` 时先按生命周期规则处理；进入 `ShuttingDown` 后统一返回 `ShuttingDown`，不执行命令内容。首次 `Shutdown` 异步启动唯一关机流程，重复请求附着等待同一个 `ShutdownCompleted`。
 
-`ChannelsOpened(channel_ids)` 按草稿通道顺序返回本次请求的全部通道 ID，包括复用已有会话的通道。编辑模式下，空选择成功返回空列表，现有会话保持不变。
+配对命令先核对生命周期、模式，再核对配对身份和来源。开始配对、启停预览和取消限 Home、EditMode；编辑确认限 EditMode，生产确认限 Home。超出允许模式返回 `InvalidMode`，因此 ProductionMode 拒绝所有配对命令。配对错误见[业务错误表](../Contract.md#92-应用命令业务错误)。
+
+- 重复 `BeginPairing` 或 Home 配对期间请求 `EnterEditMode`，返回 `PairingInvalid(AlreadyActive)`。在 Home 或 EditMode 尚无配对时，`BeginPairing` 的来源与当前模式或编辑会话不符，返回 `PairingInvalid(SourceMismatch)`。持 ID 的命令在无配对或 ID 不匹配时返回 `PairingInvalid(StalePairing)`，编辑会话或生产路径不符时返回 `PairingInvalid(SourceMismatch)`。其他命令沿用原守卫。
+- 启停预览只接受本次枚举或仍有有效正式绑定的设备，否则返回 `PairingInvalid(UnknownDevice)`。同一有效上下文和设备上，重复启动返回同一活动 `capture_id`，未预览时停止也成功。启动复用活动会话，停止只释放临时占用。可逐台组合、分批预览，切批保留 GUI 暂存。
+- 取消结束配对并释放临时占用，清除暂存，不撤销独立的草稿修改，也不恢复已删除通道或中断绑定。刷新或换方案先取消再开始。`ReturnHome`（含已在 Home）和 `Shutdown` 也回收全部临时资源。
+- 确认时，编辑先校验 `expected_draft_version`，生产先重读并校验方案，再校验完整目标映射。GUI 可事先显式停止多余预览。Controller 复用有效目标会话，只打开缺少的设备。全部就绪后原子切换，结束配对，等待多余会话释放后响应。编辑保持原会话和草稿版本，`bindings` 按草稿顺序只列生效的 `CameraBinding { channel_id: ChannelId, device_id: String }`；生产成功才进入新会话。
+- 确认失败只回收本次新增资源，保留配对、仍有效的旧绑定和预览。断流独立使绑定失效，重开须人工重选。提取和检查只读正式映射；新绑定可读目标会话已有的最新帧，不改变已固定的输入。
 
 `InspectionAccepted` 中的 metadata 可用于命令结果展示和诊断，但 App Controller 不以其中的 `inspection_id` 缓存 Inspection Actor 的运行状态，也不使用它发起返回 Home 取消。
 
@@ -436,9 +449,7 @@ CameraActorProjection
 └── Stopped(reason: Requested | CaptureInterrupted)
 ```
 
-GUI 的“打开中”来自 `command_status = Executing(..., OpeningCamera)`，不是 Camera Actor 内部状态；快照只组合已经随活动工作会话提交的 Camera Actor 投影，临时 Actor 的打开失败不进入快照。
-
-投影发送方是 Camera Actor，接收方是 App Controller。已提交的通道因采集中断停止时，保留其中断原因直到该路重新打开、被移除或退出模式。该投影只供展示，检查取图以对应会话及帧位置的实际可用性为准。
+Camera Actor 向 App Controller 发布状态，按 `CaptureId` 关联。打开进度由前台操作表达，不是 Actor 状态。投影只供展示，取图以对应会话及帧位置的实际可用性为准。
 
 ### 9.3 AppViewSnapshot
 
@@ -467,10 +478,22 @@ AppViewSnapshot
 │       ├── scheme_revision: u64
 │       ├── scheme_name
 │       └── optional_presentation
-├── camera_status: ChannelId → CameraActorProjection
+├── camera_status: ChannelId → CameraSessionStatus
+├── pairing_status: Option<PairingStatus>
 ├── inspection_status: InspectionStatus
 └── command_status
+
+CameraSessionStatus
+├── device_id: String
+├── capture_id: CaptureId
+└── actor: CameraActorProjection
+
+PairingStatus
+├── pairing_id: PairingId
+└── previews: device_id → { capture_id: CaptureId, actor: CameraActorProjection }
 ```
+
+`camera_status` 按正式通道展示，`pairing_status` 仅在配对期间存在，按设备展示预览，不含 GUI 暂存分配。共用会话的两项指向同一 `CaptureId`。断流项可保留中断诊断，但不表示有效映射或可用预览；旧会话的迟到帧不能用于新会话。一次性错误只走可靠响应。
 
 `inspection_status` 的完整类型为：
 
@@ -510,9 +533,12 @@ CommandStatus
     └── operation: ForegroundOperation
 
 ForegroundOperation
-├── EnumeratingCameraDevices
 ├── ListingSchemeChannels
-├── OpeningCamera
+├── BeginningPairing
+├── StartingDevicePreview
+├── StoppingDevicePreview
+├── CancellingPairing
+├── ApplyingEditBindings
 ├── EnteringEditMode
 ├── EnteringProductionMode
 ├── ReturningHome
@@ -527,15 +553,13 @@ ForegroundOperation
 
 `command_seq` 由 App Controller 在开始处理一个前台命令时生成，在同一应用运行期间单调递增且不得复用；溢出时直接 `panic`。它只标识命令状态投影的世代，不是请求关联标识，也不替代一次性响应句柄。`Shutdown` 由 ApplicationLifecycle 的 `ShuttingDown` 和 `Terminated` 表达，不进入 ForegroundOperation；ApplicationLifecycle 不是 `Running` 时 `command_status` 必须为 `Idle`。
 
-App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前台命令后，必须先提交并发布对应 `Executing`，再执行可能等待的 Scheme Manager 调用、帧读取或检查申请。立即产生 `InvalidMode` 或其他业务结果的命令也遵守该边界，但最新值通道可以跳过短暂的 `Executing`。命令等待期间处理 InspectionEvent 或发布其他状态变化时，新快照必须继续携带同一 `Executing(command_seq, operation)`；排队而尚未开始处理的命令不得改变 `command_status`。
+App Controller 在 ApplicationLifecycle 为 `Running` 时开始处理一个前台命令后，必须先提交并发布对应 `Executing`，再执行可能等待的设备枚举、会话打开与回收、Scheme Manager 调用、帧读取或检查申请。立即产生 `InvalidMode` 或其他业务结果的命令也遵守该边界，但最新值通道可以跳过短暂的 `Executing`。命令等待期间处理 InspectionEvent 或发布其他状态变化时，新快照必须继续携带同一 `Executing(command_seq, operation)`；排队而尚未开始处理的命令不得改变 `command_status`。
 
 命令成功或业务失败时，App Controller 必须先提交该命令规定的领域状态、资源和草稿快照变化，再提交并发布 `Idle`，最后完成可靠命令响应。连续命令之间的 `Idle` 快照可以被最新值通道合并，因此 GUI 可以直接观察到两个不同 `command_seq` 的 `Executing`。`command_status` 只用于展示当前前台命令，不证明命令成功、失败或完成；GUI 必须以可靠命令响应作为完成依据。
 
 Scheme Manager 不报告进度，因此 ForegroundOperation 只表达粗粒度业务操作，不得根据耗时推断读取、解析、构建或写入等内部阶段。该投影不提供取消、截止或恢复能力；操作永久不返回时，对应 `Executing` 可以永久保持。
 
 App Controller 将 AppState、ApplicationLifecycle、当前命令状态和组件投影纯组合为不可变 AppViewSnapshot，以替换式最新值语义发布给 GUI。发送方是 App Controller，接收方是 GUI；GUI 可以跳过中间快照。ApplicationLifecycle 不是 `Running` 时，`screen` 必须为 `Unavailable`；`Running` 中的 `screen` 必须与当前 AppState 对应。只读算子编辑目录不放入 AppViewSnapshot；该目录由启动后单独注入 GUI，只提供查询，不提供注册表或执行能力。
-
-每路采集状态通过 `ChannelId` 关联到已提交的设备会话；一次性枚举/打开错误不得放入可跳过快照。
 
 `DraftConfigSnapshot` 是 EditMode 当前 Draft Config 和编辑会话 `draft_version` 的完整只读值投影。为避免“完整草稿”在组件间产生不同解释，其内容结构固定为：
 
@@ -591,14 +615,14 @@ StopCamera -> CameraStopped
 
 发送方是 App Controller，接收方是为本次打开创建的 Camera Actor。应用启动、查询通道和枚举设备时均不创建 Actor。
 
-- App Controller 为每个待打开的通道创建新的 Camera Actor，并在独立阻塞执行环境按用户所选 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
+- App Controller 按设备管理会话，同一设备至多一个活动会话。每次新开分配独立的 `CaptureId` 和最新帧位置，创建唯一写入该位置的 Camera Actor，并在独立阻塞执行环境按用户所选 `device_id` 打开一次；不复用已经停止的 Actor，也不自动重试。
 - `NotStarted` 收到 `OpenCamera(device_id)` 后临时取得后端资源；成功启动采集循环、提交 `Capturing` 后返回 `CameraCapturing`，不等待首帧。
 - 后端必须设置并核验 MJPG、1280 × 720 和设备端 15 帧/秒。实际协商结果不符时返回 `UnsupportedMode`。
-- 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将错误关联到对应通道，生产进入失败保持 Home，编辑增开失败保留原会话。底层 diagnostic 只写 tracing，不进入响应分类。
+- 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将预览错误关联到设备，正式提交错误关联到通道。底层 diagnostic 只写 tracing，不进入响应分类。
 - 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
 - 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。
-- 后端报告采集中断时，Actor 使本路最新帧失效，按 `Stopping → Stopped` 释放资源，保留 `CaptureInterrupted` 原因。与 `StopCamera` 重叠时共用一次停止流程。
-- `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。ReturnHome 的可靠响应必须等待该确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
+- 后端报告采集中断时，Actor 使本次 `CaptureId` 的最新帧失效，按 `Stopping → Stopped` 释放资源，保留 `CaptureInterrupted` 原因。与 `StopCamera` 重叠时共用一次停止流程。
+- `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。停止预览、取消、确认或 `ReturnHome` 需回收会话时，可靠响应必须等待对应确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
 - 关机协调方发送停止请求时启动应用级固定 Camera 停止截止；确认与截止按协调方实际处理顺序裁决，截止先处理属于关机内部失败边界。
 
 Camera Actor 的采集结果和 Latest Frame Store 更新属于组件内部数据流，不是应用命令或检查消息。GUI 和 App Controller 均不向 Camera Actor 请求单帧。

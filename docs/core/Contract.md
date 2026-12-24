@@ -1,6 +1,6 @@
 # 视觉检测系统行为规约
 
-[v3 范围](./Scope/v3.md)与[系统架构](./Architecture.md)定义多通道工件检查的业务目标和职责边界。产品方案保存逻辑通道，操作人员每次进入工作模式重新选择摄像头。绑定只在当前模式会话内有效。一次完整检查固定一组图像，汇总全部所需通道的输出后产生一个工件结论。
+[v3 范围](./Scope/v3.md)与[系统架构](./Architecture.md)定义多通道工件检查的业务目标和职责边界。产品方案保存逻辑通道，编辑可离线进入，生产须先配齐全部通道。摄像头绑定只在当前模式会话内有效。一次完整检查固定一组图像，汇总全部所需通道的输出后产生一个工件结论。
 ## 1. 文档目的
 
 本文定义视觉检测系统的跨组件行为，包括：
@@ -50,7 +50,8 @@
 ### 2.3 标识
 
 - 每次进入 EditMode 或 ProductionMode，App Controller 生成新的 `ModeSessionId`；
-- `ModeSessionId`、`inspection_id` 和 `frame_id` 在同一应用运行期间唯一且不得复用；标识空间耗尽或无法保证唯一时直接 `panic`；
+- 每次开始配对生成新的 `PairingId`，每次打开设备生成新的 `CaptureId`；复用采集会话不换标识；
+- `ModeSessionId`、`PairingId`、`CaptureId`、`inspection_id` 和 `frame_id` 在同一应用运行期间唯一且不得复用；标识空间耗尽或无法保证唯一时直接 `panic`；
 - `ModeSessionId` 随检查申请、检查元数据和异步检查事件传递，并用于返回 Home 时限定会话级取消；
 - `inspection_id` 由 Inspection Actor 接受检查申请时生成；
 - `frame_id` 由 Camera Actor 生成。
@@ -71,7 +72,7 @@ UtcTimestamp
 
 详细规约见 [Contract/UseCases.md](./Contract/UseCases.md)。
 
-当前实现的核心用例包括：
+核心用例包括：
 
 1. 启动应用；
 2. 进入编辑模式；
@@ -84,7 +85,9 @@ UtcTimestamp
 9. 发起生产检查；
 10. 优雅关机。
 
-模式不匹配不是独立用例，而是所有模式相关命令的公共拒绝分支；Home 中的返回主页命令除外，它幂等成功。
+设备配对是 Home 或 EditMode 上的工作空间，不是新模式。App Controller 管理至多一个配对上下文和按设备打开的采集会话。GUI 暂存分配，确认后整批生效；提取和检查只按已提交的 `ChannelId → CaptureId` 映射取图。编辑配对沿用原会话和草稿。
+
+模式不匹配不是独立用例，而是所有模式相关命令的公共拒绝分支；Home 中的返回主页命令除外，它回收临时配对资源并幂等成功。
 
 ## 4. 状态机规约
 
@@ -191,7 +194,7 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 
 ### 9.1 分类与公共规则
 
-当前实现将错误与结果分为四类：
+本规约将错误与结果分为四类：
 
 1. **应用命令业务错误**：命令在当前业务条件下无法执行，通过命令响应返回；
 2. **检查执行错误**：Inspection Core 无法正常完成算子或判定求值，以 `InspectionError` 作为 WorkerOutcome 载荷；
@@ -208,6 +211,8 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 AppCommandError
 ├── Busy(active_metadata)
 ├── EnumerationFailed(error)
+├── PairingInvalid(reason)
+├── PreviewUnavailable(device_id, reason)
 ├── BindingInvalid(channel_id, reason)
 ├── CameraUnavailable(channel_id, reason)
 ├── NoFrame(channel_id)
@@ -217,6 +222,12 @@ AppCommandError
 ├── ConfigInvalid(location: ConfigLocation, code, diagnostic)
 ├── ConfigSaveFailed(config_path, phase: ConfigSavePhase, diagnostic)
 └── ShuttingDown
+
+PairingInvalid 的 reason
+├── AlreadyActive
+├── StalePairing
+├── SourceMismatch
+└── UnknownDevice
 
 ConfigLoadPhase
 ├── Open
@@ -234,16 +245,29 @@ ConfigSavePhase
 | 错误 | 产生边界 | 状态与资源 | 展示及再次操作 |
 | --- | --- | --- | --- |
 | `Busy` | Inspection Actor 在 `Running` 或 `Cancelling` 中拒绝申请 | 不改变 Actor 状态；释放被拒绝申请持有的引用 | 可以展示活动任务；Actor 回到 `Idle` 后可发起新申请 |
-| `EnumerationFailed` | 后端枚举失败 | 保留模式和活动会话 | 允许重新枚举 |
-| `BindingInvalid` | 校验本次设备选择 | 指明通道和原因，本批不打开设备 | 补齐或修正设备选择 |
-| `CameraUnavailable` | 打开失败、提交前断流，或检查取图时通道未打开、已中断 | 指明通道和原因，不提交本次检查；已固定的图像仍有效 | 按[采集中断与恢复](./Contract/UseCases.md#31-采集中断与恢复)重新选择设备 |
+| `EnumerationFailed` | 开始配对时枚举失败 | 不建立配对，保留模式和活动会话 | 可重新开始配对 |
+| `PairingInvalid` | 配对上下文、来源或预览设备不合法 | 不改变当前配对、预览或绑定 | 按下表处理 |
+| `PreviewUnavailable` | 启动临时预览失败 | 按设备报告，释放本次新增资源 | 可重选设备或分批预览 |
+| `BindingInvalid` | 正式分配不完整、冲突或包含未知设备 | 按通道报告，本批不打开设备 | 修正后整批确认 |
+| `CameraUnavailable` | 正式提交时打开失败或提交前断流，或检查取图时通道未打开、已中断 | 按通道报告，不提交本批绑定或检查；已固定图像仍有效 | 按[采集中断与恢复](./Contract/UseCases.md#31-采集中断与恢复)重新选择设备 |
 | `NoFrame` | App Controller 从 Latest Frame Store 固定对应通道图像 | 不提交检查申请，不改变状态 | 可以提示暂无完整帧；有帧后可发起新命令 |
 | `InvalidMode` | App Controller 校验命令与当前 AppState | 不执行命令内容，不改变状态 | 可以提示操作已失效；进入允许的模式后可发起新命令 |
-| `DraftVersionConflict` | App Controller 在 EditMode 核对草稿修改和候选提取命令的预期版本 | 不执行 mutation，不改变草稿、`draft_version` 或快照 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
+| `DraftVersionConflict` | App Controller 在 EditMode 核对草稿修改、候选提取或编辑配对确认的预期版本 | 不提交修改或绑定，保留草稿版本和配对 | GUI 应刷新到 `actual` 对应或更高版本后重新构造修改 |
 | `ConfigLoadFailed` | Scheme Manager 读取并解析配置文件 | 不形成可提交的内存配置，释放读取和解析临时资源 | 可以展示路径、阶段和诊断；修复外部条件后可重试 |
 | `ConfigInvalid` | App Controller 执行 mutation 字段级校验，或 Scheme Manager 执行完整配置校验 | 不提交修改、模式或方案，释放校验临时资源 | 可以展示结构化位置、稳定错误码和诊断；修改配置后可重试 |
 | `ConfigSaveFailed` | Scheme Manager 保存事务 | 原文件和内存草稿的已提交 `revision` 与 `draft_version` 保持不变 | 可以展示路径、阶段和诊断；用户可以重新发起保存 |
 | `ShuttingDown` | App Controller 已进入 `ShuttingDown` | 不执行普通命令，不改变关机流程 | GUI 不再提供业务操作；当前进程内不可重试普通命令 |
+
+`PairingInvalid(reason)` 的原因：
+
+| 原因 | 产生边界与处理 |
+| --- | --- |
+| `AlreadyActive` | 已有配对时再次开始，或 Home 配对期间请求 `EnterEditMode`；先取消当前配对 |
+| `StalePairing` | 无当前配对或 `pairing_id` 不匹配；不得沿用旧 ID |
+| `SourceMismatch` | Home 或 EditMode 下配对来源与当前模式、编辑会话或生产方案路径不符；核对来源 |
+| `UnknownDevice` | 启停预览的设备既不在本次枚举中，也无仍有效的正式绑定；重选或刷新 |
+
+正式确认失败只回收本次新增资源，保留配对、仍有效的旧绑定和预览。断流独立使绑定失效。
 
 配置错误按处理阶段划分：
 

@@ -19,7 +19,7 @@
 
 ### 2.1 创建与发布
 
-Camera Actor 是 Camera SDK 及其采集缓冲区的唯一访问者。每次成功采集后：
+采集会话中，Camera Actor 是 Camera SDK 及其采集缓冲区的唯一访问者。每次成功采集后：
 
 1. 在 SDK 允许复用或释放采集缓冲区前，将完整图像转换并复制为应用拥有的规范 Rgb8Image；
 2. 复制摄像头元数据，生成应用运行期间唯一的 `frame_id`；
@@ -39,63 +39,63 @@ Frame 的图像类型和转换规则见[规范 Frame 规约](./FrameFormat.md)�
 
 ### 2.3 Camera SDK 会话资源
 
-- 应用核心持有摄像头工厂。启动、查询方案通道和枚举设备均不创建 Camera Actor。Home 不持有已提交的绑定或设备会话。
-- 枚举在独立阻塞环境进行，不打开流或长期占用设备。
-- 每路设备每次打开都创建新的 Camera Actor。生产模式全部打开成功后一起提交；编辑模式按需追加通道。
+- 应用核心持有摄像头工厂。启动、`ListSchemeChannels` 和 `BeginPairing` 均不创建 Camera Actor；枚举在独立阻塞环境进行，不开流。
+- App Controller 按设备管理采集会话。同一设备至多一个活动会话，正式绑定与临时预览可以共用；每次实际打开都使用新 `CaptureId` 和新 Camera Actor，沿用固定采集模式。
 - 打开失败必须关闭部分初始化资源并退出临时 Actor；失败 Actor 不进入活动状态。
 - `Capturing` 中 Actor 唯一持有设备和采集循环；`Stopping` 只关闭一次；`Stopped` 已释放资源且该 Actor 不可重启，新会话使用新 Actor。
 
 ## 3. Latest Frame Store
 
-Latest Frame Store 在应用启动时创建，按 `ChannelId` 维护互相隔离的最新值。每个位置初始为空，对应 Camera Actor 是唯一写入者；GUI 和 App Controller 只能读取。以下替换和清空规则针对单个位置。
+Latest Frame Store 在应用启动时创建，按 `CaptureId` 隔离各次打开的最新值。每个位置初始为空，对应 Camera Actor 是唯一写入者；GUI 和 App Controller 只能读取。以下替换和清空规则针对单个位置。
 
 - 每个位置只持有一个最新 Frame 的共享引用；
 - 发布新帧时，以新引用原子替换旧引用，并释放 Store 对旧帧的引用；
 - 替换不得修改旧帧，也不得等待仍持有旧帧的消费者；
-- 每次读取返回读取边界上最新 Frame 的独立共享引用；尚未发布帧时返回无帧；
+- 读取时必须匹配当前有效的 `CaptureId`，只返回该位置最新 Frame 的独立共享引用；不匹配、位置失效或尚未发布时均视为无帧；
 - Camera Actor 进入 `Stopping` 后不得再更新 Store；迟到的采集结果必须丢弃；
 - 每次打开都分配新的空位置。采集中断或会话结束时使原位置失效，迟到的更新不能写入新位置；
 - 关机资源释放阶段清空并释放 Store。该操作只释放 Store 自己的引用，不使其他合法持有者的 Frame 失效。
 
 ## 4. GUI 预览 Frame
 
-高频预览 Frame 不进入 AppViewSnapshot。GUI 按自身刷新节奏从 Latest Frame Store 读取，并使用替换式最新值语义：
+高频预览 Frame 不进入 AppViewSnapshot。GUI 按自身刷新节奏从 Latest Frame Store 读取，并使用替换式最新值语义。
 
-当前只读算子编辑目录也不进入快照，只作为 GUI 查询资源：
+配对预览按 `pairing_status` 中的当前配对和设备定位会话，正式预览按 `camera_status` 中的通道定位会话。只读算子编辑目录也不进入快照，只作为 GUI 查询资源。
 
-- GUI 每个通道最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
+- GUI 每个预览位置最多持有一个当前预览 Frame 的共享引用，不建立预览历史队列；
 - 读取到新的 `frame_id` 时，以新引用替换旧引用并释放旧引用；
-- `frame_id` 未变化时可以继续使用已有引用；
+- 仅同一 `CaptureId` 且 `frame_id` 未变化时可继续使用已有引用；换源、解绑或预览结束时立即清除该位置的旧缓存；
 - Store 为空时，GUI 释放本地预览引用并展示无预览帧；
 - GUI 退出或不再提供预览界面时释放本地预览引用；
 - 预览引用与检查固定引用互不转移，也互不影响。
 
 ## 5. 模式状态资源
 
-App Controller 是 AppState 及其模式资源的唯一领域所有者。
+App Controller 唯一持有 AppState、正式映射（`ChannelId` → 采集会话）及独立于模式资源的临时配对上下文。映射不写入产品方案。
 
 | AppState | 持有的模式资源 |
 | --- | --- |
 | Home | 不持有配置路径、配置、草稿、方案、展示对象、`ModeSessionId`、绑定或摄像头会话 |
-| EditMode | `ModeSessionId`、配置路径、Draft Config、按需建立的通道绑定和摄像头会话、可选 InspectionPresentation |
+| EditMode | `ModeSessionId`、配置路径、Draft Config、已提交的通道绑定和摄像头会话、可选 InspectionPresentation |
 | ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、本次通道绑定和摄像头会话、可选 InspectionPresentation |
 
 ### 5.1 进入模式
 
-两种模式均在状态外读取、解析和校验产品方案，创建新的 `ModeSessionId`。编辑模式只准备草稿；生产模式还须构建完整 Plan、校验所选设备并准备全部采集会话。
+Home 上的生产配对可临时持有来源路径和预览会话，不属于 Home 模式资源。进入编辑前须先取消该配对。编辑入口在状态外读取、解析和校验方案，成功后提交新 `ModeSessionId`、草稿和空映射，失败保留 Home。
 
-- 准备期间 App Controller 保持 Home，并临时持有准备结果；
-- 只有全部步骤成功后，临时资源才随新 AppState 一次性提交为模式资源；
-- 任一步骤失败时释放全部临时资源，Home 及其资源保持不变；
-- 候选路径、通道查询结果、枚举结果和待提交选择属于 GUI 本地资源。离开当前模式时丢弃本次设备选择，迟到响应不得将其带入下一会话。
+- `BeginPairing` 成功后建立唯一临时上下文，使用新的 `PairingId`，来源为 Home 的 `Production(config_path)` 或 EditMode 的 `Edit(mode_session_id)`。GUI 持有候选路径、通道查询结果、枚举结果和暂存分配。切批保留暂存，刷新或换方案先取消再重建并清除暂存。迟到响应不得将旧选择带入新会话。
+- `StartDevicePreview` 复用有效会话或打开设备。`StopDevicePreview` 只释放该设备的临时占用；`CancelPairing` 结束配对并释放全部临时占用。仅临时占用的设备须停止并等待释放，不停用正式绑定。
+- `ApplyEditBindings` 校验草稿版本，`EnterProductionMode` 重读并校验方案、构建完整 Plan。完整映射每通道恰一项，设备不得重复，仅编辑可显式离线。复用有效目标会话，只打开缺少的设备。
+- 成功时原子替换正式映射并结束配对；生产同时提交新模式、`ModeSessionId`、配置和 Plan。等待多余会话释放后才响应。失败只回收本次新增资源，保留配对及仍有效的旧绑定和预览。
+- 删除编辑通道时立即移除该路绑定并回收关联会话，包括其临时预览。断流独立使对应会话、绑定和最新帧失效，不由回滚恢复；重开须人工重选。其他设备不受影响。
 
-编辑时增加设备也在状态外准备，成功后追加绑定和会话，失败仅释放新增资源。删除通道或采集中断时释放该路绑定，保留其他路。每次重开都需要新的人工选择。
+只有已提交映射可用于提取和检查。按通道读取时须匹配映射指向的有效 `CaptureId`；复用或交换设备时可直接取目标会话已有的最新帧，不得沿用通道旧源缓存。
 
 ### 5.2 离开模式
 
-ReturnHome 先请求全部活动 Camera Actor 停止并等待设备释放，随后清空 Latest Frame Store，再提交 Home 并释放本次绑定及其他模式资源，最后发送旧 `ModeSessionId` 的检查取消通知；可靠响应只在设备释放和 Home 提交后完成。关机时存在活动 Camera Actor 才执行同一停止等待，不存在则跳过；之后才取消检查并按既有顺序关闭组件。
+`ReturnHome` 先结束配对，停止全部临时和正式会话并等待设备释放，清空 Store，再提交 Home、释放模式资源，最后通知取消旧 `ModeSessionId` 的检查并响应。已在 Home 也须先完成配对回收，但不发送检查取消；无配对时重复返回无副作用。
 
-模式资源的释放不影响 Inspection Actor 已经为任务固定的 FrameSet 和本次执行方案。Home 中重复返回 Home 不创建或释放模式资源，也不发送取消通知。
+回收会话不影响已固定的 FrameSet 和执行方案。关机顺序见第 12 节。
 
 进入 `ShuttingDown` 后，原 AppState 不再是有效业务状态。App Controller 只为推进关机而暂时持有其资源，并在关机资源释放阶段统一释放，不必先转换为 Home。
 
@@ -153,7 +153,7 @@ StageConfig
 
 ### 6.1 颜色目标候选与固定 Frame
 
-`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从目标通道的最新帧位置取得独立 Frame 共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
+`ExtractColorTarget` 在通过生命周期、模式和版本守卫后，从目标通道已绑定的采集会话取得最新 Frame 的独立共享引用。现有阶段来源继续校验阶段和算子，并固定权威草稿中的 ROI；新增阶段来源固定请求携带的显式 ROI。两种来源都与会话、版本和候选 StageId 一起构成本次测量输入。Store 后续替换 Frame 不改变该来源。
 
 - App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
 - 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；
@@ -329,7 +329,7 @@ OperatorEditorCatalog 必须由已验证注册表纯构造，并只能以只读�
 
 优雅关机严格按以下资源依赖顺序执行：
 
-1. Camera Actor 进入 `Stopping` 后停止发布 Frame，停止采集循环并关闭 Camera SDK，最后进入 `Stopped`；
+1. 结束配对，等待全部临时和正式 Camera Actor 停止；每个 Actor 进入 `Stopping` 后停止发布 Frame，停止采集循环并关闭 Camera SDK，最后进入 `Stopped`。无活动会话则跳过停止等待；
 2. 摄像头停止后，Inspection Actor 取消当前任务或确认已经 `Idle`；任务终止后释放任务上下文和计时器资源；
 3. 任务为 `Idle` 后关闭 Inspection Worker 和各 Actor；关闭确认表示任务入口、内部计时器、通信资源和对应执行线程已经释放；
 4. App Controller 释放原 AppState 及其模式资源，清空并释放 Latest Frame Store，关闭状态投影发布边界并释放其他核心应用运行期资源；
@@ -345,7 +345,7 @@ Camera 停止、Inspection Worker 关闭和各 Actor 关闭分别使用应用级
 
 1. 已发布 Frame、Inspection Plan、InspectionPresentation 和状态快照始终不可变。
 2. Camera SDK 缓冲区的借用不得进入 Frame。
-3. Camera Actor 是 Latest Frame Store 的唯一写入者，且进入 `Stopping` 后不得再写入。
+3. 每个 `CaptureId` 的 Camera Actor 是对应最新帧位置的唯一写入者，且进入 `Stopping` 后不得再写入。
 4. Latest Frame Store 和 GUI 均不积压 Frame。
 5. App Controller 是 AppState 及模式资源的唯一领域所有者。
 6. 状态外准备失败不得改变原状态或其已提交资源。
