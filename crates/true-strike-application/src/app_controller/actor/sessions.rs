@@ -176,6 +176,7 @@ struct Pairing {
 pub(super) struct Sessions {
     active: HashMap<CaptureId, Capture>,
     bindings: HashMap<ChannelId, CaptureId>,
+    interrupted_bindings: HashMap<ChannelId, CaptureId>,
     pairing: Option<Pairing>,
     retiring: JoinSet<(CaptureId, String, CameraActor)>,
     closing: HashMap<String, (CaptureId, watch::Receiver<bool>)>,
@@ -258,28 +259,6 @@ impl Sessions {
         Some(&self.active.get(self.bindings.get(id)?)?.session.frames)
     }
 
-    pub(super) fn interrupted(&self, batch: &OpenBatch) -> Option<CameraUnavailable> {
-        batch
-            .targets
-            .iter()
-            .find(|(binding, id)| {
-                let session = batch.opened.get(id).or_else(|| {
-                    self.active
-                        .get(id)
-                        .filter(|c| c.device == binding.device_id)
-                        .map(|c| &c.session)
-                });
-                session.is_none_or(|s| {
-                    s.frames.interrupted()
-                        || *s.actor.client.projection().borrow() != CameraActorProjection::Capturing
-                })
-            })
-            .map(|(binding, _)| CameraUnavailable {
-                channel_id: binding.channel_id.clone(),
-                reason: CameraUnavailableReason::CaptureInterrupted,
-            })
-    }
-
     fn insert(&mut self, device: String, session: CameraSession) -> CaptureId {
         let id = session.frames.capture_id();
         assert!(!self.active.values().any(|c| c.device == device));
@@ -293,15 +272,42 @@ impl Sessions {
 
     pub(super) fn commit(
         &mut self,
-        mut batch: OpenBatch,
+        batch: &mut OpenBatch,
         store: &mut ChannelFrameStore,
         status: &watch::Sender<CameraProjection>,
-    ) -> Vec<CameraBinding> {
+    ) -> Result<Vec<CameraBinding>, CameraUnavailable> {
+        let unavailable = |binding: &CameraBinding| CameraUnavailable {
+            channel_id: binding.channel_id.clone(),
+            reason: CameraUnavailableReason::CaptureInterrupted,
+        };
+        let mut readers = Vec::with_capacity(batch.targets.len());
+        for (binding, id) in &batch.targets {
+            let session = batch
+                .opened
+                .get(id)
+                .or_else(|| {
+                    self.active
+                        .get(id)
+                        .filter(|c| c.device == binding.device_id)
+                        .map(|c| &c.session)
+                })
+                .ok_or_else(|| unavailable(binding))?;
+            readers.push(session.frames.clone());
+        }
+        // Validated bindings are one-to-one. Only the driver locks multiple
+        // positions; each capture worker locks just its own when interrupting.
+        let guards: Vec<_> = readers.iter().map(|r| r.guard_invalidation()).collect();
+        for ((binding, _), reader) in batch.targets.iter().zip(&readers) {
+            if reader.interrupted() {
+                return Err(unavailable(binding));
+            }
+        }
         let mut projection = CameraProjection::default();
         self.pairing = None;
         self.bindings.clear();
+        self.interrupted_bindings.clear();
         let mut applied = Vec::new();
-        for (binding, capture_id) in batch.targets {
+        for (binding, capture_id) in batch.targets.drain(..) {
             let CameraBinding {
                 channel_id,
                 device_id,
@@ -331,8 +337,9 @@ impl Sessions {
             self.start_stop(id, status, false, CameraStopReason::Requested);
         }
         self.publish(store);
+        drop(guards);
         status.send_replace(projection);
-        applied
+        Ok(applied)
     }
 
     fn interrupted_capture(
@@ -342,7 +349,12 @@ impl Sessions {
         status: &watch::Sender<CameraProjection>,
         notified: bool,
     ) {
-        self.bindings.retain(|_, capture| *capture != id);
+        self.bindings.retain(|channel, capture| {
+            if *capture == id {
+                self.interrupted_bindings.insert(channel.clone(), id);
+            }
+            *capture != id
+        });
         let device = &self.active[&id].device;
         if let Some(p) = &mut self.pairing
             && p.previews.remove(device) == Some(id)
@@ -432,6 +444,8 @@ impl Sessions {
         {
             p.interrupted.remove(&device);
         }
+        self.interrupted_bindings
+            .retain(|_, capture| *capture != id);
         Self::project(status, id, *actor.client.projection().borrow());
         self.releasing.spawn(release(actor));
     }
@@ -462,31 +476,35 @@ impl Sessions {
         channel: &ChannelId,
         store: &mut ChannelFrameStore,
         status: &watch::Sender<CameraProjection>,
-    ) {
-        if let Some(id) = self.bindings.remove(channel) {
-            let device = &self.active[&id].device;
-            if let Some(pairing) = &mut self.pairing
-                && pairing.previews.remove(device).is_some()
-            {
-                status.send_modify(|p| {
-                    p.pairing.as_mut().unwrap().previews.remove(device);
-                });
+    ) -> Stops {
+        let capture = self
+            .bindings
+            .remove(channel)
+            .or_else(|| self.interrupted_bindings.remove(channel));
+        if let Some(id) = capture {
+            if let Some(pairing) = &mut self.pairing {
+                pairing.previews.retain(|_, preview| *preview != id);
+                pairing.interrupted.retain(|_, preview| *preview != id);
             }
-            self.start_stop(id, status, false, CameraStopReason::Requested);
+            if self.active.contains_key(&id) {
+                self.start_stop(id, status, false, CameraStopReason::Requested);
+            }
             self.publish(store);
         }
-    }
-
-    pub(super) fn retiring(
-        &self,
-        channel: &ChannelId,
-        status: &watch::Sender<CameraProjection>,
-    ) -> bool {
-        status.borrow().channels.get(channel).is_some_and(|c| {
-            self.closing
-                .get(&c.device_id)
-                .is_some_and(|(id, _)| *id == c.capture_id)
-        })
+        status.send_modify(|map| {
+            if let Some(removed) = map.channels.remove(channel)
+                && let Some(pairing) = &mut map.pairing
+            {
+                pairing
+                    .previews
+                    .retain(|_, preview| preview.capture_id != removed.capture_id);
+            }
+        });
+        self.closing
+            .iter()
+            .filter(|(_, (id, _))| Some(*id) == capture)
+            .map(|(device, (_, stopped))| (device.clone(), stopped.clone()))
+            .collect()
     }
 
     pub(super) fn has_stops(&self) -> bool {

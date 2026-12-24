@@ -293,16 +293,6 @@ pub(super) async fn run_driver(
     loop {
         tokio::select! {
             () = sessions.event(&mut store, &status) => {
-                if let Some(PendingCommand::RemoveChannel { change, .. }) = &pending_command
-                    && let Some(id) = &change.removed
-                    && !sessions.retiring(id,&status) {
-                    status.send_modify(|map| { map.channels.remove(id); });
-                    let Some(PendingCommand::RemoveChannel { change, respond, .. }) = pending_command.take() else { unreachable!() };
-                    let response = change.commit(&mut app_state, &mut authoring_candidate);
-                    finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
-                    respond.send(response).expect("draft requester dropped response");
-                    continue;
-                }
                 publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow_and_update().clone(), &inspection_projection.borrow(), command_status);
             }
             command = commands.recv(), if pending_command.is_none() => {
@@ -409,15 +399,17 @@ pub(super) async fn run_driver(
                         let change = super::editing::prepare_change(&app_state, expected_draft_version, input, &authoring_candidate, &presentation_registry, &scheme_manager);
                         let response = match change {
                             Ok(change) => {
-                                if let Some(id) = &change.removed {
-                                    sessions.remove_channel(id, &mut store, &status);
-                                    if sessions.retiring(id,&status) {
-                                        pending_command = Some(PendingCommand::RemoveChannel { command_seq, respond, change });
+                                let stops = change.removed.as_ref().map(|id| sessions.remove_channel(id, &mut store, &status));
+                                let response = change.commit(&mut app_state, &mut authoring_candidate);
+                                if let Some(stops) = stops {
+                                    publish(&snapshots, &presentation_registry, lifecycle, &app_state, camera_projection.borrow_and_update().clone(), &inspection_projection.borrow(), command_status);
+                                    if !stops.is_empty() {
+                                        pending_command = Some(PendingCommand::RemoveChannel { command_seq, respond, response });
+                                        scheme_task = Some(wait_release(command_seq, stops));
                                         continue;
                                     }
-                                    status.send_modify(|map| { map.channels.remove(id); });
                                 }
-                                change.commit(&mut app_state, &mut authoring_candidate)
+                                response
                             }
                             Err(error) => error,
                         };
@@ -679,6 +671,10 @@ pub(super) async fn run_driver(
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(response).expect("StartDevicePreview requester dropped response");
                     }
+                    (PendingCommand::RemoveChannel {respond,response,..},InternalMessage::CapturesReleased {..}) => {
+                        finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
+                        respond.send(response).expect("draft requester dropped response");
+                    }
                     (PendingCommand::StopDevicePreview {respond,..},InternalMessage::CapturesReleased {..}) => {
                         finish(&snapshots, &presentation_registry, lifecycle, &app_state, &camera_projection, &inspection_projection, &mut command_status);
                         respond.send(StopDevicePreviewResponse::PreviewStopped).expect("StopDevicePreview requester dropped response");
@@ -721,17 +717,19 @@ pub(super) async fn run_driver(
                     }
                     (PendingCommand::ApplyEditBindings { respond, command_seq }, InternalMessage::EditOpened { result, .. }) => {
                         let response = match result {
-                            Ok(batch) => {
+                            Ok(mut batch) => {
                                 sessions.reap_interrupted(&mut store, &status);
-                                if let Some(error) = sessions.interrupted(&batch) {
-                                    pending_command = Some(PendingCommand::ApplyEditBindings { command_seq, respond });
-                                    scheme_task = Some(tokio::spawn(async move {
-                                        batch.rollback().await;
-                                        InternalMessage::EditOpened { command_seq, result: Err(error) }
-                                    }));
-                                    continue;
-                                }
-                                let bindings = sessions.commit(batch, &mut store, &status);
+                                let bindings = match sessions.commit(&mut batch, &mut store, &status) {
+                                    Ok(bindings) => bindings,
+                                    Err(error) => {
+                                        pending_command = Some(PendingCommand::ApplyEditBindings { command_seq, respond });
+                                        scheme_task = Some(tokio::spawn(async move {
+                                            batch.rollback().await;
+                                            InternalMessage::EditOpened { command_seq, result: Err(error) }
+                                        }));
+                                        continue;
+                                    }
+                                };
                                 pending_command = Some(PendingCommand::EditCommitted { command_seq, respond, bindings });
                                 scheme_task = Some(wait_release(command_seq, sessions.stops()));
                                 continue;
@@ -743,9 +741,9 @@ pub(super) async fn run_driver(
                     }
                     (PendingCommand::EnterProduction { respond, command_seq }, InternalMessage::ProductionPrepared { result, .. }) => {
                         let response = match result {
-                            Ok((loaded, batch)) => {
+                            Ok((loaded, mut batch)) => {
                                 sessions.reap_interrupted(&mut store, &status);
-                                if let Some(error) = sessions.interrupted(&batch) {
+                                if let Err(error) = sessions.commit(&mut batch, &mut store, &status) {
                                     pending_command = Some(PendingCommand::EnterProduction { command_seq, respond });
                                     scheme_task = Some(tokio::spawn(async move {
                                         batch.rollback().await;
@@ -755,7 +753,6 @@ pub(super) async fn run_driver(
                                 }
                                 let id = mode_sessions.next();
                                 app_state = AppState::ProductionMode(ProductionMode { mode_session_id: id, config_path: loaded.config_path, loaded_config: loaded.config, production_plan: loaded.plan, feedback: Default::default() });
-                                sessions.commit(batch, &mut store, &status);
                                 pending_command = Some(PendingCommand::ProductionCommitted { command_seq, respond, id });
                                 scheme_task = Some(wait_release(command_seq, sessions.stops()));
                                 continue;

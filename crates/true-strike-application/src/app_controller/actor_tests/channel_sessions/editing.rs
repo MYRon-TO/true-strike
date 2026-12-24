@@ -225,7 +225,16 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
         let keep = FakeBarrier::new();
         let remove = FakeBarrier::new();
         let left = capture(&factory, "a", [255, 0, 0], &keep);
-        let right = capture(&factory, "b", [0, 255, 0], &remove);
+        let right = factory.push_controlled_script(
+            "b",
+            [
+                FakeCaptureStep::Image(terminal_camera_image()),
+                FakeCaptureStep::Block(remove.clone()),
+                FakeCaptureStep::Fail,
+            ],
+            None,
+            None,
+        );
         let (mut app, reader) = start(factory.clone()).await;
         let file = scheme(&["main", "other"]);
         let session = enter_edit::enter(&app.client, file.path()).await;
@@ -294,6 +303,13 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
         else {
             panic!()
         };
+        let pairing = app.client.pair(PairingSource::Edit(session)).await;
+        let StartDevicePreviewResponse::PreviewStarted(capture) =
+            app.client.start_device_preview(pairing, "b".into()).await
+        else {
+            panic!()
+        };
+        assert!(reader.latest_for_preview(pairing, "b", capture).is_some());
         let client = app.client.clone();
         let id = other.clone();
         let response = tokio::spawn(async move {
@@ -308,17 +324,30 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
         {
             let pending = app
                 .snapshots
-                .wait_for(|s| {
-                    matches!(
-                        s.camera_status.get(&other).map(|s| s.actor),
-                        Some(CameraActorProjection::Stopping(_))
-                    )
-                })
+                .wait_for(
+                    |s| matches!(&s.screen, Screen::Edit(edit) if edit.draft.draft_version == 3),
+                )
                 .await
                 .unwrap();
+            assert!(matches!(
+                pending.command_status,
+                CommandStatus::Executing { .. }
+            ));
             assert!(
-                matches!(&pending.screen, Screen::Edit(edit) if edit.draft.draft_version == 2 && edit.draft.channels[0].display_name == "Other")
+                matches!(&pending.screen, Screen::Edit(edit) if edit.draft.channels.len() == 1)
             );
+            assert!(!pending.camera_status.contains_key(&other));
+            assert!(
+                !pending
+                    .pairing_status
+                    .as_ref()
+                    .unwrap()
+                    .previews
+                    .contains_key("b")
+            );
+            assert!(reader.latest(&other).is_none());
+            assert!(reader.latest_for_preview(pairing, "b", capture).is_none());
+            assert!(reader.latest_for_capture(capture).is_none());
             assert!(!response.is_finished());
         }
         remove.release();
@@ -327,6 +356,11 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
             ModifyDraftResponse::DraftModified(3)
         );
         assert!(!app.snapshots.borrow().camera_status.contains_key(&other));
+        assert_eq!(factory.counters().2, 1);
+        assert_eq!(
+            app.client.cancel_pairing(pairing).await,
+            CancelPairingResponse::PairingCancelled
+        );
         assert_eq!(
             app.client
                 .edit_draft(
@@ -358,7 +392,7 @@ async fn channel_removal_waits_for_stop_and_recreation_has_no_frame_or_candidate
             ExtractColorTargetResponse::NoFrame
         );
         return_home_after_camera_stop_boundary(&mut app, &keep).await;
-        assert_eq!(factory.counters(), (1, 2, 0));
+        assert_eq!(factory.counters(), (2, 2, 0));
         app.client.shutdown().await;
         app.completion.await.unwrap();
     }

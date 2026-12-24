@@ -173,7 +173,7 @@ pub(super) enum PendingCommand {
     RemoveChannel {
         command_seq: CommandSeq,
         respond: oneshot::Sender<ModifyDraftResponse>,
-        change: super::editing::DraftChange,
+        response: ModifyDraftResponse,
     },
     ListSchemeChannels {
         command_seq: CommandSeq,

@@ -3,7 +3,7 @@
 use std::{
     collections::HashMap,
     sync::{
-        Arc,
+        Arc, Mutex, MutexGuard,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -110,13 +110,17 @@ pub struct ChannelFrameReader {
 }
 
 impl ChannelFrameReader {
+    fn read(&self, select: impl FnOnce(&Published) -> Option<CaptureId>) -> Option<Arc<Frame>> {
+        let current = self.readers.load();
+        let frame = current.captures.get(&select(&current)?)?.latest()?;
+        // An old capture can keep publishing after a swap. Pin the mapping through
+        // the frame read, then reject a read spanning any publication change.
+        Arc::ptr_eq(&current, &self.readers.load()).then_some(frame)
+    }
+
     #[must_use]
     pub fn latest(&self, channel: &ChannelId) -> Option<Arc<Frame>> {
-        let current = self.readers.load();
-        current
-            .captures
-            .get(current.channels.get(channel)?)?
-            .latest()
+        self.read(|current| current.channels.get(channel).copied())
     }
 
     #[must_use]
@@ -125,9 +129,7 @@ impl ChannelFrameReader {
         channel: &ChannelId,
         capture: CaptureId,
     ) -> Option<Arc<Frame>> {
-        let current = self.readers.load();
-        (current.channels.get(channel) == Some(&capture)).then_some(())?;
-        current.captures.get(&capture)?.latest()
+        self.read(|current| (current.channels.get(channel) == Some(&capture)).then_some(capture))
     }
 
     #[must_use]
@@ -137,15 +139,15 @@ impl ChannelFrameReader {
         device: &str,
         capture: CaptureId,
     ) -> Option<Arc<Frame>> {
-        let current = self.readers.load();
-        let (id, previews) = current.previews.as_ref()?;
-        (*id == pairing && previews.get(device) == Some(&capture)).then_some(())?;
-        current.captures.get(&capture)?.latest()
+        self.read(|current| {
+            let (id, previews) = current.previews.as_ref()?;
+            (*id == pairing && previews.get(device) == Some(&capture)).then_some(capture)
+        })
     }
 
     #[must_use]
     pub fn latest_for_capture(&self, capture: CaptureId) -> Option<Arc<Frame>> {
-        self.readers.load().captures.get(&capture)?.latest()
+        self.read(|_| Some(capture))
     }
 }
 
@@ -153,6 +155,7 @@ impl ChannelFrameReader {
 struct FramePosition {
     capture_id: CaptureId,
     frame: ArcSwapOption<Frame>,
+    invalidation: Mutex<()>,
     interrupted: AtomicBool,
 }
 
@@ -175,6 +178,7 @@ pub fn latest_frame_store_with_shutdown()
     let latest = Arc::new(FramePosition {
         capture_id: CAPTURE_IDS.next(),
         frame: Default::default(),
+        invalidation: Mutex::new(()),
         interrupted: AtomicBool::new(false),
     });
     (
@@ -219,6 +223,7 @@ impl LatestFrameShutdown {
     }
     /// A one-shot position cannot become available again after interruption.
     pub(crate) fn interrupt(&self) {
+        let _guard = self.latest.invalidation.lock().unwrap();
         self.latest.interrupted.store(true, Ordering::Release);
         self.clear();
     }
@@ -240,6 +245,10 @@ impl LatestFrameReader {
     pub fn capture_id(&self) -> CaptureId {
         self.latest.capture_id
     }
+    pub(crate) fn guard_invalidation(&self) -> MutexGuard<'_, ()> {
+        self.latest.invalidation.lock().unwrap()
+    }
+
     pub(crate) fn interrupted(&self) -> bool {
         self.latest.interrupted.load(Ordering::Acquire)
     }
@@ -320,6 +329,29 @@ mod tests {
             UtcTimestamp::new(1, 0).unwrap(),
             Rgb8Image::try_from_packed_bytes(1, 1, pixel.to_vec()).unwrap(),
         ))
+    }
+
+    #[test]
+    fn read_spanning_swap_rejects_new_frame_from_previous_source() {
+        let mut store = ChannelFrameStore::default();
+        let reader = store.reader();
+        let left = ChannelId::new("left").unwrap();
+        let right = ChannelId::new("right").unwrap();
+        let (writer, a) = latest_frame_store();
+        let (_, b) = latest_frame_store();
+        store.commit(HashMap::from([
+            (left.clone(), a.clone()),
+            (right.clone(), b.clone()),
+        ]));
+        let late = frame(&FrameIdGenerator::new(), [1, 2, 3]);
+        let result = reader.read(|old| {
+            let id = old.channels[&left];
+            store.commit(HashMap::from([(left.clone(), b), (right.clone(), a)]));
+            writer.publish(late.clone());
+            Some(id)
+        });
+        assert!(result.is_none());
+        assert!(Arc::ptr_eq(&reader.latest(&right).unwrap(), &late));
     }
 
     #[test]
