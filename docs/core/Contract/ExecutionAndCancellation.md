@@ -257,7 +257,7 @@ App Controller 处理 ReturnHome 时，先记录被关闭模式的 `ModeSessionI
 
 检查事件和 ReturnHome 由 App Controller 按实际处理顺序裁决：
 
-- 先处理会话匹配的完成或失败事件时，可以更新原模式的最近一次展示对象；随后 ReturnHome 会释放该展示对象；
+- 先处理通过[事件过滤](./Messages.md#8-领域事件过滤)的终止事件时，完成或失败更新原模式结果与来源，超时只更新受理展示状态；随后 ReturnHome 会释放这两组反馈；
 - 先提交 Home 时，之后到达的旧会话 InspectionEvent 被过滤；
 - ReturnHome 完成后可以进入新模式，但旧任务终止前 Inspection Actor 仍返回 `Busy`，GUI 应将不匹配当前会话的非 Idle 投影展示为 `BusyWithPreviousSession`；
 - 迟到的旧会话取消通知只按当前任务的 `ModeSessionId` 匹配，不得取消新会话任务。

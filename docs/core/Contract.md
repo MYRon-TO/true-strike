@@ -121,7 +121,7 @@ Scheme Manager 的配置读取、校验、方案构建和保存是对 App Contro
 - App Controller 不在 AppState 中维护活动 `inspection_id`，也不把申请响应或状态投影当作 Inspection Actor 运行状态的第二可信来源；
 - 返回 Home 时按被关闭的 `ModeSessionId` 请求取消当前属于该会话的任务，不等待取消完成；
 - 优雅关机使用 `CancelCurrentForShutdown` 等待 Inspection Actor 实际回到 `Idle`；
-- 模式领域事件受 ApplicationLifecycle、AppState 和 `ModeSessionId` 过滤，控制响应和关闭确认不受该过滤；
+- 模式领域事件受 ApplicationLifecycle、AppState、`ModeSessionId` 和最近受理的检查身份与展示状态过滤，控制响应和关闭确认不受该过滤；
 - `InspectionTimedOut` 不携带 Frame 或 InspectionPresentation，不替换最近一次展示对象。
 
 ## 6. 资源生命周期规约
@@ -349,7 +349,7 @@ InspectionEvent
 - Actor 进入 `Cancelling` 后，匹配的 Completed 或 Failed 业务载荷必须丢弃，不得生成正常结果或失败展示；
 - `ReturnHome` 或 `Shutdown` 取消不产生 InspectionEvent。
 
-App Controller 按 ApplicationLifecycle、AppState 和事件中的 `mode_session_id` 过滤事件。Completed 和 Failed 从 `presentation.metadata` 取得会话标识，TimedOut 从自身 metadata 取得；不存在事件顶层 metadata 与 Presentation metadata 的重复副本。只有通过过滤的 Completed 或 Failed 才原子替换当前模式的 Presentation。
+App Controller 按[事件过滤与反馈规则](./Contract/Messages.md#8-领域事件过滤)核对生命周期、模式、会话和最近受理且尚无终态的 `inspection_id`。Completed 和 Failed 从 `presentation.metadata` 取得身份，TimedOut 从自身 metadata 取得；不存在事件顶层 metadata 与 Presentation metadata 的重复副本。只有通过过滤的 Completed 或 Failed 才原子替换当前模式的 Presentation 和来源。匹配的超时只更新最近受理的展示状态。GUI 按本地发起顺序和会话关联可靠响应，不将拒绝视为一次受理。
 
 检查失败、超时或取消后，当前实现不恢复或重放原任务。用户只能发起一次使用命令处理时最新输入的新检查。
 

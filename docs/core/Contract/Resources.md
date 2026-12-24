@@ -76,8 +76,8 @@ App Controller 唯一持有 AppState、正式映射（`ChannelId` → 采集会�
 | AppState | 持有的模式资源 |
 | --- | --- |
 | Home | 不持有配置路径、配置、草稿、方案、展示对象、`ModeSessionId`、绑定或摄像头会话 |
-| EditMode | `ModeSessionId`、配置路径、Draft Config、已提交的通道绑定和摄像头会话、可选 InspectionPresentation |
-| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、本次通道绑定和摄像头会话、可选 InspectionPresentation |
+| EditMode | `ModeSessionId`、配置路径、Draft Config、已提交的通道绑定和摄像头会话、最近受理投影、可选 InspectionPresentation 及其来源 |
+| ProductionMode | `ModeSessionId`、配置路径、已加载配置、不可变生产 Inspection Plan、本次通道绑定和摄像头会话、最近受理投影、可选 InspectionPresentation 及其来源 |
 
 ### 5.1 进入模式
 
@@ -114,6 +114,7 @@ Draft Config
 
 DraftConfigSnapshot
 ├── draft_version: u64
+├── draft_content_id: DraftContentId
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
@@ -131,6 +132,7 @@ StageConfig
 
 `display_name` 是完整 StageConfig 的必填展示值；它不替代 `stage_id` 的身份和引用职责。
 
+- EditMode 同时维护[草稿内容标识](./SchemeAndOperators.md)，随内容变更提交，保存不变，离开会话时释放；
 - Draft Config 和编辑会话 `draft_version` 由 EditMode 唯一持有，是当前草稿内容与提交版本的唯一权威可变状态；`draft_version` 不进入配置文件；
 - 编辑屏幕投影携带当前 Draft Config 和 `draft_version` 的完整不可变值快照，GUI 可以独立持有旧快照，但不得通过快照修改草稿；
 - 草稿快照可以使用不可变共享引用或结构共享实现，不要求每次深拷贝，但不得借用 EditMode 内部状态，也不得与可变 Draft Config 形成可变别名；GUI 只能持有不可变快照，App Controller 仍是 Draft Config 与 `draft_version` 的唯一提交者；
@@ -158,9 +160,9 @@ StageConfig
 - App Controller 在阻塞测量和完成后复核期间临时持有固定 Frame；任一失败或复核不匹配均释放该引用；
 - 成功响应把唯一候选值及其 Frame 共享引用转移给 GUI，App Controller 不保留候选副本；响应被丢弃时随响应释放；
 - GUI 候选引用独立于当前预览引用，必须用于候选来源预览；Latest Frame 更新只替换普通预览，不替换或清除候选；
-- 用户取消、确认应用成功或失败、版本/会话/选择不再匹配、阶段删除或改算子、返回 Home、关机或 GUI 退出时，GUI 必须清除候选并释放 Frame 引用；
+- 用户取消、确认应用成功或失败、版本、会话或所属表单与提取来源不再匹配、阶段删除或改算子、返回 Home、关机或 GUI 退出时，GUI 必须清除候选并释放 Frame 引用；
 - 候选不进入 Draft Config、AppViewSnapshot、DraftConfigSnapshot、InspectionPresentation、最近检查结果或配置文件；它不因物理存活而成为领域状态；
-- 确认只通过一次既有 `ReplaceStageParameters` 提交 target，提交后草稿资源继续遵守既有 `draft_version` 和快照协议，候选自身不转移进草稿。
+- 新增颜色确认只填表，已有阶段确认只通过一次既有 `ReplaceStageParameters` 提交 target，提交后草稿资源继续遵守既有 `draft_version` 和快照协议，候选自身不转移进草稿。
 
 进入 `ShuttingDown` 时 GUI 候选立即失去逻辑有效性并应释放；核心关机不等待遗留 GUI 引用的物理销毁，但该引用不得再触发业务操作。
 
@@ -169,9 +171,9 @@ StageConfig
 `ExtractShapeTemplate` 固定命令边界的 ModeSessionId、`draft_version`、目标通道、显式来源 ROI/阈值和该通道最新完整 `Shared<Frame>`。App Controller 只在阻塞提取及完成复核期间持有资源；成功响应将 `ShapeTemplateCandidate`（固定 Frame、不可变 ShapeTemplate、有效边缘摘要和边界过滤统计）转移给 GUI 且不保留副本。候选不进入草稿、配置文件、AppViewSnapshot、DraftConfigSnapshot 或 InspectionPresentation。
 候选的 `ShapeTemplateBounds` 是模板/栅格化 ROI 左上角为原点的闭区间 u16 min/max 摘要，随候选值持有；它不是固定 Frame 坐标或 inspection Visualization PixelRect，不进入检查图元资源。
 
-GUI 本地取消、迟到响应、模式/会话/版本/来源阶段变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。
+GUI 本地取消、迟到响应、模式、会话、版本、所属表单或提取来源变化、应用成功或失败、ReturnHome、关机和退出均释放候选 Frame 与模板。GUI 取消不终止已开始的有界阻塞任务。NewStage 模板仅随确认的单个 InsertStage 转移进草稿；ExistingStage 模板仅随单个 ReplaceStageParameters 转移。提取临时图像和缓冲不跨命令缓存。
 
-检查成功 Presentation 持有固定 FrameSet、完整 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 ChannelId、StageId 和 display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
+正常完成或失败的 Presentation 持有固定 FrameSet、对应 outcome 和从该任务固定 Plan 克隆的 `PresentationStageIdentity[]`；身份按 Plan 顺序保存 ChannelId、StageId 和 display_name。后续草稿或生产快照变化不改变它。Core 的图元为 CPU 纯值且只随该 Presentation 固定 Frame 存活，不跨任务缓存；Failed 或 Cancelled 不持有部分 stage_outputs、测量、缺陷或图元。
 
 ## 7. Inspection Plan
 
@@ -265,7 +267,7 @@ Inspection Core 的阶段中间值和算子临时资源只由当前 Worker 调�
 - Actor 丢弃 Completed 或 Failed 输出时必须同时释放对应的 InspectionCoreOutput 或 InspectionError；
 - 正常完成或失败事件一经构造，必须能够独立于 Actor 的任务上下文继续存活；
 - Inspection Actor 发送领域事件后不保留事件或 InspectionPresentation 的领域副本；
-- App Controller 按 ApplicationLifecycle、AppState 和 `ModeSessionId` 过滤领域事件；被过滤事件的全部载荷随事件释放；
+- App Controller 按[生命周期、模式、会话、检查身份与受理展示状态](./Messages.md#8-领域事件过滤)过滤领域事件；被过滤事件的全部载荷随事件释放；
 - 请求响应、关闭确认和关机等待响应不属于模式领域事件，不适用模式事件过滤规则。
 
 ## 10. InspectionPresentation
@@ -295,12 +297,13 @@ Presentation 是正常完成或执行失败的检查身份、关联 Frame 和展
 
 App Controller 当前模式的 `optional_presentation` 是最近一次检查展示的唯一领域真值：
 
-- 会话匹配的完成或失败事件使用 `presentation.metadata.mode_session_id` 过滤，并使 App Controller 原子替换当前 Presentation；
+- `latest_accepted` 仅保留最近受理的不可变 metadata、来源与展示状态，不持有任务、Plan 或 Frame。申请遭拒时释放本次准备的来源；下次受理替换这组投影，不清除结果；
+- 通过过滤的完成或失败事件使 App Controller 原子替换当前 Presentation 和 `presentation_source`。后者独立保留该次有序通道身份、名称和测试内容标识，不从后续受理或当前草稿重建；
 - 替换时释放 AppState 对旧 Presentation 及关联 FrameSet 的共享引用；其他旧快照仍可使对象继续存活；
-- 会话不匹配、当前为 Home 或 ApplicationLifecycle 不是 `Running` 时，事件被丢弃，不改变当前 Presentation；
+- 未通过过滤的事件不改变两组投影，释放事件载荷；
 - InspectionTimedOut 不替换现有 Presentation；
 - 发起新检查、修改草稿、校验草稿或保存草稿不清除现有 Presentation；
-- 返回 Home 或关机资源释放时，App Controller 释放模式持有的 Presentation。
+- 返回 Home 或关机资源释放时，App Controller 释放最近受理投影、Presentation 和对应来源。
 
 展示规则：成功且存在可视化数据时在关联帧上显示标记；成功但没有可视化数据时显示关联帧和文字结果；失败时显示关联帧和错误。
 

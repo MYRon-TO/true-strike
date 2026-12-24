@@ -75,9 +75,11 @@ Camera 停止、Worker 关闭或 Actor 关闭的确认与对应截止以关机�
 
 ```text
 Home
-EditMode(mode_session_id, config_path, draft_config, draft_version, optional_presentation)
-ProductionMode(mode_session_id, config_path, loaded_config, production_plan, optional_presentation)
+EditMode(mode_session_id, config_path, draft_config, draft_version, draft_content_id, latest_accepted, presentation_source, optional_presentation)
+ProductionMode(mode_session_id, config_path, loaded_config, production_plan, latest_accepted, presentation_source, optional_presentation)
 ```
+
+进入模式时两组检查反馈均为空。受理更新 `latest_accepted`，匹配的终止事件将其展示状态从 `Accepted` 更新为 `Completed`、`Failed` 或 `TimedOut`；仅前两者同时替换结果与来源。详见[事件过滤](./Messages.md#8-领域事件过滤)。这些值不参与 `inspection_status` 的组合。
 
 模式转换：
 
@@ -150,6 +152,7 @@ AppViewSnapshot
 │   │   ├── config_path
 │   │   ├── draft: DraftConfigSnapshot
 │   │   │   ├── draft_version: u64
+│   │   │   ├── draft_content_id: DraftContentId
 │   │   │   ├── scheme_id
 │   │   │   ├── revision
 │   │   │   ├── name
@@ -159,6 +162,8 @@ AppViewSnapshot
 │   │   │   │   ├── enabled
 │   │   │   │   └── parameters
 │   │   │   └── decision_rule
+│   │   ├── latest_accepted: Option<AcceptedInspectionView>
+│   │   ├── presentation_source: Option<InspectionSource>
 │   │   └── optional_presentation
 │   └── Production(ProductionScreenSnapshot)
 │       ├── mode_session_id
@@ -166,6 +171,8 @@ AppViewSnapshot
 │       ├── scheme_id
 │       ├── scheme_revision
 │       ├── scheme_name
+│       ├── latest_accepted: Option<AcceptedInspectionView>
+│       ├── presentation_source: Option<InspectionSource>
 │       └── optional_presentation
 ├── camera_status: ChannelId → CameraSessionStatus
 ├── pairing_status: Option<PairingStatus>

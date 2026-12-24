@@ -241,11 +241,12 @@ GUI 必须将每个结构化失败显示为明确中文原因，至少分别为�
 
 ### 3.5 候选确认与取消
 
-- `AuthoringToken` 固定候选代次、session、draft version、Frame、stage 和 operator identity；令牌关联的不可变载荷固定 ROI、阈值和计算结果。同一 Frame 重复提取也产生不同代次。
-- `EditRequest::ConfirmColor` 和 `ConfirmShape` 提交令牌，不携带可变模板或参数树。Controller 校验当前登记、session 和版本；重复、已取消及旧会话令牌不得提交。
+- `AuthoringToken` 固定候选代次、会话、草稿版本、通道、Frame、来源类型、适用的 StageId 和算子身份；令牌关联的不可变载荷固定 ROI、阈值和计算结果。同一 Frame 重复提取也产生不同代次。
+- `EditRequest::ConfirmColor` 和 `ConfirmShape` 提交令牌，不携带可变模板或参数树。Controller 校验当前登记、会话、版本、通道、来源及算子身份；重复、已取消及旧会话令牌不得提交。
 - 现有颜色确认仅替换目标值；现有轮廓确认仅替换候选模板、ROI 和阈值，保留权威草稿中的六个匹配值。新增轮廓确认校验 ROI/阈值未变，并执行一次插入。
 - 新增颜色分两步：`ConfirmColorForInsert` 确认后只填写本地新增表单，不改变草稿；明确点击插入时，`EditDraft` 执行一次插入。
 - `CancelAuthoring` 只撤销匹配令牌，不修改草稿。成功提交、保存和离开会话清除登记；旧令牌不能取消后续候选。最后一个候选或令牌引用释放后，固定 Frame 和模板资源随之释放。
+- GUI 在接收和确认时还须核对[本地表单归属](./UseCases.md#gui-候选确认协议)，不得将新建与已有、不同通道或不同代次的候选互换。
 - GUI 的 ROI 与参数表单读取 `DraftConfigSnapshot.editors`，生产预览继续读取应用展示 DTO；具体参数解析和编码由注入适配器负责。
 
 ## 4. 检查申请
@@ -416,11 +417,39 @@ App Controller 只有同时满足以下条件时，才允许 InspectionEvent 更
 
 1. ApplicationLifecycle 为 `Running`；
 2. AppState 为 EditMode 或 ProductionMode；
-3. `InspectionCompleted` 或 `InspectionFailed` 的 `presentation.metadata.mode_session_id`，或者 `InspectionTimedOut` 的 `metadata.mode_session_id`，与当前模式一致。
+3. `InspectionCompleted` 或 `InspectionFailed` 的 `presentation.metadata.mode_session_id`，或者 `InspectionTimedOut` 的 `metadata.mode_session_id`，与当前模式一致；
+4. 当前模式的 `latest_accepted` 存在、仍为 `Accepted`，且其 metadata 与事件的 `mode_session_id`、`inspection_id` 均相同。
 
 其他 InspectionEvent 一律丢弃。丢弃事件只释放事件载荷，不影响 Inspection Actor 已经完成的状态转换和资源释放。
 
 请求响应、关机等待响应和组件关闭确认不属于 InspectionEvent，不应用上述过滤规则。
+
+### 8.1 最近受理与最近结果
+
+```text
+AcceptedInspectionView
+├── metadata: InspectionMetadata
+├── source: InspectionSource
+└── status: Accepted | Completed | Failed | TimedOut
+
+InspectionSource
+├── channels: ChannelSummary[]
+└── draft_content_id: Option<DraftContentId>
+```
+
+Controller 在申请时从本次构建方案所用的已提交草稿或固定生产配置，按方案顺序截取检查范围内的通道身份与名称。单路仅列目标通道；整件包括无可执行阶段的通道。测试同时固定同一草稿的[内容标识](./SchemeAndOperators.md)，生产为 `None`。来源是只读值，不向 GUI 传递 Plan，不改变 `SubmitInspection` 或 Actor 的 metadata。
+
+- 仅在 Actor 返回 `Accepted(metadata)` 后，Controller 将 metadata、该来源和 `Accepted` 一并提交为 `latest_accepted`，先发布快照再完成 `InspectionAccepted(metadata)`。须先登记该受理再处理其终止事件，不能因跨通道顺序丢失快速完成。拒绝只返回可靠错误，不覆盖任何一组反馈。
+- 通过过滤的完成或失败事件在同一快照中更新受理展示状态，并将 `optional_presentation` 和 `presentation_source` 原子换为事件展示对象与该受理的来源。二者同有同无，检查编号、帧组、阶段身份和结果取自该 Presentation；即使失败也不从当前配置补查。`Failed` 表示执行失败，不含部分成功；业务不合格仍属 `Completed`。
+- 匹配的 `InspectionTimedOut` 只把状态改为 `TimedOut`。状态保留至下次受理或离开模式，跳过中间快照仍可见。取消不产生新结果，不增设取消事件。`Accepted` 仅表示尚未处理匹配的终止事件，不证明任务在运行；`inspection_status` 仍按 Actor 投影组合，不能从 `Idle`、计时结束或 `Cancelling` 推断超时。
+
+### 8.2 GUI 本次请求
+
+GUI 发起测试或生产检查时，以当前 `ModeSessionId`、本地递增发起序号和范围记录“等待响应”，绑定该次可靠响应句柄。仅同一会话最后发起的请求可更新本次提示，旧响应即使后到也不能覆盖；离开会话清除关联。不以 `command_seq`、时间、帧号或快照出现顺序关联。
+
+- 拒绝显示本次原因，无本次检查编号。`Busy(active_metadata)` 描述占用者，不是本次受理；即使旧任务随后完成，也只能更新最近结果，不能冲掉拒绝提示。
+- 受理以响应 metadata 中的会话和检查编号关联 `latest_accepted`。快照先到仍等待响应；响应先到显示已受理，等匹配快照，不借用旧状态。两者齐备直接读最新展示状态，不要求观察执行中快照。仅当结果身份也匹配本次受理时才作为本次结果展示；否则标明上次结果或暂无结果。
+- 测试结果用其自身 `presentation_source.draft_content_id` 与同会话当前 `DraftConfigSnapshot.draft_content_id` 比较，不同则仅作参考并提示重测。不得用最近受理的来源覆盖旧结果来源，也不得以修订号或提交版本代替内容比较。
 
 ## 9. 状态投影
 
@@ -464,12 +493,15 @@ AppViewSnapshot
 │   │   ├── config_path
 │   │   ├── draft: DraftConfigSnapshot
 │   │   │   ├── draft_version: u64
+│   │   │   ├── draft_content_id: DraftContentId
 │   │   │   ├── scheme_id: SchemeId
 │   │   │   ├── revision: u64
 │   │   │   ├── name
 │   │   │   ├── channels: ChannelConfig[]
 │   │   │   │   └── stage_id + display_name + operator_id + enabled + parameters
 │   │   │   └── decision_rule: DecisionRule
+│   │   ├── latest_accepted: Option<AcceptedInspectionView>
+│   │   ├── presentation_source: Option<InspectionSource>
 │   │   └── optional_presentation
 │   └── Production(ProductionScreenSnapshot)
 │       ├── mode_session_id: ModeSessionId
@@ -477,6 +509,8 @@ AppViewSnapshot
 │       ├── scheme_id: SchemeId
 │       ├── scheme_revision: u64
 │       ├── scheme_name
+│       ├── latest_accepted: Option<AcceptedInspectionView>
+│       ├── presentation_source: Option<InspectionSource>
 │       └── optional_presentation
 ├── camera_status: ChannelId → CameraSessionStatus
 ├── pairing_status: Option<PairingStatus>
@@ -574,6 +608,7 @@ Draft Config
 
 DraftConfigSnapshot
 ├── draft_version: u64
+├── draft_content_id: DraftContentId
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name

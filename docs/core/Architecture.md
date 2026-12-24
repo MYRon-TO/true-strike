@@ -71,6 +71,9 @@ EditMode
 ├── config_path
 ├── draft_config
 ├── draft_version: u64
+├── draft_content_id: DraftContentId
+├── latest_accepted
+├── presentation_source
 └── optional_presentation
 
 ProductionMode
@@ -78,6 +81,8 @@ ProductionMode
 ├── config_path
 ├── loaded_config
 ├── production_plan
+├── latest_accepted
+├── presentation_source
 └── optional_presentation
 ```
 
@@ -336,6 +341,8 @@ GUI 不直接转换 AppState，不直接访问 Camera Actor 或 Inspection Actor
 GUI 按自身刷新节奏读取最新帧，允许跳帧且不维护待显示帧队列；只读算子目录不进入快照，单独作为编辑辅助数据读取。
 
 GUI 不持有或长期借用 AppState。各 Actor 以替换式最新值语义发布不可变的组件状态投影，App Controller 将其与自身领域状态纯组合为不可变 `AppViewSnapshot`；GUI 订阅快照并替换本地持有值，允许跳过中间版本。`screen` 是当前业务模式的完整只读屏幕投影；编辑屏幕携带包含 `draft_version` 的 Draft Config 完整不可变快照，GUI 不直接读取或持有可变草稿。`command_status` 粗粒度展示当前前台命令，但不替代可靠命令响应。一次性命令结果使用可靠响应传递，预览帧不进入完整快照。旧模式任务尚未终止时，当前模式的检查状态投影为 `BusyWithPreviousSession`。草稿快照可以使用不可变共享引用或结构共享实现，但不得借用 AppState，也不得与 App Controller 中的可变草稿形成可变别名。
+
+Controller 为[检查反馈](./Contract/Messages.md#8-领域事件过滤)分别投影最近受理请求和最近可用结果，按会话和检查身份关联事件。二者各自保留当次通道顺序、名称和测试时的草稿内容标识；单纯保存不改变内容标识。GUI 以发起顺序和会话关联可靠响应，拒绝不产生检查编号。展示状态不参与 Actor 的运行与取消裁决。
 
 ## 8. 依赖与所有权约束
 

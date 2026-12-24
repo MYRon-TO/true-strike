@@ -80,6 +80,7 @@ Draft Config
 
 DraftConfigSnapshot
 ├── draft_version: u64
+├── draft_content_id: DraftContentId
 ├── scheme_id: SchemeId
 ├── revision: u64
 ├── name
@@ -96,7 +97,21 @@ StageConfig
 └── parameters: ParameterValue
 ```
 
-`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。当前阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `EditDraft` 在途锁和响应/快照协调。返回主页、进入或离开编辑/生产模式、以及关机时，GUI 必须清除名称输入错误、引用选择和表达式本地状态，并以当前权威快照重建表单。
+`display_name` 只用于展示；阶段身份、引用和执行裁决仍使用 `stage_id`。App Controller 是草稿和 `draft_version` 的唯一提交者，GUI 只持有完整不可变快照。当前阶段名称编辑只提交单个 `SetStageDisplayName`，名称定位与提交边界见配置、方案与算子规约。GUI 的 `EditFormState.display_name` 只是本地输入副本，权威值始终来自最新 `DraftConfigSnapshot`；阶段名称提交与其他草稿修改共用同一单次 `EditDraft` 在途锁和响应/快照协调。实际离开会话或进入关机后，GUI 清除原会话的输入、错误、引用选择和表达式本地状态；新编辑会话从权威快照建立表单。
+
+### 编辑对象与未提交输入
+
+GUI 按编辑会话、面板、目标对象和提交单元保存本地输入。通道和已有阶段使用 `ChannelId`、所属通道及 `StageId`，新建使用所属上下文和本地表单代次；名称、参数和整件判定分别管理。编辑路径、观察来源、结果通道互相独立。折叠、隐藏、切换画面、查看结果或出入同会话配对不替换表单。
+
+切换通道或阶段（含新建）、删除对象或替换算子前，仅对将被替换且有未提交输入或待确认候选的表单列明对象和影响，提供：
+
+- **先提交**：留在原对象逐项确认或提交。每次草稿提交均须收到可靠成功响应和同会话不低于返回版本的快照；仅填表不算已提交。全部处理完再复核目标并继续。校验、提交或保存失败停在原处，不清空输入，不回滚已成功的独立提交。
+- **明确放弃**：只放弃受影响的输入和候选，再继续原操作；不撤销已提交草稿。删除仍须说明阶段、绑定及引用影响。
+- **取消切换**：保留路径、输入和仍有效的候选，不发起替换操作。
+
+返回主页或关闭窗口前对全部待替换表单执行同样协调，再独立处理草稿未保存确认；取消退出不发离开命令。校验、测试和保存只读取已提交草稿，不隐式提交或清空输入。快照刷新仅同步未编辑字段及已确认提交项，无关提交保留其他输入、失效引用和错误。若本地输入所依据的字段或对象已变化，提示冲突并由用户核对，不自动覆盖、改投同名对象或重试。
+
+### 单次草稿提交
 
 - **触发方**：GUI。
 - **接收方**：App Controller。
@@ -111,7 +126,7 @@ StageConfig
   6. 按提交后的草稿和映射更新快照。若本次删除需要停止采集，等待 `CameraStopped` 确认设备已释放；
   7. 发布 `Idle`，返回 `DraftModified(draft_version)`。GUI 同时观察到成功响应和版本不低于响应版本的快照后标记未保存。
 - **成功结果**：内存草稿和新编辑屏幕快照均包含新字段值及相同的新 `draft_version`。`SetStageDisplayName` 只替换目标阶段的 `display_name`，并与仅递增一次的 `draft_version` 在单一提交边界提交；StageId、全部引用、阶段顺序、OperatorId、参数、启用状态和 DecisionRule 均保持不变。
-- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。上述 `DraftVersionConflict`、`ConfigInvalid` 和模式错误均不得由 GUI 自动重试；只有用户修正输入或重新发起操作后才能产生新请求。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照或任何部分草稿快照；GUI 失败后从当前权威快照重建本地表单，清除名称错误、引用选择和表达式本地状态。
+- **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。上述 `DraftVersionConflict`、`ConfigInvalid` 和模式错误均不得由 GUI 自动重试；只有用户修正输入或重新发起操作后才能产生新请求。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照或任何部分草稿快照；同一会话内 GUI 保留输入并在对应对象提示原因，版本冲突须先观察到实际或更高版本再重新构造提交。
 - **状态转换**：成功时保持 EditMode，原子更新其 Draft Config 和 `draft_version`；失败时保持命令处理前的 AppState。
 - **完成边界**：新草稿、版本及快照已提交，关联采集回收已完成，随后发布 `Idle` 并返回 `DraftModified(draft_version)`。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定；可靠成功响应可以先于或后于对应 `draft_version` 的快照被观察，最新值通道可以跳过中间快照，观察到更高版本也表示目标提交已被观察。GUI 持有旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期或据此绕过版本协议。
@@ -141,7 +156,11 @@ StageConfig
 
 ### GUI 候选确认协议
 
-候选是 GUI 本地编辑辅助状态，不是领域草稿。预览使用候选固定的 Frame 和 ROI，Latest Frame 更新不得替换来源。确认前核对会话、StageId 和草稿版本；不一致时释放候选并提示重新提取。GUI 通过 `EditRequest::ConfirmColor` 提交令牌，Controller 校验登记后由应用适配器仅替换 target，保留 ROI 与 tolerance，执行一次 `ReplaceStageParameters`。响应/快照协调继续由 `ModifyObservation` 负责。取消通过 `CancelAuthoring` 撤销令牌，产生零个 mutation；丢弃最后一个候选或令牌引用即释放资源。新增颜色确认只填写新增表单，明确插入时才修改草稿。返回 Home、会话或选择变化、阶段删除或改算子、关机均清除本地候选。
+颜色和轮廓候选是 GUI 本地编辑辅助状态，不是领域草稿。预览使用候选固定的 Frame 和 ROI，最新帧或观察通道变化不得替换来源。GUI 发起提取时绑定会话、`draft_version`、目标通道、算子、已有阶段 `StageId` 或新建表单代次，以及本次提取序号和来源参数。新建颜色还核对预分配的 StageId；新建轮廓不要求预建阶段。接收提取响应、确认前及将确认响应填入本地表单前均复核归属与来源（已有颜色看已提交 ROI，新建颜色看表单 ROI，轮廓看表单 ROI 与阈值），只允许当前有效请求的候选确认。
+
+取消、实际替换所属表单、重新提取、来源失效或版本变化（含保存）后，撤销仍登记的旧令牌并释放候选；迟到响应不得复活旧候选或影响后续令牌。应用成功或失败都释放候选引用；失败或过期说明原因、保留其他输入并提供重新提取入口。取消尚在计算的提取只放弃本地请求，不中止计算。
+
+已有颜色：GUI 通过 `EditRequest::ConfirmColor` 提交令牌，Controller 校验登记后由应用适配器仅替换 target，保留 ROI 与 tolerance，执行一次 `ReplaceStageParameters`。响应/快照协调继续由 `ModifyObservation` 负责。取消通过 `CancelAuthoring` 撤销令牌，产生零个 mutation；丢弃最后一个候选或令牌引用即释放资源。新增颜色确认只填写新增表单，明确插入时才修改草稿。返回 Home、会话变化、阶段删除或改算子、关机均清除本地候选。
 
 ## 5.2 提取轮廓模板候选
 
@@ -189,7 +208,7 @@ StageConfig
   4. 使用新 `revision` 生成待保存配置，并在 `Serialize` 阶段按配置文件格式规约序列化为完整字节内容；
   5. 在 `WriteTemporaryFile` 阶段创建、写入并关闭临时文件；
   6. 在 `ReplaceOriginal` 阶段以临时文件原子替换原配置文件；
-  7. 将内存草稿的 `revision` 和编辑会话 `draft_version` 原子地同步为新值；
+  7. 将内存草稿的 `revision` 和编辑会话 `draft_version` 原子地同步为新值，`draft_content_id` 不变；
   8. 根据同一提交后的完整 Draft Config 和 `draft_version` 生成并提交新的编辑屏幕快照；
   9. 按命令状态终止边界发布 `Idle`，返回 `DraftSaved(scheme_id, revision, draft_version)`。
 - **成功结果**：磁盘配置、内存草稿和新编辑屏幕快照逻辑一致并具有相同的新 `revision`；内存草稿和快照具有相同的新 `draft_version`；应用继续处于 EditMode。
@@ -214,7 +233,7 @@ StageConfig
 | 测试完整工件 | 编辑 | 从当前草稿构建的完整 Plan | 全部方案通道 | 各路输出和工件结论 |
 | 生产检查 | 生产 | 进入生产时固定的完整 Plan | 全部方案通道 | 各路输出和工件结论 |
 
-单通道测试和只有一条通道的完整检查是两种操作。后者仍执行工件判定规则。
+测试和生产均按[最近受理与最近结果](./Messages.md#81-最近受理与最近结果)固定来源、关联可靠响应和展示终态。单通道测试和只有一条通道的完整检查是两种操作。后者仍执行工件判定规则。
 
 ### 取图时点
 
@@ -241,7 +260,7 @@ StageConfig
 - **成功结果**：Inspection Actor 接受申请、进入 `Running`，并成功将任务提交给 Inspection Worker。
 - **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `ConfigInvalid`、`CameraUnavailable`、`NoFrame` 或 `Busy`。
 - **状态转换**：成功时 AppState 保持 EditMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
-- **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
+- **完成边界**：Actor 已受理，Controller 已登记 `latest_accepted`、发布快照及前台命令 `Idle`，再返回 `InspectionAccepted(metadata)`。执行计时仍始于 Worker 接受任务，`started_at` 仍由 Actor 在受理时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
 - **资源变化**：临时方案只属于本次命令和对应任务，不进入 EditMode；申请被拒绝时，申请携带的 FrameSet 和方案 共享引用随申请销毁而释放。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续草稿名称修改或配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不校验草稿、不构建方案、不读取帧，也不联系 Inspection Actor。模式匹配时，方案构建完成后才申请检查并判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。
@@ -262,7 +281,7 @@ StageConfig
 - **成功结果**：Inspection Actor 接受申请、进入 `Running`，并成功将任务提交给 Inspection Worker。
 - **失败结果**：AppState 不匹配时先返回 `InvalidMode`；模式匹配后，按处理顺序可能返回 `CameraUnavailable`、`NoFrame` 或 `Busy`。
 - **状态转换**：成功时 AppState 保持 ProductionMode，Inspection Actor 从 `Idle` 转入 `Running`；失败时保持命令处理前的状态。
-- **完成边界**：Inspection Actor 已进入 `Running`，且 Worker 已接受任务。Worker 成功接受任务时，Inspection Actor 读取单调时间并开始计算执行超时；业务展示时间 `started_at` 在 Actor 接受申请时读取。
+- **完成边界**：Actor 已受理，Controller 已登记 `latest_accepted`、发布快照及前台命令 `Idle`，再返回 `InspectionAccepted(metadata)`。执行计时仍始于 Worker 接受任务，`started_at` 仍由 Actor 在受理时读取。
 - **异步后续**：发布最新检查状态；后续产生检查完成、检查失败或检查超时事件。
 - **资源变化**：任务获得 FrameSet 和生产方案的独立共享引用；申请被拒绝时只释放本次申请持有的引用，ProductionMode 继续持有生产方案。任务一经接受，Plan 中每个可执行阶段在构建时固定的 `display_name` 随 Plan 保持不变；后续配置文件变化不改变该任务的展示身份。
 - **并发关系**：App Controller 开始处理命令后先校验模式；模式不匹配时不取得方案、不读取帧，也不联系 Inspection Actor。模式匹配时，检查申请到达 Inspection Actor 后才判断 `Busy`。旧展示在新结果或失败展示到达前继续保留。

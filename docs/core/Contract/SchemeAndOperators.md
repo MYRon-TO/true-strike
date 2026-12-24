@@ -78,6 +78,8 @@ EditMode 中只有 `name`、`channels` 和 `decision_rule` 可以通过 `ModifyD
 
 EditMode 另外持有不写入配置文件的 `draft_version: u64`。进入 EditMode 时其值为 `0`；每次成功提交草稿修改（`EditDraft` 或 `ModifyDraft`），以及每次成功执行 `SaveDraft` 并更新 `revision` 后递增一次。业务失败不得改变该值；发生溢出时直接 `panic`。`draft_version` 只标识当前编辑会话内的草稿提交，不替代持久化 `revision`。
 
+`draft_content_id: DraftContentId` 是 Controller 在同一 `ModeSessionId` 内用于比较测试来源的内容代次。进入编辑时初始化；每次提交改变草稿内容（包括改名、排序、启停、参数或判定）时原子换为未用过的代次，并随完整草稿快照发布。仅保存更新 `revision` 与 `draft_version`，不换代；内容未变、失败、本地输入、配对、校验和检查也不换代。该标识不写入配置，不替代 `expected_draft_version` 或候选版本守卫。
+
 `name` 必须包含 1 至 128 个 Unicode 标量值，不得包含 Unicode 控制字符，且首尾不得为空白字符；系统不得隐式裁剪或规范化名称。SchemeId 的词法有效性由对应标识类型的构造契约定义。StageId 必须匹配 `[a-z][a-z0-9_]{0,63}`。
 
 ### 1.2 DraftMutation
