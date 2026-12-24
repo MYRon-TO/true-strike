@@ -12,6 +12,9 @@ pub mod form;
 mod frames;
 mod inspection_request;
 mod interaction;
+// WU07 wires the standalone operation layer into Shell.
+#[allow(dead_code)]
+mod layout;
 mod leave;
 mod operator_editor;
 mod preview_geometry;

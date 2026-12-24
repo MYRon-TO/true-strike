@@ -104,3 +104,6 @@ true-strike-bin/color_extraction_workflow	extraction_confirm_test_save_and_reloa
 true-strike-bin/color_extraction_workflow	achromatic_matching_ignores_hue_but_still_rejects_value_error	V3-R
 true-strike-application/lib	app_controller::actor::tests::events::immediate_timeout_after_draft_change_preserves_the_previous_result_source	V3-1-WU03
 true-strike-gui/lib	gui::tests::results::inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot	V3-1-WU03
+true-strike-gui/lib	gui::layout::divider::captured_motion_outside_grip_stops_at_collapse_or_release	V3-1-WU06
+true-strike-gui/lib	gui::layout::tests::narrow_base_keeps_order_and_all_recovery_paths	V3-1-WU06
+true-strike-gui/lib	gui::layout::tests::overlay_preserves_geometry_and_maximize_is_reversible	V3-1-WU06
