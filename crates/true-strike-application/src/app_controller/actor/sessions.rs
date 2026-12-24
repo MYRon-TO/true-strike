@@ -181,6 +181,7 @@ pub(super) struct Sessions {
     retiring: JoinSet<(CaptureId, String, CameraActor)>,
     closing: HashMap<String, (CaptureId, watch::Receiver<bool>)>,
     releasing: JoinSet<()>,
+    awaiting_close: Vec<CameraActor>,
 }
 
 impl Sessions {
@@ -431,7 +432,7 @@ impl Sessions {
         &mut self,
         (id, device, actor): (CaptureId, String, CameraActor),
         status: &watch::Sender<CameraProjection>,
-    ) {
+    ) -> CameraActor {
         if self
             .closing
             .get(&device)
@@ -447,7 +448,7 @@ impl Sessions {
         self.interrupted_bindings
             .retain(|_, capture| *capture != id);
         Self::project(status, id, *actor.client.projection().borrow());
-        self.releasing.spawn(release(actor));
+        actor
     }
 
     // Each reliable notice is polled only with the capture that owns its receiver.
@@ -466,7 +467,10 @@ impl Sessions {
                 }
                 Poll::Pending
             }) => self.interrupted_capture(id,store,status,true),
-            result = self.retiring.join_next(), if !self.retiring.is_empty() => self.stopped(result.unwrap().expect("camera stop task failed"),status),
+            result = self.retiring.join_next(), if !self.retiring.is_empty() => {
+                let actor = self.stopped(result.unwrap().expect("camera stop task failed"), status);
+                self.releasing.spawn(release(actor));
+            },
             result = self.releasing.join_next(), if !self.releasing.is_empty() => result.unwrap().expect("camera release failed"),
         }
     }
@@ -533,11 +537,15 @@ impl Sessions {
             self.start_stop(id, &status, false, CameraStopReason::Requested);
         }
         while let Some(result) = self.retiring.join_next().await {
-            self.stopped(result.expect("camera stop task failed"), &status);
+            let actor = self.stopped(result.expect("camera stop task failed"), &status);
+            self.awaiting_close.push(actor);
         }
     }
 
-    pub(super) async fn finish(self) {
+    pub(super) async fn finish(mut self) {
+        for actor in self.awaiting_close {
+            self.releasing.spawn(release(actor));
+        }
         self.releasing.join_all().await;
     }
 }

@@ -108,7 +108,13 @@ pub(super) async fn run_shutdown(
 
     let inspection_for_close = shutdown.inspection_client.clone();
     info!("shutdown: inspection actor close requested");
-    let actor_close = inspection_for_close.close();
+    let actor_close = async {
+        inspection_for_close.close().await;
+        shutdown
+            .inspection_driver
+            .await
+            .expect("inspection actor driver panicked or was cancelled");
+    };
     tokio::pin!(actor_close);
     wait_with_deadline(
         &mut actor_close,
@@ -124,23 +130,14 @@ pub(super) async fn run_shutdown(
     )
     .await;
     info!("shutdown: inspection actor closed");
-    shutdown
-        .inspection_driver
-        .await
-        .expect("inspection actor driver panicked or was cancelled");
-    #[cfg(any(test, feature = "test-support"))]
-    record_stage(&stage_receipts, super::ShutdownStage::ActorClosed);
-
-    drop(app_state);
-    store.commit(Default::default());
-    #[cfg(any(test, feature = "test-support"))]
-    record_stage(&stage_receipts, super::ShutdownStage::StoreCleared);
-    drop(shutdown.inspection_client);
+    info!("shutdown: camera actor close requested");
     {
         let camera_finish = cameras.finish();
         tokio::pin!(camera_finish);
-        wait_without_deadline(
+        wait_with_deadline(
             &mut camera_finish,
+            shutdown.actor_close_deadline,
+            "camera actor close",
             &mut commands,
             &mut inspection_events,
             &mut camera_projection,
@@ -151,6 +148,15 @@ pub(super) async fn run_shutdown(
         )
         .await;
     }
+    info!("shutdown: camera actors closed");
+    #[cfg(any(test, feature = "test-support"))]
+    record_stage(&stage_receipts, super::ShutdownStage::ActorClosed);
+
+    drop(app_state);
+    store.commit(Default::default());
+    #[cfg(any(test, feature = "test-support"))]
+    record_stage(&stage_receipts, super::ShutdownStage::StoreCleared);
+    drop(shutdown.inspection_client);
     drop(inspection_projection);
     drop(inspection_events);
 

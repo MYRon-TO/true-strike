@@ -42,6 +42,8 @@ true-strike-application/lib	app_controller::actor::tests::channel_sessions::late
 true-strike-application/lib	frame_store::tests::read_spanning_swap_rejects_new_frame_from_previous_source	V3-A1
 true-strike-application/lib	app_controller::actor::sessions::tests::interruption_after_open_rejects_whole_batch_and_preserves_existing_preview	V3-A1
 true-strike-application/lib	app_controller::actor::sessions::tests::delayed_interruption_completion_cannot_retire_same_device_reopened_as_binding	V3-A1
+true-strike-application/lib	app_controller::actor::sessions::tests::batch_stop_keeps_interrupted_actor_alive_until_finish	V1-SHUTDOWN-RESOURCES
+true-strike-application/lib	app_controller::actor::sessions::tests::pending_camera_release_hits_actor_deadline_before_store_clear_or_completion	V1-SHUTDOWN-FAILURE
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::shutdown_requests_all_stops_before_waiting_and_attaches_repeat	V3-A1
 true-strike-application/lib	app_controller::binding::tests::only_edit_accepts_explicit_offline_and_both_require_known_devices	V3-A1
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::edit_swaps_devices_in_draft_order_and_reuses_both_captures	V3-A1
