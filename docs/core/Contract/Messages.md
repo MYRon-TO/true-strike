@@ -621,8 +621,10 @@ StopCamera -> CameraStopped
 - 四类设备打开业务失败返回 `CameraOpenFailed`。Actor 必须先关闭部分初始化资源并退出；失败 Actor 不得成为活动会话、不得发布 Frame，App Controller 将预览错误关联到设备，正式提交错误关联到通道。底层 diagnostic 只写 tracing，不进入响应分类。
 - 同一 Actor 在 `Capturing` 或 `Stopping` 中再次收到打开请求属于内部控制协议破坏；这不把任何 `CameraOpenError` 转换为 `panic`。内部可靠通信基础设施失效仍按通用致命边界处理。
 - 活动会话的 `Capturing` Actor 收到 `StopCamera` 后进入 `Stopping`，先停止发布 Frame，再关闭采集循环和 SDK，最后提交 `Stopped` 并响应 `CameraStopped`；`Stopping` 中重复停止附着同一流程，`Stopped` 中重复停止幂等确认。
-- 后端报告采集中断时，Actor 使本次 `CaptureId` 的最新帧失效，按 `Stopping → Stopped` 释放资源，保留 `CaptureInterrupted` 原因。与 `StopCamera` 重叠时共用一次停止流程。
+- 后端报告采集中断时，Actor 立即停止发布，使该 `CaptureId` 的采集会话和最新帧位置失效，向 App Controller 可靠发送一次 `CaptureInterrupted(capture_id)` 事件，再按 `Stopping → Stopped` 释放设备。与 `StopCamera` 重叠时共用一次停止流程。
 - `CameraStopped` 表示采集循环和设备资源均已释放，且该 Actor 此后不再发布 Frame。停止预览、取消、确认或 `ReturnHome` 需回收会话时，可靠响应必须等待对应确认；关机仅在存在活动 Actor 时发送停止请求，不存在则跳过。
 - 关机协调方发送停止请求时启动应用级固定 Camera 停止截止；确认与截止按协调方实际处理顺序裁决，截止先处理属于关机内部失败边界。
+
+断流事件按 `CaptureId` 关联。App Controller 收到事件后撤销仍指向该会话的正式绑定和预览，保留中断原因并更新投影。已回收会话的迟到事件直接丢弃。事件到达前，失效会话已不可取图或复用；确认映射时以采集会话的实际有效性为准。断流事件不代替释放设备的 `CameraStopped` 确认。
 
 Camera Actor 的采集结果和 Latest Frame Store 更新属于组件内部数据流，不是应用命令或检查消息。GUI 和 App Controller 均不向 Camera Actor 请求单帧。

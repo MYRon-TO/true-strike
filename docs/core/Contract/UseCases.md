@@ -31,7 +31,7 @@ ApplicationLifecycle 为 `Running` 时，App Controller 开始和结束前台命
 **整批确认。** GUI 可先显式停止多余临时预览。编辑和生产均按以下顺序处理：
 
 1. 通过上述守卫后，编辑核对草稿版本，生产重读方案并构建 Plan，再校验完整目标映射 `assignments`。每个当前通道恰一项 `ChannelAssignment { channel_id, device_id: Option<String> }`，不得多出通道；仅编辑可用 `None` 显式离线。指定的设备 ID 须非空、互不重复，且属于本次枚举或仍有效的正式设备。未知设备等映射错误返回带通道和原因的 `BindingInvalid`，不打开设备。
-2. 复用仍有效的目标采集会话，按通道顺序只打开缺少的设备。同一设备至多一个活动会话，每次打开用唯一 `CaptureId` 隔离最新帧。打开失败或提交前目标采集中断返回 `CameraUnavailable(channel_id, reason)`，不自动替换设备、分辨率或采集模式。
+2. 只复用采集身份匹配且仍在 `Capturing` 的目标会话，按通道顺序补开缺少的设备。每次打开用唯一 `CaptureId` 隔离最新帧。提交时复核每个目标会话的实际有效性。打开失败或提交前目标采集中断返回 `CameraUnavailable(channel_id, reason)`，不自动替换设备、分辨率或采集模式。
 3. 全部就绪后原子提交正式映射及目标模式状态，结束配对，等待回收多余会话并发布快照后响应。不等待首帧；`ChannelId` 指向目标会话，可立即读取其已有最新帧，不沿用原设备残帧。只有正式映射可用于提取和检查，切换不影响已固定输入。
 4. 确认失败不提交部分映射，只回收本次新增资源，保留原模式、配对、暂存及仍有效的旧绑定和预览，可修正后重试。
 
@@ -41,7 +41,7 @@ App Controller 在无配对的 Home 接收 `EnterEditMode(config_path)`，读取
 
 编辑配对沿用原会话和草稿。GUI 可暂存换机、互换和解除，用 `ApplyEditBindings(pairing_id, expected_draft_version, assignments)` 整批确认。版本不符返回 `DraftVersionConflict(expected, actual)`。成功返回 `EditBindingsApplied(bindings)`，按草稿顺序只列生效的 `CameraBinding`，不改变草稿及版本。完整测试须有全部所需通道的正式绑定。
 
-增删通道是独立草稿操作。删除提交时立即移除该通道的正式绑定和 GUI 暂存分配，停止关联采集并清除其最新帧。取消配对不恢复已删通道或已中断的绑定。重建同一 `ChannelId` 仍须重新选择设备。
+增删通道是独立的[草稿操作](#5-修改配置草稿)。取消配对不恢复已删通道或已中断的绑定。重建同一 `ChannelId` 仍须重新选择设备。
 
 颜色目标和轮廓模板提取只固定目标通道的最新帧。已有阶段按 `StageId` 确定所属通道，新阶段显式指定 `ChannelId`。候选归属包括目标通道，确认时沿用原有会话、草稿版本及候选身份校验，不能把另一通道的候选应用到当前阶段。
 
@@ -107,15 +107,15 @@ StageConfig
   2. 比较 `expected_draft_version` 与当前 `draft_version`；不一致时停止并返回 `DraftVersionConflict(expected, actual)`；
   3. 基于当前草稿形成只包含该 mutation 的候选值；对于 `SetStageDisplayName { stage_id, display_name }`，必须先按 `stage_id` 定位目标，目标不存在时立即返回 `stage.not_found`，即使名称本身无效也不得提前校验名称；
   4. 按 mutation 类型执行字段级校验；目标名称只在成功定位后按阶段展示名称规则校验，并使用 `StageLocation::DisplayName`；该位置由 GUI 映射到独立的 `StageErrorArea::DisplayName`，仅在名称控件附近展示；
-  5. 校验成功后，将候选 Draft Config 和递增后的 `draft_version` 原子地提交；
-  6. 根据同一提交后的完整草稿和版本生成并提交新的编辑屏幕快照；
+  5. 校验成功后，原子提交候选 Draft Config 和递增后的 `draft_version`。`RemoveChannel` 在同一边界移除该通道的正式绑定，使关联采集的预览和最新帧位置失效，并请求停止该采集；
+  6. 按提交后的草稿和映射更新快照。若本次删除需要停止采集，等待 `CameraStopped` 确认设备已释放；
   7. 发布 `Idle`，返回 `DraftModified(draft_version)`。GUI 同时观察到成功响应和版本不低于响应版本的快照后标记未保存。
 - **成功结果**：内存草稿和新编辑屏幕快照均包含新字段值及相同的新 `draft_version`。`SetStageDisplayName` 只替换目标阶段的 `display_name`，并与仅递增一次的 `draft_version` 在单一提交边界提交；StageId、全部引用、阶段顺序、OperatorId、参数、启用状态和 DecisionRule 均保持不变。
 - **失败结果**：AppState 不是 EditMode 时返回 `InvalidMode`；版本不一致时返回 `DraftVersionConflict(expected, actual)`；否则返回字段级 `ConfigInvalid`。上述 `DraftVersionConflict`、`ConfigInvalid` 和模式错误均不得由 GUI 自动重试；只有用户修正输入或重新发起操作后才能产生新请求。失败时原草稿和 `draft_version` 保持不变，不发布包含失败修改的草稿快照或任何部分草稿快照；GUI 失败后从当前权威快照重建本地表单，清除名称错误、引用选择和表达式本地状态。
 - **状态转换**：成功时保持 EditMode，原子更新其 Draft Config 和 `draft_version`；失败时保持命令处理前的 AppState。
-- **完成边界**：修改后的 Draft Config、`draft_version`、对应编辑屏幕快照和 `Idle` 已经依次提交，`DraftModified(draft_version)` 随后完成。
+- **完成边界**：新草稿、版本及快照已提交，关联采集回收已完成，随后发布 `Idle` 并返回 `DraftModified(draft_version)`。
 - **异步后续**：GUI 对快照与响应的观察顺序不确定；可靠成功响应可以先于或后于对应 `draft_version` 的快照被观察，最新值通道可以跳过中间快照，观察到更高版本也表示目标提交已被观察。GUI 持有旧快照可延长其中 `display_name` 值的物理存活期，但不得延长旧草稿版本的逻辑有效期或据此绕过版本协议。
-- **资源变化**：不修改配置文件，不创建或修改生产方案，也不清除现有展示对象；新快照持有完整草稿和版本的不可变值投影。
+- **资源变化**：删除通道时释放其绑定会话及最新帧位置，GUI 在观察到删除后清除该通道的暂存分配。新快照持有完整草稿和版本的不可变值投影。配置文件、生产方案和既有检查展示对象保持不变。
 - **并发关系**：App Controller 串行处理修改、校验、保存和测试命令。单次修改不可中断。GUI 同时最多有一个 `EditDraft` 在途。成功后，GUI 收到可靠响应和版本不低于响应版本的快照后才恢复编辑。失败后，GUI 收到响应即可继续使用当前快照。
 
 字段级校验允许草稿暂时存在跨阶段引用错误，不替代完整配置校验；每种 mutation 的输入、校验范围、稳定错误码和原子边界由配置、方案与算子规约定义。
