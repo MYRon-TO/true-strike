@@ -4174,7 +4174,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-adapters"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "image",
  "libc",
@@ -4186,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-application"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "arc-swap",
  "tempfile",
@@ -4198,7 +4198,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-bin"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "tempfile",
  "tokio",
@@ -4212,14 +4212,14 @@ dependencies = [
 
 [[package]]
 name = "true-strike-domain"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "true-strike-gui"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "iced",
  "rfd",
@@ -4232,7 +4232,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-inspection"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "crc32fast",
@@ -4247,7 +4247,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-tools"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "iced",
  "nokhwa",
@@ -4265,7 +4265,7 @@ dependencies = [
 
 [[package]]
 name = "true-strike-vision"
-version = "0.3.0"
+version = "0.3.1"
 dependencies = [
  "base64",
  "crc32fast",
