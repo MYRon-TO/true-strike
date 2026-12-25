@@ -70,7 +70,22 @@ async fn viewing_a_test_follows_only_its_channel_and_never_retargets_the_editor(
         let _ = update(shell, Message::Refresh);
         (inspection, frame_id)
     };
+    use result_views::{Action as FeedbackAction, Category};
+    let _ = update(
+        &mut shell,
+        Message::Feedback(FeedbackAction::Select(Category::Reference)),
+    );
+    let _ = result_views::feedback_view(&shell, workspace::screen(&shell).unwrap());
     let (first, _) = replace(&mut shell, other.clone());
+    assert_eq!(shell.feedback.category, Category::Reference);
+    assert!(shell.feedback.unread(Category::Test));
+    assert!(shell.feedback.unread(Category::Issues));
+    let _ = update(
+        &mut shell,
+        Message::Feedback(FeedbackAction::Select(Category::Test)),
+    );
+    let _ = result_views::feedback_view(&shell, workspace::screen(&shell).unwrap());
+    assert!(!shell.feedback.unread(Category::Test));
     assert_eq!(shell.workspace.source, Source::Live);
     assert_eq!(
         shell.workspace.layout.visibility(Observation),

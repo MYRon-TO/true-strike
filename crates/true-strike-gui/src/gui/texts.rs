@@ -400,7 +400,7 @@ fn config_invalid_text(location: &ConfigLocation, code: &str) -> String {
     )
 }
 
-fn config_location_text(location: &ConfigLocation) -> String {
+pub(super) fn config_location_text(location: &ConfigLocation) -> String {
     use edit::{DecisionErrorArea, ErrorTarget, StageErrorArea};
     match edit::error_target(location) {
         ErrorTarget::Root => "配置整体".into(),

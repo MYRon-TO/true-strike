@@ -47,6 +47,13 @@ pub(super) async fn cleanup(shell: Shell) {
 #[tokio::test]
 async fn test_rejection_focuses_only_the_current_request_error() {
     let (mut shell, _sender) = fixture();
+    let _ = update(&mut shell, Message::Channel(Action::Select(other())));
+    let _ = update(
+        &mut shell,
+        Message::Feedback(result_views::Action::Select(
+            result_views::Category::Reference,
+        )),
+    );
     let location = ConfigLocation::Stage {
         channel_index: 0,
         index: 0,
@@ -79,6 +86,10 @@ async fn test_rejection_focuses_only_the_current_request_error() {
             assert!(!shell.edit_error.as_ref().unwrap().message.contains("stale"));
         }
         let _ = update(&mut shell, reject(key, code));
+        assert_eq!(shell.edit_channel, Some(other()));
+        assert_eq!(shell.feedback.category, result_views::Category::Reference);
+        assert!(shell.feedback.unread(result_views::Category::Issues));
+        assert!(shell.feedback.unread(result_views::Category::Test));
         let error = shell.edit_error.as_ref().unwrap();
         assert_eq!(error.target, edit::error_target(&location));
         assert!(error.message.contains(code));
@@ -94,6 +105,18 @@ async fn test_rejection_focuses_only_the_current_request_error() {
         assert_eq!(shell.notice, notice);
         previous = Some(key);
     }
+    let _ = update(
+        &mut shell,
+        Message::Feedback(result_views::Action::Select(result_views::Category::Issues)),
+    );
+    assert!(!shell.feedback.unread(result_views::Category::Issues));
+    assert!(shell.feedback.unread(result_views::Category::Test));
+    let _ = result_views::feedback_view(&shell, workspace::screen(&shell).unwrap());
+    let _ = update(
+        &mut shell,
+        Message::Validated(ValidateDraftResponse::DraftValid),
+    );
+    assert!(shell.edit_error.is_none());
     cleanup(shell).await;
 }
 

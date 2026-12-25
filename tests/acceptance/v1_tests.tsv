@@ -134,3 +134,9 @@ true-strike-gui/lib	gui::update_tests::observation_tests::viewing_a_test_follows
 true-strike-gui/lib	gui::update_tests::observation_tests::live_drag_uses_the_new_form_and_switching_source_cancels_a_late_release	V3-1-WU09
 true-strike-gui/lib	gui::tests::previews::live_status_distinguishes_unpaired_waiting_and_capture_interruption	V3-1-WU09
 true-strike-gui/lib	gui::preview_geometry::tests::dragging_keeps_the_press_transform_across_panel_reflow	V3-1-WU09
+true-strike-gui/lib	gui::tests::results::feedback_keeps_the_reading_category_during_new_requests	V3-1-WU10
+true-strike-gui/lib	gui::result_views::tests::only_owned_results_with_matching_content_get_a_current_banner	V3-1-WU10
+true-strike-gui/lib	gui::result_views::tests::duplicate_pinned_channel_names_are_disambiguated_locally	V3-1-WU10
+true-strike-gui/lib	gui::result_views::stages::tests::shape_fields_are_unique_ordered_and_keep_declared_units	V3-1-WU10
+true-strike-gui/lib	gui::result_views::stages::tests::partial_hsv_keeps_zero_and_never_borrows_another_stage	V3-1-WU10
+true-strike-gui/lib	gui::update_tests::shape_edit::shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_edits	V3-1-WU10

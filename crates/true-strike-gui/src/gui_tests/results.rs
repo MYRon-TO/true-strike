@@ -304,20 +304,22 @@ fn missing_presentation_stage_identity_is_an_internal_contract_break() {
 }
 
 #[test]
-fn result_flash_is_visible_for_three_seconds_and_same_result_does_not_restart_it() {
-    let presentation = single(completed(ScopeResult::Workpiece(InspectionDecision::Pass)));
-    let started = Instant::now();
-    let mut flash = result_views::ResultFlash::default();
-    flash.observe(Some(&presentation), started);
-    assert_eq!(flash.tone(), Some(ResultTone::Pass));
-    flash.expire(started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1));
-    assert_eq!(flash.tone(), Some(ResultTone::Pass));
-    flash.observe(
-        Some(&presentation),
-        started + result_views::RESULT_FLASH_DURATION - Duration::from_millis(1),
+fn feedback_keeps_the_reading_category_during_new_requests() {
+    use result_views::{Action, Category};
+    let mut shell = Shell::default();
+    assert_eq!(shell.feedback.category, Category::Test);
+    let _ = update(
+        &mut shell,
+        Message::Feedback(Action::Select(Category::Reference)),
     );
-    flash.expire(started + result_views::RESULT_FLASH_DURATION);
-    assert_eq!(flash.tone(), None);
+    let key = shell.begin_inspection(
+        ModeSessionIdGenerator::new().next(),
+        InspectionScope::Workpiece,
+    );
+    assert!(shell.inspection_reply(key, Err("busy".into())));
+    assert_eq!(shell.feedback.category, Category::Reference);
+    assert!(shell.inspection_request.as_ref().unwrap().abnormal(None));
+    assert_eq!(ResultTone::Local.label(), "单路完成");
 }
 
 #[test]
@@ -350,6 +352,20 @@ fn inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot(
     let current = shell.inspection_request.as_ref().unwrap();
     assert!(current.summary(None).contains("已受理"));
     assert!(current.summary(Some(&accepted)).contains("已超时"));
+    let cancelling = InspectionStatus::Cancelling {
+        metadata: active.clone(),
+        reason: crate::inspection::message::CancellationReason::ReturnHome,
+    };
+    assert!(
+        current
+            .summary_with_activity(None, &cancelling)
+            .contains("取消中")
+    );
+    assert!(
+        current
+            .summary_with_activity(Some(&accepted), &cancelling)
+            .contains("已超时")
+    );
     assert!(!current.owns_result(Some(&accepted), &active));
 
     let completed_key = shell.begin_inspection(session, InspectionScope::Workpiece);
@@ -376,6 +392,10 @@ fn inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot(
     );
     let rejected = shell.inspection_request.as_ref().unwrap();
     let summary = rejected.summary(Some(&accepted));
+    assert_eq!(
+        rejected.summary_with_activity(Some(&accepted), &cancelling),
+        summary
+    );
     assert!(summary.contains("申请未受理") && !summary.contains('#'));
     assert!(!rejected.owns_result(Some(&accepted), &active));
     shell.reconcile_request(&Screen::Home);

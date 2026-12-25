@@ -51,6 +51,7 @@ fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation, mess
             let _ = update(shell, Message::SelectStage(id));
         }
     }
+    shell.feedback.validation_problem(location);
     shell.edit_error = Some(EditError {
         target: edit::error_target(location),
         message,
@@ -128,6 +129,8 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.notice = Some(message.clone());
             if let ValidateDraftResponse::ConfigInvalid { location, .. } = &response {
                 focus_error(shell, location, message);
+            } else if matches!(response, ValidateDraftResponse::DraftValid) {
+                shell.edit_error = None;
             }
             Task::none()
         }
@@ -171,10 +174,23 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             if !shell.inspection_reply(key, result.clone()) {
                 return Task::none();
             }
+            if matches!(
+                response,
+                StartTestInspectionResponse::NoFrame(_)
+                    | StartTestInspectionResponse::CameraUnavailable(_)
+            ) && let Err(reason) = &result
+            {
+                shell.feedback.acquisition_problem(reason.clone());
+            }
             if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response
                 && let Err(message) = result
             {
-                focus_error(shell, location, message);
+                // A late test reply must not move the editor to the failing object.
+                shell.feedback.validation_problem(location);
+                shell.edit_error = Some(EditError {
+                    target: edit::error_target(location),
+                    message,
+                });
             }
             Task::none()
         }

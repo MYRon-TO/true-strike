@@ -115,7 +115,7 @@ pub(in crate::gui) fn view<'a>(
     let dispatcher = state
         .layout
         .dispatcher(|p| {
-            (p == Panel::Feedback && shell.edit_error.is_some())
+            (p == Panel::Feedback && result_views::attention(shell, screen))
                 || (p == Panel::Stages
                     && (state.candidate_expired || state.extraction_note.is_some()))
                 || units.iter().any(|u| match p {

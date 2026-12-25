@@ -23,11 +23,13 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::EditInsertField(..) | Message::EditShapeField(..) | Message::RoiReleased(_)
     ) && !operator_editor::editor_locked(shell);
     let task = dispatch(shell, message);
-    if check {
+    let task = if check {
         Task::batch([task, candidate::check_source(shell)])
     } else {
         task
-    }
+    };
+    result_views::observe(shell);
+    task
 }
 
 fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -48,6 +50,10 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         return workspace::handle(shell, action);
     }
     if workspace::guard(shell, &message) {
+        return Task::none();
+    }
+    if let Message::Feedback(action) = message {
+        shell.feedback.handle(action);
         return Task::none();
     }
     if let Message::Layout(action) = message {
@@ -105,6 +111,7 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         Message::EditReply(..)
         | Message::AuthoringReply(..)
         | Message::Workspace(_)
+        | Message::Feedback(_)
         | Message::Layout(_)
         | Message::RoiPressed(..)
         | Message::RoiMoved(_)

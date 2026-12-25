@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::{column, row, scrollable};
+use iced::widget::{column, row};
 
 /// Space between the selected node subtree and its outline.
 const SELECTION_OUTLINE_PADDING: f32 = 4.0;
@@ -19,12 +19,7 @@ pub(super) fn body<'a>(
         .selected()
         .and_then(|id| form.stages.iter().position(|s| &s.stage_id == id));
     match panel {
-        layout::Panel::Feedback => scrollable(column![
-            style::error(shell.edit_error.as_ref().map_or("", |e| e.message.as_str())),
-            result_views::presentation_view(shell)
-        ])
-        .height(Length::Fill)
-        .into(),
+        layout::Panel::Feedback => result_views::feedback_view(shell, screen),
         layout::Panel::Channels => channels::view(shell, screen, locked),
         layout::Panel::Observation => observation::preview_panel(shell, screen),
         layout::Panel::Stages => {

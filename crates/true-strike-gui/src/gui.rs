@@ -78,7 +78,7 @@ use iced::{
     window,
 };
 use leave::LeaveState;
-use result_views::ResultFlash;
+use result_views::Feedback;
 use roi::RoiSelection;
 use shape_authoring::ShapeAuthoringState;
 use stage_selection::StageSelection;
@@ -161,7 +161,7 @@ struct Shell {
     request_sequence: u64,
     stage_selection: StageSelection,
     roi_selection: RoiSelection,
-    result_flash: ResultFlash,
+    feedback: Feedback,
     unsaved_changes: bool,
     edit_session_id: Option<crate::domain::id::ModeSessionId>,
     leave_state: Option<LeaveState>,
@@ -275,7 +275,7 @@ impl Shell {
             request_sequence: 0,
             stage_selection: StageSelection::default(),
             roi_selection: RoiSelection::default(),
-            result_flash: ResultFlash::default(),
+            feedback: Feedback::default(),
             unsaved_changes: false,
             edit_session_id: None,
             leave_state: None,
@@ -300,7 +300,7 @@ impl Shell {
         self.presentation = None;
         self.workspace.test_image = None;
         self.workspace.source = observation::Source::Live;
-        self.result_flash.clear();
+        self.feedback = Feedback::default();
         self.roi_selection.cancel();
     }
 
@@ -348,6 +348,7 @@ enum Message {
     ChannelsListed(u64, ListSchemeChannelsResponse),
     SelectProductionStage(ChannelId, StageId),
     SelectResult(InspectionId, ChannelId),
+    Feedback(result_views::Action),
     EnumerateCameras,
     CamerasEnumerated(u64, BeginPairingResponse),
     PairingCancelled(PairingId, Box<Message>, CancelPairingResponse),
@@ -457,6 +458,7 @@ impl fmt::Debug for Message {
             Self::ChannelsListed(..) => "ChannelsListed",
             Self::SelectProductionStage(..) => "SelectProductionStage",
             Self::SelectResult(..) => "SelectResult",
+            Self::Feedback(_) => "Feedback",
             Self::EnumerateCameras => "EnumerateCameras",
             Self::CamerasEnumerated(..) => "CamerasEnumerated",
             Self::PairingCancelled(..) => "PairingCancelled",

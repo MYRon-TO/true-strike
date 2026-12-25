@@ -5,7 +5,6 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     if shell.shutdown != GuiShutdownState::Running {
         return Task::none();
     }
-    shell.result_flash.expire(std::time::Instant::now());
     let mut revoked = None;
     let Some(runtime) = shell.started.as_mut() else {
         return Task::none();
@@ -87,6 +86,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         match &runtime.snapshot.screen {
             Screen::Edit(screen) => {
                 if shell.edit_session_id != Some(screen.mode_session_id) {
+                    shell.feedback = Feedback::default();
                     shell.color_extraction = ColorExtractionState::Idle;
                     shell.shape_authoring.clear();
                     shell.new_stage_editor = None;
@@ -133,12 +133,6 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 edit.presentation.as_deref(),
             );
         }
-        if presentation.is_none() {
-            shell.result_flash.clear();
-        }
-        shell
-            .result_flash
-            .observe(presentation, std::time::Instant::now());
         if let Screen::Edit(screen) = &runtime.snapshot.screen {
             if let Some(observation) = shell.modify_observation.as_mut() {
                 observation.observe_snapshot(screen.draft.draft_version);

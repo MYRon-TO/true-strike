@@ -41,6 +41,7 @@ impl Shell {
             scope,
             reply: Reply::Waiting,
         });
+        self.feedback.request_changed();
         key
     }
 
@@ -83,11 +84,21 @@ impl Shell {
             Err(reason) => Reply::Rejected(format!("申请未受理：{reason}")),
         };
         self.command_in_flight = false;
+        self.feedback.request_changed();
         true
     }
 }
 
 impl Request {
+    pub(super) fn timed_out(&self, latest: Option<&AcceptedInspectionView>) -> bool {
+        self.status(latest) == Some(Status::TimedOut)
+    }
+
+    pub(super) fn abnormal(&self, latest: Option<&AcceptedInspectionView>) -> bool {
+        matches!(self.reply, Reply::Rejected(_))
+            || matches!(self.status(latest), Some(Status::TimedOut | Status::Failed))
+    }
+
     fn status(&self, latest: Option<&AcceptedInspectionView>) -> Option<Status> {
         let Reply::Accepted(id) = self.reply else {
             return None;
@@ -112,6 +123,14 @@ impl Request {
     }
 
     pub(super) fn summary(&self, latest: Option<&AcceptedInspectionView>) -> String {
+        self.summary_with_activity(latest, &InspectionStatus::Idle)
+    }
+
+    pub(super) fn summary_with_activity(
+        &self,
+        latest: Option<&AcceptedInspectionView>,
+        activity: &InspectionStatus,
+    ) -> String {
         let scope = match &self.scope {
             InspectionScope::Channel(id) => format!("单路 {}", id.as_str()),
             InspectionScope::Workpiece => "整件".into(),
@@ -121,10 +140,17 @@ impl Request {
             Reply::Rejected(reason) => reason.clone(),
             Reply::Accepted(id) => {
                 let status = match self.status(latest) {
-                    None | Some(Status::Accepted) => "已受理",
+                    None | Some(Status::Accepted)
+                        if matches!(activity, InspectionStatus::Cancelling { metadata, .. }
+                        if metadata.mode_session_id() == self.key.session && metadata.inspection_id() == *id) =>
+                    {
+                        "取消中，无本次结果"
+                    }
+                    None => "已受理",
+                    Some(Status::Accepted) => "已受理，执行中",
                     Some(Status::TimedOut) => "已超时，无本次结果",
                     Some(Status::Completed) => "已完成",
-                    Some(Status::Failed) => "执行失败，无结论",
+                    Some(Status::Failed) => "执行失败，无整件结论",
                 };
                 format!("#{} · {status}", id.get())
             }

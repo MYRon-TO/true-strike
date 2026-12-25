@@ -48,6 +48,19 @@ async fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_
         &shell.shape_authoring.candidate().unwrap().source_frame,
         &fixed
     ));
+    use result_views::{Action, Category};
+    assert_eq!(shell.feedback.category, Category::Test);
+    assert!(shell.feedback.unread(Category::Extraction));
+    let _ = update(
+        &mut shell,
+        Message::Feedback(Action::Select(Category::Extraction)),
+    );
+    let _ = update(
+        &mut shell,
+        Message::Feedback(Action::Details(Category::Extraction)),
+    );
+    let _ = result_views::feedback_view(&shell, workspace::screen(&shell).unwrap());
+    assert!(!shell.feedback.unread(Category::Extraction));
     shell.command_in_flight = true;
     let old = shell.shape_form.maximum_rotation_deg.clone();
     let _ = update(
