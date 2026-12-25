@@ -127,6 +127,16 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         let presentation = frames::presentation(&runtime.snapshot.screen);
         frames::PinnedImage::reconcile(&mut shell.presentation, presentation);
+        if let Screen::Production(screen) = &runtime.snapshot.screen
+            && shell.presentation.is_none()
+            && let Some(p) = presentation
+            && let Some(source) = &screen.presentation_source
+        {
+            shell.presentation = source
+                .channels
+                .iter()
+                .find_map(|channel| frames::PinnedImage::new(p, &channel.channel_id));
+        }
         if let Screen::Edit(edit) = &runtime.snapshot.screen {
             frames::PinnedImage::follow_channel(
                 &mut shell.workspace.test_image,

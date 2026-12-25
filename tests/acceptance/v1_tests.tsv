@@ -157,3 +157,4 @@ true-strike-gui/lib	gui::update_tests::decision::same_named_stages_keep_identity
 true-strike-gui/lib	gui::update_tests::decision::unique_reference_defaults_are_submittable_and_round_trip	V3-1-WU11
 true-strike-gui/lib	gui::layout::tests::resizing_across_minimum_preserves_panel_scroll_and_bounds_fill	V3-1-WU07
 true-strike-gui/lib	gui::update_tests::edit_channels::toast_and_switch_confirmation_preserve_details_input_focus	V3-1-WU07
+true-strike-gui/lib	gui::tests::results::production_follows_the_selected_channel_across_workpieces_and_widths	V3-1-WU13

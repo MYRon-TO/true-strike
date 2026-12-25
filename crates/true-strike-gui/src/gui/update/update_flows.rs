@@ -205,7 +205,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             else {
                 return Task::none();
             };
-            if shell.command_in_flight || shell.modify_observation.is_some() {
+            if !shell.can_start_production() {
                 return Task::none();
             }
             let key =

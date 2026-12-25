@@ -408,3 +408,141 @@ fn inspection_feedback_requires_the_latest_reply_and_matching_terminal_snapshot(
     );
     assert!(shell.inspection_request.is_none());
 }
+
+#[tokio::test]
+async fn production_follows_the_selected_channel_across_workpieces_and_widths() {
+    use crate::app_controller::snapshot::{
+        AcceptedInspectionStatus, AcceptedInspectionView, InspectionSource,
+        ProductionChannelPreview, ProductionScreenSnapshot,
+    };
+    use iced::advanced::widget::{Tree, tree};
+
+    let session = ModeSessionIdGenerator::new().next();
+    let inspections = InspectionIdGenerator::new();
+    let frames = FrameIdGenerator::new();
+    let source = InspectionSource {
+        channels: ["right", "left"]
+            .map(|name| ChannelSummary {
+                channel_id: id(name),
+                display_name: "同名通道".into(),
+            })
+            .into(),
+        draft_content_id: None,
+    };
+    let mut port = crate::application::runtime::fake_application_port();
+    let mut snapshot = port.snapshots.borrow().clone();
+    snapshot.lifecycle = ApplicationLifecycle::Running;
+    snapshot.inspection_status = InspectionStatus::Idle;
+    snapshot.screen = Screen::Production(ProductionScreenSnapshot {
+        mode_session_id: session,
+        config_path: "production.json".into(),
+        scheme_id: SchemeId::new("scheme").unwrap(),
+        scheme_revision: 1,
+        scheme_name: "生产".into(),
+        channels: source
+            .channels
+            .iter()
+            .map(|c| ProductionChannelPreview {
+                channel_id: c.channel_id.clone(),
+                display_name: c.display_name.clone(),
+                stages: vec![],
+            })
+            .collect(),
+        latest_accepted: None,
+        presentation_source: None,
+        presentation: None,
+    });
+    let (sender, receiver) = watch::channel(snapshot);
+    port.snapshots = receiver;
+    let mut shell = Shell::default();
+    let _ = update(
+        &mut shell,
+        Message::Started(Arc::new(Mutex::new(Some(port)))),
+    );
+    let mut previous = None;
+    for decision in [InspectionDecision::Pass, InspectionDecision::Fail] {
+        let inputs = FrameSet::new([
+            (id("left"), frame(&frames, 1)),
+            (id("right"), frame(&frames, 2)),
+        ])
+        .unwrap();
+        let inspection = inspections.next();
+        let metadata = InspectionMetadata::new(
+            inspection,
+            session,
+            InspectionKind::Production,
+            InspectionScope::Workpiece,
+            inputs.frame_ids(),
+            SchemeId::new("scheme").unwrap(),
+            1,
+            UtcTimestamp::new(1, 0).unwrap(),
+        );
+        assert_eq!(update(&mut shell, Message::StartInspection).units(), 1);
+        let key = shell.inspection_request.as_ref().unwrap().key;
+        assert!(shell.inspection_reply(key, Ok(&metadata)));
+        assert_eq!(update(&mut shell, Message::StartInspection).units(), 0);
+        let left = inputs.get(&id("left")).unwrap().frame_id();
+        sender.send_modify(|s| {
+            let Screen::Production(screen) = &mut s.screen else {
+                unreachable!()
+            };
+            screen.latest_accepted = Some(AcceptedInspectionView {
+                metadata: metadata.clone(),
+                source: source.clone(),
+                status: AcceptedInspectionStatus::Completed,
+            });
+            screen.presentation_source = Some(source.clone());
+            screen.presentation = Some(Arc::new(InspectionPresentation::new(
+                metadata,
+                inputs,
+                vec![],
+                InspectionPresentationOutcome::Completed(InspectionCoreOutput {
+                    scope_result: ScopeResult::Workpiece(decision),
+                    channels: vec![output("left"), output("right")],
+                }),
+            )));
+        });
+        let _ = update(&mut shell, Message::Refresh);
+        if let Some(stale) = previous {
+            let _ = update(&mut shell, Message::SelectResult(stale, id("right")));
+        } else {
+            assert_eq!(shell.presentation.as_ref().unwrap().channel, id("right"));
+            let _ = update(&mut shell, Message::SelectResult(inspection, id("left")));
+        }
+        previous = Some(inspection);
+        let image = shell.presentation.as_ref().unwrap();
+        assert_eq!(
+            (image.inspection, &image.channel, image.frame_id),
+            (inspection, &id("left"), left)
+        );
+    }
+    let Screen::Production(screen) = &shell.started.as_ref().unwrap().snapshot.screen else {
+        unreachable!()
+    };
+    let content = |width| views::production_content(&shell, screen, width);
+    let mut tree = Tree::new(content(1280.));
+    // Mark the two private iced scroll states, then diff without a renderer.
+    let probe: Element<'_, Message> = iced::widget::scrollable(iced::widget::Space::new()).into();
+    let tag = Tree::new(probe).tag;
+    fn mark(tree: &mut Tree, tag: tree::Tag, count: &mut usize, initial: bool) {
+        if tree.tag == tag {
+            *count += 1;
+            if initial {
+                tree.state = tree::State::new(*count);
+            } else {
+                assert_eq!(tree.state.downcast_ref::<usize>(), count);
+            }
+        }
+        for child in &mut tree.children {
+            mark(child, tag, count, initial);
+        }
+    }
+    mark(&mut tree, tag, &mut 0, true);
+    for width in [620., 1280.] {
+        tree.diff(content(width));
+        let mut count = 0;
+        mark(&mut tree, tag, &mut count, false);
+        assert_eq!(count, 2);
+    }
+    shell.started.unwrap()._runtime.cleanup_for_test().await;
+}

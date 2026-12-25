@@ -46,7 +46,10 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         Screen::Production(screen) => production_view(shell, screen),
     };
 
-    let base: Element<'_, Message> = if matches!(runtime.snapshot.screen, Screen::Edit(_)) {
+    let base: Element<'_, Message> = if matches!(
+        runtime.snapshot.screen,
+        Screen::Edit(_) | Screen::Production(_)
+    ) {
         body
     } else {
         container(
@@ -146,13 +149,19 @@ fn production_view<'a>(
     iced::widget::Responsive::new(move |size| production_content(shell, screen, size.width)).into()
 }
 
-fn production_content<'a>(
+pub(super) fn production_content<'a>(
     shell: &'a Shell,
     screen: &'a crate::app_controller::snapshot::ProductionScreenSnapshot,
     available_width: f32,
 ) -> Element<'a, Message> {
-    let status = &shell.started.as_ref().unwrap().snapshot.camera_status;
-    let columns = if available_width >= 1080.0 { 2 } else { 1 };
+    let snapshot = &shell.started.as_ref().unwrap().snapshot;
+    let wide = available_width >= 860.;
+    let columns = if available_width >= 1080. || (!wide && available_width >= 680.) {
+        2
+    } else {
+        1
+    };
+    let mut interrupted = false;
     let mut grid = column![].spacing(8);
     for channels in screen.channels.chunks(columns) {
         let mut tiles = row![].spacing(8);
@@ -171,25 +180,41 @@ fn production_content<'a>(
                     active,
                 ));
             }
-            let title = format!(
-                "{} ({}) · {}",
-                channel.display_name,
-                id.as_str(),
-                camera_status_text(status.get(id).map(|s| s.actor))
-            );
+            let camera = snapshot.camera_status.get(id);
+            let image = frames::live_image(&shell.previews, id, camera).cloned();
+            let state = match camera.map(|s| s.actor) {
+                Some(CameraActorProjection::Capturing) if image.is_none() => {
+                    style::muted("等待画面")
+                }
+                Some(CameraActorProjection::Capturing) => style::muted("实时"),
+                other => {
+                    interrupted = true;
+                    style::warning(camera_status_text(other))
+                }
+            };
+            let title = format!("{} ({})", channel.display_name, id.as_str());
             tiles = tiles.push(
-                style::panel(
-                    title,
+                style::plain_panel(
                     column![
+                        row![style::section_title(title), state]
+                            .align_y(iced::Alignment::Center)
+                            .spacing(8)
+                            .wrap(),
                         container(roi::preview(
-                            shell.previews.get(id).and_then(|p| p.image.clone()),
+                            image,
                             roi::authoritative_production_roi(channel, selected),
                             None,
                             false,
                             None
                         ))
                         .width(Length::Fill)
-                        .height(if screen.channels.len() == 1 { 420 } else { 240 }),
+                        .height(if !wide {
+                            160
+                        } else if screen.channels.len() == 1 {
+                            420
+                        } else {
+                            240
+                        }),
                         stages.wrap()
                     ]
                     .spacing(4),
@@ -199,79 +224,82 @@ fn production_content<'a>(
         }
         grid = grid.push(tiles.width(Length::Fill));
     }
-    let preview = scrollable(grid).height(Length::Fill);
-    let result = style::panel(
-        "检查状态与结果",
-        column![
-            style::muted(format!(
-                "当前状态：{}",
-                inspection_status_text(&shell.started.as_ref().unwrap().snapshot.inspection_status)
-            )),
-            scrollable(result_views::presentation_view(shell))
-                .width(Length::Fill)
-                .height(Length::Fill),
+    let preview = scrollable(grid).width(Length::Fill).height(Length::Fill);
+    let (current, review) = result_views::production(shell, screen);
+    let review = style::plain_panel(review)
+        .height(Length::Fill)
+        .width(if wide {
+            Length::FillPortion(2)
+        } else {
+            Length::Fill
+        });
+    // Row and Column share iced's stateless tree tag. Keep both scrollables at
+    // the same child indices across the breakpoint, including during alerts.
+    let panels: Element<'_, Message> = if wide {
+        row![preview.width(Length::FillPortion(3)), review]
+            .spacing(12)
+            .into()
+    } else {
+        column![preview, review].spacing(12).into()
+    };
+    let controls = column![
+        style::section_title(format!(
+            "生产 · {} · 修订 {}",
+            screen.scheme_name, screen.scheme_revision
+        )),
+        row![
+            style::primary_action(
+                "整件检查（空格）",
+                shell
+                    .can_start_production()
+                    .then_some(Message::StartInspection)
+            ),
+            style::action(
+                "返回主页",
+                (!shell.command_in_flight).then_some(Message::ReturnHome)
+            ),
+            style::action("退出", Some(Message::Exit)),
         ]
         .spacing(8)
-        .width(Length::Fill),
-    )
-    .height(Length::Fill);
-
-    column![
-        style::plain_panel(
-            row![
-                column![
-                    style::page_title("生产模式"),
-                    style::muted(format!("方案：{}", screen.scheme_name)),
-                    style::muted(format!("修订号：{}", screen.scheme_revision)),
-                ]
-                .spacing(3),
-                row![
-                    style::primary_action(
-                        "生产检查（空格）",
-                        (!shell.command_in_flight).then_some(Message::StartInspection),
-                    ),
-                    style::action(
-                        "返回主页",
-                        (!shell.command_in_flight).then_some(Message::ReturnHome),
-                    ),
-                ]
-                .spacing(8),
-            ]
-            .spacing(24)
-            .wrap(),
-        ),
-        {
-            let wide = available_width >= 900.0;
-            let panels = row![
-                preview.width(if wide {
-                    Length::Fill
-                } else {
-                    Length::Fixed(480.0)
-                }),
-                result.width(360),
-            ]
-            .spacing(12)
-            .width(Length::Fill)
-            .height(Length::Fill);
-
-            let panels: Element<'a, Message> = if wide {
-                panels.into()
-            } else {
-                scrollable(panels)
-                    .direction(iced::widget::scrollable::Direction::Horizontal(
-                        iced::widget::scrollable::Scrollbar::new(),
-                    ))
-                    .width(Length::Fill)
-                    .height(Length::Fill)
-                    .into()
-            };
-            panels
-        },
+        .wrap(),
     ]
-    .spacing(12)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
+    .spacing(4);
+    let header: Element<'_, Message> = if available_width >= 740. {
+        row![
+            container(controls).width(Length::Fill),
+            container(current).width(Length::Fill)
+        ]
+        .spacing(12)
+        .into()
+    } else {
+        column![controls, current].spacing(8).into()
+    };
+    let activity = &snapshot.inspection_status;
+    let header = column![header]
+        .spacing(4)
+        .push(
+            (!matches!(
+                activity,
+                InspectionStatus::Idle | InspectionStatus::Running(_)
+            ))
+            .then(|| {
+                style::muted(format!(
+                    "暂不能开始新检查：{}",
+                    inspection_status_text(activity)
+                ))
+            }),
+        )
+        .push(interrupted.then(|| {
+            style::warning(
+                "采集中断，无法取得新工件。已固定的检查不受影响。请返回主页，重新配对全部通道。",
+            )
+        }));
+    column![style::plain_panel(header), panels]
+        .spacing(12)
+        .padding(12)
+        .width(Length::Fill)
+        .height(Length::Fill)
+        .into()
 }
 
 pub(super) fn production_stage_label(
@@ -279,7 +307,7 @@ pub(super) fn production_stage_label(
     selected: bool,
 ) -> String {
     format!(
-        "{}{} · stage_id: {} · 已启用",
+        "{}{} ({})",
         if selected { "▶ " } else { "" },
         stage.display_name,
         stage.stage_id.as_str()

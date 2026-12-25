@@ -1,7 +1,10 @@
 use super::*;
 
 mod categories;
+mod production;
 mod stages;
+
+pub(super) use production::production;
 
 use crate::app_controller::snapshot::{AcceptedInspectionStatus, DraftContentId, InspectionSource};
 use crate::application::authoring::AuthoringToken;
@@ -266,7 +269,7 @@ pub(super) fn feedback_view<'a>(
         ));
     }
     let body = match state.category {
-        Test => presentation_view(shell),
+        Test => presentation_view(shell, edit),
         Extraction => categories::extraction(shell, edit),
         Issues => categories::issues(shell, edit),
         Reference => categories::reference(shell, edit),
@@ -326,25 +329,14 @@ impl Provenance {
     }
 }
 
-pub(super) fn presentation_view(shell: &Shell) -> Element<'_, Message> {
+fn presentation_view<'a>(shell: &'a Shell, edit: &'a EditScreenSnapshot) -> Element<'a, Message> {
     let snapshot = &shell.started.as_ref().expect("mode screen").snapshot;
-    let screen = &snapshot.screen;
-    let (latest, source, draft) = match screen {
-        Screen::Edit(edit) => (
-            edit.latest_accepted.as_ref(),
-            edit.presentation_source.as_ref(),
-            Some(edit.draft.draft_content_id),
-        ),
-        Screen::Production(production) => (
-            production.latest_accepted.as_ref(),
-            production.presentation_source.as_ref(),
-            None,
-        ),
-        _ => unreachable!(),
-    };
+    let latest = edit.latest_accepted.as_ref();
+    let source = edit.presentation_source.as_ref();
+    let draft = Some(edit.draft.draft_content_id);
     let request = shell.inspection_request.as_ref();
     let mut result = column![].spacing(8);
-    let presentation = frames::presentation(screen);
+    let presentation = edit.presentation.as_deref();
     let owns_result = request
         .zip(presentation)
         .is_some_and(|(r, p)| r.owns_result(latest, p.metadata()));
@@ -395,11 +387,6 @@ pub(super) fn presentation_view(shell: &Shell) -> Element<'_, Message> {
     if let InspectionPresentationOutcome::Failed(error) = p.outcome() {
         result = result.push(style::muted(failure(p, source, error)));
     }
-    let production = matches!(screen, Screen::Production(_));
-    let image = shell
-        .presentation
-        .as_ref()
-        .filter(|i| i.inspection == inspection);
     for summary in &source.channels {
         let id = &summary.channel_id;
         let Some(frame) = p.frame_set().get(id) else {
@@ -408,33 +395,20 @@ pub(super) fn presentation_view(shell: &Shell) -> Element<'_, Message> {
         let output = channel_output(p, id);
         let name = channel_name(source, id);
         let title = format!("{name} · 固定帧 #{}", frame.frame_id().get());
-        if production {
-            let selected = image.filter(|i| &i.channel == id);
-            result = result.push(style::choice_action(
-                title,
-                Some(Message::SelectResult(inspection, id.clone())),
-                selected.is_some(),
-            ));
-            let Some(image) = selected else { continue };
-            result = result.push(
-                container(roi::inspection_preview(frame, output, image.handle.clone())).height(260),
-            );
-        } else {
-            result = result.push(
-                row![
-                    style::section_title(title),
-                    style::compact_action(
-                        "查看图像",
-                        Some(Message::Workspace(workspace::Action::ViewTest(
-                            inspection,
-                            id.clone()
-                        )))
-                    )
-                ]
-                .spacing(6)
-                .wrap(),
-            );
-        }
+        result = result.push(
+            row![
+                style::section_title(title),
+                style::compact_action(
+                    "查看图像",
+                    Some(Message::Workspace(workspace::Action::ViewTest(
+                        inspection,
+                        id.clone()
+                    )))
+                )
+            ]
+            .spacing(6)
+            .wrap(),
+        );
         if let Some(output) = output {
             result = result.push(stages::view(&shell.feedback, p, output));
         } else if tone != ResultTone::Failed {

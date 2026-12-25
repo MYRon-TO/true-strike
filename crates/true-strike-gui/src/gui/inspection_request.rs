@@ -23,6 +23,22 @@ pub(super) struct Request {
 }
 
 impl Shell {
+    pub(super) fn can_start_production(&self) -> bool {
+        let Some(runtime) = &self.started else {
+            return false;
+        };
+        let Screen::Production(screen) = &runtime.snapshot.screen else {
+            return false;
+        };
+        !self.command_in_flight && self.modify_observation.is_none()
+            && matches!(runtime.snapshot.inspection_status, InspectionStatus::Idle)
+            // The acceptance reply can arrive before the running snapshot.
+            && !self.inspection_request.as_ref().is_some_and(|r| {
+                matches!(r.reply, Reply::Accepted(_))
+                    && matches!(r.status(screen.latest_accepted.as_ref()), None | Some(Status::Accepted))
+            })
+    }
+
     pub(super) fn begin_inspection(
         &mut self,
         session: ModeSessionId,
