@@ -271,9 +271,12 @@ pub(super) fn feedback_view<'a>(
         Issues => categories::issues(shell, edit),
         Reference => categories::reference(shell, edit),
     };
-    column![tabs.wrap(), scrollable(body).height(Length::Fill)]
-        .spacing(8)
-        .into()
+    column![
+        tabs.wrap(),
+        scrollable(body).width(Length::Fill).height(Length::Fill)
+    ]
+    .spacing(8)
+    .into()
 }
 
 pub(super) fn result_tone(presentation: &InspectionPresentation) -> ResultTone {

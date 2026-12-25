@@ -7,7 +7,7 @@ use iced::{
 
 mod icon;
 pub mod input;
-pub use icon::{Icon, icon_button};
+pub use icon::{ICON_SIZE, Icon, icon_button};
 
 pub const FIELD: f32 = 4.0;
 pub const GROUP: f32 = 8.0;
@@ -26,12 +26,24 @@ pub fn number<'a>(value: impl Into<String>) -> Text<'a> {
 pub enum Badge {
     Neutral,
     Pending,
+    And,
+    Or,
+    Not,
 }
 
 pub fn badge<'a, M: 'a>(value: impl Into<String>, tone: Badge) -> Container<'a, M> {
     let (foreground, background) = match tone {
         Badge::Neutral => (TEXT_SECONDARY, PAGE),
         Badge::Pending => (WARNING, WARNING_SURFACE),
+        Badge::And => (Color::from_rgb8(0, 92, 98), Color::from_rgb8(219, 245, 244)),
+        Badge::Or => (
+            Color::from_rgb8(88, 49, 147),
+            Color::from_rgb8(240, 232, 255),
+        ),
+        Badge::Not => (
+            Color::from_rgb8(132, 47, 91),
+            Color::from_rgb8(252, 230, 242),
+        ),
     };
     container(caption(value).style(colored(foreground)))
         .padding([2, 6])

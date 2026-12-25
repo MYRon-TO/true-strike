@@ -75,7 +75,13 @@ async fn viewing_a_test_follows_only_its_channel_and_never_retargets_the_editor(
         &mut shell,
         Message::Feedback(FeedbackAction::Select(Category::Reference)),
     );
-    let _ = result_views::feedback_view(&shell, workspace::screen(&shell).unwrap());
+    assert_eq!(
+        result_views::feedback_view(&shell, workspace::screen(&shell).unwrap())
+            .as_widget()
+            .size()
+            .width,
+        iced::Length::Fill
+    );
     let (first, _) = replace(&mut shell, other.clone());
     assert_eq!(shell.feedback.category, Category::Reference);
     assert!(shell.feedback.unread(Category::Test));

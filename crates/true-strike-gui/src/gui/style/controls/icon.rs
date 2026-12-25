@@ -6,6 +6,7 @@ use iced::{
     widget::tooltip,
 };
 
+pub const ICON_SIZE: f32 = 32.;
 pub enum Icon {
     Up,
     Down,
@@ -24,8 +25,8 @@ pub fn icon_button<'a, M: Clone + 'a>(
     tooltip(
         button(Element::new(icon))
             .padding(0)
-            .width(32)
-            .height(32)
+            .width(ICON_SIZE)
+            .height(ICON_SIZE)
             .style(action_style(None, PRIMARY))
             .on_press_maybe(message),
         caption(hint),
