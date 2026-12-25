@@ -387,3 +387,19 @@ pub(super) fn primary_action<'a>(label: &'a str, on_press: Option<Message>) -> B
 pub(super) fn danger_action<'a>(label: &'a str, on_press: Option<Message>) -> Button<'a, Message> {
     controls::action_button(label, controls::Action::ConfirmDestructive).on_press_maybe(on_press)
 }
+
+/// Keep the shutdown action distinct from inline destructive controls.
+pub(super) fn exit_action(enabled: bool) -> Button<'static, Message> {
+    controls::action_button("退出程序", controls::Action::ConfirmDestructive)
+        .style(|_, status| {
+            let red = match status {
+                button::Status::Active => DANGER,
+                button::Status::Hovered | button::Status::Pressed => {
+                    Color::from_rgb8(0x83, 0x15, 0x1A)
+                }
+                button::Status::Disabled => return button_style(Some(PAGE), TEXT_SECONDARY),
+            };
+            button_style(Some(red), SURFACE)
+        })
+        .on_press_maybe(enabled.then_some(Message::Exit))
+}

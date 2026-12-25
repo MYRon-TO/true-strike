@@ -182,7 +182,6 @@ pub(in crate::gui) fn view<'a>(
         divider(),
         style::primary_action("保存", (!locked).then_some(Message::SaveDraft)),
         style::action("返回主页", (!locked).then_some(Message::ReturnHome)),
-        style::action("退出", (!locked).then_some(Message::Exit))
     ];
     if let Some(pending) = &state.pending
         && pending.phase == Phase::Processing
@@ -267,7 +266,7 @@ pub(in crate::gui) fn view<'a>(
         ));
     }
     let base = column![
-        bar(global),
+        row![bar(global), style::exit_action(!locked)].spacing(8),
         row![path, dispatcher].spacing(8).height(BAR_HEIGHT),
         layers.width(Fill).height(Fill)
     ]

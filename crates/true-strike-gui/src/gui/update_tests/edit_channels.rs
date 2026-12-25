@@ -306,8 +306,8 @@ async fn edit_pairing_preserves_input_and_requires_reselection_after_interruptio
     assert_eq!(retained, [(main_channel(), capture_id)]);
     assert_eq!(assignments[1].device_id, None);
     assert_eq!(
-        shell.devices.staged_label(&other(), true, Some(stopped)),
-        "离线"
+        shell.devices.assignment_action(&End::Channel(other())).0,
+        "选择通道"
     );
     assert!(texts::camera_status_text(Some(stopped)).contains("采集中断"));
     for action in [Action::Id("third".into()), Action::Name("Main".into())] {
@@ -336,9 +336,15 @@ async fn edit_pairing_preserves_input_and_requires_reselection_after_interruptio
     sender.send_modify(|snapshot| snapshot.camera_status.clear());
     let _ = update(&mut shell, Message::Refresh);
     assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 0);
-    for end in [End::Device("a".into()), End::Channel(main_channel())] {
-        let _ = update(&mut shell, Message::Pair(Pair::Choose(end)));
-    }
+    let _ = update(
+        &mut shell,
+        Message::Pair(Pair::Choose(End::Device("a".into()))),
+    );
+    let (label, reselect) = shell
+        .devices
+        .assignment_action(&End::Channel(main_channel()));
+    assert_eq!(label, "重新分配");
+    let _ = update(&mut shell, Message::Pair(reselect));
     assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
     let (assignments, retained) = shell
         .devices
@@ -460,12 +466,11 @@ async fn swap_cancel_reenter_and_retry_do_not_commit_partial_bindings() {
             assert!(shell.devices.error.is_none() && shell.notice.is_none());
             assert!(shell.devices.preview_error("a").is_some());
             assert_eq!(
-                shell.devices.staged_label(
-                    &main_channel(),
-                    true,
-                    Some(CameraActorProjection::Capturing)
-                ),
-                "待解除"
+                shell
+                    .devices
+                    .assignment_action(&End::Channel(main_channel()))
+                    .0,
+                "选择通道"
             );
         }
         assert_eq!(

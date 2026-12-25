@@ -20,19 +20,26 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
 
     let header = container(
         row![
-            style::page_title("True Strike"),
-            style::body(format!(
-                "检查：{}",
-                inspection_status_text(&runtime.snapshot.inspection_status)
-            )),
-            style::body(format!(
-                "操作：{}",
-                command_status_text(runtime.snapshot.command_status)
-            )),
+            container(
+                row![
+                    style::page_title("True Strike"),
+                    style::body(format!(
+                        "检查：{}",
+                        inspection_status_text(&runtime.snapshot.inspection_status)
+                    )),
+                    style::body(format!(
+                        "操作：{}",
+                        command_status_text(runtime.snapshot.command_status)
+                    )),
+                ]
+                .spacing(20)
+                .align_y(iced::Alignment::Center)
+                .wrap()
+            )
+            .width(Length::Fill),
+            style::exit_action(true)
         ]
-        .spacing(20)
-        .align_y(iced::Alignment::Center)
-        .wrap(),
+        .spacing(8),
     )
     .style(style::panel_style)
     .padding([8, 14])
@@ -49,14 +56,14 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
     let base: Element<'_, Message> = if matches!(
         runtime.snapshot.screen,
         Screen::Edit(_) | Screen::Production(_)
-    ) {
+    ) || shell.devices.pairing.is_some()
+    {
         body
     } else {
         container(
             column![
                 header,
                 container(body).width(Length::Fill).height(Length::Fill),
-                row![style::action("退出", Some(Message::Exit))],
             ]
             .spacing(12)
             .width(Length::Fill)
@@ -149,7 +156,7 @@ fn production_view<'a>(
     iced::widget::Responsive::new(move |size| production_content(shell, screen, size.width)).into()
 }
 
-fn capture_interrupted(actor: Option<CameraActorProjection>) -> bool {
+pub(super) fn capture_interrupted(actor: Option<CameraActorProjection>) -> bool {
     use crate::camera::message::CameraStopReason::CaptureInterrupted;
     matches!(
         actor,
@@ -289,7 +296,6 @@ pub(super) fn production_content<'a>(
                 "返回主页",
                 (!shell.command_in_flight).then_some(Message::ReturnHome)
             ),
-            style::action("退出", Some(Message::Exit)),
         ]
         .spacing(8)
         .wrap(),
@@ -306,25 +312,31 @@ pub(super) fn production_content<'a>(
         column![controls, current].spacing(8).into()
     };
     let activity = &snapshot.inspection_status;
-    let header = column![header]
-        .spacing(4)
-        .push(
-            (!matches!(
-                activity,
-                InspectionStatus::Idle | InspectionStatus::Running(_)
+    let header = column![
+        row![
+            container(header).width(Length::Fill),
+            style::exit_action(true)
+        ]
+        .spacing(8)
+    ]
+    .spacing(4)
+    .push(
+        (!matches!(
+            activity,
+            InspectionStatus::Idle | InspectionStatus::Running(_)
+        ))
+        .then(|| {
+            style::muted(format!(
+                "暂不能开始新检查：{}",
+                inspection_status_text(activity)
             ))
-            .then(|| {
-                style::muted(format!(
-                    "暂不能开始新检查：{}",
-                    inspection_status_text(activity)
-                ))
-            }),
+        }),
+    )
+    .push(interrupted.then(|| {
+        style::warning(
+            "采集中断，无法取得新工件。已固定的检查不受影响。请返回主页，重新配对全部通道。",
         )
-        .push(interrupted.then(|| {
-            style::warning(
-                "采集中断，无法取得新工件。已固定的检查不受影响。请返回主页，重新配对全部通道。",
-            )
-        }));
+    }));
     column![style::plain_panel(header), panels]
         .spacing(12)
         .padding(12)

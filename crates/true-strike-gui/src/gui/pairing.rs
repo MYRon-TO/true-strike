@@ -101,19 +101,53 @@ impl DeviceChoices {
     pub fn preview_error(&self, device: &str) -> Option<&str> {
         self.preview_errors.get(device).map(String::as_str)
     }
-    pub fn staged_label<'a>(
-        &'a self,
-        id: &ChannelId,
-        editing: bool,
-        actor: Option<CameraActorProjection>,
-    ) -> &'a str {
-        self.selected.get(id).map_or(
-            match (editing, actor) {
-                (false, _) => "缺设备",
-                (true, Some(CameraActorProjection::Capturing)) => "待解除",
-                _ => "离线",
+    fn assigned_channel<'a>(&'a self, end: &'a End) -> Option<&'a ChannelId> {
+        match end {
+            End::Channel(id) => self.selected.contains_key(id).then_some(id),
+            End::Device(key) => self.owner(key),
+        }
+    }
+    fn opposite_selection(&self, end: &End) -> Option<&End> {
+        self.focus.as_ref().filter(|selected| {
+            matches!(
+                (selected, end),
+                (End::Device(_), End::Channel(_)) | (End::Channel(_), End::Device(_))
+            )
+        })
+    }
+    pub fn assignment_action(&self, end: &End) -> (&'static str, Action) {
+        let choose = Action::Choose(end.clone());
+        if self.focus.as_ref() == Some(end) {
+            return ("取消选择", choose);
+        }
+        let assigned = self.assigned_channel(end);
+        if let Some(selected) = self.opposite_selection(end) {
+            if let (Some(source), Some(target)) = (self.assigned_channel(selected), assigned) {
+                if source != target {
+                    return ("互换", choose);
+                }
+                if self.invalid.contains(target) {
+                    return ("重新分配", choose);
+                }
+                return ("撤销分配", Action::Clear(target.clone()));
+            }
+            return (
+                match end {
+                    End::Channel(_) => "分配到此通道",
+                    End::Device(_) => "分配此设备",
+                },
+                choose,
+            );
+        }
+        if let Some(id) = assigned {
+            return ("撤销分配", Action::Clear(id.clone()));
+        }
+        (
+            match end {
+                End::Channel(_) => "选择通道",
+                End::Device(_) => "选择设备",
             },
-            String::as_str,
+            choose,
         )
     }
     fn choose(&mut self, end: End, notice: &mut Option<String>) {

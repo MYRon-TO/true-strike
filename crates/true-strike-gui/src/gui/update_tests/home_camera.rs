@@ -80,9 +80,23 @@ async fn production_queries_before_pairing_and_refresh_requires_manual_selection
     let right = End::Channel(ChannelId::new("right").unwrap());
     let a = End::Device("a".into());
     let b = End::Device("b".into());
-    for end in [left.clone(), a, right, b.clone(), b, left] {
-        let _ = update(&mut shell, Message::Pair(Pair::Choose(end)));
+    for (end, expected) in [
+        (&left, "选择通道"),
+        (&left, "取消选择"),
+        (&a, "选择设备"),
+        (&left, "分配到此通道"),
+        (&right, "选择通道"),
+        (&b, "分配此设备"),
+    ] {
+        let (label, action) = shell.devices.assignment_action(end);
+        assert_eq!(label, expected);
+        let _ = update(&mut shell, Message::Pair(action));
     }
+    assert_eq!(shell.devices.assignment_action(&b).0, "撤销分配");
+    let _ = update(&mut shell, Message::Pair(Pair::Choose(b)));
+    let (label, swap) = shell.devices.assignment_action(&left);
+    assert_eq!(label, "互换");
+    let _ = update(&mut shell, Message::Pair(swap));
     let bindings = shell.devices.bindings(&shell.home_channels).unwrap();
     assert_eq!(bindings[0].device_id.as_deref(), Some("a"));
     assert_eq!(bindings[1].device_id.as_deref(), Some("b"));
@@ -142,6 +156,14 @@ async fn production_queries_before_pairing_and_refresh_requires_manual_selection
     let _ = update(
         &mut shell,
         Message::Pair(Pair::Clear(ChannelId::new("left").unwrap())),
+    );
+    let _ = update(&mut shell, Message::Pair(Pair::Choose(a)));
+    let (label, move_device) = shell.devices.assignment_action(&left);
+    assert_eq!(label, "分配到此通道");
+    let _ = update(&mut shell, Message::Pair(move_device));
+    assert_eq!(
+        shell.devices.selected[&ChannelId::new("left").unwrap()],
+        "a"
     );
     assert_eq!(update(&mut shell, Message::EnterProduction).units(), 0);
     assert!(!shell.command_in_flight);

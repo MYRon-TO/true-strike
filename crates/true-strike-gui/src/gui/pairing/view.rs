@@ -1,8 +1,61 @@
 use super::*;
 use iced::{
     Fill,
-    widget::{Responsive, column, row, scrollable, stack},
+    widget::{Responsive, column, row, rule, scrollable, stack, tooltip},
 };
+
+use style::controls::{Badge, Icon, badge, icon_button};
+
+fn assignment_tools(
+    devices: &DeviceChoices,
+    end: End,
+    ready: bool,
+) -> iced::widget::Row<'static, Message> {
+    let (label, action) = devices.assignment_action(&end);
+    let message = ready.then_some(Message::Pair(action.clone()));
+    let mut tools = row![].spacing(4).align_y(iced::Center);
+    if matches!(action, Action::Clear(_)) {
+        tools = tools.push(style::action(label, message).style(|_, status| {
+            use iced::widget::button::Status;
+            let (bg, fg) = match status {
+                Status::Disabled => (style::PAGE, style::TEXT_SECONDARY),
+                Status::Active => (style::WARNING_SURFACE, style::WARNING),
+                Status::Hovered | Status::Pressed => (style::WARNING, style::SURFACE),
+            };
+            iced::widget::button::Style {
+                background: Some(bg.into()),
+                text_color: fg,
+                ..Default::default()
+            }
+        }));
+        if devices.opposite_selection(&end).is_none() {
+            tools = tools.push(style::compact_action(
+                "换配",
+                ready.then_some(Message::Pair(Action::Choose(end))),
+            ));
+        }
+    } else {
+        tools = tools.push(style::primary_action(label, message));
+    }
+    tools
+}
+
+fn assignment_status(
+    peer: Option<&str>,
+    selected: bool,
+    invalid: bool,
+) -> iced::widget::Row<'static, Message> {
+    let state = match peer {
+        Some(peer) if invalid => style::warning(format!("分配失效 · {peer}")),
+        Some(peer) => style::body(format!("已分配 · {peer}")).color(style::PRIMARY),
+        None => style::body("未分配").color(style::TEXT_SECONDARY),
+    };
+    row![]
+        .push(selected.then(|| badge("已选", Badge::Pending)))
+        .push(state)
+        .spacing(4)
+        .align_y(iced::Center)
+}
 
 pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
     let runtime = shell.started.as_ref().unwrap();
@@ -26,46 +79,22 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
     let action = |a| ready.then_some(Message::Pair(a));
     let mut list = column![].spacing(8);
     for (index, (id, name)) in channels.iter().copied().enumerate() {
-        let active = runtime.snapshot.camera_status.get(id);
-        let current = active.map_or_else(
-            || "未配对".into(),
-            |s| {
-                format!(
-                    "{} · {}",
-                    s.device_id,
-                    texts::camera_status_text(Some(s.actor))
-                )
-            },
-        );
-        let focused = match &devices.focus {
-            Some(End::Device(d)) => devices.selected.get(id) == Some(d),
-            Some(End::Channel(c)) => id == c,
-            None => false,
-        };
-        let staged = devices.staged_label(id, edit.is_some(), active.map(|s| s.actor));
+        let end = End::Channel(id.clone());
+        let peer = devices.selected.get(id).map(String::as_str);
+        let invalid = devices.invalid.contains(id);
         let mut item = column![
-            style::choice_action(
-                format!("{}. {} · {}", index + 1, name, id.as_str()),
-                action(Action::Choose(End::Channel(id.clone()))),
-                focused
-            )
-            .width(Fill),
-            style::muted(format!("当前：{current}")),
-            style::body(format!("暂存：{staged}"))
+            style::section_title(format!("{}. {} · {}", index + 1, name, id.as_str())),
+            assignment_status(peer, devices.focus.as_ref() == Some(&end), invalid).wrap(),
         ]
         .spacing(4);
-        if devices.invalid.contains(id) {
-            item = item.push(style::warning("采集中断，请重选或撤销分配"));
+        if invalid {
+            item = item.push(style::warning("采集中断，请换配后重新分配或撤销分配"));
+        } else if peer.is_none()
+            && views::capture_interrupted(runtime.snapshot.camera_status.get(id).map(|s| s.actor))
+        {
+            item = item.push(style::warning("采集中断，请重新选择设备"));
         }
-        let mut tools = row![style::action(
-            "撤销分配",
-            devices
-                .selected
-                .contains_key(id)
-                .then(|| action(Action::Clear(id.clone())))
-                .flatten()
-        )]
-        .spacing(8);
+        let mut tools = assignment_tools(devices, end, ready);
         if edit.is_some() {
             tools = tools.push(style::danger_action(
                 "删除通道",
@@ -99,18 +128,34 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
     } else {
         "生产准备 · 通道只读"
     };
+    let hint = match &devices.focus {
+        Some(End::Channel(id)) => format!("已选通道 {}，请在右栏分配设备或互换。", id.as_str()),
+        Some(End::Device(key)) => format!("已选设备 {key}，请在左栏分配到通道或互换。"),
+        None if !devices.invalid.is_empty() => {
+            "分配失效：点“换配”后在对端重新分配，或撤销分配。".into()
+        }
+        None => "先选择通道或设备，再到另一栏分配。已分配项可点“换配”；分批预览不清除分配。".into(),
+    };
     let mut header = column![
         row![
-            style::section_title(format!("{title} · 已分配 {done}/{} 路", channels.len())),
-            style::action("刷新设备", action(Action::Refresh(true))),
-            style::muted(texts::command_status_text(runtime.snapshot.command_status))
+            container(
+                row![
+                    style::section_title(format!(
+                        "{title} · 本轮已分配 {done}/{} 路",
+                        channels.len()
+                    )),
+                    style::action("刷新设备", action(Action::Refresh(true))),
+                    style::muted(texts::command_status_text(runtime.snapshot.command_status))
+                ]
+                .spacing(12)
+                .align_y(iced::Center)
+                .wrap()
+            )
+            .width(Fill),
+            style::exit_action(edit.is_none() || ready)
         ]
-        .spacing(12)
-        .align_y(iced::Center)
-        .wrap(),
-        style::muted(
-            "依次选择通道和设备，顺序不限；双方均已分配时互换。可逐台启停预览，分批辨认不清除分配。"
-        )
+        .spacing(8),
+        style::body(hint).color(style::PRIMARY),
     ]
     .spacing(4);
     if devices.changed_scheme {
@@ -131,7 +176,7 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
             if devices.zoom.as_ref().is_some_and(|d| d != key) {
                 continue;
             }
-            grid = grid.push(card(shell, device, width.max(160.)));
+            grid = grid.push(card(shell, device, width.max(1.)));
         }
         if devices.available.is_empty() {
             grid = grid.push(style::muted("未发现设备，请连接后刷新。"));
@@ -144,37 +189,60 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
         (ready && devices.bindings(&shell.home_channels).is_some())
             .then_some(Message::EnterProduction)
     };
+    let (confirm_hint, cancel_hint) = if edit.is_some() {
+        (
+            "确认本轮分配，未分配通道将离线。",
+            "取消本轮分配，不撤销已提交的通道增删。",
+        )
+    } else {
+        (
+            "全部通道同时可用才能确认，确认后将进入生产。",
+            "取消本轮分配并返回主页。",
+        )
+    };
     let base = column![
         header,
         row![
-            scrollable(list).width(Length::FillPortion(1)).height(Fill),
-            container(grid).width(Length::FillPortion(3)).height(Fill)
+            column![
+                style::section_title("通道"),
+                scrollable(list).width(Fill).height(Fill)
+            ]
+            .spacing(8)
+            .width(Length::FillPortion(1)),
+            rule::vertical(2).style(|theme| rule::Style {
+                color: style::LINE_STRONG,
+                ..rule::default(theme)
+            }),
+            column![
+                style::section_title("设备"),
+                container(grid).width(Fill).height(Fill)
+            ]
+            .spacing(8)
+            .width(Length::FillPortion(2))
         ]
         .spacing(12)
         .height(Fill),
         row![
-            style::action("取消配对", action(Action::Cancel)),
-            style::muted(if edit.is_some() {
-                "取消不撤销已提交的通道增删；未分配通道确认后离线。"
-            } else {
-                "全部通道同时可用才能进入生产。"
-            }),
-            style::primary_action(
-                if edit.is_some() {
-                    "确认设备配对"
-                } else {
-                    "确认并进入生产"
-                },
-                confirm
+            tooltip(
+                style::primary_action("确认分配", confirm),
+                style::caption(confirm_hint),
+                tooltip::Position::Top
             )
+            .style(style::panel_style),
+            tooltip(
+                style::action("取消配对", action(Action::Cancel)),
+                style::caption(cancel_hint),
+                tooltip::Position::Top
+            )
+            .style(style::panel_style)
         ]
         .spacing(8)
-        .align_y(iced::Center)
         .wrap()
     ]
     .spacing(8)
     .padding(12)
     .height(Fill);
+    let base = stack![base];
     if !devices.refresh_prompt {
         return base.into();
     }
@@ -195,7 +263,7 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
     )
     .center(Fill)
     .style(|_| container::background(iced::Color::from_rgba(0., 0., 0., 0.32)));
-    stack![base, layout::shield(prompt, Fill)].into()
+    base.push(layout::shield(prompt, Fill)).into()
 }
 fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Element<'a, Message> {
     let devices = &shell.devices;
@@ -203,16 +271,8 @@ fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Eleme
     let key = &device.device_id;
     let action = |a| (!operator_editor::editor_locked(shell)).then_some(Message::Pair(a));
     let owner = devices.owner(key);
-    let current = snapshot
-        .camera_status
-        .iter()
-        .find(|(_, s)| s.device_id == *key && s.actor == CameraActorProjection::Capturing)
-        .map(|(id, _)| id.as_str());
-    let focused = match &devices.focus {
-        Some(End::Device(d)) => key == d,
-        Some(End::Channel(c)) => owner == Some(c),
-        None => false,
-    };
+    let end = End::Device(key.clone());
+    let invalid = owner.is_some_and(|id| devices.invalid.contains(id));
     let preview = snapshot
         .pairing_status
         .as_ref()
@@ -232,31 +292,34 @@ fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Eleme
             .content_fit(iced::ContentFit::Contain)
             .into()
     } else {
-        container(style::muted(status)).center(Fill).into()
+        container(style::muted("暂无画面")).center(Fill).into()
     };
-    let staged = owner.map_or(
-        if current.is_some() {
-            "待解除"
-        } else {
-            "未分配"
-        },
-        ChannelId::as_str,
-    );
+    let (icon, hint) = if devices.zoom.is_some() {
+        (Icon::Restore, "返回网格")
+    } else {
+        (Icon::Maximize, "放大")
+    };
+    let tone = if views::capture_interrupted(preview.map(|s| s.actor)) {
+        Badge::Pending
+    } else {
+        Badge::Neutral
+    };
     let mut body = column![
-        style::choice_action(
-            format!("{} · {key}", device.display_name),
-            action(Action::Choose(End::Device(key.clone()))),
-            focused
+        row![
+            style::section_title(format!("{} · {key}", device.display_name)).width(Fill),
+            icon_button(icon, hint, action(Action::Zoom(key.clone())))
+        ]
+        .align_y(iced::Center),
+        assignment_status(
+            owner.map(ChannelId::as_str),
+            devices.focus.as_ref() == Some(&end),
+            invalid
         )
-        .width(Fill),
-        style::body(format!(
-            "当前：{} → 暂存：{staged}",
-            current.unwrap_or("未配对")
-        )),
+        .push(badge(status, tone))
+        .wrap(),
         container(picture)
             .height((width * 0.55).min(540.))
-            .width(Fill),
-        style::muted(status)
+            .width(Fill)
     ]
     .spacing(4);
     if let Some(error) = devices.preview_error(key) {
@@ -268,29 +331,15 @@ fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Eleme
     {
         body = body.push(style::warning(error));
     }
-    let buttons = row![
-        style::action(
+    let buttons = assignment_tools(devices, end, !operator_editor::editor_locked(shell))
+        .push(style::action(
             if active {
                 "停止预览"
             } else {
                 "启动预览"
             },
-            action(Action::Preview(key.clone(), !active))
-        ),
-        style::action(
-            if devices.zoom.is_some() {
-                "返回网格"
-            } else {
-                "放大"
-            },
-            action(Action::Zoom(key.clone()))
-        ),
-        style::action(
-            "撤销分配",
-            owner.and_then(|c| action(Action::Clear(c.clone())))
-        )
-    ]
-    .spacing(4)
-    .wrap();
+            action(Action::Preview(key.clone(), !active)),
+        ))
+        .wrap();
     style::plain_panel(body.push(buttons)).width(width).into()
 }
