@@ -27,11 +27,17 @@ pub(super) struct State {
     pub authoring_serial: u64,
     pub candidate_expired: bool,
     pub stage_sections: Vec<stage_panel::Section>,
-    pub view_candidate: bool,
+    pub source: observation::Source,
+    pub test_image: Option<frames::PinnedImage>,
     pub extraction_note: Option<String>,
 }
 
 impl State {
+    pub(super) fn close_candidate(&mut self) {
+        if self.source == observation::Source::Candidate {
+            self.source = observation::Source::Live;
+        }
+    }
     pub(super) fn processing(&self) -> bool {
         self.pending.is_some()
     }

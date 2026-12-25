@@ -178,6 +178,28 @@ fn shape_candidate(
     )
 }
 
+fn install_live_frame(shell: &mut Shell) {
+    let (writer, reader) = crate::frame_store::latest_frame_store();
+    writer.publish(shape_candidate(None).source_frame);
+    let runtime = shell.started.as_mut().unwrap();
+    let camera = crate::app_controller::snapshot::CameraSessionStatus {
+        device_id: "camera".into(),
+        capture_id: reader.capture_id(),
+        actor: CameraActorProjection::Capturing,
+    };
+    runtime
+        .snapshot
+        .camera_status
+        .insert(main_channel(), camera);
+    let mut store = crate::frame_store::ChannelFrameStore::default();
+    store.commit([(main_channel(), reader)].into());
+    frames::refresh_live(
+        &mut shell.previews,
+        &runtime.snapshot.camera_status,
+        &store.reader(),
+    );
+}
+
 fn shape_values() -> crate::scheme::operators::shape_template_match::authoring::AuthoringValues {
     shape_form().authoring_values().unwrap()
 }
@@ -381,6 +403,8 @@ mod edit_channels;
 mod forms;
 #[cfg(test)]
 mod home_camera;
+#[cfg(test)]
+mod observation_tests;
 #[cfg(test)]
 mod shape_confirm;
 #[cfg(test)]

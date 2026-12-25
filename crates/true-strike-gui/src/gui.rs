@@ -14,6 +14,7 @@ mod inspection_request;
 mod interaction;
 mod layout;
 mod leave;
+mod observation;
 mod operator_editor;
 mod preview_geometry;
 pub mod reference_candidates;
@@ -297,6 +298,8 @@ impl Shell {
         self.production_stages.clear();
         self.inspection_request = None;
         self.presentation = None;
+        self.workspace.test_image = None;
+        self.workspace.source = observation::Source::Live;
         self.result_flash.clear();
         self.roi_selection.cancel();
     }
@@ -423,7 +426,7 @@ enum Message {
     ),
     ReturnHome,
     ReturnedHome(ReturnHomeResponse),
-    RoiPressed(iced::Point),
+    RoiPressed(iced::Point, iced::Rectangle),
     RoiMoved(iced::Point),
     RoiReleased(Option<iced::Point>),
     LeaveSave,
@@ -526,7 +529,7 @@ impl fmt::Debug for Message {
             Self::InspectionStarted(..) => "InspectionStarted",
             Self::ReturnHome => "ReturnHome",
             Self::ReturnedHome(_) => "ReturnedHome",
-            Self::RoiPressed(_) => "RoiPressed",
+            Self::RoiPressed(..) => "RoiPressed",
             Self::RoiMoved(_) => "RoiMoved",
             Self::RoiReleased(_) => "RoiReleased",
             Self::LeaveSave => "LeaveSave",

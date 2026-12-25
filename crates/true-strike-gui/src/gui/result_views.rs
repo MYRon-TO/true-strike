@@ -213,7 +213,19 @@ pub(super) fn presentation_view(shell: &Shell) -> Element<'_, Message> {
             id.as_str(),
             image.frame_id.get()
         )))
-        .push(roi::inspection_preview(frame, output, image.handle.clone()));
+        .push(if matches!(screen, Screen::Edit(_)) {
+            Element::from(style::action(
+                "查看图像",
+                Some(Message::Workspace(workspace::Action::ViewTest(
+                    inspection,
+                    id.clone(),
+                ))),
+            ))
+        } else {
+            container(roi::inspection_preview(frame, output, image.handle.clone()))
+                .height(260)
+                .into()
+        });
     if let Some(output) = output {
         result = result
             .push(style::section_title("阶段结果"))

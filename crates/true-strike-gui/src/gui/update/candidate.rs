@@ -121,7 +121,7 @@ pub(super) fn expired(shell: &mut Shell, token: AuthoringToken) -> Task<Message>
     shell.color_extraction.cancel();
     shell.shape_authoring.cancel();
     resume_shape(shell);
-    shell.workspace.view_candidate = false;
+    shell.workspace.close_candidate();
     shell.workspace.candidate_expired = true;
     shell.workspace.extraction_note = None;
     shell.notice = Some("候选已过期，请重新提取".into());

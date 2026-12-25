@@ -15,6 +15,23 @@ fn rgb8_frame_prepares_exact_iced_image_dimensions() {
 }
 
 #[test]
+fn live_status_distinguishes_unpaired_waiting_and_capture_interruption() {
+    use crate::camera::message::CameraStopReason::CaptureInterrupted;
+    use observation::unavailable_status;
+    assert_eq!(unavailable_status(None), "未配对");
+    assert_eq!(
+        unavailable_status(Some(CameraActorProjection::Capturing)),
+        "正在等待首帧"
+    );
+    for actor in [
+        CameraActorProjection::Stopping(CaptureInterrupted),
+        CameraActorProjection::Stopped(CaptureInterrupted),
+    ] {
+        assert!(unavailable_status(Some(actor)).contains("采集中断"));
+    }
+}
+
+#[test]
 fn production_preview_is_fitted_to_960_by_540_below_two_mib_rgba() {
     let dimensions = fit_preview_dimensions(1280, 720);
     assert_eq!(dimensions, (960, 540));

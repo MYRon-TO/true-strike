@@ -29,6 +29,11 @@ async fn shape_replacement_commits_source_but_keeps_unsubmitted_matching_fields(
                 false,
             )
             .unwrap();
+        let panel = layout::Panel::Observation;
+        let _ = update(
+            &mut shell,
+            Message::Layout(layout::Message::Collapse(panel)),
+        );
         let _ = update(
             &mut shell,
             Message::ShapeExtracted(
@@ -36,8 +41,17 @@ async fn shape_replacement_commits_source_but_keeps_unsubmitted_matching_fields(
                 ExtractShapeTemplateResponse::Candidate(candidate),
             ),
         );
+        assert_eq!(shell.workspace.source, observation::Source::Live);
+        assert_eq!(
+            shell.workspace.layout.visibility(panel),
+            layout::Visibility::Collapsed
+        );
         let _ = update(&mut shell, Message::Workspace(Action::ViewCandidate(true)));
-        assert!(shell.workspace.view_candidate);
+        assert_eq!(shell.workspace.source, observation::Source::Candidate);
+        assert_eq!(
+            shell.workspace.layout.visibility(panel),
+            layout::Visibility::Expanded
+        );
         assert_eq!(shell.stage_selection.selected(), Some(&stage));
         assert_eq!(
             update(&mut shell, Message::ConfirmShapeCandidate).units(),
@@ -67,7 +81,7 @@ async fn shape_replacement_commits_source_but_keeps_unsubmitted_matching_fields(
             let _ = update(&mut shell, reply);
         }
         assert!(shell.shape_authoring.is_idle());
-        assert!(!shell.workspace.view_candidate);
+        assert_eq!(shell.workspace.source, observation::Source::Live);
         assert!(shell.workspace.conflicts.is_empty());
         assert_eq!(
             workspace::dirty(&shell),

@@ -46,20 +46,21 @@ pub(crate) fn shape_candidate_preview(
             candidate.search_roi.into(),
             true,
         )),
-        temporary: None,
+        pending: None,
+        drag: None,
+        primitives: vec![],
         candidate_points: Some(points),
         candidate_bounds: Some(bounds),
         editable: false,
-        dragging: false,
     })
 }
 
 pub(crate) fn preview<'a>(
     frame: Option<PreviewImage>,
     roi: Option<(StageId, NormalizedRect, bool)>,
-    temporary: Option<NormalizedRect>,
+    pending: Option<NormalizedRect>,
     editable: bool,
-    dragging: bool,
+    drag: Option<(Rectangle, Option<NormalizedRect>)>,
 ) -> Element<'a, Message> {
     let Some(frame) = frame else {
         return container(style::muted("无可用帧"))
@@ -69,11 +70,12 @@ pub(crate) fn preview<'a>(
     Element::new(RoiPreview {
         frame,
         roi,
-        temporary,
+        pending,
+        primitives: vec![],
         candidate_points: None,
         candidate_bounds: None,
         editable,
-        dragging,
+        drag,
     })
 }
 
@@ -85,7 +87,13 @@ pub(crate) fn inspection_preview<'a>(
     let input = inspection_render_input(frame, output);
     let dimensions = input.frame_dimensions;
     let primitives = input.primitives;
-    Element::new(InspectionPreview {
+    Element::new(RoiPreview {
+        roi: None,
+        pending: None,
+        drag: None,
+        candidate_points: None,
+        candidate_bounds: None,
+        editable: false,
         frame: PreviewImage {
             handle,
             width: dimensions.width,
@@ -94,52 +102,16 @@ pub(crate) fn inspection_preview<'a>(
         primitives,
     })
 }
-struct InspectionPreview {
-    frame: PreviewImage,
-    primitives: Vec<VisualizationPrimitive>,
-}
-
-impl Widget<Message, iced::Theme, iced::Renderer> for InspectionPreview {
-    fn size(&self) -> Size<Length> {
-        Size::new(Length::Fill, Length::Fixed(260.0))
+impl RoiPreview {
+    fn image_bounds(&self, bounds: Rectangle) -> Option<Rectangle> {
+        preview_geometry::canvas_bounds(
+            bounds,
+            self.frame.dimensions(),
+            self.drag.map(|(image, _)| image),
+        )
     }
 
-    fn layout(
-        &mut self,
-        _tree: &mut Tree,
-        _renderer: &iced::Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
-        layout::atomic(limits, Length::Fill, Length::Fixed(260.0))
-    }
-
-    fn draw(
-        &self,
-        _tree: &Tree,
-        renderer: &mut iced::Renderer,
-        _theme: &iced::Theme,
-        _style: &renderer::Style,
-        layout: Layout<'_>,
-        _cursor: mouse::Cursor,
-        _viewport: &Rectangle,
-    ) {
-        iced::widget::image::draw(
-            renderer,
-            layout,
-            &self.frame.handle,
-            None,
-            border::Radius::default(),
-            iced::ContentFit::Contain,
-            iced::widget::image::FilterMethod::Linear,
-            iced::Rotation::default(),
-            1.0,
-            1.0,
-        );
-        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
-        else {
-            return;
-        };
-        iced::advanced::Renderer::start_layer(renderer, layout.bounds());
+    fn draw_primitives(&self, renderer: &mut iced::Renderer, image: Rectangle) {
         for primitive in &self.primitives {
             let color = semantic_color(primitive.semantic);
             match &primitive.geometry {
@@ -179,18 +151,18 @@ impl Widget<Message, iced::Theme, iced::Renderer> for InspectionPreview {
                 }
             }
         }
-        iced::advanced::Renderer::end_layer(renderer);
     }
 }
 
 struct RoiPreview {
     frame: PreviewImage,
     roi: Option<(StageId, NormalizedRect, bool)>,
-    temporary: Option<NormalizedRect>,
+    pending: Option<NormalizedRect>,
+    primitives: Vec<VisualizationPrimitive>,
     candidate_points: Option<Vec<NormalizedRect>>,
     candidate_bounds: Option<NormalizedRect>,
     editable: bool,
-    dragging: bool,
+    drag: Option<(Rectangle, Option<NormalizedRect>)>,
 }
 
 impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
@@ -218,8 +190,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
         shell: &mut EventShell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
-        else {
+        let Some(image) = self.image_bounds(layout.bounds()) else {
             return;
         };
         match event {
@@ -228,22 +199,27 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
                     .position()
                     .and_then(|point| preview_geometry::display_to_normalized(point, image))
                 {
-                    shell.publish(Message::RoiPressed(point));
+                    shell.publish(Message::RoiPressed(point, image));
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { position }) if self.dragging => {
+            Event::Mouse(mouse::Event::CursorMoved { position }) if self.drag.is_some() => {
                 shell.publish(Message::RoiMoved(preview_geometry::clamp_to_normalized(
                     *position, image,
                 )));
                 shell.capture_event();
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if self.dragging => {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if self.drag.is_some() =>
+            {
                 let point = cursor
                     .position()
                     .map(|point| preview_geometry::clamp_to_normalized(point, image));
                 shell.publish(Message::RoiReleased(point));
                 shell.capture_event();
+            }
+            Event::Window(iced::window::Event::Unfocused) if self.drag.is_some() => {
+                shell.publish(Message::RoiReleased(None));
             }
             _ => {}
         }
@@ -257,7 +233,11 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
         _viewport: &Rectangle,
         _renderer: &iced::Renderer,
     ) -> mouse::Interaction {
-        if self.editable && cursor.is_over(layout.bounds()) {
+        if self.editable
+            && self
+                .image_bounds(layout.bounds())
+                .is_some_and(|image| cursor.is_over(image))
+        {
             mouse::Interaction::Crosshair
         } else {
             mouse::Interaction::None
@@ -274,25 +254,31 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
         _cursor: mouse::Cursor,
         viewport: &Rectangle,
     ) {
+        let Some(image) = self.image_bounds(layout.bounds()) else {
+            return;
+        };
+        let Some(clip) = layout.bounds().intersection(viewport) else {
+            return;
+        };
+        let node = layout::Node::new(image.size()).move_to(image.position());
+        renderer.start_layer(clip);
         iced::widget::image::draw(
             renderer,
-            layout,
+            Layout::new(&node),
             &self.frame.handle,
             None,
             border::Radius::default(),
-            iced::ContentFit::Contain,
+            iced::ContentFit::Fill,
             iced::widget::image::FilterMethod::Linear,
             iced::Rotation::default(),
             1.0,
             1.0,
         );
-        let Some(image) = preview_geometry::image_bounds(layout.bounds(), self.frame.dimensions())
-        else {
-            return;
-        };
+        renderer.end_layer();
         // WGPU batches quads before images inside one layer. A separate layer is
         // required so ROI geometry is composited above the preview image.
-        iced::advanced::Renderer::start_layer(renderer, layout.bounds());
+        renderer.start_layer(clip);
+        self.draw_primitives(renderer, image);
         if let Some((stage_id, roi, enabled)) = &self.roi {
             let color = if *enabled {
                 Color::from_rgb8(0, 220, 90)
@@ -310,7 +296,14 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
                 *viewport,
             );
         }
-        if let Some(temporary) = self.temporary {
+        if let Some(pending) = self.pending {
+            draw_outline(
+                renderer,
+                preview_geometry::normalized_to_display(pending, image),
+                Color::from_rgb8(0, 155, 255),
+            );
+        }
+        if let Some((_, Some(temporary))) = self.drag {
             draw_outline(
                 renderer,
                 preview_geometry::normalized_to_display(temporary, image),

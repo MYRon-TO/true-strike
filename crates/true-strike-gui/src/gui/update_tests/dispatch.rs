@@ -158,10 +158,8 @@ pub async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation
     launcher: &ScenarioLauncher,
 ) {
     let (mut shell, _file, barrier) = dispatched_shell(launcher).await;
-    shell.previews.insert(
-        main_channel(),
-        frames::LivePreview::for_test(shape_candidate(None).source_frame),
-    );
+    shell.workspace.live = Some(main_channel());
+    install_live_frame(&mut shell);
     let runtime = shell.started.as_mut().unwrap();
     let Screen::Edit(screen) = &mut runtime.snapshot.screen else {
         panic!()
@@ -186,9 +184,12 @@ pub async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation
         None
     );
     assert_eq!(
-        interaction::handle(&mut shell, Message::RoiPressed(iced::Point::new(0.1, 0.2)))
-            .unwrap()
-            .units(),
+        interaction::handle(
+            &mut shell,
+            Message::RoiPressed(iced::Point::new(0.1, 0.2), iced::Rectangle::default())
+        )
+        .unwrap()
+        .units(),
         0
     );
     assert_eq!(
@@ -231,13 +232,16 @@ pub async fn existing_shape_roi_messages_dispatch_to_local_form_without_mutation
             .unwrap(),
     );
     let _ = update(&mut shell, Message::AddSelectedOperator);
-    let _ =
-        interaction::handle(&mut shell, Message::RoiPressed(iced::Point::new(0.2, 0.2))).unwrap();
+    let _ = interaction::handle(
+        &mut shell,
+        Message::RoiPressed(iced::Point::new(0.2, 0.2), iced::Rectangle::default()),
+    )
+    .unwrap();
     assert!(matches!(
         shell.roi_selection,
         RoiSelection::Dragging {
             ref stage_id,
-            local_source: Some(roi::LocalRoiSource::NewShape { .. }),
+            local_source: roi::LocalRoiSource::NewShape { .. },
             ..
         } if stage_id.as_str() == "shape_new_roi"
     ));

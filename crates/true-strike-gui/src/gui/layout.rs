@@ -97,6 +97,12 @@ impl State {
         self.overlay(panel).unwrap_or(self.base[panel as usize])
     }
 
+    pub(super) fn reveal_observation(&mut self) {
+        if self.maximized != Some(Observation) {
+            self.update(Message::OpenBase(Observation));
+        }
+    }
+
     pub fn update(&mut self, message: Message) {
         use Message::*;
         match message {

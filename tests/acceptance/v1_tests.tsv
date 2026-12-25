@@ -130,3 +130,7 @@ true-strike-gui/lib	gui::shape_authoring::tests::reconcile_clears_authority_mism
 true-strike-gui/lib	gui::update_tests::stages::shape_replacement_commits_source_but_keeps_unsubmitted_matching_fields	V3-1-WU08
 true-strike-gui/lib	gui::update_tests::stages::color_confirmation_binds_committed_or_new_roi_and_rechecks_local_fill	V3-1-WU08
 true-strike-gui/lib	gui::update_tests::stages::cancelled_new_shape_preserves_form_and_old_replies_cannot_unlock_a_later_request	V3-1-WU08
+true-strike-gui/lib	gui::update_tests::observation_tests::viewing_a_test_follows_only_its_channel_and_never_retargets_the_editor	V3-1-WU09
+true-strike-gui/lib	gui::update_tests::observation_tests::live_drag_uses_the_new_form_and_switching_source_cancels_a_late_release	V3-1-WU09
+true-strike-gui/lib	gui::tests::previews::live_status_distinguishes_unpaired_waiting_and_capture_interruption	V3-1-WU09
+true-strike-gui/lib	gui::preview_geometry::tests::dragging_keeps_the_press_transform_across_panel_reflow	V3-1-WU09

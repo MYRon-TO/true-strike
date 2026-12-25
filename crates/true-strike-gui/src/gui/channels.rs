@@ -257,7 +257,7 @@ pub(super) fn reset_target(shell: &mut Shell) {
     shell.workspace.new_stage = false;
     shell.workspace.candidate_expired = false;
     shell.workspace.extraction_note = None;
-    shell.workspace.view_candidate = false;
+    shell.workspace.close_candidate();
 }
 
 pub(super) fn select(shell: &mut Shell, id: ChannelId) {

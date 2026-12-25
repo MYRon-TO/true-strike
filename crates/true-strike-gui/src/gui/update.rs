@@ -106,7 +106,7 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::AuthoringReply(..)
         | Message::Workspace(_)
         | Message::Layout(_)
-        | Message::RoiPressed(_)
+        | Message::RoiPressed(..)
         | Message::RoiMoved(_)
         | Message::RoiReleased(_)
         | Message::LeaveSave
@@ -241,7 +241,7 @@ pub(super) fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<S
         shell.workspace.submitting,
         Some(EditRequest::ConfirmColor { .. } | EditRequest::ConfirmShape { .. })
     ) {
-        shell.workspace.view_candidate = false;
+        shell.workspace.close_candidate();
         if !succeeded {
             shell.workspace.extraction_note = Some(format!(
                 "{}；请重新提取。",
@@ -276,7 +276,7 @@ pub(super) fn complete_pending_insert(shell: &mut Shell) {
         shell.workspace.new_stage = false;
         shell.workspace.extraction_note = None;
         shell.workspace.candidate_expired = false;
-        shell.workspace.view_candidate = false;
+        shell.workspace.close_candidate();
         shell.pending_insert_stage_id = None;
         shell.selected_new_operator = None;
         shell.new_stage_editor = None;

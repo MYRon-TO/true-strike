@@ -5,6 +5,7 @@ use channels::Action as ChannelAction;
 pub(in crate::gui) enum Action {
     ToggleSection(stage_panel::Section),
     ViewCandidate(bool),
+    ViewTest(InspectionId, ChannelId),
     Touch(bool),
     Details(bool),
     Review(bool),
@@ -351,16 +352,22 @@ pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message>
                 sections.push(section);
             }
         }
-        ViewCandidate(view) => {
-            shell.workspace.view_candidate = view
-                && (shell.color_extraction.candidate().is_some()
-                    || shell.shape_authoring.candidate().is_some());
-            if shell.workspace.view_candidate {
-                shell.roi_selection.cancel();
-                shell
-                    .workspace
-                    .layout
-                    .update(layout::Message::OpenBase(layout::Panel::Observation));
+        ViewCandidate(true) => {
+            if shell.color_extraction.candidate().is_some()
+                || shell.shape_authoring.candidate().is_some()
+            {
+                observation::show(shell, observation::Source::Candidate);
+            }
+        }
+        ViewCandidate(false) => observation::show(shell, observation::Source::Live),
+        ViewTest(inspection, channel) => {
+            let image = screen(shell)
+                .and_then(|s| s.presentation.as_deref())
+                .filter(|p| p.metadata().inspection_id() == inspection)
+                .and_then(|p| frames::PinnedImage::new(p, &channel));
+            if let Some(image) = image {
+                shell.workspace.test_image = Some(image);
+                observation::show(shell, observation::Source::Test);
             }
         }
         Touch(touch) => {
@@ -370,7 +377,7 @@ pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message>
         Details(open) => shell.workspace.details = open,
         Review(open) => shell.workspace.review = open,
         Live(id) => {
-            shell.workspace.view_candidate = false;
+            shell.workspace.source = observation::Source::Live;
             shell.workspace.live = Some(id);
             shell.roi_selection.cancel();
         }

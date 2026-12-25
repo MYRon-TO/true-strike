@@ -30,9 +30,10 @@ pub enum RoiSelection {
         channel_id: ChannelId,
         mode_session_id: crate::domain::id::ModeSessionId,
         stage_id: StageId,
+        image: iced::Rectangle,
         start: Point,
         current: Point,
-        local_source: Option<LocalRoiSource>,
+        local_source: LocalRoiSource,
     },
     /// GUI-local ROI form value. It is deliberately not a draft mutation.
     LocalPending {

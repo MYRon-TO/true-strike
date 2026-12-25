@@ -5,7 +5,7 @@ use super::*;
 #[allow(clippy::result_large_err)] // StageConfig is intentionally an indivisible message payload.
 pub fn handle(shell: &mut Shell, message: Message) -> Result<Task<Message>, Message> {
     match message {
-        Message::RoiPressed(point) => Ok(roi_pressed(shell, point)),
+        Message::RoiPressed(point, image) => Ok(roi_pressed(shell, point, image)),
         Message::RoiMoved(point) => {
             if let roi::RoiSelection::Dragging { current, .. } = &mut shell.roi_selection {
                 *current = point;
@@ -23,103 +23,93 @@ pub fn handle(shell: &mut Shell, message: Message) -> Result<Task<Message>, Mess
     }
 }
 
-fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
-    let selection_available = matches!(
-        shell.roi_selection,
-        roi::RoiSelection::Idle | roi::RoiSelection::LocalPending { .. }
-    );
-    if shell.command_in_flight
-        || shell.modify_observation.is_some()
-        || shell.color_extraction.is_busy()
-        || shell.leave_state.is_some()
-        || shell
-            .workspace
-            .live
-            .as_ref()
-            .is_some_and(|id| Some(id) != shell.edit_channel.as_ref())
-        || shell.edit_preview().is_none()
-        || !selection_available
+pub(super) fn target(
+    shell: &Shell,
+    screen: &EditScreenSnapshot,
+) -> Option<(StageId, roi::LocalRoiSource)> {
+    use operator_editor::OperatorEditorKind::*;
+    use roi::LocalRoiSource::*;
+    if shell.workspace.source != observation::Source::Live
+        || shell.workspace.live != shell.edit_channel
     {
-        return Task::none();
+        return None;
     }
-    let Some(runtime) = shell.started.as_ref() else {
-        return Task::none();
-    };
-    let Screen::Edit(screen) = &runtime.snapshot.screen else {
-        return Task::none();
-    };
-    let Some(channel) = screen
+    let channel = screen
         .draft
         .channels
         .iter()
-        .find(|c| Some(&c.channel_id) == shell.edit_channel.as_ref())
-    else {
-        return Task::none();
-    };
-    let selected_kind = shell
-        .stage_selection
-        .selected()
-        .and_then(|selected| {
-            channel
-                .stages
-                .iter()
-                .find(|stage| &stage.stage_id == selected)
-        })
-        .and_then(|stage| {
-            operator_editor::OperatorEditorKind::from_catalog(
-                &runtime._editor_catalog,
-                &stage.operator_id,
-            )
+        .find(|c| Some(&c.channel_id) == shell.edit_channel.as_ref())?;
+    let source_draft_version = screen.draft.draft_version;
+    if let Some(kind) = shell.new_stage_editor {
+        if kind == ShapeTemplateMatch
+            && shell
+                .shape_authoring
+                .new_stage_context()
+                .is_some_and(|context| context != (screen.mode_session_id, source_draft_version))
+        {
+            return None;
+        }
+        return Some(match kind {
+            ColorMeanMatch => (
+                StageId::new("color_new_roi").expect("static id"),
+                NewColor {
+                    source_draft_version,
+                },
+            ),
+            ShapeTemplateMatch => (
+                StageId::new("shape_new_roi").expect("static id"),
+                NewShape {
+                    source_draft_version,
+                },
+            ),
         });
-    let new_shape_context = shell.shape_authoring.new_stage_context();
-    let new_color_context = (shell.new_stage_editor
-        == Some(operator_editor::OperatorEditorKind::ColorMeanMatch))
-    .then_some(screen.draft.draft_version);
-    let stage_id = if new_color_context.is_some() {
-        StageId::new("color_new_roi").expect("static id")
-    } else if new_shape_context.is_some() {
-        StageId::new("shape_new_roi").expect("static id")
-    } else {
-        let Some(stage_id) = shell.stage_selection.selected().cloned() else {
-            return Task::none();
-        };
-        stage_id
+    }
+    if shell.workspace.new_stage {
+        return None;
+    }
+    let stage = channel
+        .stages
+        .iter()
+        .find(|s| Some(&s.stage_id) == shell.stage_selection.selected())?;
+    let source = match screen.draft.editors.get(&stage.stage_id)? {
+        EditorValues::Color(_) => ExistingColor,
+        EditorValues::Shape(..) => ExistingShape,
+        EditorValues::Unsupported => return None,
     };
-    if new_color_context.is_none()
-        && new_shape_context.is_none()
-        && !channel
-            .stages
-            .iter()
-            .any(|stage| stage.stage_id == stage_id)
-    {
+    Some((stage.stage_id.clone(), source))
+}
+
+pub(super) fn editable(shell: &Shell) -> bool {
+    !operator_editor::editor_locked(shell)
+        && shell.leave_state.is_none()
+        && !shell.workspace.processing()
+        && shell.edit_channel.as_ref().is_some_and(|id| {
+            let camera = shell
+                .started
+                .as_ref()
+                .and_then(|r| r.snapshot.camera_status.get(id));
+            frames::live_image(&shell.previews, id, camera).is_some()
+        })
+}
+
+fn roi_pressed(shell: &mut Shell, point: iced::Point, image: iced::Rectangle) -> Task<Message> {
+    if !editable(shell) || shell.roi_selection.is_dragging() {
         return Task::none();
     }
-    let local_source = if let Some(source_draft_version) = new_color_context {
-        Some(roi::LocalRoiSource::NewColor {
-            source_draft_version,
-        })
-    } else if let Some((_, source_draft_version)) = new_shape_context {
-        Some(roi::LocalRoiSource::NewShape {
-            source_draft_version,
-        })
-    } else {
-        match selected_kind {
-            Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
-                Some(roi::LocalRoiSource::ExistingColor)
-            }
-            Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) => {
-                Some(roi::LocalRoiSource::ExistingShape)
-            }
-            None => None,
-        }
+    let Some(screen) = workspace::screen(shell) else {
+        return Task::none();
+    };
+    let Some((stage_id, source)) = target(shell, screen) else {
+        return Task::none();
     };
     shell.roi_selection = roi::RoiSelection::Dragging {
-        channel_id: channel.channel_id.clone(),
+        channel_id: shell.edit_channel.clone().expect("edit target"),
         mode_session_id: screen.mode_session_id,
         stage_id,
+        image,
         start: point,
         current: point,
-        local_source,
+        local_source: source,
     };
     Task::none()
 }
@@ -149,29 +139,14 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
-    let new_stage_source = matches!(
-        local_source,
-        Some(roi::LocalRoiSource::NewColor { .. } | roi::LocalRoiSource::NewShape { .. })
-    );
     if shell.edit_channel.as_ref() != Some(&channel_id)
         || screen.mode_session_id != mode_session_id
-        || shell
-            .workspace
-            .live
-            .as_ref()
-            .is_some_and(|id| Some(id) != shell.edit_channel.as_ref())
-        || shell.edit_preview().is_none()
-        || (!new_stage_source && shell.stage_selection.selected() != Some(&stage_id))
-        || shell.command_in_flight
-        || shell.modify_observation.is_some()
-        || shell.color_extraction.is_busy()
+        || !editable(shell)
+        || target(shell, screen) != Some((stage_id.clone(), local_source.clone()))
     {
         return Task::none();
     }
-    let Some(source) = local_source else {
-        shell.notice = Some("当前阶段不支持 ROI 框选".into());
-        return Task::none();
-    };
+    let source = local_source;
     if !apply_local_roi(shell, source.clone(), pending_roi) {
         return Task::none();
     }

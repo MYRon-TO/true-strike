@@ -39,8 +39,9 @@ pub(super) fn preview_frame_image(frame: &Frame) -> PreviewImage {
 
     PreviewImage {
         handle: image::Handle::from_rgba(width, height, pixels),
-        width,
-        height,
+        // Fit the original aspect ratio, not the rounded upload dimensions.
+        width: source_width,
+        height: source_height,
     }
 }
 
@@ -115,11 +116,29 @@ impl LivePreview {
             capture: None,
         }
     }
+    pub fn identity(&self) -> (Option<crate::domain::id::CaptureId>, Option<(u32, u32)>) {
+        (self.capture, self.source_size())
+    }
     pub fn source_size(&self) -> Option<(u32, u32)> {
         self.slot
             .frame()
             .map(|frame| (frame.image().width().get(), frame.image().height().get()))
     }
+}
+
+pub(super) fn live_image<'a>(
+    previews: &'a BTreeMap<ChannelId, LivePreview>,
+    id: &ChannelId,
+    camera: Option<&crate::app_controller::snapshot::CameraSessionStatus>,
+) -> Option<&'a PreviewImage> {
+    let preview = previews.get(id)?;
+    let camera = camera?;
+    if camera.actor != CameraActorProjection::Capturing
+        || Some(camera.capture_id) != preview.capture
+    {
+        return None;
+    }
+    preview.image.as_ref()
 }
 
 pub(super) fn refresh_live(
@@ -172,6 +191,18 @@ impl PinnedImage {
             frame_id,
             handle,
         })
+    }
+
+    /// Observation never switches to another channel, even for a single-channel replacement.
+    pub fn follow_channel(
+        current: &mut Option<Self>,
+        presentation: Option<&InspectionPresentation>,
+    ) {
+        let Some(image) = current else { return };
+        if presentation.is_some_and(|p| p.metadata().inspection_id() == image.inspection) {
+            return;
+        }
+        *current = presentation.and_then(|p| Self::new(p, &image.channel));
     }
 
     pub fn reconcile(current: &mut Option<Self>, presentation: Option<&InspectionPresentation>) {

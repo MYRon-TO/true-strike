@@ -267,9 +267,11 @@ fn refreshing_and_clearing_live_channels_never_replaces_the_pinned_frame() {
     let (replacement, reopened) = crate::frame_store::latest_frame_store();
     replacement.publish(frame(&FrameIdGenerator::new(), 3));
     status.insert(id("left"), session("b", reopened.capture_id()));
+    assert!(frames::live_image(&live, &id("left"), status.get(&id("left"))).is_none());
     store.commit([(id("left"), reopened), (id("right"), reader.clone())].into());
     frames::refresh_live(&mut live, &status, &store.reader());
     assert_eq!(live[&id("left")].source_size(), Some((3, 1)));
+    assert!(frames::live_image(&live, &id("left"), status.get(&id("left"))).is_some());
     store.commit([(id("left"), other_reader), (id("right"), reader)].into());
     frames::refresh_live(&mut live, &status, &store.reader());
     assert!(!live.contains_key(&id("left")));

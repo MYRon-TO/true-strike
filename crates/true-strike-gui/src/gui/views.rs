@@ -244,7 +244,7 @@ fn production_content<'a>(
                             roi::authoritative_production_roi(channel, selected),
                             None,
                             false,
-                            false
+                            None
                         ))
                         .width(Length::Fill)
                         .height(if screen.channels.len() == 1 { 420 } else { 240 }),

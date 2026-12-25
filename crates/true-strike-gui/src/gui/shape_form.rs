@@ -191,9 +191,7 @@ impl ShapeTemplateMatchForm {
         self.search_roi_height = roi.height.to_string();
     }
 
-    pub(in crate::gui) fn extraction_values(
-        &self,
-    ) -> Result<(NormalizedRoi, crate::gui::ShapePreprocessing), ShapeFormError> {
+    pub(in crate::gui) fn roi(&self) -> Result<NormalizedRoi, ShapeFormError> {
         let x = parse_float(&self.search_roi_x, ShapeField::SearchRoiX)?;
         let y = parse_float(&self.search_roi_y, ShapeField::SearchRoiY)?;
         let width = parse_float(&self.search_roi_width, ShapeField::SearchRoiWidth)?;
@@ -207,6 +205,18 @@ impl ShapeTemplateMatchForm {
         {
             return Err(error(ShapeField::SearchRoi, "搜索区域必须位于归一化画面内"));
         }
+        Ok(NormalizedRoi {
+            x,
+            y,
+            width,
+            height,
+        })
+    }
+
+    pub(in crate::gui) fn extraction_values(
+        &self,
+    ) -> Result<(NormalizedRoi, crate::gui::ShapePreprocessing), ShapeFormError> {
+        let roi = self.roi()?;
         let low = parse_integer(&self.preprocessing.low_threshold, ShapeField::LowThreshold)?;
         let high = parse_integer(
             &self.preprocessing.high_threshold,
@@ -222,12 +232,7 @@ impl ShapeTemplateMatchForm {
             return Err(error(ShapeField::HighThreshold, "低阈值不得高于高阈值"));
         }
         Ok((
-            NormalizedRoi {
-                x,
-                y,
-                width,
-                height,
-            },
+            roi,
             crate::gui::ShapePreprocessing {
                 low_threshold: low as u16,
                 high_threshold: high as u16,

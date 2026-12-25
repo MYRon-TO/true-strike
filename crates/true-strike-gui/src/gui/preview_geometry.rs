@@ -25,6 +25,16 @@ pub fn image_bounds(control: Rectangle, image: Size<u32>) -> Option<Rectangle> {
     })
 }
 
+/// Drawing and pointer conversion must use the same press-time transform,
+/// even when a refresh reflows the title or moves a panel divider.
+pub fn canvas_bounds(
+    control: Rectangle,
+    image: Size<u32>,
+    pressed: Option<Rectangle>,
+) -> Option<Rectangle> {
+    pressed.or_else(|| image_bounds(control, image))
+}
+
 pub fn normalized_to_display(roi: NormalizedRect, image: Rectangle) -> Rectangle {
     Rectangle {
         x: image.x + image.width * roi.x as f32,
@@ -120,6 +130,20 @@ mod tests {
                 Size::new(800.0, 450.0)
             ))
         );
+    }
+
+    #[test]
+    fn dragging_keeps_the_press_transform_across_panel_reflow() {
+        let size = Size::new(4, 3);
+        let pressed = canvas_bounds(rect(1000.0, 600.0), size, None).unwrap();
+        let moved = Rectangle::new(Point::new(20.0, 80.0), Size::new(400.0, 400.0));
+        let locked = canvas_bounds(moved, size, Some(pressed)).unwrap();
+        assert_eq!(locked, pressed);
+        assert_eq!(
+            clamp_to_normalized(Point::new(500.0, 300.0), locked),
+            Point::new(0.5, 0.5)
+        );
+        assert_ne!(canvas_bounds(moved, size, None), Some(pressed));
     }
 
     #[test]

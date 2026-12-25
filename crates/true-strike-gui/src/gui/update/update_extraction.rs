@@ -3,7 +3,7 @@ use super::*;
 fn recovery(shell: &mut Shell, message: String) {
     shell.notice = Some(message.clone());
     shell.workspace.extraction_note = Some(format!("{message}；可重新提取。"));
-    shell.workspace.view_candidate = false;
+    shell.workspace.close_candidate();
 }
 
 pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -20,7 +20,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                         == Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
             });
             shell.color_extraction.finish_apply();
-            shell.workspace.view_candidate = false;
+            shell.workspace.close_candidate();
             if valid {
                 let candidate = response.expect("checked confirmation");
                 shell.insert_form.set_target(
@@ -290,7 +290,7 @@ fn cancel_new_stage(shell: &mut Shell) {
     shell.workspace.new_stage = false;
     shell.workspace.candidate_expired = false;
     shell.workspace.extraction_note = None;
-    shell.workspace.view_candidate = false;
+    shell.workspace.close_candidate();
     shell.new_stage_editor = None;
     shell.color_extraction.cancel();
     shell.shape_authoring.cancel();

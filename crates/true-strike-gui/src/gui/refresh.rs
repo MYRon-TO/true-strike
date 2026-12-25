@@ -80,7 +80,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             )
         {
             shell.workspace.candidate_expired = true;
-            shell.workspace.view_candidate = false;
+            shell.workspace.close_candidate();
             shell.workspace.extraction_note = None;
             revoked = token;
         }
@@ -127,6 +127,12 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         let presentation = frames::presentation(&runtime.snapshot.screen);
         frames::PinnedImage::reconcile(&mut shell.presentation, presentation);
+        if let Screen::Edit(edit) = &runtime.snapshot.screen {
+            frames::PinnedImage::follow_channel(
+                &mut shell.workspace.test_image,
+                edit.presentation.as_deref(),
+            );
+        }
         if presentation.is_none() {
             shell.result_flash.clear();
         }
@@ -156,6 +162,10 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         shell.clear_images();
         return Task::none();
     }
+    let drag_source = shell
+        .roi_selection
+        .is_dragging()
+        .then(|| shell.edit_preview().map(frames::LivePreview::identity));
     frames::refresh_live(
         &mut shell.previews,
         &runtime.snapshot.camera_status,
@@ -165,6 +175,8 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         .edit_preview()
         .and_then(frames::LivePreview::source_size);
     if size.is_none()
+        || drag_source
+            .is_some_and(|source| source != shell.edit_preview().map(frames::LivePreview::identity))
         || matches!(
             shell.roi_selection,
             RoiSelection::LocalPending { preview_size: Some(source_size), .. } if size != Some(source_size)
@@ -193,14 +205,12 @@ pub(super) fn roi_selection_stale(
             Some(channel_id) != channel
                 || *mode_session_id != screen.mode_session_id
                 || match local_source {
-                    Some(
-                        LocalRoiSource::NewColor {
-                            source_draft_version,
-                        }
-                        | LocalRoiSource::NewShape {
-                            source_draft_version,
-                        },
-                    ) => *source_draft_version != screen.draft.draft_version,
+                    LocalRoiSource::NewColor {
+                        source_draft_version,
+                    }
+                    | LocalRoiSource::NewShape {
+                        source_draft_version,
+                    } => *source_draft_version != screen.draft.draft_version,
                     _ => selected != Some(stage_id),
                 }
         }

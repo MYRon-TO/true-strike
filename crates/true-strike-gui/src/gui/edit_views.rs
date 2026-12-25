@@ -26,7 +26,7 @@ pub(super) fn body<'a>(
         .height(Length::Fill)
         .into(),
         layout::Panel::Channels => channels::view(shell, screen, locked),
-        layout::Panel::Observation => preview_panel(shell, screen, locked),
+        layout::Panel::Observation => observation::preview_panel(shell, screen),
         layout::Panel::Stages => {
             stage_panel::view(shell, form, selected_index, catalog, locked, screen)
         }
@@ -45,105 +45,6 @@ pub(super) fn body<'a>(
             ),
         ),
     }
-}
-
-fn preview_panel<'a>(
-    shell: &'a Shell,
-    screen: &'a EditScreenSnapshot,
-    locked: bool,
-) -> Element<'a, Message> {
-    let live = shell.workspace.live.as_ref();
-    if shell.workspace.view_candidate {
-        if let Some(candidate) = shell.shape_authoring.candidate() {
-            return candidate_view(
-                candidate.channel_id(),
-                candidate.token().frame_id().get(),
-                roi::shape_candidate_preview(candidate),
-            );
-        }
-        if let Some(candidate) = shell.color_extraction.candidate() {
-            return candidate_view(
-                candidate.channel_id(),
-                candidate.token().frame_id().get(),
-                roi::preview(
-                    Some(frames::preview_frame_image(candidate.source_frame())),
-                    Some((
-                        candidate.stage_id().clone(),
-                        candidate.source_roi.into(),
-                        true,
-                    )),
-                    None,
-                    false,
-                    false,
-                ),
-            );
-        }
-    }
-    let editing = live.is_some()
-        && live == shell.edit_channel.as_ref()
-        && (!shell.workspace.new_stage || shell.new_stage_editor.is_some());
-    let image = live
-        .and_then(|id| shell.previews.get(id))
-        .and_then(|p| p.image.clone());
-    let mut choices = row![].spacing(4);
-    for c in &screen.draft.channels {
-        choices = choices.push(style::choice_action(
-            c.display_name.clone(),
-            Some(Message::Workspace(workspace::Action::Live(
-                c.channel_id.clone(),
-            ))),
-            live == Some(&c.channel_id),
-        ));
-    }
-    column![
-        choices.wrap(),
-        style::section_title(format!(
-            "实时 · {}{}",
-            live.map_or("未选择通道", ChannelId::as_str),
-            if editing { "" } else { " · 只读" }
-        )),
-        roi::preview(
-            image,
-            editing
-                .then(|| roi::preview_authoritative_roi(
-                    screen,
-                    shell.edit_channel.as_ref(),
-                    shell.stage_selection.selected(),
-                    shell.new_stage_editor
-                ))
-                .flatten(),
-            if editing {
-                shell.roi_selection.temporary_rect()
-            } else {
-                None
-            },
-            editing && !locked && shell.leave_state.is_none(),
-            shell.roi_selection.is_dragging()
-        )
-    ]
-    .spacing(8)
-    .height(Length::Fill)
-    .into()
-}
-
-fn candidate_view<'a>(
-    channel: &ChannelId,
-    frame: impl std::fmt::Display,
-    image: impl Into<Element<'a, Message>>,
-) -> Element<'a, Message> {
-    column![
-        style::section_title(format!(
-            "候选 · {} · 固定帧 #{frame} · 只读",
-            channel.as_str()
-        )),
-        style::action(
-            "返回实时",
-            Some(Message::Workspace(workspace::Action::ViewCandidate(false)))
-        ),
-        image.into()
-    ]
-    .spacing(6)
-    .into()
 }
 
 fn disableable_input<'a, F>(
