@@ -99,8 +99,9 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::EditExpressionValue(_)
                 | Message::SetLiteralKind(_)
                 | Message::SetComparisonOperator(_)
+                | Message::SelectExpressionChannel(_)
                 | Message::SelectExpressionStage(_)
-                | Message::SelectExpressionField(_)
+                | Message::SelectExpressionField(..)
                 | Message::SubmitDecisionRule
         )
     {
@@ -193,8 +194,9 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::RemoveExpressionOperand { .. }
         | Message::SetLiteralKind(_)
         | Message::EditExpressionValue(_)
+        | Message::SelectExpressionChannel(_)
         | Message::SelectExpressionStage(_)
-        | Message::SelectExpressionField(_)
+        | Message::SelectExpressionField(..)
         | Message::SetComparisonOperator(_)
         | Message::SubmitDecisionRule => update_editing(shell, message),
         Message::SubmitMutation(_)

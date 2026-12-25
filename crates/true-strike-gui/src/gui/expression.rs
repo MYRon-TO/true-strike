@@ -1,7 +1,7 @@
 //! Closed, structured GUI model for v1 decision expressions.
 
 use crate::{
-    domain::id::{DecisionFieldId, StageId},
+    domain::id::{ChannelId, DecisionFieldId, StageId},
     scheme::{
         ComparisonOperator, DecisionRule, Expression, ExpressionType, ExpressionValue, FiniteF64,
     },
@@ -53,12 +53,15 @@ pub enum CandidateTypeConstraintError {
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct StageOutputRefForm {
+    /// Local to this node until a StageId identifies the channel.
+    pub pending_channel_id: Option<ChannelId>,
     pub stage_id: Option<StageId>,
     pub field_id: Option<DecisionFieldId>,
 }
 
 impl StageOutputRefForm {
     pub fn select_stage(&mut self, stage_id: StageId) {
+        self.pending_channel_id = None;
         if self.stage_id.as_ref() != Some(&stage_id) {
             self.stage_id = Some(stage_id);
             self.field_id = None;
@@ -168,6 +171,7 @@ impl ExpressionNodeForm {
             },
             Expression::StageOutputRef { stage_id, field_id } => Self::StageOutputRef {
                 reference: StageOutputRefForm {
+                    pending_channel_id: None,
                     stage_id: Some(stage_id.clone()),
                     field_id: Some(field_id.clone()),
                 },

@@ -9,81 +9,62 @@ use iced::{
 
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
-    domain::id::{DecisionFieldId, StageId},
+    domain::id::{ChannelId, DecisionFieldId, StageId},
     gui::{
         Message,
         expression::{ExpressionNodeForm, StageOutputRefForm},
         reference_candidates::{
-            ReferenceCandidate, ReferenceCandidateError, ReferenceStatus,
-            reference_candidates_for_expression, reference_status_at,
+            ReferenceCandidate, ReferenceCandidateError, ReferenceStatus, channel_groups,
+            reference_candidates_for_expression, reference_channel, reference_status_at,
+            stage_groups,
         },
         style,
     },
     scheme::{ExpressionType, OperatorEditorCatalog},
 };
 
-/// A stable stage choice. The label is presentation only; updates use `stage_id`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct StageChoice {
-    pub(super) stage_id: StageId,
-    pub(super) label: String,
+struct Choice<T> {
+    id: T,
+    label: String,
 }
 
-impl fmt::Display for StageChoice {
+impl<T> fmt::Display for Choice<T> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(&self.label)
     }
 }
 
-/// A stable field choice. The label is presentation only; updates use `field_id`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct FieldChoice {
-    pub(super) stage_id: StageId,
-    pub(super) field_id: DecisionFieldId,
-    pub(super) value_type: ExpressionType,
-    pub(super) label: String,
+fn channel_choices(candidates: &[ReferenceCandidate]) -> Vec<Choice<ChannelId>> {
+    channel_groups(candidates)
+        .map(|group| {
+            let channel = &group[0];
+            Choice {
+                id: channel.channel_id.clone(),
+                label: format!(
+                    "{} ({})",
+                    channel.channel_display_name,
+                    channel.channel_id.as_str()
+                ),
+            }
+        })
+        .collect()
 }
 
-impl fmt::Display for FieldChoice {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(&self.label)
-    }
+fn stage_choices(channel: &[ReferenceCandidate]) -> Vec<Choice<StageId>> {
+    stage_groups(channel)
+        .map(|group| Choice {
+            id: group[0].stage_id.clone(),
+            label: group[0].display_label(),
+        })
+        .collect()
 }
 
-pub(super) fn stage_choices(candidates: &[ReferenceCandidate]) -> Vec<StageChoice> {
-    let mut choices = Vec::new();
-    for candidate in candidates {
-        if choices
-            .iter()
-            .any(|choice: &StageChoice| choice.stage_id == candidate.stage_id)
-        {
-            continue;
-        }
-        choices.push(StageChoice {
-            stage_id: candidate.stage_id.clone(),
-            label: format!(
-                "{} ({}) · {} ({})",
-                candidate.stage_display_name,
-                candidate.stage_id.as_str(),
-                candidate.channel_display_name,
-                candidate.channel_id.as_str()
-            ),
-        });
-    }
-    choices
-}
-
-pub(super) fn field_choices(
-    candidates: &[ReferenceCandidate],
-    stage_id: &StageId,
-) -> Vec<FieldChoice> {
-    candidates
+fn field_choices(fields: &[ReferenceCandidate]) -> Vec<Choice<DecisionFieldId>> {
+    fields
         .iter()
-        .filter(|candidate| &candidate.stage_id == stage_id)
-        .map(|candidate| FieldChoice {
-            stage_id: candidate.stage_id.clone(),
-            field_id: candidate.field_id.clone(),
-            value_type: candidate.value_type,
+        .map(|candidate| Choice {
+            id: candidate.field_id.clone(),
             label: format!(
                 "{}（类型：{}）",
                 candidate.field_id.as_str(),
@@ -91,6 +72,33 @@ pub(super) fn field_choices(
             ),
         })
         .collect()
+}
+
+fn selector<T: Clone + PartialEq + 'static>(
+    label: &'static str,
+    choices: Vec<Choice<T>>,
+    current: Option<&T>,
+    locked: bool,
+    select: impl Fn(T) -> Message + 'static,
+) -> Element<'static, Message> {
+    let selected = choices
+        .iter()
+        .find(|choice| Some(&choice.id) == current)
+        .cloned();
+    let view = column![style::muted(label)].spacing(4);
+    if locked || choices.is_empty() {
+        view.push(style::body(
+            selected.map_or_else(|| "—".into(), |choice| choice.label),
+        ))
+        .into()
+    } else {
+        view.push(
+            pick_list(choices, selected, move |choice| select(choice.id))
+                .width(Length::Fill)
+                .placeholder(format!("选择{label}")),
+        )
+        .into()
+    }
 }
 
 pub(super) fn stage_output_ref_view<'a>(
@@ -120,60 +128,47 @@ pub(super) fn stage_output_ref_view<'a>(
                 .into();
         }
     };
-    // Generation follows draft channel order; filtering never reorders candidates.
-    for group in candidates.chunk_by(|a, b| a.channel_id == b.channel_id) {
-        let channel = &group[0];
-        view = view.push(style::muted(format!(
-            "阶段 · {} ({})",
-            channel.channel_display_name,
-            channel.channel_id.as_str()
-        )));
-        let stages = stage_choices(group);
-        let selected = stages
-            .iter()
-            .find(|s| Some(&s.stage_id) == reference.stage_id.as_ref())
-            .cloned();
-        if locked {
-            view = view.push(style::body(
-                selected.map_or_else(|| "—".into(), |s| s.label),
-            ));
-        } else {
-            view = view.push(
-                pick_list(stages, selected, |choice| {
-                    Message::SelectExpressionStage(choice.stage_id)
-                })
-                .width(Length::Fill)
-                .placeholder("选择本通道阶段"),
-            );
-        }
-    }
+    let channel_id = reference_channel(snapshot, reference);
+    let channel = channel_groups(&candidates)
+        .find(|group| Some(&group[0].channel_id) == channel_id)
+        .unwrap_or_default();
+    view = view
+        .push(selector(
+            "通道",
+            channel_choices(&candidates),
+            channel_id,
+            locked,
+            Message::SelectExpressionChannel,
+        ))
+        .push(selector(
+            "阶段",
+            stage_choices(channel),
+            reference.stage_id.as_ref(),
+            locked,
+            Message::SelectExpressionStage,
+        ));
     if let Some(stage) = &reference.stage_id {
-        let fields = field_choices(&candidates, stage);
-        if !fields.is_empty() {
-            let selected = fields
-                .iter()
-                .find(|f| Some(&f.field_id) == reference.field_id.as_ref())
-                .cloned();
-            view = view.push(style::muted(format!("字段 · {}", stage.as_str())));
-            if locked {
-                view = view.push(style::body(
-                    selected.map_or_else(|| "—".into(), |f| f.label),
-                ));
-            } else {
-                view = view.push(
-                    pick_list(fields, selected, |choice| {
-                        Message::SelectExpressionField(choice.field_id)
-                    })
-                    .width(Length::Fill)
-                    .placeholder("选择字段"),
-                );
-            }
-        } else if matches!(
-            status,
-            ReferenceStatus::FieldUnselected { .. } | ReferenceStatus::TypeMismatch { .. }
-        ) {
+        let fields = stage_groups(channel)
+            .find(|group| group[0].stage_id == *stage)
+            .unwrap_or_default();
+        let stage = stage.clone();
+        view = view.push(selector(
+            "字段",
+            field_choices(fields),
+            reference.field_id.as_ref(),
+            locked,
+            move |field| Message::SelectExpressionField(stage.clone(), field),
+        ));
+        if fields.is_empty()
+            && matches!(
+                status,
+                ReferenceStatus::FieldUnselected { .. } | ReferenceStatus::TypeMismatch { .. }
+            )
+        {
             view = view.push(style::muted("该阶段没有兼容字段，请选择其他阶段"));
         }
+    } else {
+        view = view.push(style::muted("字段")).push(style::body("—"));
     }
     view.into()
 }
@@ -205,6 +200,9 @@ fn status_message(status: &ReferenceStatus, reference: &StageOutputRefForm) -> O
         )),
         ReferenceStatus::CatalogInconsistent { .. } => {
             Some(format!("契约错误：目录与草稿不一致；{}", ids()))
+        }
+        ReferenceStatus::StageUnselected { .. } if reference.pending_channel_id.is_none() => {
+            Some("尚未选择通道".into())
         }
         ReferenceStatus::StageUnselected { .. } => Some("尚未选择阶段".into()),
         ReferenceStatus::FieldUnselected { .. } => Some("尚未选择字段".into()),
@@ -272,23 +270,24 @@ mod tests {
         ];
         let stages = stage_choices(&candidates);
         assert_eq!(stages.len(), 2);
-        assert_eq!(stages[0].stage_id.as_str(), "first");
-        assert_eq!(stages[1].stage_id.as_str(), "second");
-        assert!(stages[0].to_string().contains("Main (main)"));
+        assert_eq!(stages[0].id.as_str(), "first");
+        assert_eq!(stages[1].id.as_str(), "second");
+        assert_eq!(channel_choices(&candidates)[0].to_string(), "Main (main)");
         assert!(stages[0].to_string().contains("Same"));
         assert!(stages[0].to_string().contains("first"));
         assert!(stages[1].to_string().contains("second"));
 
-        let fields = field_choices(&candidates, &StageId::new("first").unwrap());
+        let fields = field_choices(stage_groups(&candidates).next().unwrap());
         assert_eq!(fields.len(), 2);
-        assert_eq!(fields[0].field_id.as_str(), "a");
-        assert_eq!(fields[0].value_type, ExpressionType::Bool);
+        assert_eq!(fields[0].id.as_str(), "a");
+        assert!(fields[0].to_string().contains("Bool"));
         assert!(fields[1].to_string().contains("Int64"));
     }
 
     #[test]
     fn invalid_reference_messages_keep_both_original_ids() {
         let reference = StageOutputRefForm {
+            pending_channel_id: None,
             stage_id: Some(StageId::new("old_stage").unwrap()),
             field_id: Some(DecisionFieldId::new("old_field").unwrap()),
         };

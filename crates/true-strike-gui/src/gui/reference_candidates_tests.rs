@@ -100,6 +100,7 @@ fn workpiece_references_keep_channel_origin_and_typed_ids_across_reorder_and_rem
     });
     let reference = |id: &str| ExpressionNodeForm::StageOutputRef {
         reference: StageOutputRefForm {
+            pending_channel_id: None,
             stage_id: Some(StageId::new(id).unwrap()),
             field_id: Some(DecisionFieldId::new("ok").unwrap()),
         },
@@ -453,6 +454,7 @@ fn incompatible_reference_keeps_ids_even_without_any_replacement() {
     let catalog = catalog_with_fields(vec![("score", ExpressionType::Float64)]);
     let draft = snapshot(vec![stage("mark", "Mark", "color_mean_match", true)]);
     let reference = StageOutputRefForm {
+        pending_channel_id: None,
         stage_id: Some(StageId::new("mark").unwrap()),
         field_id: Some(DecisionFieldId::new("score").unwrap()),
     };
@@ -503,6 +505,7 @@ fn expression_filter_matches_each_exact_type_and_preserves_order() {
         operator: crate::scheme::ComparisonOperator::Eq,
         left: Box::new(ExpressionNodeForm::StageOutputRef {
             reference: StageOutputRefForm {
+                pending_channel_id: None,
                 stage_id: Some(StageId::new("missing").unwrap()),
                 field_id: Some(DecisionFieldId::new("field").unwrap()),
             },

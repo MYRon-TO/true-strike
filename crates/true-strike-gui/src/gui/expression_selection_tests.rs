@@ -6,6 +6,7 @@ use crate::scheme::ExpressionType;
 
 fn reference(stage_id: Option<&str>, field_id: &str) -> StageOutputRefForm {
     StageOutputRefForm {
+        pending_channel_id: None,
         stage_id: stage_id.map(|id| StageId::new(id).unwrap()),
         field_id: Some(DecisionFieldId::new(field_id).unwrap()),
     }
@@ -25,12 +26,15 @@ fn candidate(stage_id: &str, field_id: &str, value_type: ExpressionType) -> Refe
 
 #[test]
 fn typed_field_selection_accepts_the_current_stage_and_filtered_type() {
-    let mut form = reference(Some("current_stage"), "old_field");
-    let candidates = vec![candidate(
-        "current_stage",
-        "bool_field",
-        ExpressionType::Bool,
-    )];
+    let mut form = reference(Some("old_stage"), "old_field");
+    let candidates = vec![
+        candidate("current_stage", "bool_field", ExpressionType::Bool),
+        candidate("current_stage", "old_field", ExpressionType::Bool),
+    ];
+    choose_channel(&mut form, &candidates);
+    assert_eq!(form.stage_id.as_ref().unwrap().as_str(), "current_stage");
+    assert_eq!(form.pending_channel_id, None);
+    assert_eq!(form.field_id, None);
 
     assert_eq!(
         select_field_from_candidates(

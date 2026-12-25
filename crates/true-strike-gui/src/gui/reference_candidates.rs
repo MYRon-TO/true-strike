@@ -2,15 +2,15 @@
 
 use crate::{
     app_controller::snapshot::DraftConfigSnapshot,
-    domain::id::{DecisionFieldId, OperatorId, StageId},
-    gui::expression::{CandidateTypeConstraintError, ExpressionNodeForm},
+    domain::id::{ChannelId, DecisionFieldId, OperatorId, StageId},
+    gui::expression::{CandidateTypeConstraintError, ExpressionNodeForm, StageOutputRefForm},
     scheme::{ExpressionType, OperatorEditorCatalog, OperatorEditorEntry},
 };
 
 /// A typed choice for a decision-expression stage-output reference.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReferenceCandidate {
-    pub channel_id: crate::domain::id::ChannelId,
+    pub channel_id: ChannelId,
     pub channel_display_name: String,
     pub stage_id: StageId,
     pub stage_display_name: String,
@@ -22,10 +22,42 @@ pub struct ReferenceCandidate {
 impl ReferenceCandidate {
     /// Returns a label that remains unambiguous when stages share a display name.
     #[must_use]
-    #[cfg(test)]
     pub fn display_label(&self) -> String {
         format!("{} ({})", self.stage_display_name, self.stage_id.as_str())
     }
+}
+
+/// Resolve even disabled or type-incompatible stages from the unfiltered draft.
+pub(super) fn reference_channel<'a>(
+    snapshot: &'a DraftConfigSnapshot,
+    reference: &'a StageOutputRefForm,
+) -> Option<&'a ChannelId> {
+    let Some(stage_id) = &reference.stage_id else {
+        return reference.pending_channel_id.as_ref();
+    };
+    snapshot
+        .channels
+        .iter()
+        .find(|channel| {
+            channel
+                .stages
+                .iter()
+                .any(|stage| &stage.stage_id == stage_id)
+        })
+        .map(|channel| &channel.channel_id)
+}
+
+/// Filtering preserves draft order, so each channel and stage forms one contiguous slice.
+pub(super) fn channel_groups(
+    candidates: &[ReferenceCandidate],
+) -> impl Iterator<Item = &[ReferenceCandidate]> {
+    candidates.chunk_by(|a, b| a.channel_id == b.channel_id)
+}
+
+pub(super) fn stage_groups(
+    channel: &[ReferenceCandidate],
+) -> impl Iterator<Item = &[ReferenceCandidate]> {
+    channel.chunk_by(|a, b| a.stage_id == b.stage_id)
 }
 
 /// Finds a candidate by its typed IDs without consulting its display label.

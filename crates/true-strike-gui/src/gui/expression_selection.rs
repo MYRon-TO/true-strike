@@ -4,7 +4,8 @@ use super::*;
 use crate::domain::id::{DecisionFieldId, StageId};
 use crate::gui::expression::StageOutputRefForm;
 use crate::gui::reference_candidates::{
-    ReferenceCandidate, reference_candidate_for_ids, reference_candidates_for_expression,
+    ReferenceCandidate, channel_groups, reference_candidate_for_ids,
+    reference_candidates_for_expression, reference_channel, stage_groups,
 };
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -41,87 +42,91 @@ pub(super) fn select_field_from_candidates(
     Ok(())
 }
 
-pub(super) fn select_stage(shell: &mut Shell, stage_id: StageId) -> bool {
-    let candidates = {
-        let Some(runtime) = shell.started.as_ref() else {
-            return false;
-        };
-        let Some(form) = shell.edit_form.as_ref() else {
-            return false;
-        };
-        let DecisionRuleForm::Expression(root) = &form.decision_rule else {
-            return false;
-        };
-        let Screen::Edit(screen) = &runtime.snapshot.screen else {
-            return false;
-        };
-        reference_candidates_for_expression(
-            &screen.draft,
-            &runtime._editor_catalog,
-            root,
-            &shell.selected_expression_path,
-        )
-    };
-    let Ok(candidates) = candidates else {
-        return false;
-    };
-    if !candidates
-        .iter()
-        .any(|candidate| candidate.stage_id == stage_id)
-    {
-        return false;
-    }
-    let Some(reference) = selected_reference_mut(shell) else {
-        return false;
-    };
-    reference.select_stage(stage_id);
-    true
+pub(super) enum Selection {
+    NewReference,
+    Channel(ChannelId),
+    Stage(StageId),
+    Field(StageId, DecisionFieldId),
 }
 
-pub(super) fn select_field(shell: &mut Shell, field_id: DecisionFieldId) -> Result<(), String> {
-    let path = shell.selected_expression_path.clone();
-    let (snapshot, catalog, expression) = {
-        let runtime = shell
-            .started
-            .as_ref()
-            .ok_or_else(|| "应用尚未启动".to_string())?;
-        let form = shell
-            .edit_form
-            .as_ref()
-            .ok_or_else(|| "当前不在编辑模式".to_string())?;
-        let root = match &form.decision_rule {
-            DecisionRuleForm::Expression(root) => root,
-            DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => {
-                return Err("当前判定规则没有可编辑表达式".into());
-            }
-        };
-        let draft = match &runtime.snapshot.screen {
-            Screen::Edit(screen) => screen.draft.clone(),
-            _ => return Err("当前不在编辑模式".into()),
-        };
-        (draft, runtime._editor_catalog.clone(), root.clone())
-    };
+fn only<T>(mut groups: impl Iterator<Item = T>) -> Option<T> {
+    let first = groups.next()?;
+    groups.next().is_none().then_some(first)
+}
 
-    let candidates = reference_candidates_for_expression(&snapshot, &catalog, &expression, &path)
-        .map_err(|error| format!("{error:?}"))?;
-    let Some(reference) = selected_reference_mut(shell) else {
+fn choose_stage(reference: &mut StageOutputRefForm, fields: &[ReferenceCandidate]) {
+    reference.select_stage(fields[0].stage_id.clone());
+    reference.field_id = reference
+        .field_id
+        .take()
+        .filter(|id| fields.iter().any(|field| field.field_id == *id));
+    if let [field] = fields {
+        reference.select_field(field.field_id.clone());
+    }
+}
+
+fn choose_channel(reference: &mut StageOutputRefForm, channel: &[ReferenceCandidate]) {
+    *reference = StageOutputRefForm {
+        pending_channel_id: Some(channel[0].channel_id.clone()),
+        ..Default::default()
+    };
+    if let Some(fields) = only(stage_groups(channel)) {
+        choose_stage(reference, fields);
+    }
+}
+
+/// Called only on node creation or explicit input, never on snapshot refresh.
+pub(super) fn select(shell: &mut Shell, selection: Selection) -> Result<(), String> {
+    let runtime = shell.started.as_ref().ok_or("应用尚未启动")?;
+    let Screen::Edit(screen) = &runtime.snapshot.screen else {
+        return Err("当前不在编辑模式".into());
+    };
+    let form = shell.edit_form.as_mut().ok_or("当前不在编辑模式")?;
+    let DecisionRuleForm::Expression(root) = &mut form.decision_rule else {
+        return Err("当前判定规则没有可编辑表达式".into());
+    };
+    let path = &shell.selected_expression_path;
+    let candidates =
+        reference_candidates_for_expression(&screen.draft, &runtime._editor_catalog, root, path)
+            .map_err(|error| format!("{error:?}"))?;
+    let Some(ExpressionNodeForm::StageOutputRef { reference }) = root.node_mut(path) else {
         return Err("选中的节点不是阶段输出引用".into());
     };
-    select_field_from_candidates(reference, field_id, &candidates)
-        .map_err(|error| error.to_string())
-}
-
-fn selected_reference_mut(shell: &mut Shell) -> Option<&mut StageOutputRefForm> {
-    let path = shell.selected_expression_path.clone();
-    let form = shell.edit_form.as_mut()?;
-    let root = match &mut form.decision_rule {
-        DecisionRuleForm::Expression(root) => root,
-        DecisionRuleForm::AlwaysPass | DecisionRuleForm::AlwaysFail => return None,
-    };
-    match root.node_mut(&path) {
-        Some(ExpressionNodeForm::StageOutputRef { reference }) => Some(reference),
-        _ => None,
+    let current = reference_channel(&screen.draft, reference);
+    match selection {
+        Selection::NewReference => {
+            if let Some(channel) = only(channel_groups(&candidates)) {
+                choose_channel(reference, channel);
+            }
+        }
+        Selection::Channel(id) => {
+            let channel = channel_groups(&candidates)
+                .find(|group| group[0].channel_id == id)
+                .ok_or("通道没有兼容阶段")?;
+            if let Some(fields) = stage_groups(channel)
+                .find(|group| Some(&group[0].stage_id) == reference.stage_id.as_ref())
+            {
+                choose_stage(reference, fields);
+            } else {
+                choose_channel(reference, channel);
+            }
+        }
+        Selection::Stage(id) => {
+            let fields = channel_groups(&candidates)
+                .find(|group| Some(&group[0].channel_id) == current)
+                .and_then(|channel| stage_groups(channel).find(|group| group[0].stage_id == id))
+                .ok_or("阶段不属于当前通道或没有兼容字段")?;
+            choose_stage(reference, fields);
+        }
+        Selection::Field(stage, field) => {
+            if reference.stage_id.as_ref() != Some(&stage) {
+                return Err(ExpressionFieldSelectionError::CandidateNotAvailable.to_string());
+            }
+            select_field_from_candidates(reference, field, &candidates)
+                .map_err(|error| error.to_string())?;
+        }
     }
+    Ok(())
 }
 
 #[cfg(test)]

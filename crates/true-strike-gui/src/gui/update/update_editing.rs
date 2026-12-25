@@ -251,8 +251,14 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
         }
         Message::ReplaceExpressionNode(kind) => {
             let path = shell.selected_expression_path.clone();
-            if let Some(root) = expression_tree_mut(shell) {
-                root.replace_at(&path, kind);
+            if expression_tree_mut(shell).is_some_and(|root| root.replace_at(&path, kind))
+                && kind == ExpressionNodeKind::StageOutputRef
+            {
+                // Empty candidate categories are shown inline by the reference editor.
+                let _ = expression_selection::select(
+                    shell,
+                    expression_selection::Selection::NewReference,
+                );
             }
             Task::none()
         }
@@ -285,18 +291,14 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
             }
             Task::none()
         }
-        Message::SelectExpressionStage(stage_id) => {
-            if expression_selection::select_stage(shell, stage_id) {
-                shell.notice = None;
-            }
-            Task::none()
+        Message::SelectExpressionChannel(channel) => {
+            select_reference(shell, expression_selection::Selection::Channel(channel))
         }
-        Message::SelectExpressionField(field_id) => {
-            match expression_selection::select_field(shell, field_id) {
-                Ok(()) => shell.notice = None,
-                Err(error) => shell.notice = Some(format!("表达式引用选择错误：{error}")),
-            }
-            Task::none()
+        Message::SelectExpressionStage(stage) => {
+            select_reference(shell, expression_selection::Selection::Stage(stage))
+        }
+        Message::SelectExpressionField(stage, field) => {
+            select_reference(shell, expression_selection::Selection::Field(stage, field))
         }
         Message::SetComparisonOperator(value) => {
             if let Some(ExpressionNodeForm::Compare { operator, .. }) =
@@ -320,6 +322,16 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
         }
         _ => unreachable!("message dispatched to the wrong update category"),
     }
+}
+
+fn select_reference(
+    shell: &mut Shell,
+    selection: expression_selection::Selection,
+) -> Task<Message> {
+    shell.notice = expression_selection::select(shell, selection)
+        .err()
+        .map(|error| format!("表达式引用选择错误：{error}"));
+    Task::none()
 }
 
 fn expression_tree_mut(shell: &mut Shell) -> Option<&mut ExpressionNodeForm> {

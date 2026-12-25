@@ -4,6 +4,7 @@ use super::*;
 fn all_closed_expression_nodes_and_operators_build_without_text_dsl() {
     let reference = ExpressionNodeForm::StageOutputRef {
         reference: StageOutputRefForm {
+            pending_channel_id: None,
             stage_id: Some(StageId::new("stage").unwrap()),
             field_id: Some(DecisionFieldId::new("matched").unwrap()),
         },
@@ -69,6 +70,7 @@ fn stage_output_ref_round_trip_preserves_typed_ids_and_display_text_is_irrelevan
         form,
         DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
             reference: StageOutputRefForm {
+                pending_channel_id: None,
                 stage_id: Some(stage_id),
                 field_id: Some(field_id),
             },
@@ -96,6 +98,7 @@ fn unselected_stage_output_ref_is_a_local_error_and_never_builds_empty_ids() {
 #[test]
 fn selecting_a_stage_uses_typed_id_and_clears_the_previous_field() {
     let mut reference = StageOutputRefForm {
+        pending_channel_id: None,
         stage_id: Some(StageId::new("old_stage").unwrap()),
         field_id: Some(DecisionFieldId::new("old_field").unwrap()),
     };
@@ -223,6 +226,7 @@ fn equality_and_ordering_constraints_cover_all_operators_without_conversion() {
             left: Box::default(),
             right: Box::new(ExpressionNodeForm::StageOutputRef {
                 reference: StageOutputRefForm {
+                    pending_channel_id: None,
                     stage_id: Some(StageId::new("unknown").unwrap()),
                     field_id: Some(DecisionFieldId::new("field").unwrap()),
                 },
@@ -245,6 +249,7 @@ fn equality_and_ordering_constraints_cover_all_operators_without_conversion() {
 fn local_reference_resolution_distinguishes_valid_invalid_and_unknown_types() {
     let reference = ExpressionNodeForm::StageOutputRef {
         reference: StageOutputRefForm {
+            pending_channel_id: None,
             stage_id: Some(StageId::new("stage").unwrap()),
             field_id: Some(DecisionFieldId::new("field").unwrap()),
         },

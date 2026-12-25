@@ -88,12 +88,15 @@ async fn same_named_stages_keep_identity_until_explicit_reference_repair() {
         screen.draft.channels[0].stages[0].enabled = true;
         let mut stage = screen.draft.channels[0].stages[0].clone();
         stage.stage_id = right.clone();
+        screen.draft.channels[1].stages.push(stage.clone());
+        stage.stage_id = StageId::new("right_second").unwrap();
         screen.draft.channels[1].stages.push(stage);
         screen.draft.draft_version += 1;
     });
     let expected = |stage_id| {
         DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
             reference: StageOutputRefForm {
+                pending_channel_id: None,
                 stage_id: Some(stage_id),
                 field_id: Some(field.clone()),
             },
@@ -104,10 +107,27 @@ async fn same_named_stages_keep_identity_until_explicit_reference_repair() {
         Message::SetDecisionRule(DecisionRuleForm::Expression(ExpressionNodeForm::default())),
         Message::ReplaceExpressionNode(ExpressionNodeKind::StageOutputRef),
         Message::SelectExpressionStage(right.clone()),
-        Message::SelectExpressionField(field.clone()),
     ] {
         let _ = update(&mut shell, message);
     }
+    let incomplete = |pending_channel_id| {
+        DecisionRuleForm::Expression(ExpressionNodeForm::StageOutputRef {
+            reference: StageOutputRefForm {
+                pending_channel_id,
+                ..Default::default()
+            },
+        })
+    };
+    assert_eq!(rule(&shell), &incomplete(None));
+    let _ = update(&mut shell, Message::SelectExpressionChannel(main_channel()));
+    assert_eq!(rule(&shell), &expected(left.clone()));
+    let other = ChannelId::new("other").unwrap();
+    let _ = update(&mut shell, Message::SelectExpressionChannel(other.clone()));
+    let _ = update(&mut shell, Message::SelectExpressionStage(left.clone()));
+    assert_eq!(rule(&shell), &incomplete(Some(other)));
+    assert!(rule(&shell).build().is_err());
+    let _ = update(&mut shell, Message::SelectExpressionStage(right.clone()));
+    assert_eq!(rule(&shell), &expected(right.clone()));
     for delete in [false, true] {
         sender.send_modify(|snapshot| {
             let Screen::Edit(screen) = &mut snapshot.screen else {
@@ -138,10 +158,36 @@ async fn same_named_stages_keep_identity_until_explicit_reference_repair() {
             delete
         );
     }
-    let _ = update(&mut shell, Message::SelectExpressionStage(left.clone()));
-    assert!(rule(&shell).build().is_err());
-    let _ = update(&mut shell, Message::SelectExpressionField(field.clone()));
+    let _ = update(&mut shell, Message::SelectExpressionChannel(main_channel()));
     assert_eq!(rule(&shell), &expected(left));
+    assert_eq!(update(&mut shell, Message::SubmitDecisionRule).units(), 1);
+    cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn unique_reference_defaults_are_submittable_and_round_trip() {
+    let (mut shell, sender) = fixture();
+    shell.started.as_mut().unwrap()._editor_catalog = Arc::new(
+        OperatorEditorCatalog::from_registry(&crate::scheme::OperatorRegistry::formal(
+            crate::config::INSPECTION_CANCELLATION_GRACE_PERIOD,
+        )),
+    );
+    sender.send_modify(|snapshot| {
+        let Screen::Edit(screen) = &mut snapshot.screen else {
+            unreachable!()
+        };
+        screen.draft.channels[0].stages[0].enabled = true;
+        screen.draft.draft_version += 1;
+    });
+    for message in [
+        Message::Refresh,
+        Message::SetDecisionRule(DecisionRuleForm::Expression(ExpressionNodeForm::default())),
+        Message::ReplaceExpressionNode(ExpressionNodeKind::StageOutputRef),
+    ] {
+        let _ = update(&mut shell, message);
+    }
+    let built = rule(&shell).build().unwrap();
+    assert_eq!(rule(&shell), &DecisionRuleForm::from_rule(&built));
     assert_eq!(update(&mut shell, Message::SubmitDecisionRule).units(), 1);
     cleanup(shell).await;
 }

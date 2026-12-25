@@ -120,6 +120,7 @@ CandidateTypeConstraint
 
 ```text
 StageOutputRefForm
+├── pending_channel_id: Optional<ChannelId>
 ├── stage_id: Optional<StageId>
 └── field_id: Optional<DecisionFieldId>
 ```
@@ -127,12 +128,10 @@ StageOutputRefForm
 规则：
 
 - 从权威 AST 建立表单时保留原始类型化 StageId 和 DecisionFieldId，即使引用当前失效；
-- 新建引用节点时两个值均为未选择，不生成空字符串标识；
-- 选择阶段时直接保存选项携带的 StageId，并将字段重置为未选择；
-- 选择字段时直接保存选项携带的 DecisionFieldId，不解析展示文本；
-- 构造 `SetDecisionRule` 前，未选择状态作为本地表单错误处理；
-- 不自动选择第一个阶段或字段；
-- 只有用户选择新候选后才替换已有失效引用。
+- 位置类型过滤后只展示一组「通道 → 阶段 → 字段」单选，逐级限定下级候选。通道和阶段展示名称及标识，选择只使用类型化标识，不解析展示文本；
+- 新建引用或用户显式选择上级时，逐级将唯一候选写入表单；有多个候选就停在该级等待选择，无候选时保留分类提示。切换上级清除不再适用的下级选择；
+- 未选阶段时仅当前节点暂存通道，不改变工作空间编辑路径。选好阶段后清除暂存，按 StageId 从草稿推断通道；提交仍只使用 StageId 和 DecisionFieldId，未选完整时报本地表单错误；
+- 载入或刷新不自动修复失效引用，即使只有一个有效替代，也须保留原标识并允许用户显式重选。
 
 ## 6. 失效状态
 
