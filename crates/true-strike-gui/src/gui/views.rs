@@ -149,6 +149,36 @@ fn production_view<'a>(
     iced::widget::Responsive::new(move |size| production_content(shell, screen, size.width)).into()
 }
 
+fn capture_interrupted(actor: Option<CameraActorProjection>) -> bool {
+    use crate::camera::message::CameraStopReason::CaptureInterrupted;
+    matches!(
+        actor,
+        Some(
+            CameraActorProjection::Stopping(CaptureInterrupted)
+                | CameraActorProjection::Stopped(CaptureInterrupted)
+        )
+    )
+}
+
+#[test]
+fn production_warns_only_for_capture_interruption() {
+    use crate::camera::message::CameraStopReason::{CaptureInterrupted, Requested};
+    use CameraActorProjection::{Capturing, NotStarted, Stopped, Stopping};
+
+    for actor in [
+        None,
+        Some(NotStarted),
+        Some(Capturing),
+        Some(Stopping(Requested)),
+        Some(Stopped(Requested)),
+    ] {
+        assert!(!capture_interrupted(actor));
+    }
+    for actor in [Stopping(CaptureInterrupted), Stopped(CaptureInterrupted)] {
+        assert!(capture_interrupted(Some(actor)));
+    }
+}
+
 pub(super) fn production_content<'a>(
     shell: &'a Shell,
     screen: &'a crate::app_controller::snapshot::ProductionScreenSnapshot,
@@ -187,10 +217,11 @@ pub(super) fn production_content<'a>(
                     style::muted("等待画面")
                 }
                 Some(CameraActorProjection::Capturing) => style::muted("实时"),
-                other => {
+                other if capture_interrupted(other) => {
                     interrupted = true;
                     style::warning(camera_status_text(other))
                 }
+                other => style::muted(camera_status_text(other)),
             };
             let title = format!("{} ({})", channel.display_name, id.as_str());
             tiles = tiles.push(
