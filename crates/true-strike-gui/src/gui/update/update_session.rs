@@ -261,6 +261,7 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 shell.notice = Some("请重新枚举摄像头".into());
                 return Task::none();
             };
+            shell.devices.reset_error();
             let generation = begin(shell, HomeRequest::Production);
             let client = shell.started.as_ref().unwrap().client.clone();
             let path = shell.candidate_path.clone().unwrap();
@@ -296,8 +297,9 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             } else {
                 if texts::production_channels_changed(&response) {
                     shell.devices.changed_scheme = true;
-                }
-                if let EnterProductionModeResponse::CameraUnavailable(error) = &response {
+                } else if let EnterProductionModeResponse::BindingInvalid(error) = &response {
+                    shell.devices.failed_channel = Some(error.channel_id.clone());
+                } else if let EnterProductionModeResponse::CameraUnavailable(error) = &response {
                     shell.devices.failed(error);
                 }
                 shell.notice = Some(enter_response_text(&response));

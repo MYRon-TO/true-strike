@@ -47,7 +47,8 @@ pub(super) struct DeviceChoices {
     invalid: BTreeSet<ChannelId>,
     interrupted: BTreeSet<CaptureId>,
     previews: BTreeMap<String, frames::LivePreview>,
-    errors: BTreeMap<String, String>,
+    preview_errors: BTreeMap<String, String>,
+    pub failed_channel: Option<ChannelId>,
     focus: Option<End>,
     zoom: Option<String>,
     pub refresh_prompt: bool,
@@ -65,9 +66,7 @@ impl DeviceChoices {
             .find_map(|(id, d)| (d == device).then_some(id))
     }
     fn clear(&mut self, id: &ChannelId) {
-        if let Some(device) = self.selected.remove(id) {
-            self.errors.remove(&device);
-        }
+        self.selected.remove(id);
         self.invalid.remove(id);
         self.focus = None;
     }
@@ -84,13 +83,43 @@ impl DeviceChoices {
                 self.selected.insert(other, old);
             }
         }
-        self.errors.remove(&device);
         self.selected.insert(id, device);
         self.focus = None;
     }
-    fn choose(&mut self, end: End) {
+    pub fn reset_error(&mut self) {
+        self.failed_channel = None;
+        self.error = None;
+    }
+    fn clear_assignment_error(&mut self, notice: &mut Option<String>) {
+        if self.failed_channel.is_some() {
+            if self.error == *notice {
+                *notice = None;
+            }
+            self.reset_error();
+        }
+    }
+    pub fn preview_error(&self, device: &str) -> Option<&str> {
+        self.preview_errors.get(device).map(String::as_str)
+    }
+    pub fn staged_label<'a>(
+        &'a self,
+        id: &ChannelId,
+        editing: bool,
+        actor: Option<CameraActorProjection>,
+    ) -> &'a str {
+        self.selected.get(id).map_or(
+            match (editing, actor) {
+                (false, _) => "缺设备",
+                (true, Some(CameraActorProjection::Capturing)) => "待解除",
+                _ => "离线",
+            },
+            String::as_str,
+        )
+    }
+    fn choose(&mut self, end: End, notice: &mut Option<String>) {
         match (self.focus.take(), end) {
             (Some(End::Device(d)), End::Channel(id)) | (Some(End::Channel(id)), End::Device(d)) => {
+                self.clear_assignment_error(notice);
                 self.assign(id, d)
             }
             (old, new) if old.as_ref() != Some(&new) => self.focus = Some(new),
@@ -156,10 +185,7 @@ impl DeviceChoices {
                 self.original.remove(&error.channel_id);
             }
         }
-        if let Some(device) = self.selected.get(&error.channel_id) {
-            self.errors
-                .insert(device.clone(), texts::camera_unavailable_text(error));
-        }
+        self.failed_channel = Some(error.channel_id.clone());
     }
     fn initialize(&mut self, status: &CameraStatus) {
         for (id, s) in status {
@@ -226,7 +252,7 @@ impl DeviceChoices {
     fn request(&mut self) -> u64 {
         self.generation += 1;
         self.pending = Some(self.generation);
-        self.error = None;
+        self.reset_error();
         self.generation
     }
 }
@@ -299,8 +325,11 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
         _ => (),
     }
     match action {
-        Action::Choose(end) => devices.choose(end),
-        Action::Clear(channel) => devices.clear(&channel),
+        Action::Choose(end) => devices.choose(end, &mut shell.notice),
+        Action::Clear(channel) => {
+            devices.clear_assignment_error(&mut shell.notice);
+            devices.clear(&channel);
+        }
         Action::Zoom(device) => {
             devices.zoom = (devices.zoom.as_ref() != Some(&device)).then_some(device)
         }
@@ -316,7 +345,7 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
         }
         Action::Cancel => return cancel(shell, None),
         Action::Preview(device, start) => {
-            devices.errors.remove(&device);
+            devices.preview_errors.remove(&device);
             return send(shell, async move {
                 if start {
                     Reply::Started(
@@ -380,7 +409,7 @@ fn deliver(shell: &mut Shell, reply: Reply) -> Task<Message> {
         }
         Reply::Started(device, Started::PreviewStarted(_))
         | Reply::Stopped(device, Stopped::PreviewStopped) => {
-            devices.errors.remove(&device);
+            devices.preview_errors.remove(&device);
             None
         }
         Reply::Started(device, Started::PreviewUnavailable { reason, .. }) => {
@@ -394,11 +423,13 @@ fn deliver(shell: &mut Shell, reply: Reply) -> Task<Message> {
                 }
                 CameraUnavailableReason::NotOpened => "摄像头未打开".into(),
             };
-            devices.errors.insert(device, error);
+            devices.preview_errors.insert(device, error);
             None
         }
         Reply::Started(device, _) | Reply::Stopped(device, _) => {
-            devices.errors.insert(device, "操作失败，请刷新设备".into());
+            devices
+                .preview_errors
+                .insert(device, "操作失败，请刷新设备".into());
             None
         }
         Reply::Applied(Applied::EditBindingsApplied(_)) => {
@@ -410,7 +441,10 @@ fn deliver(shell: &mut Shell, reply: Reply) -> Task<Message> {
             devices.failed(&error);
             Some(texts::camera_unavailable_text(&error))
         }
-        Reply::Applied(Applied::BindingInvalid(error)) => Some(texts::binding_error_text(&error)),
+        Reply::Applied(Applied::BindingInvalid(error)) => {
+            devices.failed_channel = Some(error.channel_id.clone());
+            Some(texts::binding_error_text(&error))
+        }
         Reply::Applied(Applied::DraftVersionConflict { .. }) => {
             Some("草稿已变化，请核对后重试".into())
         }

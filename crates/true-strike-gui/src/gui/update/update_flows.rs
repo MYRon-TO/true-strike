@@ -78,7 +78,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 return Task::none();
             }
             shell.command_in_flight = true;
-            shell.devices.error = None;
+            shell.devices.reset_error();
             shell.workspace.submitting = Some(mutation.clone());
             shell.modify_observation = Some(ModifyObservation::start());
             let session = shell.edit_session_id;

@@ -42,18 +42,7 @@ pub(in crate::gui) fn view(shell: &Shell) -> Element<'_, Message> {
             Some(End::Channel(c)) => id == c,
             None => false,
         };
-        let staged = devices.selected.get(id).map_or_else(
-            || {
-                if edit.is_none() {
-                    "缺设备"
-                } else if active.is_some() {
-                    "待解除"
-                } else {
-                    "离线"
-                }
-            },
-            String::as_str,
-        );
+        let staged = devices.staged_label(id, edit.is_some(), active.map(|s| s.actor));
         let mut item = column![
             style::choice_action(
                 format!("{}. {} · {}", index + 1, name, id.as_str()),
@@ -270,7 +259,13 @@ fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Eleme
         style::muted(status)
     ]
     .spacing(4);
-    if let Some(error) = devices.errors.get(key) {
+    if let Some(error) = devices.preview_error(key) {
+        body = body.push(style::warning(error));
+    }
+    if owner.is_some()
+        && owner == devices.failed_channel.as_ref()
+        && let Some(error) = &devices.error
+    {
         body = body.push(style::warning(error));
     }
     let buttons = row![

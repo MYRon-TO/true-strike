@@ -254,8 +254,20 @@ async fn channel_switch_resets_authoring_but_not_the_workpiece_rule_and_errors_l
 async fn edit_pairing_preserves_input_and_requires_reselection_after_interruption() {
     use pairing::{Action as Pair, End, Reply};
     let (mut shell, sender) = fixture();
-    let capture_id = crate::domain::id::CaptureIdGenerator::new().next();
+    let captures = crate::domain::id::CaptureIdGenerator::new();
+    let capture_id = captures.next();
+    let stopped = CameraActorProjection::Stopped(
+        crate::camera::message::CameraStopReason::CaptureInterrupted,
+    );
     sender.send_modify(|snapshot| {
+        snapshot.camera_status.insert(
+            other(),
+            crate::app_controller::snapshot::CameraSessionStatus {
+                device_id: "b".into(),
+                capture_id: captures.next(),
+                actor: stopped,
+            },
+        );
         snapshot.camera_status.insert(
             main_channel(),
             crate::app_controller::snapshot::CameraSessionStatus {
@@ -293,6 +305,11 @@ async fn edit_pairing_preserves_input_and_requires_reselection_after_interruptio
         .edit_bindings(workspace::screen(&shell).unwrap());
     assert_eq!(retained, [(main_channel(), capture_id)]);
     assert_eq!(assignments[1].device_id, None);
+    assert_eq!(
+        shell.devices.staged_label(&other(), true, Some(stopped)),
+        "离线"
+    );
+    assert!(texts::camera_status_text(Some(stopped)).contains("采集中断"));
     for action in [Action::Id("third".into()), Action::Name("Main".into())] {
         let _ = update(&mut shell, Message::Channel(action));
     }
@@ -402,21 +419,54 @@ async fn swap_cancel_reenter_and_retry_do_not_commit_partial_bindings() {
             );
             assert!(shell.devices.selected.is_empty());
         } else {
+            let reason = CameraUnavailableReason::OpenFailed(
+                crate::camera::adapter::CameraOpenError::DeviceBusy,
+            );
+            assert_eq!(
+                update(&mut shell, Message::Pair(Pair::Preview("a".into(), true))).units(),
+                1
+            );
+            reply(&mut shell, Reply::Started("a".into(), crate::app_controller::message::StartDevicePreviewResponse::PreviewUnavailable { device_id: "a".into(), reason }));
             assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
             reply(
                 &mut shell,
                 Reply::Applied(ApplyEditBindingsResponse::CameraUnavailable(
                     CameraUnavailable {
                         channel_id: other(),
-                        reason: CameraUnavailableReason::OpenFailed(
-                            crate::camera::adapter::CameraOpenError::DeviceBusy,
-                        ),
+                        reason,
                     },
                 )),
             );
             assert_eq!(shell.devices.selected[&main_channel()], "b");
             assert_eq!(shell.devices.pairing, Some(pairing_id));
+            assert_eq!(shell.devices.failed_channel, Some(other()));
+            assert!(shell.notice.is_some());
+            for end in [End::Device("a".into()), End::Channel(main_channel())] {
+                let _ = update(&mut shell, Message::Pair(Pair::Choose(end)));
+            }
+            assert!(shell.devices.error.is_none() && shell.notice.is_none());
+            assert!(shell.devices.preview_error("a").is_some());
             assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
+            reply(
+                &mut shell,
+                Reply::Applied(ApplyEditBindingsResponse::CameraUnavailable(
+                    CameraUnavailable {
+                        channel_id: main_channel(),
+                        reason,
+                    },
+                )),
+            );
+            let _ = update(&mut shell, Message::Pair(Pair::Clear(main_channel())));
+            assert!(shell.devices.error.is_none() && shell.notice.is_none());
+            assert!(shell.devices.preview_error("a").is_some());
+            assert_eq!(
+                shell.devices.staged_label(
+                    &main_channel(),
+                    true,
+                    Some(CameraActorProjection::Capturing)
+                ),
+                "待解除"
+            );
         }
         assert_eq!(
             shell.started.as_ref().unwrap().snapshot.camera_status[&main_channel()].device_id,
