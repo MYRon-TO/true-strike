@@ -126,8 +126,9 @@ pub(super) fn actions(shell: &Shell, new: bool) -> Option<Element<'_, Message>> 
         ColorExtractionState::Applying(_) => Some(style::muted("正在应用候选…").into()),
         ColorExtractionState::Candidate(c) => Some(
             column![
+                style::controls::badge("候选待确认", style::controls::Badge::Pending),
                 style::caption(format!(
-                    "待确认 · {} · 固定帧 #{} · HSV {:.2}° / {:.3} / {:.3}",
+                    "{} · 固定帧 #{} · HSV {:.2}° / {:.3} / {:.3}",
                     c.channel_id().as_str(),
                     c.token().frame_id().get(),
                     c.target_h_deg,

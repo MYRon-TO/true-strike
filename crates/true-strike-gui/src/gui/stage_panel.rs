@@ -2,6 +2,7 @@
 use super::*;
 use iced::widget::{button, column, row};
 use operator_editor::OperatorEditorKind as Kind;
+use style::controls::{Badge, Icon, badge, icon_button};
 use workspace::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,12 +66,14 @@ fn list<'a>(
             if current {
                 list = list.push(
                     row![
-                        style::compact_action(
-                            "上移",
+                        icon_button(
+                            Icon::Up,
+                            "上移阶段",
                             (!locked && i > 0).then_some(Message::MoveStageUp(i))
                         ),
-                        style::compact_action(
-                            "下移",
+                        icon_button(
+                            Icon::Down,
+                            "下移阶段",
                             (!locked && i + 1 < form.stages.len())
                                 .then_some(Message::MoveStageDown(i))
                         ),
@@ -135,7 +138,10 @@ pub(super) fn view<'a>(
             .unwrap_or("阶段已不存在")
     };
     let count = form.stages.len();
-    let mut body = column![list(shell, form, selected, operator, locked)].spacing(10);
+    let mut body = column![].spacing(10);
+    if count > 0 {
+        body = body.push(list(shell, form, selected, operator, locked));
+    }
     let mut footer = column![].spacing(4);
     let mut actions = row![].spacing(6);
     let mut title = channel.display_name.clone();
@@ -212,19 +218,16 @@ pub(super) fn view<'a>(
             .spacing(4)
         ]
         .spacing(4);
-        body = body.push(Section::Basic.view(
-            shell,
+        let summary = row![style::caption(operator(&s.stage_id))]
+            .push(name_dirty.then(|| badge("名称未提交", Badge::Pending)))
+            .spacing(4)
+            .wrap();
+        body = body.push(style::controls::section(
             "基本属性",
-            format!(
-                "{}{}",
-                operator(&s.stage_id),
-                if name_dirty {
-                    " · 名称未提交"
-                } else {
-                    ""
-                }
-            ),
-            basic,
+            Message::Workspace(Action::ToggleSection(Section::Basic)),
+            summary,
+            None,
+            Section::Basic.expanded(shell).then(|| basic.into()),
         ));
         if let Some(error) = &shell.edit_error
             && let ErrorTarget::Stage {
@@ -259,9 +262,11 @@ pub(super) fn view<'a>(
         }));
         actions = actions.push(new_button(locked));
     }
-    if dirty {
-        title.push_str(" · 未提交");
-    }
+    let header = row![style::section_title(title)]
+        .push(dirty.then(|| badge("未提交", Badge::Pending)))
+        .spacing(4)
+        .align_y(iced::Center)
+        .wrap();
     if let Some(note) = &shell.workspace.extraction_note {
         footer = footer.push(style::warning(note));
     } else if shell.workspace.candidate_expired {
@@ -306,9 +311,5 @@ pub(super) fn view<'a>(
             (!locked).then_some(Message::CancelNewStage),
         ));
     }
-    style::controls::fixed_panel(
-        style::section_title(title),
-        body,
-        footer.push(actions.wrap()),
-    )
+    style::controls::fixed_panel(header, body, footer.push(actions.wrap()))
 }

@@ -73,7 +73,8 @@ pub(super) fn extraction(shell: &Shell, edit: &EditScreenSnapshot) -> Element<'s
             "{name} ({}) › {stage}",
             token.channel_id().as_str()
         )),
-        style::body(format!("固定帧 #{} · 待确认", token.frame_id().get())),
+        style::controls::badge("候选待确认", style::controls::Badge::Pending),
+        style::body(format!("固定帧 #{}", token.frame_id().get())),
         style::body(summary),
         row![
             style::compact_action(

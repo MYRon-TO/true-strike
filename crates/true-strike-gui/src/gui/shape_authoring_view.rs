@@ -161,8 +161,9 @@ pub(super) fn actions(shell: &Shell, new: bool) -> Option<Element<'_, Message>> 
     let c = shell.shape_authoring.candidate()?;
     Some(
         column![
+            style::controls::badge("候选待确认", style::controls::Badge::Pending),
             style::caption(format!(
-                "待确认 · {} · 固定帧 #{} · 有效边缘 {} · 密度 {:.4}",
+                "{} · 固定帧 #{} · 有效边缘 {} · 密度 {:.4}",
                 c.channel_id().as_str(),
                 c.token().frame_id().get(),
                 c.preview.edge_count,

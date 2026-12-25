@@ -2,6 +2,7 @@
 use super::*;
 use crate::app_controller::message::ApplyEditBindingsResponse;
 use iced::widget::{column, row};
+use style::controls::{Icon, icon_button};
 
 #[derive(Default)]
 pub(super) struct ChannelForm {
@@ -108,7 +109,6 @@ pub(super) fn view<'a>(
             "新建通道",
             (!locked).then_some(Message::Workspace(workspace::Action::NewChannel))
         ),
-        style::action("枚举 / 刷新摄像头", action(Action::Enumerate))
     ]
     .spacing(6);
     for (i, c) in screen.draft.channels.iter().enumerate() {
@@ -129,13 +129,13 @@ pub(super) fn view<'a>(
                 .width(Length::Fill),
         );
     }
-    if let Some((i, c)) = screen
+    let current = screen
         .draft
         .channels
         .iter()
         .enumerate()
-        .find(|(_, c)| Some(&c.channel_id) == shell.edit_channel.as_ref())
-    {
+        .find(|(_, c)| Some(&c.channel_id) == shell.edit_channel.as_ref());
+    if let Some((i, c)) = current {
         let id = &c.channel_id;
 
         let move_before = |index: usize| {
@@ -165,9 +165,14 @@ pub(super) fn view<'a>(
             )
             .push(
                 row![
-                    style::compact_action("上移", (!locked && i > 0).then(|| move_before(i - 1))),
-                    style::compact_action(
-                        "下移",
+                    icon_button(
+                        Icon::Up,
+                        "上移通道",
+                        (!locked && i > 0).then(|| move_before(i - 1))
+                    ),
+                    icon_button(
+                        Icon::Down,
+                        "下移通道",
                         (!locked && i + 1 < screen.draft.channels.len())
                             .then(|| move_before(i + 2))
                     ),
@@ -189,13 +194,43 @@ pub(super) fn view<'a>(
                 .wrap(),
             );
     }
-    list = list.push(style::section_title("设备配对"));
+    list = list
+        .push(style::controls::separator())
+        .push(
+            row![
+                style::section_title("设备配对"),
+                style::action("搜索 / 刷新摄像头", action(Action::Enumerate))
+            ]
+            .align_y(iced::Center)
+            .spacing(6)
+            .wrap(),
+        )
+        .push(style::caption(
+            "刷新会清空待连接的选择，已连接通道保持不变。",
+        ));
+    let mut pending = 0;
+    let mut missing = 0;
     for c in &screen.draft.channels {
-        if needs_device(status, &c.channel_id) {
+        let id = &c.channel_id;
+        if needs_device(status, id) {
+            pending += 1;
+            let note = if shell.devices.selected.contains_key(id) {
+                "已选设备"
+            } else {
+                missing += 1;
+                "待选设备"
+            };
             list = list
-                .push(style::body(c.display_name.clone()))
-                .push(views::device_picker(&shell.devices, &c.channel_id));
+                .push(style::body(format!(
+                    "{}（{}）· {note}",
+                    c.display_name,
+                    id.as_str()
+                )))
+                .push(views::device_picker(&shell.devices, id));
         }
+    }
+    if pending > 0 && shell.devices.available.is_empty() {
+        list = list.push(style::muted("暂无可选设备，请搜索或刷新摄像头。"));
     }
     let open = |all| {
         (!locked && bindings(shell, screen, status, all).is_some()).then_some(Message::Channel(
@@ -206,16 +241,33 @@ pub(super) fn view<'a>(
             },
         ))
     };
+    let current_label = current.map_or_else(
+        || "尚未选择通道".to_owned(),
+        |(_, c)| {
+            let id = &c.channel_id;
+            let note = if !needs_device(status, id) {
+                "已连接，无需重复连接"
+            } else if shell.devices.selected.contains_key(id) {
+                "已选设备"
+            } else {
+                "请先选择设备"
+            };
+            format!("{}（{}）· {note}", c.display_name, id.as_str())
+        },
+    );
+    let batch = if pending == 0 {
+        "没有待连接通道".to_owned()
+    } else {
+        format!("待连接 {pending} 路，尚有 {missing} 路未选设备。全部选好后可批量连接。")
+    };
     let list = list
-        .push(
-            row![
-                style::action("打开当前路", open(false)),
-                style::action("打开剩余全部", open(true))
-            ]
-            .spacing(4)
-            .wrap(),
-        )
-        .push(style::muted("按路选择设备。观察预览，工件就位后手动测试。"));
+        .push(style::body(format!("当前通道：{current_label}")))
+        .push(style::action("仅连接当前通道", open(false)))
+        .push(style::body(batch))
+        .push(style::action("连接所有待连接通道", open(true)))
+        .push(style::muted(
+            "已有连接将保留。观察预览，工件就位后手动测试。",
+        ));
     let footer: Element<'a, Message> = if shell.workspace.new_channel
         || !form.id.is_empty()
         || !form.name.is_empty()

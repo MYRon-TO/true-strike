@@ -14,7 +14,7 @@ use super::{
 };
 use crate::gui::style::{
     self,
-    controls::{self, Action, FIELD, GROUP},
+    controls::{self, Action, FIELD, GROUP, Icon},
 };
 
 impl Panel {
@@ -30,6 +30,9 @@ impl Panel {
 }
 
 impl State {
+    fn icon<'a>(&self, icon: Icon, hint: &str, msg: Message) -> Element<'a, Message> {
+        controls::sized_icon_button(icon, hint, Some(msg), if self.touch { 44. } else { 32. })
+    }
     fn action<'a>(&self, label: &str, msg: Message) -> Element<'a, Message> {
         let padding = if self.touch {
             controls::TOUCH_PADDING
@@ -56,7 +59,7 @@ impl State {
     pub fn dispatcher<'a>(&self, pending: impl Fn(Panel) -> bool) -> Element<'a, Message> {
         let mut entries = Row::new().spacing(GROUP);
         if self.maximized.is_some() {
-            entries = entries.push(self.action("恢复", Restore));
+            entries = entries.push(self.icon(Icon::Restore, "恢复布局", Restore));
         }
         for panel in ORDER {
             let visible = self.visibility(panel);
@@ -178,7 +181,7 @@ impl State {
         map: impl Fn(Message) -> M + Copy + 'a,
         body: &impl Fn(Panel) -> Element<'a, M>,
     ) -> Element<'a, M> {
-        let close = self.action("关闭", Close(panel));
+        let close = self.icon(Icon::Close, "关闭面板", Close(panel));
         let title = style::section_title(panel.title());
         if self.visibility(panel) == Collapsed {
             let expand = if self.overlay(panel).is_some() {
@@ -186,20 +189,21 @@ impl State {
             } else {
                 OpenBase(panel)
             };
-            let rail: Element<'_, Message> = column![title, self.action("展开", expand), close]
-                .spacing(GROUP)
-                .align_x(Center)
-                .width(Fill)
-                .into();
+            let rail: Element<'_, Message> =
+                column![title, self.icon(Icon::Expand, "展开面板", expand), close]
+                    .spacing(GROUP)
+                    .align_x(Center)
+                    .width(Fill)
+                    .into();
             return rail.map(map);
         }
         let mut header = row![title.width(Fill)].align_y(Center);
         header = if self.maximized.is_some() {
-            header.push(self.action("恢复", Restore))
+            header.push(self.icon(Icon::Restore, "恢复布局", Restore))
         } else {
             header
-                .push(self.action("折叠", Collapse(panel)))
-                .push(self.action("最大化", Maximize(panel)))
+                .push(self.icon(Icon::Collapse, "折叠面板", Collapse(panel)))
+                .push(self.icon(Icon::Maximize, "最大化面板", Maximize(panel)))
         };
         let header: Element<'_, Message> = header.push(close).padding(FIELD).spacing(FIELD).into();
         container(column![header.map(map), controls::separator(), body(panel)])

@@ -45,9 +45,9 @@ pub(super) fn body<'a>(
                     style::section_title("整件判定"),
                     style::muted(format!("草稿 · {draft}")),
                     if dirty {
-                        style::warning("未提交修改")
+                        style::controls::badge("未提交修改", style::controls::Badge::Pending)
                     } else {
-                        style::muted("与草稿一致")
+                        style::controls::badge("与草稿一致", style::controls::Badge::Neutral)
                     }
                 ]
                 .spacing(8)

@@ -5,7 +5,9 @@ use iced::{
     widget::{Space, column, row, rule, scrollable},
 };
 
+mod icon;
 pub mod input;
+pub use icon::{Icon, icon_button, sized_icon_button};
 
 pub const FIELD: f32 = 4.0;
 pub const GROUP: f32 = 8.0;
@@ -21,6 +23,35 @@ pub const CANVAS: Color = Color::from_rgb8(0x22, 0x29, 0x2E);
 
 pub fn number<'a>(value: impl Into<String>) -> Text<'a> {
     body(value).font(Font::MONOSPACE)
+}
+
+#[derive(Clone, Copy)]
+pub enum Badge {
+    Neutral,
+    Pending,
+}
+
+pub fn badge<'a, M: 'a>(value: impl Into<String>, tone: Badge) -> Container<'a, M> {
+    let (foreground, background) = match tone {
+        Badge::Neutral => (TEXT_SECONDARY, PAGE),
+        Badge::Pending => (WARNING, WARNING_SURFACE),
+    };
+    container(caption(value).style(colored(foreground)))
+        .padding([2, 6])
+        .style(move |_| {
+            container::background(background).border(iced::border::rounded(INSET_RADIUS))
+        })
+}
+
+pub fn review_button<'a, M: Clone + 'a>(value: &str, tone: Badge, message: M) -> Button<'a, M> {
+    button(
+        row![badge(value, tone), label("复核", 14., 20.)]
+            .spacing(FIELD)
+            .align_y(Center),
+    )
+    .padding(FIELD)
+    .style(action_style(None, PRIMARY))
+    .on_press(message)
 }
 
 pub enum Action {

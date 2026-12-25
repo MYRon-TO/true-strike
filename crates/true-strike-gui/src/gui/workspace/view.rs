@@ -5,7 +5,7 @@ use iced::{
 };
 use layout::Panel;
 use navigation::{Phase, Target};
-use style::controls::BAR_HEIGHT;
+use style::controls::{BAR_HEIGHT, Badge, Icon, badge, icon_button, review_button};
 
 #[derive(Clone, PartialEq)]
 struct Choice<T>(String, Option<T>);
@@ -136,24 +136,28 @@ pub(in crate::gui) fn view<'a>(
                 })
         })
         .map(Message::Layout);
+    let divider = || iced::widget::container(iced::widget::rule::vertical(1)).height(24);
+    let (review, tone) = if !state.conflicts.is_empty() {
+        ("输入冲突", Badge::Pending)
+    } else if units.is_empty() {
+        ("无未提交输入", Badge::Neutral)
+    } else {
+        ("有未提交输入", Badge::Pending)
+    };
     let mut global = row![
         style::section_title(screen.draft.name.clone()),
         if shell.unsaved_changes {
-            style::muted("草稿未保存")
+            badge("草稿未保存", Badge::Pending)
         } else {
-            style::success("草稿已保存")
+            iced::widget::container(style::success("草稿已保存"))
         },
         style::action("详情 / 改名", action(Action::Details(!state.details))),
-        style::action(
-            if !state.conflicts.is_empty() {
-                "输入冲突 · 请核对"
-            } else if units.is_empty() {
-                "无未提交输入"
-            } else {
-                "有未提交输入"
-            },
-            action(Action::Review(!state.review))
+        review_button(
+            review,
+            tone,
+            Message::Workspace(Action::Review(!state.review))
         ),
+        divider(),
         style::action("校验", (!locked).then_some(Message::ValidateDraft)),
         style::action(
             "测试本通道",
@@ -167,6 +171,7 @@ pub(in crate::gui) fn view<'a>(
             "测试完整工件",
             (!locked).then_some(Message::StartTestInspection(InspectionScope::Workpiece))
         ),
+        divider(),
         style::primary_action("保存", (!locked).then_some(Message::SaveDraft)),
         style::action("返回主页", (!locked).then_some(Message::ReturnHome)),
         style::action("退出", (!locked).then_some(Message::Exit))
@@ -187,7 +192,8 @@ pub(in crate::gui) fn view<'a>(
             } else {
                 list(shell, &todo)
             }),
-            global.spacing(8)
+            divider(),
+            global.spacing(8).align_y(iced::Center)
         ];
     }
     let layer = state.layout.operation(Message::Layout, move |panel| {
@@ -219,7 +225,7 @@ pub(in crate::gui) fn view<'a>(
                     ),
                     row![
                         style::primary_action("提交名称", (!locked).then_some(Message::SubmitName)),
-                        style::action("关闭详情", action(Action::Details(false)))
+                        icon_button(Icon::Close, "关闭详情", action(Action::Details(false)))
                     ]
                     .wrap()
                 ]
@@ -251,7 +257,11 @@ pub(in crate::gui) fn view<'a>(
         layers = layers.push(opaque(
             style::panel(
                 "未提交输入",
-                body.push(style::action("关闭", action(Action::Review(false)))),
+                body.push(icon_button(
+                    Icon::Close,
+                    "关闭输入复核",
+                    action(Action::Review(false)),
+                )),
             )
             .max_width(460),
         ));
