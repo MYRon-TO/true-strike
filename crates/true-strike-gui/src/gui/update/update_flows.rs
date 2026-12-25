@@ -9,7 +9,9 @@ fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation, mess
     else {
         return;
     };
-    if let ConfigLocation::DecisionRule(DecisionRuleLocation::Expression(path)) = location {
+    if !workspace::dirty(shell).contains(&workspace::Unit::Decision)
+        && let ConfigLocation::DecisionRule(DecisionRuleLocation::Expression(path)) = location
+    {
         shell.selected_expression_path = path
             .segments
             .iter()
@@ -26,9 +28,14 @@ fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation, mess
         ConfigLocation::Stage { channel_index, .. } => Some(*channel_index),
         _ => None,
     };
-    if let Some(channel) = index
-        .and_then(|i| usize::try_from(i).ok())
-        .and_then(|i| screen.draft.channels.get(i))
+    if !shell.workspace.processing()
+        && shell.leave_state.is_none()
+        && !workspace::dirty(shell)
+            .iter()
+            .any(|u| !matches!(u, workspace::Unit::Decision | workspace::Unit::Name))
+        && let Some(channel) = index
+            .and_then(|i| usize::try_from(i).ok())
+            .and_then(|i| screen.draft.channels.get(i))
     {
         let stage = match location {
             ConfigLocation::Stage { index, .. } => usize::try_from(*index)
@@ -69,12 +76,14 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 return Task::none();
             }
             shell.command_in_flight = true;
+            shell.workspace.submitting = Some(mutation.clone());
             shell.modify_observation = Some(ModifyObservation::start());
+            let session = shell.edit_session_id;
             let expected = form.source_version;
             let client = runtime.client.clone();
             Task::perform(
                 async move { client.edit_draft(expected, mutation).await },
-                Message::Modified,
+                move |response| edit_reply(session, Message::Modified(response)),
             )
         }
         Message::Modified(response) => {
@@ -117,7 +126,6 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             shell.command_in_flight = false;
             let message = validate_response_text(&response);
             shell.notice = Some(message.clone());
-            shell.edit_error = None;
             if let ValidateDraftResponse::ConfigInvalid { location, .. } = &response {
                 focus_error(shell, location, message);
             }
@@ -163,7 +171,6 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
             if !shell.inspection_reply(key, result.clone()) {
                 return Task::none();
             }
-            shell.edit_error = None;
             if let StartTestInspectionResponse::ConfigInvalid { location, .. } = &response
                 && let Err(message) = result
             {

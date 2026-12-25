@@ -59,6 +59,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             }
             match response {
                 ExtractColorTargetResponse::Candidate(candidate) => {
+                    shell.workspace.candidate_expired = false;
                     if !current_token(shell, candidate.token())
                         || !shell.color_extraction.receive(candidate)
                     {
@@ -164,6 +165,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 )
             }) {
                 Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => {
+                    shell.workspace.generation += 1;
                     shell.new_stage_editor =
                         Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
                     shell.insert_form = ColorMeanMatchForm::default();
@@ -186,6 +188,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                         screen.draft.draft_version,
                         !matches!(shell.color_extraction, ColorExtractionState::Idle),
                     ) {
+                        shell.workspace.generation += 1;
                         shell.new_stage_editor =
                             Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
                         shell.shape_form = ShapeTemplateMatchForm::default();
@@ -246,6 +249,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
             shell.command_in_flight = false;
             match response {
                 ExtractShapeTemplateResponse::Candidate(candidate) => {
+                    shell.workspace.candidate_expired = false;
                     if !current_token(shell, candidate.token())
                         || !shell.shape_authoring.receive(generation, candidate)
                     {
@@ -282,6 +286,8 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
 }
 
 fn cancel_new_stage(shell: &mut Shell) {
+    shell.workspace.new_stage = false;
+    shell.workspace.candidate_expired = false;
     shell.new_stage_editor = None;
     shell.color_extraction.cancel();
     shell.shape_authoring.cancel();

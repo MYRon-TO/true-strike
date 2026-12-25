@@ -12,8 +12,6 @@ pub mod form;
 mod frames;
 mod inspection_request;
 mod interaction;
-// WU07 wires the standalone operation layer into Shell.
-#[allow(dead_code)]
 mod layout;
 mod leave;
 mod operator_editor;
@@ -33,6 +31,7 @@ mod update;
 #[cfg(any(test, feature = "test-support"))]
 mod update_tests;
 mod views;
+mod workspace;
 
 #[cfg(any(test, feature = "test-support"))]
 pub use update_tests::{
@@ -136,6 +135,7 @@ struct Shell {
     home_request: Option<HomeRequest>,
     edit_channel: Option<ChannelId>,
     channel_form: channels::ChannelForm,
+    workspace: workspace::State,
     dialog_open: bool,
     command_in_flight: bool,
     modify_observation: Option<ModifyObservation>,
@@ -247,6 +247,7 @@ impl Shell {
             home_request: None,
             edit_channel: None,
             channel_form: Default::default(),
+            workspace: Default::default(),
             dialog_open: false,
             command_in_flight: false,
             modify_observation: None,
@@ -323,6 +324,9 @@ impl Default for Shell {
 
 #[derive(Clone)]
 enum Message {
+    EditReply(crate::domain::id::ModeSessionId, Box<Message>),
+    Workspace(workspace::Action),
+    Layout(layout::Message),
     Start,
     Started(Arc<Mutex<Option<ApplicationPort>>>),
     Refresh,
@@ -428,6 +432,9 @@ enum Message {
 impl fmt::Debug for Message {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
+            Self::EditReply(..) => "EditReply",
+            Self::Workspace(_) => "Workspace",
+            Self::Layout(_) => "Layout",
             Self::Start => "Start",
             Self::Started(_) => "Started",
             Self::Refresh => "Refresh",

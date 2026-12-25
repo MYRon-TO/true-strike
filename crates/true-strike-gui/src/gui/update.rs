@@ -20,45 +20,28 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
     if !shutdown::allows_message(shell.shutdown, &message) {
         return Task::none();
     }
+    if let Message::EditReply(session, reply) = message {
+        return if shell.edit_session_id == Some(session) {
+            update(shell, *reply)
+        } else {
+            Task::none()
+        };
+    }
+    if let Message::Workspace(action) = message {
+        return workspace::handle(shell, action);
+    }
+    if workspace::guard(shell, &message) {
+        return Task::none();
+    }
+    if let Message::Layout(action) = message {
+        shell.workspace.layout.update(action);
+        return Task::none();
+    }
     let message = match interaction::handle(shell, message) {
         Ok(task) => return task,
         Err(message) => message,
     };
-    if shell.color_extraction.is_busy()
-        && matches!(
-            message,
-            Message::EditName(_)
-                | Message::SubmitName
-                | Message::EditStageDisplayName(_)
-                | Message::SubmitStageDisplayName
-                | Message::EditStageField(..)
-                | Message::EditInsertField(..)
-                | Message::SetStageToleranceMode(..)
-                | Message::SetStageTolerancePercent(..)
-                | Message::EditStageTolerancePercent(..)
-                | Message::SetInsertToleranceMode(_)
-                | Message::SetInsertTolerancePercent(_)
-                | Message::EditInsertTolerancePercent(_)
-                | Message::EditInsertDisplayName(_)
-                | Message::InsertStage
-                | Message::RemoveStage(_)
-                | Message::MoveStageUp(_)
-                | Message::MoveStageDown(_)
-                | Message::ToggleStage(_)
-                | Message::SubmitStageParameters(_)
-                | Message::SetDecisionRule(_)
-                | Message::ReplaceExpressionNode(_)
-                | Message::AddExpressionOperand(_)
-                | Message::RemoveExpressionOperand { .. }
-                | Message::EditExpressionValue(_)
-                | Message::SubmitDecisionRule
-        )
-    {
-        return Task::none();
-    }
-    if (shell.command_in_flight
-        || shell.modify_observation.is_some()
-        || shell.shape_authoring.is_busy())
+    if operator_editor::editor_locked(shell)
         && matches!(
             message,
             Message::EditShapeField(..)
@@ -91,6 +74,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
                 | Message::AddExpressionOperand(_)
                 | Message::RemoveExpressionOperand { .. }
                 | Message::EditExpressionValue(_)
+                | Message::SetLiteralKind(_)
+                | Message::SetComparisonOperator(_)
+                | Message::SelectExpressionStage(_)
+                | Message::SelectExpressionField(_)
                 | Message::SubmitDecisionRule
         )
     {
@@ -98,7 +85,10 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
     }
 
     match message {
-        Message::RoiPressed(_)
+        Message::EditReply(..)
+        | Message::Workspace(_)
+        | Message::Layout(_)
+        | Message::RoiPressed(_)
         | Message::RoiMoved(_)
         | Message::RoiReleased(_)
         | Message::LeaveSave
@@ -209,16 +199,29 @@ where
         return Task::none();
     }
     shell.command_in_flight = true;
-    Task::perform(operation(runtime.client.clone()), |message| message)
+    let session = shell.edit_session_id;
+    Task::perform(operation(runtime.client.clone()), move |message| {
+        edit_reply(session, message)
+    })
+}
+
+pub(super) fn edit_reply(
+    session: Option<crate::domain::id::ModeSessionId>,
+    message: Message,
+) -> Message {
+    match session {
+        Some(session) => Message::EditReply(session, Box::new(message)),
+        None => message,
+    }
 }
 
 pub(super) fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<String>) {
     shell.command_in_flight = false;
     shell.modify_observation = None;
-    shell.edit_error = None;
     shell.notice = notice;
     if !succeeded {
         channels::modify_failed(shell);
+        workspace::sync(shell, false);
         shell.color_extraction.finish_apply();
         if shell.shape_authoring.candidate().is_none() {
             shell.pending_insert_stage_id = None;
@@ -226,18 +229,7 @@ pub(super) fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<S
         return;
     }
     shell.unsaved_changes = true;
-    if let Some(runtime) = shell.started.as_ref()
-        && let Screen::Edit(screen) = &runtime.snapshot.screen
-    {
-        shell.edit_form = Some(EditFormState::from_snapshot(
-            &screen.draft,
-            shell.edit_channel.as_ref(),
-        ));
-        shell.selected_expression_path.clear();
-    }
-    complete_pending_insert(shell);
-    channels::reset_target(shell);
-    refresh::sync_selected_shape(shell);
+    workspace::sync(shell, true);
 }
 
 pub(super) fn complete_pending_insert(shell: &mut Shell) {
@@ -250,6 +242,7 @@ pub(super) fn complete_pending_insert(shell: &mut Shell) {
         .is_some_and(|form| form.stages.iter().any(|stage| stage.stage_id == stage_id));
     if exists {
         shell.stage_selection.select(stage_id);
+        shell.workspace.new_stage = false;
         shell.pending_insert_stage_id = None;
         shell.selected_new_operator = None;
         shell.new_stage_editor = None;
@@ -298,7 +291,7 @@ pub(super) fn shape_confirmation_request(
     })
 }
 
-fn cancel_candidate_task(
+pub(super) fn cancel_candidate_task(
     shell: &Shell,
     token: Option<crate::application::authoring::AuthoringToken>,
 ) -> Task<Message> {
@@ -338,6 +331,10 @@ fn stage_operator_id(screen: &Screen, stage_id: &StageId) -> Option<String> {
         .flat_map(|channel| &channel.stages)
         .find(|stage| stage.stage_id == *stage_id)
         .map(|stage| stage.operator_id.as_str().to_owned())
+}
+
+pub(super) fn submit_delete(shell: &mut Shell, request: EditRequest) -> Task<Message> {
+    update_flows(shell, Message::SubmitMutation(request))
 }
 
 #[cfg(test)]

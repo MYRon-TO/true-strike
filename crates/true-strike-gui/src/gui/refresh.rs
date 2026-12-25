@@ -17,9 +17,13 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         let runtime = shell.started.as_mut().unwrap();
         runtime.snapshot = next;
-        shell
-            .stage_selection
-            .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
+        if !matches!(runtime.snapshot.screen, Screen::Edit(_))
+            || shell.pending_insert_stage_id.is_some()
+        {
+            shell
+                .stage_selection
+                .reconcile(&runtime.snapshot.screen, shell.edit_channel.as_ref());
+        }
         if shell.pending_insert_stage_id.as_ref() == shell.stage_selection.selected()
             && shell
                 .modify_observation
@@ -37,6 +41,8 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         let new_color_stage =
             shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+        let had_candidate = shell.color_extraction.candidate().is_some()
+            || shell.shape_authoring.candidate().is_some();
         shell.color_extraction.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
@@ -52,6 +58,16 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             shell.stage_selection.selected(),
             preview_size,
         );
+        if had_candidate
+            && shell.color_extraction.candidate().is_none()
+            && shell.shape_authoring.candidate().is_none()
+            && !matches!(
+                shell.workspace.submitting,
+                Some(EditRequest::ConfirmColor { .. } | EditRequest::ConfirmShape { .. })
+            )
+        {
+            shell.workspace.candidate_expired = true;
+        }
         match &runtime.snapshot.screen {
             Screen::Edit(screen) => {
                 if shell.edit_session_id != Some(screen.mode_session_id) {
@@ -107,24 +123,17 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
                 if observation.is_complete() {
                     update::finish_modify(shell, true, Some("草稿修改成功".into()));
                 }
-            } else if shell
-                .edit_form
-                .as_ref()
-                .is_none_or(|form| form.source_version != screen.draft.draft_version)
-            {
-                shell.edit_form = Some(EditFormState::from_snapshot(
-                    &screen.draft,
-                    shell.edit_channel.as_ref(),
-                ));
-                shell.edit_error = None;
-                shell.selected_expression_path.clear();
+            } else {
+                workspace::sync(shell, false);
             }
         } else {
             shell.edit_form = None;
             shell.edit_error = None;
             shell.selected_expression_path.clear();
         }
-        sync_selected_shape(shell);
+        if shell.modify_observation.is_none() {
+            sync_selected_shape(shell);
+        }
     }
     let runtime = shell.started.as_ref().unwrap();
     if matches!(runtime.snapshot.screen, Screen::Home | Screen::Unavailable) {
@@ -207,6 +216,14 @@ pub(super) fn roi_selection_stale(
 }
 
 pub(super) fn sync_selected_shape(shell: &mut Shell) {
+    if let Some(selected) = shell.stage_selection.selected()
+        && shell
+            .workspace
+            .conflicts
+            .contains(&workspace::Unit::Parameters(selected.clone()))
+    {
+        return;
+    }
     if let Some(Screen::Edit(screen)) = shell.started.as_ref().map(|r| &r.snapshot.screen) {
         sync_shape_form_from_snapshot(
             &mut shell.shape_form,

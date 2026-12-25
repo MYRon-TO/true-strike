@@ -32,6 +32,11 @@ fn roi_pressed(shell: &mut Shell, point: iced::Point) -> Task<Message> {
         || shell.modify_observation.is_some()
         || shell.color_extraction.is_busy()
         || shell.leave_state.is_some()
+        || shell
+            .workspace
+            .live
+            .as_ref()
+            .is_some_and(|id| Some(id) != shell.edit_channel.as_ref())
         || shell.edit_preview().is_none()
         || !selection_available
     {
@@ -150,6 +155,11 @@ fn roi_released(shell: &mut Shell, point: Option<iced::Point>) -> Task<Message> 
     );
     if shell.edit_channel.as_ref() != Some(&channel_id)
         || screen.mode_session_id != mode_session_id
+        || shell
+            .workspace
+            .live
+            .as_ref()
+            .is_some_and(|id| Some(id) != shell.edit_channel.as_ref())
         || shell.edit_preview().is_none()
         || (!new_stage_source && shell.stage_selection.selected() != Some(&stage_id))
         || shell.command_in_flight

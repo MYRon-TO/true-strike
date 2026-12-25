@@ -41,24 +41,28 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => centered_message_body("正在启动…"),
         Screen::Home => home_view(shell),
-        Screen::Edit(screen) => edit_views::edit_view(shell, screen),
+        Screen::Edit(screen) => workspace::view(shell, screen),
         Screen::Production(screen) => production_view(shell, screen),
     };
 
-    let base: Element<'_, Message> = container(
-        column![
-            header,
-            container(body).width(Length::Fill).height(Length::Fill),
-            row![style::action("退出", Some(Message::Exit))],
-        ]
-        .spacing(12)
+    let base: Element<'_, Message> = if matches!(runtime.snapshot.screen, Screen::Edit(_)) {
+        body
+    } else {
+        container(
+            column![
+                header,
+                container(body).width(Length::Fill).height(Length::Fill),
+                row![style::action("退出", Some(Message::Exit))],
+            ]
+            .spacing(12)
+            .width(Length::Fill)
+            .height(Length::Fill),
+        )
+        .padding(16)
         .width(Length::Fill)
-        .height(Length::Fill),
-    )
-    .padding(16)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into();
+        .height(Length::Fill)
+        .into()
+    };
 
     match shell.notice.as_deref().filter(|notice| !notice.is_empty()) {
         Some(notice) => Stack::with_children([base, style::toast(notice).into()])

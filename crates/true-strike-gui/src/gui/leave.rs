@@ -52,7 +52,10 @@ pub fn save_and_continue(shell: &mut Shell) -> Task<Message> {
     shell.leave_save_error = None;
     shell.command_in_flight = true;
     let client = runtime.client.clone();
-    Task::perform(async move { client.save_draft().await }, Message::Saved)
+    let session = shell.edit_session_id;
+    Task::perform(async move { client.save_draft().await }, move |response| {
+        update::edit_reply(session, Message::Saved(response))
+    })
 }
 
 pub fn discard_and_continue(shell: &mut Shell) -> Task<Message> {

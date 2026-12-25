@@ -184,6 +184,11 @@ async fn channel_switch_resets_authoring_but_not_the_workpiece_rule_and_errors_l
     );
     shell.color_extraction = ColorExtractionState::Candidate(candidate.clone());
     let _ = update(&mut shell, Message::Channel(Action::Select(other())));
+    assert_eq!(shell.edit_channel, Some(main_channel()));
+    let _ = update(&mut shell, Message::Workspace(workspace::Action::Cancel));
+    assert!(shell.color_extraction.candidate().is_some());
+    let _ = update(&mut shell, Message::Channel(Action::Select(other())));
+    let _ = update(&mut shell, Message::Workspace(workspace::Action::Discard));
     assert!(shell.stage_selection.selected().is_none());
     assert!(shell.shape_form_provenance.is_none());
     assert!(shell.color_extraction.candidate().is_none());
@@ -396,5 +401,272 @@ async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices
     );
     assert!(shell.devices.available.is_empty());
     assert!(!shell.command_in_flight);
+    cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn independent_inputs_survive_layout_and_both_modify_delivery_orders() {
+    use layout::{Message as L, Panel::*};
+    for reply_first in [false, true] {
+        let (mut shell, sender) = fixture();
+        for message in [
+            Message::Channel(Action::Select(main_channel())),
+            Message::EditName("local".into()),
+            Message::Channel(Action::Rename("left".into())),
+            Message::EditStageDisplayName("stage".into()),
+            Message::EditShapeField(ShapeField::MaximumRotation, "bad".into()),
+            Message::SetDecisionRule(DecisionRuleForm::AlwaysFail),
+            Message::Workspace(workspace::Action::Live(other())),
+        ] {
+            let _ = update(&mut shell, message);
+        }
+        let local = workspace::dirty(&shell);
+        assert_eq!(local.len(), 5);
+        for action in [
+            L::Collapse(Stages),
+            L::Close(Stages),
+            L::OpenOverlay(Channels),
+            L::Maximize(Channels),
+            L::Restore,
+            L::OpenBase(Stages),
+        ] {
+            let _ = update(&mut shell, Message::Layout(action));
+            assert_eq!(workspace::dirty(&shell), local);
+        }
+        assert_eq!(shell.workspace.live, Some(other()));
+        assert_eq!(shell.edit_channel, Some(main_channel()));
+        assert_eq!(
+            update(&mut shell, Message::SubmitStageDisplayName).units(),
+            1
+        );
+        let reply = Message::Modified(ModifyDraftResponse::DraftModified(5));
+        if reply_first {
+            let _ = update(&mut shell, reply.clone());
+        }
+        sender.send_modify(|snapshot| {
+            if let Screen::Edit(screen) = &mut snapshot.screen {
+                screen.draft.channels[0].stages[0].display_name = "stage".into();
+                screen.draft.draft_version = 5;
+            }
+        });
+        let _ = update(&mut shell, Message::Refresh);
+        if !reply_first {
+            assert!(shell.command_in_flight);
+            assert_eq!(workspace::dirty(&shell), local);
+            let _ = update(&mut shell, reply);
+        }
+        assert!(!shell.command_in_flight);
+        assert_eq!(workspace::dirty(&shell).len(), 4);
+        assert_eq!(shell.shape_form.maximum_rotation_deg, "bad");
+        assert_eq!(shell.channel_form.rename, "left");
+        let form = shell.edit_form.as_ref().unwrap();
+        assert_eq!(form.name, "local");
+        assert_eq!(form.decision_rule, DecisionRuleForm::AlwaysFail);
+        assert!(shell.workspace.conflicts.is_empty());
+        cleanup(shell).await;
+    }
+}
+
+#[tokio::test]
+async fn switch_waits_for_each_commit_and_review_then_exit_protects_remaining_inputs() {
+    use workspace::Action as W;
+    let (mut shell, sender) = fixture();
+    for message in [
+        Message::Channel(Action::Select(main_channel())),
+        Message::Channel(Action::Rename("front".into())),
+        Message::EditStageDisplayName("mark".into()),
+        Message::EditName("private".into()),
+        Message::Channel(Action::Select(other())),
+        Message::Workspace(W::Process),
+    ] {
+        let _ = update(&mut shell, message);
+    }
+    assert_eq!(
+        update(&mut shell, Message::SubmitStageDisplayName).units(),
+        1
+    );
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftModified(5)),
+    );
+    let _ = update(&mut shell, Message::Workspace(W::Continue));
+    assert_eq!(shell.edit_channel, Some(main_channel()));
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.draft.channels[0].stages[0].display_name = "mark".into();
+            screen.draft.draft_version = 5;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    assert_eq!(
+        update(&mut shell, Message::Channel(Action::SubmitName)).units(),
+        1
+    );
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftVersionConflict {
+            expected: 5,
+            actual: 6,
+        }),
+    );
+    assert_eq!(shell.channel_form.rename, "front");
+    assert_eq!(
+        shell.edit_form.as_ref().unwrap().stages[0].display_name,
+        "mark"
+    );
+    assert_eq!(
+        update(&mut shell, Message::Channel(Action::SubmitName)).units(),
+        1
+    );
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.draft.channels[0].display_name = "front".into();
+            screen.draft.draft_version = 6;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftModified(6)),
+    );
+    assert_eq!(shell.edit_channel, Some(main_channel()));
+    let _ = update(&mut shell, Message::Workspace(W::Continue));
+    assert_eq!(shell.edit_channel, Some(other()));
+    for intent in [Message::ReturnHome, Message::WindowClose] {
+        assert_eq!(update(&mut shell, intent).units(), 0);
+        assert!(shell.leave_state.is_none());
+        let _ = update(&mut shell, Message::Workspace(W::Cancel));
+        assert_eq!(shell.edit_form.as_ref().unwrap().name, "private");
+    }
+    let _ = update(&mut shell, Message::WindowClose);
+    let _ = update(&mut shell, Message::Workspace(W::Discard));
+    assert_eq!(
+        shell.leave_state,
+        Some(LeaveState::Confirming(leave::LeaveIntent::Shutdown))
+    );
+    let _ = update(&mut shell, Message::LeaveSave);
+    let _ = update(&mut shell, Message::Saved(SaveDraftResponse::ShuttingDown));
+    assert!(shell.unsaved_changes && shell.leave_save_error.is_some());
+    let _ = update(&mut shell, Message::LeaveCancel);
+    assert_eq!(shell.shutdown, GuiShutdownState::Running);
+    cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn deletion_is_explicit_and_scoped_and_external_conflicts_never_retarget() {
+    use workspace::Action as W;
+    let (mut shell, sender) = fixture();
+    let delete = Message::SubmitMutation(EditRequest::RemoveChannel(main_channel()));
+    for message in [
+        Message::Channel(Action::Select(main_channel())),
+        Message::EditStageDisplayName("local".into()),
+        Message::SetDecisionRule(DecisionRuleForm::AlwaysFail),
+        delete.clone(),
+        Message::Workspace(W::ConfirmDelete),
+        Message::Workspace(W::Cancel),
+    ] {
+        assert_eq!(update(&mut shell, message).units(), 0);
+    }
+    assert_eq!(
+        shell.edit_form.as_ref().unwrap().stages[0].display_name,
+        "local"
+    );
+    let _ = update(&mut shell, delete);
+    let _ = update(&mut shell, Message::Workspace(W::ConfirmDelete));
+    assert_eq!(
+        update(&mut shell, Message::Workspace(W::Discard)).units(),
+        1
+    );
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.draft.channels.remove(0);
+            screen.draft.draft_version = 5;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    assert_eq!(shell.edit_channel, Some(main_channel()));
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftModified(5)),
+    );
+    assert_eq!(shell.edit_channel, None);
+    assert_eq!(
+        shell.edit_form.as_ref().unwrap().decision_rule,
+        DecisionRuleForm::AlwaysFail
+    );
+    let _ = update(&mut shell, Message::EditName("local".into()));
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.draft.name = "external".into();
+            screen.draft.draft_version = 6;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    assert_eq!(shell.edit_form.as_ref().unwrap().name, "local");
+    assert_eq!(update(&mut shell, Message::SubmitName).units(), 0);
+    let _ = update(&mut shell, Message::Workspace(W::ResetConflicts));
+    assert_eq!(shell.edit_form.as_ref().unwrap().name, "external");
+    assert_eq!(workspace::dirty(&shell), vec![workspace::Unit::Decision]);
+    cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn new_stage_input_survives_unrelated_submit_and_late_reply_cannot_cross_sessions() {
+    use workspace::Action as W;
+    let (mut shell, sender) = fixture();
+    let session = shell.edit_session_id.unwrap();
+    let _ = update(&mut shell, Message::Channel(Action::Select(main_channel())));
+    let _ = update(&mut shell, Message::Workspace(W::NewStage));
+    // The empty test catalog has no editor; mount the existing colour form.
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
+    let _ = update(
+        &mut shell,
+        Message::EditInsertField(ColorField::RoiX, "0.23".into()),
+    );
+    let _ = update(&mut shell, Message::EditName("renamed".into()));
+    assert_eq!(update(&mut shell, Message::SubmitName).units(), 1);
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.draft.name = "renamed".into();
+            screen.draft.draft_version = 5;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftModified(5)),
+    );
+    assert_eq!(workspace::dirty(&shell), vec![workspace::Unit::NewStage]);
+    let _ = update(
+        &mut shell,
+        Message::SelectStage(StageId::new("shape").unwrap()),
+    );
+    let _ = update(&mut shell, Message::Workspace(W::Cancel));
+    assert_eq!(shell.insert_form.roi_x, "0.23");
+    let _ = update(&mut shell, Message::EditName("second".into()));
+    assert_eq!(update(&mut shell, Message::SubmitName).units(), 1);
+    let sessions = ModeSessionIdGenerator::new();
+    let other_session = std::iter::from_fn(|| Some(sessions.next()))
+        .find(|s| *s != session)
+        .unwrap();
+    sender.send_modify(|snapshot| {
+        if let Screen::Edit(screen) = &mut snapshot.screen {
+            screen.mode_session_id = other_session;
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    assert!(workspace::dirty(&shell).is_empty());
+    assert!(!shell.unsaved_changes);
+    let _ = update(&mut shell, Message::EditName("new session".into()));
+    assert_eq!(update(&mut shell, Message::SubmitName).units(), 1);
+    let _ = update(
+        &mut shell,
+        Message::EditReply(
+            session,
+            Box::new(Message::Modified(ModifyDraftResponse::ShuttingDown)),
+        ),
+    );
+    assert!(shell.command_in_flight && shell.modify_observation.is_some());
+    assert_eq!(shell.edit_form.as_ref().unwrap().name, "new session");
     cleanup(shell).await;
 }

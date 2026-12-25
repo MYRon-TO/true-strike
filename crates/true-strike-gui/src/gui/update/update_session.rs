@@ -410,7 +410,7 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             if shell.stage_selection.selected() != Some(&stage_id) {
                 return Task::none();
             }
-            if changed || shell.new_stage_editor.is_some() {
+            if changed || shell.new_stage_editor.is_some() || shell.workspace.new_stage {
                 channels::reset_target(shell);
             }
             refresh::sync_selected_shape(shell);

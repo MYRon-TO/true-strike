@@ -18,7 +18,15 @@ pub(super) fn update_editing(shell: &mut Shell, message: Message) -> Task<Messag
                     .find(|stage| stage.stage_id == stage_id)
             }) {
                 stage.display_name = value;
-                shell.edit_error = None;
+                if matches!(
+                    shell.edit_error.as_ref().map(|e| &e.target),
+                    Some(ErrorTarget::Stage {
+                        area: StageErrorArea::DisplayName,
+                        ..
+                    })
+                ) {
+                    shell.edit_error = None;
+                }
             }
             Task::none()
         }

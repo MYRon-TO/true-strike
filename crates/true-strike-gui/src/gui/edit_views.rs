@@ -4,132 +4,47 @@ use iced::widget::{button, column, row, scrollable};
 /// Space between the selected node subtree and its outline.
 const SELECTION_OUTLINE_PADDING: f32 = 4.0;
 
-pub(super) fn edit_view<'a>(
+pub(super) fn body<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
-) -> Element<'a, Message> {
-    iced::widget::Responsive::new(move |size| edit_content(shell, screen, size.width)).into()
-}
-
-fn edit_content<'a>(
-    shell: &'a Shell,
-    screen: &'a EditScreenSnapshot,
-    available_width: f32,
+    panel: layout::Panel,
 ) -> Element<'a, Message> {
     let locked = operator_editor::editor_locked(shell);
-    let catalog = shell
-        .started
-        .as_ref()
-        .map(|runtime| runtime._editor_catalog.as_ref());
-    let Some(form) = shell.edit_form.as_ref() else {
-        return container(style::plain_panel(style::muted("正在等待完整草稿信息…")).max_width(420))
-            .center(Length::Fill)
-            .into();
+    let catalog = shell.started.as_ref().map(|r| r._editor_catalog.as_ref());
+    let Some(form) = &shell.edit_form else {
+        return style::muted("正在等待完整草稿信息…").into();
     };
-    let selected_index = shell.stage_selection.selected().and_then(|selected| {
-        form.stages
-            .iter()
-            .position(|stage| &stage.stage_id == selected)
-    });
-
-    let stage_panel = stage_panel(shell, form, selected_index, catalog, locked, screen);
-    let preview_panel = preview_panel(shell, screen, locked);
-    let details = scrollable(
-        column![
-            parameters_panel(shell, form, selected_index, locked, screen),
-            scheme_panel(shell, form, catalog, locked, screen),
-        ]
-        .spacing(10)
-        .width(Length::Fill),
-    )
-    .width(Length::Fill)
-    .height(Length::Fill);
-
-    column![edit_header(shell, screen, locked), {
-        let wide = available_width >= 1_300.0;
-        let panels = row![
-            stage_panel.width(340).height(Length::Fill),
-            container(preview_panel)
-                .width(if wide {
-                    Length::Fill
-                } else {
-                    Length::Fixed(480.0)
-                })
-                .height(Length::Fill),
-            container(details).width(480).height(Length::Fill),
-        ]
-        .spacing(10)
-        .width(Length::Fill)
-        .height(Length::Fill);
-
-        let panels: Element<'a, Message> = if wide {
-            panels.into()
-        } else {
-            scrollable(panels)
-                .direction(iced::widget::scrollable::Direction::Horizontal(
-                    iced::widget::scrollable::Scrollbar::new(),
-                ))
-                .width(Length::Fill)
-                .height(Length::Fill)
-                .into()
-        };
-        panels
-    },]
-    .spacing(10)
-    .width(Length::Fill)
-    .height(Length::Fill)
-    .into()
-}
-
-/// Page heading, scheme identity, save state, and the screen-level actions.
-fn edit_header<'a>(
-    shell: &'a Shell,
-    screen: &'a EditScreenSnapshot,
-    locked: bool,
-) -> Element<'a, Message> {
-    let save_state: Element<'static, Message> = if shell.unsaved_changes {
-        style::warning("保存状态：有未保存修改").into()
-    } else {
-        style::success("保存状态：已保存").into()
-    };
-    style::plain_panel(
-        row![
-            column![
-                style::page_title("编辑模式"),
-                style::muted(format!("配置文件：{}", screen.config_path.display())),
-                style::muted(format!(
-                    "方案：{} · 修订号 {}",
-                    screen.draft.name, screen.draft.revision
-                )),
-                save_state,
-                style::error(shell.edit_error.as_ref().map_or("", |e| e.message.as_str())),
-            ]
-            .spacing(3)
-            .width(Length::Fill),
-            row![
-                style::action("校验", (!locked).then_some(Message::ValidateDraft)),
-                style::action(
-                    "测试本通道",
-                    shell
-                        .edit_channel
-                        .clone()
-                        .filter(|_| !locked)
-                        .map(|id| Message::StartTestInspection(InspectionScope::Channel(id)))
-                ),
-                style::action(
-                    "测试完整工件",
-                    (!locked).then_some(Message::StartTestInspection(InspectionScope::Workpiece))
-                ),
-                style::primary_action("保存", (!locked).then_some(Message::SaveDraft)),
-                style::action("返回主页", (!locked).then_some(Message::ReturnHome)),
-            ]
-            .spacing(8)
-            .wrap(),
-        ]
-        .spacing(20)
-        .wrap(),
-    )
-    .into()
+    let selected_index = shell
+        .stage_selection
+        .selected()
+        .and_then(|id| form.stages.iter().position(|s| &s.stage_id == id));
+    match panel {
+        layout::Panel::Feedback => scrollable(column![
+            style::error(shell.edit_error.as_ref().map_or("", |e| e.message.as_str())),
+            result_views::presentation_view(shell)
+        ])
+        .height(Length::Fill)
+        .into(),
+        layout::Panel::Channels => channels::view(shell, screen, locked),
+        layout::Panel::Observation => preview_panel(shell, screen, locked),
+        layout::Panel::Stages => {
+            stage_panel(shell, form, selected_index, catalog, locked, screen).into()
+        }
+        layout::Panel::Decision => style::controls::fixed_panel(
+            style::section_title("整件判定"),
+            decision_rule_view(
+                &form.decision_rule,
+                &shell.selected_expression_path,
+                &screen.draft,
+                catalog,
+                locked,
+            ),
+            style::primary_action(
+                "提交判定规则",
+                (!locked).then_some(Message::SubmitDecisionRule),
+            ),
+        ),
+    }
 }
 
 /// Stage list, stage ordering actions, and the entry point for a new stage.
@@ -142,6 +57,9 @@ fn stage_panel<'a>(
     screen: &'a EditScreenSnapshot,
 ) -> iced::widget::Container<'a, Message> {
     let mut stage_list = column![].spacing(6).width(Length::Fill);
+    if shell.workspace.candidate_expired {
+        stage_list = stage_list.push(style::warning("候选已失效，请重新提取。"));
+    }
     if form.stages.is_empty() {
         stage_list = stage_list.push(style::muted("当前通道没有阶段"));
     }
@@ -198,15 +116,15 @@ fn stage_panel<'a>(
     }
 
     style::panel(
-        "通道与阶段管理",
+        "阶段管理",
         scrollable(
             column![
-                channels::view(shell, screen, locked),
                 style::section_title(shell.edit_channel.as_ref().map_or_else(
                     || "请选择或添加通道".into(),
                     |id| format!("当前通道：{}", id.as_str())
                 )),
                 stage_list,
+                parameters_panel(shell, form, selected_index, locked, screen),
                 style::inset(
                     column![
                         style::section_title("新增检测阶段"),
@@ -268,6 +186,9 @@ fn new_stage_controls<'a>(
             ]
             .spacing(6)
             .width(Length::Fill);
+            if shell.workspace.new_stage {
+                controls = controls.push(style::action("放弃新增", Some(Message::CancelNewStage)));
+            }
             if shell.selected_new_operator.is_some() && !supported {
                 controls = controls.push(style::muted("当前版本不支持该算子的新增表单"));
             }
@@ -293,7 +214,7 @@ fn new_stage_controls<'a>(
             row![
                 style::primary_action("新增颜色阶段", (!locked).then_some(Message::InsertStage)),
                 style::action(
-                    "取消新增",
+                    "放弃新增",
                     (!shell.command_in_flight).then_some(Message::CancelNewStage)
                 ),
             ]
@@ -309,43 +230,55 @@ fn new_stage_controls<'a>(
     }
 }
 
-/// Live preview and the short result summary of the last test inspection.
 fn preview_panel<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
     locked: bool,
 ) -> Element<'a, Message> {
+    let live = shell.workspace.live.as_ref();
+    let editing = live.is_some()
+        && live == shell.edit_channel.as_ref()
+        && (!shell.workspace.new_stage || shell.new_stage_editor.is_some());
+    let image = live
+        .and_then(|id| shell.previews.get(id))
+        .and_then(|p| p.image.clone());
+    let mut choices = row![].spacing(4);
+    for c in &screen.draft.channels {
+        choices = choices.push(style::choice_action(
+            c.display_name.clone(),
+            Some(Message::Workspace(workspace::Action::Live(
+                c.channel_id.clone(),
+            ))),
+            live == Some(&c.channel_id),
+        ));
+    }
     column![
-        style::panel(
-            shell.edit_channel.as_ref().map_or_else(
-                || "实时预览 · 未选择通道".into(),
-                |id| format!("实时预览 · {}", id.as_str())
-            ),
-            container(roi::preview(
-                shell.edit_preview().and_then(|p| p.image.clone()),
-                roi::preview_authoritative_roi(
+        choices.wrap(),
+        style::section_title(format!(
+            "实时 · {}{}",
+            live.map_or("未选择通道", ChannelId::as_str),
+            if editing { "" } else { " · 只读" }
+        )),
+        roi::preview(
+            image,
+            editing
+                .then(|| roi::preview_authoritative_roi(
                     screen,
                     shell.edit_channel.as_ref(),
                     shell.stage_selection.selected(),
-                    shell.new_stage_editor,
-                ),
-                shell.roi_selection.temporary_rect(),
-                !locked && shell.leave_state.is_none(),
-                shell.roi_selection.is_dragging(),
-            ))
-            .width(Length::Fill)
-            .height(Length::Fill),
+                    shell.new_stage_editor
+                ))
+                .flatten(),
+            if editing {
+                shell.roi_selection.temporary_rect()
+            } else {
+                None
+            },
+            editing && !locked && shell.leave_state.is_none(),
+            shell.roi_selection.is_dragging()
         )
-        .height(Length::Fill),
-        style::panel(
-            "最近一次测试结果",
-            scrollable(result_views::presentation_view(shell))
-                .width(Length::Fill)
-                .height(180),
-        ),
     ]
-    .spacing(10)
-    .width(Length::Fill)
+    .spacing(8)
     .height(Length::Fill)
     .into()
 }
@@ -358,10 +291,10 @@ fn parameters_panel<'a>(
     locked: bool,
     screen: &'a EditScreenSnapshot,
 ) -> iced::widget::Container<'a, Message> {
-    if shell.new_stage_editor.is_some() {
+    if shell.new_stage_editor.is_some() || shell.workspace.new_stage {
         return style::panel(
             "当前阶段参数",
-            style::muted("正在新增阶段，请在左侧填写参数或取消新增"),
+            style::muted("正在新增阶段，请填写下方参数或取消新增"),
         );
     }
     let Some(index) = selected_index else {
@@ -447,38 +380,6 @@ fn parameters_panel<'a>(
         content = content.push(style::muted("当前阶段类型不支持参数编辑"));
     }
     style::panel("当前阶段参数", content)
-}
-
-/// Scheme name and decision rule editor.
-fn scheme_panel<'a>(
-    shell: &'a Shell,
-    form: &'a EditFormState,
-    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
-    locked: bool,
-    screen: &'a EditScreenSnapshot,
-) -> iced::widget::Container<'a, Message> {
-    style::panel(
-        "方案与整件判定规则",
-        column![
-            row![
-                disableable_input("方案名称", &form.name, Message::EditName, locked),
-                style::action("修改名称", (!locked).then_some(Message::SubmitName)),
-            ]
-            .spacing(6)
-            .width(Length::Fill)
-            .align_y(iced::Alignment::Center)
-            .wrap(),
-            decision_rule_view(
-                &form.decision_rule,
-                &shell.selected_expression_path,
-                &screen.draft,
-                catalog,
-                locked,
-            ),
-        ]
-        .spacing(20)
-        .width(Length::Fill),
-    )
 }
 
 fn disableable_input<'a, F>(
@@ -668,10 +569,6 @@ fn decision_rule_view<'a>(
                     snapshot,
                     catalog,
                     locked,
-                ))
-                .push(style::primary_action(
-                    "修改判定规则",
-                    (!locked).then_some(Message::SubmitDecisionRule),
                 ));
             view
         }
