@@ -38,6 +38,15 @@ pub(in crate::gui) fn view<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
 ) -> Element<'a, Message> {
+    if shell.devices.pairing.is_some()
+        && !shell
+            .workspace
+            .pending
+            .as_ref()
+            .is_some_and(|p| p.phase == Phase::Processing)
+    {
+        return confirm(shell, screen, pairing::view(shell));
+    }
     let locked = operator_editor::editor_locked(shell);
     let state = &shell.workspace;
     let units = dirty(shell);
@@ -264,6 +273,15 @@ pub(in crate::gui) fn view<'a>(
     ]
     .width(Fill)
     .height(Fill);
+    confirm(shell, screen, base.into())
+}
+fn confirm<'a>(
+    shell: &'a Shell,
+    screen: &'a EditScreenSnapshot,
+    base: Element<'a, Message>,
+) -> Element<'a, Message> {
+    let state = &shell.workspace;
+    let status = &shell.started.as_ref().unwrap().snapshot.camera_status;
     let layers = stack![base];
     let Some(pending) = state
         .pending

@@ -16,7 +16,9 @@ mod layout;
 mod leave;
 mod observation;
 mod operator_editor;
+mod pairing;
 mod preview_geometry;
+use pairing::DeviceChoices;
 pub mod reference_candidates;
 mod refresh;
 mod result_views;
@@ -182,41 +184,8 @@ struct ShapeFormProvenance {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum HomeRequest {
     Channels,
-    Enumerate,
     Edit,
     Production,
-}
-
-#[derive(Default)]
-struct DeviceChoices {
-    pairing: Option<PairingId>,
-    generation: u64,
-    available: Vec<CameraDeviceSummary>,
-    selected: BTreeMap<ChannelId, String>,
-}
-
-impl DeviceChoices {
-    fn reset(&mut self) {
-        self.pairing = None;
-        self.generation += 1;
-        self.available.clear();
-        self.selected.clear();
-    }
-
-    fn bindings(&self, channels: &[ChannelSummary]) -> Option<Vec<ChannelAssignment>> {
-        if channels.is_empty() {
-            return None;
-        }
-        channels
-            .iter()
-            .map(|channel| {
-                Some(ChannelAssignment {
-                    channel_id: channel.channel_id.clone(),
-                    device_id: Some(self.selected.get(&channel.channel_id)?.clone()),
-                })
-            })
-            .collect()
-    }
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -349,10 +318,7 @@ enum Message {
     SelectProductionStage(ChannelId, StageId),
     SelectResult(InspectionId, ChannelId),
     Feedback(result_views::Action),
-    EnumerateCameras,
-    CamerasEnumerated(u64, BeginPairingResponse),
-    PairingCancelled(PairingId, Box<Message>, CancelPairingResponse),
-    SelectCamera(u64, ChannelId, String),
+    Pair(pairing::Action),
     EnterEdit,
     EnteredEdit(u64, EnterEditModeResponse),
     EnterProduction,
@@ -460,10 +426,7 @@ impl fmt::Debug for Message {
             Self::SelectProductionStage(..) => "SelectProductionStage",
             Self::SelectResult(..) => "SelectResult",
             Self::Feedback(_) => "Feedback",
-            Self::EnumerateCameras => "EnumerateCameras",
-            Self::CamerasEnumerated(..) => "CamerasEnumerated",
-            Self::PairingCancelled(..) => "PairingCancelled",
-            Self::SelectCamera(..) => "SelectCamera",
+            Self::Pair(_) => "Pair",
             Self::EnterEdit => "EnterEdit",
             Self::EnteredEdit(..) => "EnteredEdit",
             Self::EnterProduction => "EnterProduction",

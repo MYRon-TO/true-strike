@@ -259,7 +259,7 @@ pub(super) fn camera_unavailable_text(
     format!("通道 {}：{reason}", error.channel_id.as_str())
 }
 
-fn camera_open_error_text(error: crate::camera::adapter::CameraOpenError) -> String {
+pub(super) fn camera_open_error_text(error: crate::camera::adapter::CameraOpenError) -> String {
     match error {
         crate::camera::adapter::CameraOpenError::DeviceNotFound => "未找到所选摄像头".into(),
         crate::camera::adapter::CameraOpenError::DeviceBusy => "所选摄像头正被占用".into(),

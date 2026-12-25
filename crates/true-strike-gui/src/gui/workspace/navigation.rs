@@ -49,6 +49,7 @@ impl Target {
     fn affected(&self, shell: &Shell, unit: &Unit) -> bool {
         match self {
             T::Leave(_) => true,
+            T::InsertChannel if shell.devices.pairing.is_some() => false,
             T::Channel(_) | T::InsertChannel | T::NewChannel => {
                 unit.stage() || matches!(unit, Channel(_))
             }

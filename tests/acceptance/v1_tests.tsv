@@ -120,7 +120,9 @@ true-strike-gui/lib	gui::layout::tests::peek_preserves_geometry_and_maximize_is_
 true-strike-gui/lib	gui::layout::tests::rail_delay_tracks_scrolled_cursor_and_cancels_on_exit_or_drag	V3-1-WU06
 true-strike-gui/lib	gui::update_tests::edit_channels::test_rejection_focuses_only_the_current_request_error	V3-1-CP1-C4
 true-strike-gui/lib	gui::layout::divider::scrollbar_touch_scrolls_without_dragging_the_divider	V3-1-CP1-C4
-true-strike-gui/lib	gui::update_tests::edit_channels::edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices	V3-1-CP1-C3
+true-strike-gui/lib	gui::update_tests::edit_channels::edit_pairing_preserves_input_and_requires_reselection_after_interruption	V3-1-WU12
+true-strike-gui/lib	gui::update_tests::edit_channels::swap_cancel_reenter_and_retry_do_not_commit_partial_bindings	V3-1-WU12
+true-strike-gui/lib	gui::update_tests::home_camera::production_queries_before_pairing_and_refresh_requires_manual_selection	V3-1-WU12
 true-strike-application/lib	app_controller::actor::tests::channel_sessions::retained_edit_requires_the_original_capture_but_explicit_selection_can_reopen	V3-1-CP1-C3
 true-strike-gui/lib	gui::update_tests::edit_channels::independent_inputs_survive_layout_and_both_modify_delivery_orders	V3-1-WU07
 true-strike-gui/lib	gui::update_tests::edit_channels::switch_waits_for_each_commit_and_review_then_exit_protects_remaining_inputs	V3-1-WU07

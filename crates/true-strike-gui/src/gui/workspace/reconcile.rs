@@ -168,7 +168,9 @@ pub(in crate::gui) fn sync(shell: &mut Shell, success: bool) {
         shell.channel_form.id.clear();
         shell.channel_form.name.clear();
         shell.workspace.new_channel = false;
-        channels::select(shell, id);
+        if shell.devices.pairing.is_none() {
+            channels::select(shell, id);
+        }
     }
     if success {
         if request.is_none() || request.as_ref().and_then(committed) == Some(NewStage) {

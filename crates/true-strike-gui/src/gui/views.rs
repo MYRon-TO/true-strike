@@ -40,6 +40,7 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
 
     let body = match &runtime.snapshot.screen {
         Screen::Unavailable => centered_message_body("正在启动…"),
+        Screen::Home if shell.devices.pairing.is_some() => pairing::view(shell),
         Screen::Home => home_view(shell),
         Screen::Edit(screen) => workspace::view(shell, screen),
         Screen::Production(screen) => production_view(shell, screen),
@@ -100,6 +101,10 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         style::body(candidate),
         row![
             style::action("选择方案", ready.then_some(Message::ChooseFile)),
+            style::action(
+                "生产准备",
+                (ready && shell.candidate_path.is_some()).then_some(Message::ListChannels)
+            ),
             style::primary_action(
                 "离线编辑",
                 (ready && shell.candidate_path.is_some()).then_some(Message::EnterEdit),
@@ -116,40 +121,12 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
             style::action("新建", ready.then_some(Message::CreateFile)),
         ].spacing(8),
     ].spacing(8);
-    let mut content = column![
+    let content = column![
         style::page_title("主页"),
         style::panel("当前产品方案", files),
         style::panel("新建单通道方案", create),
     ]
     .spacing(12);
-    if shell.candidate_path.is_some() {
-        let mut controls = column![
-            row![
-                style::action("查询生产通道", ready.then_some(Message::ListChannels)),
-                style::action(
-                    "枚举 / 刷新摄像头",
-                    (ready && !shell.home_channels.is_empty()).then_some(Message::EnumerateCameras)
-                ),
-            ]
-            .spacing(8)
-        ]
-        .spacing(8);
-        for channel in &shell.home_channels {
-            controls = controls
-                .push(style::body(format!(
-                    "{} ({})",
-                    channel.display_name,
-                    channel.channel_id.as_str()
-                )))
-                .push(device_picker(&shell.devices, &channel.channel_id));
-        }
-        controls = controls.push(style::primary_action(
-            "进入生产模式",
-            (ready && shell.devices.bindings(&shell.home_channels).is_some())
-                .then_some(Message::EnterProduction),
-        ));
-        content = content.push(style::panel("生产 · 每路手动选择不同设备", controls));
-    }
     scrollable(
         container(content.width(Length::Fill).max_width(HOME_MAX_WIDTH))
             .padding(4)
@@ -159,39 +136,6 @@ fn home_view(shell: &Shell) -> Element<'_, Message> {
         iced::widget::scrollable::Scrollbar::new(),
     ))
     .height(Length::Fill)
-    .into()
-}
-
-#[derive(Clone, PartialEq)]
-pub(super) struct DeviceOption(pub CameraDeviceSummary);
-
-impl fmt::Display for DeviceOption {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} ({})", self.0.display_name, self.0.device_id)
-    }
-}
-
-pub(super) fn device_picker(
-    choices: &DeviceChoices,
-    channel: &ChannelId,
-) -> Element<'static, Message> {
-    let options: Vec<_> = choices
-        .available
-        .iter()
-        .cloned()
-        .map(DeviceOption)
-        .collect();
-    let selected = options
-        .iter()
-        .find(|item| Some(&item.0.device_id) == choices.selected.get(channel))
-        .cloned();
-    let channel = channel.clone();
-    let generation = choices.generation;
-    iced::widget::pick_list(options, selected, move |item| {
-        Message::SelectCamera(generation, channel.clone(), item.0.device_id)
-    })
-    .placeholder("请选择摄像头")
-    .width(Length::Fill)
     .into()
 }
 

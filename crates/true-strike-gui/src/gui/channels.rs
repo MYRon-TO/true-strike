@@ -1,6 +1,5 @@
 //! Editing targets and uncommitted device choices belong to the current edit session only.
 use super::*;
-use crate::app_controller::message::ApplyEditBindingsResponse;
 use iced::widget::{column, row};
 use style::controls::{Icon, icon_button};
 
@@ -10,7 +9,6 @@ pub(super) struct ChannelForm {
     pub(super) name: String,
     pub(super) rename: String,
     pub(super) pending_insert: Option<ChannelId>,
-    pending_devices: Option<(u64, crate::domain::id::ModeSessionId, u64)>,
 }
 
 #[derive(Clone)]
@@ -21,73 +19,6 @@ pub(super) enum Action {
     Rename(String),
     Insert,
     SubmitName,
-    Enumerate,
-    Enumerated(u64, BeginPairingResponse),
-    OpenCurrent,
-    OpenRemaining,
-    Opened(u64, PairingId, ApplyEditBindingsResponse),
-}
-
-pub(super) fn can_select_device(shell: &Shell, id: &ChannelId) -> bool {
-    let Some(runtime) = &shell.started else {
-        return false;
-    };
-    let Screen::Edit(screen) = &runtime.snapshot.screen else {
-        return false;
-    };
-    needs_device(&runtime.snapshot.camera_status, id)
-        && screen
-            .draft
-            .channels
-            .iter()
-            .any(|channel| &channel.channel_id == id)
-}
-
-fn needs_device(status: &CameraStatus, id: &ChannelId) -> bool {
-    !matches!(
-        status.get(id).map(|s| s.actor),
-        Some(CameraActorProjection::Capturing)
-    )
-}
-
-pub(super) struct EditBindings {
-    pairing_id: PairingId,
-    pub(super) assignments: Vec<ChannelAssignment>,
-    pub(super) retained: Vec<(ChannelId, crate::domain::id::CaptureId)>,
-}
-
-pub(super) fn bindings(
-    shell: &Shell,
-    screen: &EditScreenSnapshot,
-    status: &CameraStatus,
-    all: bool,
-) -> Option<EditBindings> {
-    let pairing_id = shell.devices.pairing?;
-    let mut retained = Vec::new();
-    let mut requested = false;
-    let mut assignments = Vec::new();
-    for c in &screen.draft.channels {
-        let id = &c.channel_id;
-        let device_id = if !needs_device(status, id) {
-            let active = status.get(id)?;
-            retained.push((id.clone(), active.capture_id));
-            Some(active.device_id.clone())
-        } else if all || Some(id) == shell.edit_channel.as_ref() {
-            requested = true;
-            Some(shell.devices.selected.get(id)?.clone())
-        } else {
-            None
-        };
-        assignments.push(ChannelAssignment {
-            channel_id: id.clone(),
-            device_id,
-        });
-    }
-    requested.then_some(EditBindings {
-        pairing_id,
-        assignments,
-        retained,
-    })
 }
 
 pub(super) fn view<'a>(
@@ -194,80 +125,10 @@ pub(super) fn view<'a>(
                 .wrap(),
             );
     }
-    list = list
-        .push(style::controls::separator())
-        .push(
-            row![
-                style::section_title("设备配对"),
-                style::action("搜索 / 刷新摄像头", action(Action::Enumerate))
-            ]
-            .align_y(iced::Center)
-            .spacing(6)
-            .wrap(),
-        )
-        .push(style::caption(
-            "刷新会清空待连接的选择，已连接通道保持不变。",
-        ));
-    let mut pending = 0;
-    let mut missing = 0;
-    for c in &screen.draft.channels {
-        let id = &c.channel_id;
-        if needs_device(status, id) {
-            pending += 1;
-            let note = if shell.devices.selected.contains_key(id) {
-                "已选设备"
-            } else {
-                missing += 1;
-                "待选设备"
-            };
-            list = list
-                .push(style::body(format!(
-                    "{}（{}）· {note}",
-                    c.display_name,
-                    id.as_str()
-                )))
-                .push(views::device_picker(&shell.devices, id));
-        }
-    }
-    if pending > 0 && shell.devices.available.is_empty() {
-        list = list.push(style::muted("暂无可选设备，请搜索或刷新摄像头。"));
-    }
-    let open = |all| {
-        (!locked && bindings(shell, screen, status, all).is_some()).then_some(Message::Channel(
-            if all {
-                Action::OpenRemaining
-            } else {
-                Action::OpenCurrent
-            },
-        ))
-    };
-    let current_label = current.map_or_else(
-        || "尚未选择通道".to_owned(),
-        |(_, c)| {
-            let id = &c.channel_id;
-            let note = if !needs_device(status, id) {
-                "已连接，无需重复连接"
-            } else if shell.devices.selected.contains_key(id) {
-                "已选设备"
-            } else {
-                "请先选择设备"
-            };
-            format!("{}（{}）· {note}", c.display_name, id.as_str())
-        },
-    );
-    let batch = if pending == 0 {
-        "没有待连接通道".to_owned()
-    } else {
-        format!("待连接 {pending} 路，尚有 {missing} 路未选设备。全部选好后可批量连接。")
-    };
-    let list = list
-        .push(style::body(format!("当前通道：{current_label}")))
-        .push(style::action("仅连接当前通道", open(false)))
-        .push(style::body(batch))
-        .push(style::action("连接所有待连接通道", open(true)))
-        .push(style::muted(
-            "已有连接将保留。观察预览，工件就位后手动测试。",
-        ));
+    let list = list.push(style::action(
+        "配对设备…",
+        (!locked).then_some(Message::Pair(pairing::Action::BeginEdit)),
+    ));
     let footer: Element<'a, Message> = if shell.workspace.new_channel
         || !form.id.is_empty()
         || !form.name.is_empty()
@@ -369,11 +230,7 @@ pub(super) fn reconcile(shell: &mut Shell, screen: &EditScreenSnapshot) {
         shell.edit_form = None;
         shell.stage_selection.clear();
     }
-    let channels = &screen.draft.channels;
-    shell
-        .devices
-        .selected
-        .retain(|id, _| channels.iter().any(|c| &c.channel_id == id));
+    shell.devices.reconcile_channels(screen);
 }
 
 pub(super) fn modify_failed(shell: &mut Shell) {
@@ -381,41 +238,11 @@ pub(super) fn modify_failed(shell: &mut Shell) {
 }
 
 pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
-    let Some(runtime) = shell.started.as_ref() else {
-        return Task::none();
-    };
-    let Screen::Edit(screen) = &runtime.snapshot.screen else {
-        return Task::none();
-    };
-    let context = (screen.mode_session_id, screen.draft.draft_version);
-    if let Action::Enumerated(generation, _) | Action::Opened(generation, ..) = &action {
-        let Some((pending, session, version)) = shell.channel_form.pending_devices else {
-            return Task::none();
-        };
-        if *generation != pending {
-            return Task::none();
-        }
-        shell.channel_form.pending_devices = None;
-        shell.command_in_flight = false;
-        if (session, version) != context || pending != shell.devices.generation {
-            if let Action::Opened(_, id, ApplyEditBindingsResponse::EditBindingsApplied(_)) =
-                &action
-                && shell.devices.pairing == Some(*id)
-            {
-                shell.devices.reset();
-            }
-            if session == context.0
-                && let Action::Enumerated(
-                    _,
-                    BeginPairingResponse::PairingStarted { pairing_id, .. },
-                ) = action
-            {
-                // Discard stale choices, but keep the handle for cancellation on refresh.
-                shell.devices.pairing = Some(pairing_id);
-            }
-            return Task::none();
-        }
-    } else if operator_editor::editor_locked(shell) {
+    if !matches!(
+        shell.started.as_ref().map(|r| &r.snapshot.screen),
+        Some(Screen::Edit(_))
+    ) || operator_editor::editor_locked(shell)
+    {
         return Task::none();
     }
     match action {
@@ -450,111 +277,6 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
                     }),
                 );
             }
-        }
-        Action::Enumerate | Action::OpenCurrent | Action::OpenRemaining => {
-            let client = runtime.client.clone();
-            let pairing = shell.devices.pairing;
-            let batch = if matches!(action, Action::Enumerate) {
-                shell.devices.reset();
-                None
-            } else {
-                let Some(batch) = bindings(
-                    shell,
-                    screen,
-                    &runtime.snapshot.camera_status,
-                    matches!(action, Action::OpenRemaining),
-                ) else {
-                    return Task::none();
-                };
-                shell.devices.generation += 1;
-                Some(batch)
-            };
-            let generation = shell.devices.generation;
-            shell.channel_form.pending_devices = Some((generation, context.0, context.1));
-            shell.command_in_flight = true;
-            return Task::perform(
-                async move {
-                    match batch {
-                        None => {
-                            if let Some(id) = pairing {
-                                match client.cancel_pairing(id).await {
-                                    CancelPairingResponse::PairingCancelled => (),
-                                    CancelPairingResponse::ShuttingDown => {
-                                        return Action::Enumerated(
-                                            generation,
-                                            BeginPairingResponse::ShuttingDown,
-                                        );
-                                    }
-                                    CancelPairingResponse::InvalidMode(mode) => {
-                                        return Action::Enumerated(
-                                            generation,
-                                            BeginPairingResponse::InvalidMode(mode),
-                                        );
-                                    }
-                                    CancelPairingResponse::PairingInvalid(_) => (),
-                                }
-                            }
-                            Action::Enumerated(
-                                generation,
-                                client.begin_pairing(PairingSource::Edit(context.0)).await,
-                            )
-                        }
-                        Some(batch) => Action::Opened(
-                            generation,
-                            batch.pairing_id,
-                            client
-                                .apply_edit_bindings_with_retained(
-                                    batch.pairing_id,
-                                    context.1,
-                                    batch.assignments,
-                                    batch.retained,
-                                )
-                                .await,
-                        ),
-                    }
-                },
-                Message::Channel,
-            );
-        }
-        Action::Enumerated(_, result) => {
-            shell.notice = match result {
-                BeginPairingResponse::PairingStarted {
-                    pairing_id,
-                    devices,
-                } => {
-                    shell.devices.pairing = Some(pairing_id);
-                    shell.devices.available = devices;
-                    shell
-                        .devices
-                        .available
-                        .is_empty()
-                        .then(|| "未发现摄像头".into())
-                }
-                BeginPairingResponse::EnumerationFailed(_) => Some("枚举摄像头失败，请重试".into()),
-                BeginPairingResponse::ShuttingDown => Some("系统正在关闭".into()),
-                BeginPairingResponse::InvalidMode(_) | BeginPairingResponse::PairingInvalid(_) => {
-                    Some("当前模式不能枚举摄像头".into())
-                }
-            }
-        }
-        Action::Opened(_, _, result) => {
-            use ApplyEditBindingsResponse as Response;
-            shell.notice = Some(match result {
-                Response::EditBindingsApplied(bindings) => {
-                    shell.devices.reset();
-                    format!("已打开 {} 路摄像头", bindings.len())
-                }
-                Response::DraftVersionConflict { .. } => "草稿已变化，请重新确认".into(),
-                Response::BindingInvalid(error) => texts::binding_error_text(&error),
-                Response::CameraUnavailable(error) => texts::camera_unavailable_text(&error),
-                Response::ShuttingDown => "系统正在关闭".into(),
-                Response::PairingInvalid(_) => {
-                    shell.devices.reset();
-                    "请重新枚举摄像头".into()
-                }
-                Response::InvalidMode(_) => "当前模式不能打开摄像头".into(),
-            });
-            return refresh::latest_values(shell);
         }
     }
     Task::none()

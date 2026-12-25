@@ -76,47 +76,18 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             .started
             .as_ref()
             .is_some_and(|runtime| matches!(runtime.snapshot.screen, Screen::Home));
-    if let Some(id) = shell.devices.pairing
+    if shell.devices.pairing.is_some()
         && !shell.command_in_flight
-        && ((home_ready
-            && matches!(
-                message,
-                Message::ListChannels | Message::EnumerateCameras | Message::EnterEdit
-            ))
+        && ((home_ready && matches!(message, Message::ListChannels | Message::EnterEdit))
             || (shell.dialog_open
                 && matches!(
                     message,
                     Message::FileChosen(Some(_)) | Message::FileCreated(Some(Ok(_)))
                 )))
     {
-        let client = shell.started.as_ref().unwrap().client.clone();
-        shell.command_in_flight = true;
-        return Task::perform(
-            async move { client.cancel_pairing(id).await },
-            move |response| Message::PairingCancelled(id, Box::new(message.clone()), response),
-        );
+        return pairing::cancel(shell, Some(message));
     }
     match message {
-        Message::PairingCancelled(id, next, response) => {
-            if shell.devices.pairing != Some(id) || !shell.command_in_flight {
-                return Task::none();
-            }
-            shell.command_in_flight = false;
-            if matches!(
-                response,
-                CancelPairingResponse::PairingCancelled
-                    | CancelPairingResponse::PairingInvalid(
-                        crate::app_controller::message::PairingInvalid::StalePairing
-                    )
-            ) {
-                shell.devices.reset();
-                update_session(shell, *next)
-            } else {
-                shell.dialog_open = false;
-                shell.notice = Some("未能取消设备配对".into());
-                Task::none()
-            }
-        }
         Message::Start => {
             let launcher = Arc::clone(&shell.launcher);
             Task::perform(launch_application(launcher), Message::Started)
@@ -237,10 +208,7 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
             }
             Task::none()
         }
-        Message::ListChannels
-        | Message::EnumerateCameras
-        | Message::EnterEdit
-        | Message::EnterProduction
+        Message::ListChannels | Message::EnterEdit | Message::EnterProduction
             if !home_ready || shell.candidate_path.is_none() =>
         {
             Task::none()
@@ -263,65 +231,15 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 ListSchemeChannelsResponse::SchemeChannels(channels) => {
                     if channels.is_empty() {
                         shell.notice = Some("方案没有通道，请先编辑".into());
+                    } else {
+                        shell.home_channels = channels;
+                        return pairing::begin(
+                            shell,
+                            PairingSource::Production(shell.candidate_path.clone().unwrap()),
+                        );
                     }
-                    shell.home_channels = channels;
                 }
                 error => shell.notice = Some(texts::channel_query_error(&error)),
-            }
-            Task::none()
-        }
-        Message::EnumerateCameras => {
-            if shell.home_channels.is_empty() {
-                return Task::none();
-            }
-            shell.devices.reset();
-            let generation = begin(shell, HomeRequest::Enumerate);
-            let client = shell.started.as_ref().unwrap().client.clone();
-            let path = shell.candidate_path.clone().unwrap();
-            Task::perform(
-                async move { client.begin_pairing(PairingSource::Production(path)).await },
-                move |response| Message::CamerasEnumerated(generation, response),
-            )
-        }
-        Message::CamerasEnumerated(generation, response) => {
-            if !finish(shell, HomeRequest::Enumerate, generation) {
-                return Task::none();
-            }
-            match response {
-                BeginPairingResponse::PairingStarted {
-                    pairing_id,
-                    devices,
-                } => {
-                    shell.devices.pairing = Some(pairing_id);
-                    if devices.is_empty() {
-                        shell.notice = Some("未发现摄像头，请连接后重新枚举".into());
-                    }
-                    shell.devices.available = devices;
-                }
-                BeginPairingResponse::EnumerationFailed(_) => {
-                    shell.notice = Some("枚举摄像头失败，请刷新后重试".into())
-                }
-                BeginPairingResponse::InvalidMode(_) | BeginPairingResponse::PairingInvalid(_) => {
-                    shell.notice = Some("当前模式无法枚举摄像头".into())
-                }
-                BeginPairingResponse::ShuttingDown => shell.notice = Some("系统正在关闭".into()),
-            }
-            Task::none()
-        }
-        Message::SelectCamera(generation, channel, device_id) => {
-            if !shell.command_in_flight
-                && !shell.dialog_open
-                && generation == shell.devices.generation
-                && (shell.home_channels.iter().any(|c| c.channel_id == channel)
-                    || channels::can_select_device(shell, &channel))
-                && shell
-                    .devices
-                    .available
-                    .iter()
-                    .any(|device| device.device_id == device_id)
-            {
-                shell.devices.selected.insert(channel, device_id);
-                shell.notice = None;
             }
             Task::none()
         }
@@ -377,11 +295,13 @@ pub(super) fn update_session(shell: &mut Shell, message: Message) -> Task<Messag
                 clear_home_camera(shell);
             } else {
                 if texts::production_channels_changed(&response) {
-                    shell.home_channels.clear();
-                    shell.devices.available.clear();
-                    shell.devices.selected.clear();
+                    shell.devices.changed_scheme = true;
+                }
+                if let EnterProductionModeResponse::CameraUnavailable(error) = &response {
+                    shell.devices.failed(error);
                 }
                 shell.notice = Some(enter_response_text(&response));
+                shell.devices.error = shell.notice.clone();
             }
             refresh::latest_values(shell)
         }

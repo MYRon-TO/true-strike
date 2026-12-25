@@ -28,7 +28,8 @@ fn focus_error(shell: &mut Shell, location: &crate::scheme::ConfigLocation, mess
         ConfigLocation::Stage { channel_index, .. } => Some(*channel_index),
         _ => None,
     };
-    if !shell.workspace.processing()
+    if shell.devices.pairing.is_none()
+        && !shell.workspace.processing()
         && shell.leave_state.is_none()
         && !workspace::dirty(shell)
             .iter()
@@ -77,6 +78,7 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                 return Task::none();
             }
             shell.command_in_flight = true;
+            shell.devices.error = None;
             shell.workspace.submitting = Some(mutation.clone());
             shell.modify_observation = Some(ModifyObservation::start());
             let session = shell.edit_session_id;
@@ -112,6 +114,9 @@ pub(super) fn update_flows(shell: &mut Shell, message: Message) -> Task<Message>
                     shell.notice = Some("已收到修改响应，正在等待草稿更新".into());
                 }
                 ModifyOutcome::Failed(error) => {
+                    if shell.devices.pairing.is_some() {
+                        shell.devices.error = Some(error.clone());
+                    }
                     finish_modify(shell, false, Some(error.clone()));
                     if let ModifyDraftResponse::ConfigInvalid { location, .. } = &response {
                         focus_error(shell, location, error);

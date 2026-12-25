@@ -152,6 +152,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
     }
     let runtime = shell.started.as_ref().unwrap();
+    shell.devices.refresh(runtime);
     if matches!(runtime.snapshot.screen, Screen::Home | Screen::Unavailable) {
         shell.clear_images();
         return Task::none();

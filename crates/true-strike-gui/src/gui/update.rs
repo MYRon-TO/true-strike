@@ -36,6 +36,16 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
     if !shutdown::allows_message(shell.shutdown, &message) {
         return Task::none();
     }
+    // A focused input may still receive keyboard events below a pointer shield.
+    if shell.devices.refresh_prompt {
+        match &message {
+            Message::WindowClose | Message::Exit => shell.devices.refresh_prompt = false,
+            Message::Pair(pairing::Action::Refresh(false) | pairing::Action::Restart)
+            | Message::Refresh
+            | Message::ShutdownFinished(_) => (),
+            _ => return Task::none(),
+        }
+    }
     if let Message::AuthoringReply(request, reply) = message {
         return request.deliver(shell, *reply);
     }
@@ -122,6 +132,7 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::LeaveCancel => {
             unreachable!("local interaction messages are handled before command dispatch")
         }
+        Message::Pair(action) => pairing::update(shell, action),
         Message::Channel(action) => channels::update(shell, action),
         Message::Start
         | Message::Started(_)
@@ -139,10 +150,6 @@ fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
         | Message::ChannelsListed(..)
         | Message::SelectProductionStage(..)
         | Message::SelectResult(..)
-        | Message::EnumerateCameras
-        | Message::CamerasEnumerated(..)
-        | Message::PairingCancelled(..)
-        | Message::SelectCamera(..)
         | Message::EnterProduction
         | Message::Entered(..)
         | Message::EnterEdit

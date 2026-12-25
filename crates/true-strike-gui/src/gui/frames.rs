@@ -116,6 +116,15 @@ impl LivePreview {
             capture: None,
         }
     }
+    pub fn update(&mut self, capture: crate::domain::id::CaptureId, frame: Option<Arc<Frame>>) {
+        if self.capture != Some(capture) {
+            *self = Self::default();
+        }
+        self.capture = Some(capture);
+        if self.slot.refresh(frame) != PreviewFrameRefresh::Reused {
+            self.image = self.slot.frame().map(|frame| preview_frame_image(frame));
+        }
+    }
     pub fn identity(&self) -> (Option<crate::domain::id::CaptureId>, Option<(u32, u32)>) {
         (self.capture, self.source_size())
     }
@@ -159,11 +168,10 @@ pub(super) fn refresh_live(
             previews.remove(id);
             continue;
         };
-        let preview = previews.entry(id.clone()).or_default();
-        preview.capture = Some(state.capture_id);
-        if preview.slot.refresh(Some(frame)) == PreviewFrameRefresh::Replaced {
-            preview.image = preview.slot.frame().map(|frame| preview_frame_image(frame));
-        }
+        previews
+            .entry(id.clone())
+            .or_default()
+            .update(state.capture_id, Some(frame));
     }
 }
 

@@ -1,5 +1,5 @@
 use super::*;
-use crate::app_controller::{binding::CameraBinding, message::ApplyEditBindingsResponse};
+use crate::app_controller::message::ApplyEditBindingsResponse;
 use crate::scheme::{ChannelConfig, ConfigLocation, StageLocation};
 use channels::Action;
 
@@ -251,179 +251,178 @@ async fn channel_switch_resets_authoring_but_not_the_workpiece_rule_and_errors_l
 }
 
 #[tokio::test]
-async fn edit_open_and_refresh_preserve_active_channels_and_reject_stale_choices() {
+async fn edit_pairing_preserves_input_and_requires_reselection_after_interruption() {
+    use pairing::{Action as Pair, End, Reply};
     let (mut shell, sender) = fixture();
-    let _ = update(&mut shell, Message::Channel(Action::Select(main_channel())));
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
-        0
-    );
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::Enumerate)).units(),
-        1
-    );
-    let epoch = shell.devices.generation;
-    let ids = crate::domain::id::PairingIdGenerator::new();
-    let pairing_id = ids.next();
-    let devices = ["a", "b"].map(|id| CameraDeviceSummary {
-        device_id: id.into(),
-        display_name: "Camera".into(),
-    });
-    let _ = update(
-        &mut shell,
-        Message::Channel(Action::Enumerated(
-            epoch,
-            BeginPairingResponse::PairingStarted {
-                pairing_id,
-                devices: devices.to_vec(),
-            },
-        )),
-    );
-    let _ = update(
-        &mut shell,
-        Message::SelectCamera(epoch, main_channel(), "b".into()),
-    );
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
-        0
-    );
-    let _ = update(
-        &mut shell,
-        Message::SelectCamera(epoch, other(), "a".into()),
-    );
-    assert_eq!(shell.devices.selected.len(), 2);
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::OpenCurrent)).units(),
-        1
-    );
-    let current = shell.devices.generation;
-    let batch = |shell: &Shell, all| {
-        let snapshot = &shell.started.as_ref().unwrap().snapshot;
-        let Screen::Edit(screen) = &snapshot.screen else {
-            panic!()
-        };
-        channels::bindings(shell, screen, &snapshot.camera_status, all).unwrap()
-    };
-    let assignments = |shell: &Shell, all| {
-        batch(shell, all)
-            .assignments
-            .into_iter()
-            .map(|a| (a.channel_id, a.device_id))
-            .collect::<Vec<_>>()
-    };
-    assert!(batch(&shell, false).retained.is_empty());
-    assert_eq!(
-        assignments(&shell, false),
-        [(main_channel(), Some("b".into())), (other(), None)]
-    );
-    let _ = update(
-        &mut shell,
-        Message::Channel(Action::Opened(
-            epoch,
-            pairing_id,
-            ApplyEditBindingsResponse::EditBindingsApplied(vec![CameraBinding {
-                channel_id: main_channel(),
-                device_id: "b".into(),
-            }]),
-        )),
-    );
-    assert!(shell.command_in_flight);
     let capture_id = crate::domain::id::CaptureIdGenerator::new().next();
     sender.send_modify(|snapshot| {
         snapshot.camera_status.insert(
             main_channel(),
             crate::app_controller::snapshot::CameraSessionStatus {
-                device_id: "b".into(),
+                device_id: "a".into(),
                 capture_id,
                 actor: CameraActorProjection::Capturing,
             },
         );
     });
-    let _ = update(
-        &mut shell,
-        Message::Channel(Action::Opened(
-            current,
-            pairing_id,
-            ApplyEditBindingsResponse::EditBindingsApplied(vec![CameraBinding {
-                channel_id: main_channel(),
-                device_id: "b".into(),
-            }]),
-        )),
-    );
-    assert!(shell.devices.selected.is_empty());
-    assert!(shell.devices.available.is_empty());
-    assert!(shell.devices.pairing.is_none());
+    let _ = update(&mut shell, Message::Refresh);
+    let _ = update(&mut shell, Message::Channel(Action::Select(main_channel())));
+    let _ = update(&mut shell, Message::Channel(Action::Rename("local".into())));
     assert_eq!(
-        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
-        0
-    );
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::Enumerate)).units(),
+        update(&mut shell, Message::Pair(Pair::BeginEdit)).units(),
         1
     );
-    let next = shell.devices.generation;
+    let epoch = shell.devices.generation;
+    let pairing_id = crate::domain::id::PairingIdGenerator::new().next();
     let _ = update(
         &mut shell,
-        Message::Channel(Action::Enumerated(
-            next,
-            BeginPairingResponse::PairingStarted {
-                pairing_id: ids.next(),
-                devices: devices.into(),
-            },
+        Message::Pair(Pair::Reply(
+            epoch,
+            Reply::Began(BeginPairingResponse::PairingStarted {
+                pairing_id,
+                devices: vec![CameraDeviceSummary {
+                    device_id: "a".into(),
+                    display_name: "camera".into(),
+                }],
+            }),
         )),
     );
-    let _ = update(
-        &mut shell,
-        Message::SelectCamera(current, other(), "a".into()),
-    );
-    assert!(shell.devices.selected.is_empty());
+    assert_eq!(shell.devices.selected[&main_channel()], "a");
+    let (assignments, retained) = shell
+        .devices
+        .edit_bindings(workspace::screen(&shell).unwrap());
+    assert_eq!(retained, [(main_channel(), capture_id)]);
+    assert_eq!(assignments[1].device_id, None);
+    for action in [Action::Id("third".into()), Action::Name("Main".into())] {
+        let _ = update(&mut shell, Message::Channel(action));
+    }
     assert_eq!(
-        update(&mut shell, Message::Channel(Action::OpenRemaining)).units(),
-        0
-    );
-    let _ = update(&mut shell, Message::SelectCamera(next, other(), "a".into()));
-    assert_eq!(batch(&shell, true).retained, [(main_channel(), capture_id)]);
-    assert_eq!(
-        assignments(&shell, true),
-        [
-            (main_channel(), Some("b".into())),
-            (other(), Some("a".into()))
-        ]
-    );
-    assert_eq!(shell.devices.selected.len(), 1);
-    assert_eq!(
-        update(&mut shell, Message::Channel(Action::Enumerate)).units(),
+        update(&mut shell, Message::Channel(Action::Insert)).units(),
         1
     );
-    assert!(shell.devices.selected.is_empty());
-    assert_eq!(
-        shell.started.as_ref().unwrap().snapshot.camera_status[&main_channel()].actor,
-        CameraActorProjection::Capturing
-    );
-    let pending = shell.devices.generation;
+    let version = shell.edit_form.as_ref().unwrap().source_version + 1;
     sender.send_modify(|snapshot| {
-        if let Screen::Edit(screen) = &mut snapshot.screen {
-            screen.draft.channels.reverse();
-            screen.draft.draft_version += 1;
+        if let Screen::Edit(edit) = &mut snapshot.screen {
+            edit.draft
+                .channels
+                .push(channel(ChannelId::new("third").unwrap()));
+            edit.draft.draft_version = version;
         }
     });
     let _ = update(&mut shell, Message::Refresh);
-    assert_eq!(shell.edit_channel, Some(main_channel()));
     let _ = update(
         &mut shell,
-        Message::Channel(Action::Enumerated(
-            pending,
-            BeginPairingResponse::PairingStarted {
-                pairing_id,
-                devices: vec![CameraDeviceSummary {
-                    device_id: "stale".into(),
-                    display_name: "Stale".into(),
-                }],
-            },
-        )),
+        Message::Modified(ModifyDraftResponse::DraftModified(version)),
     );
-    assert!(shell.devices.available.is_empty());
-    assert!(!shell.command_in_flight);
+    assert_eq!(shell.edit_channel, Some(main_channel()));
+    assert_eq!(shell.channel_form.rename, "local");
+    sender.send_modify(|snapshot| snapshot.camera_status.clear());
+    let _ = update(&mut shell, Message::Refresh);
+    assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 0);
+    for end in [End::Device("a".into()), End::Channel(main_channel())] {
+        let _ = update(&mut shell, Message::Pair(Pair::Choose(end)));
+    }
+    assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
+    let (assignments, retained) = shell
+        .devices
+        .edit_bindings(workspace::screen(&shell).unwrap());
+    assert!(retained.is_empty());
+    assert_eq!(assignments.len(), 3);
+    let reply = Reply::Applied(ApplyEditBindingsResponse::EditBindingsApplied(vec![
+        crate::app_controller::binding::CameraBinding {
+            channel_id: main_channel(),
+            device_id: "a".into(),
+        },
+    ]));
+    let _ = update(&mut shell, Message::Pair(Pair::Reply(epoch, reply.clone())));
+    assert!(shell.command_in_flight);
+    let current = shell.devices.generation;
+    let _ = update(&mut shell, Message::Pair(Pair::Reply(current, reply)));
+    assert!(shell.devices.pairing.is_none());
+    assert!(shell.devices.selected.is_empty());
+    assert_eq!(shell.channel_form.rename, "local");
+    cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn swap_cancel_reenter_and_retry_do_not_commit_partial_bindings() {
+    use crate::app_controller::{
+        message::{CameraUnavailable, CameraUnavailableReason},
+        snapshot::CameraSessionStatus,
+    };
+    use pairing::{Action as Pair, End, Reply};
+    let (mut shell, sender) = fixture();
+    let ids = crate::domain::id::PairingIdGenerator::new();
+    let captures = crate::domain::id::CaptureIdGenerator::new();
+    sender.send_modify(|s| {
+        for (channel, device) in [(main_channel(), "a"), (other(), "b")] {
+            s.camera_status.insert(
+                channel,
+                CameraSessionStatus {
+                    device_id: device.into(),
+                    capture_id: captures.next(),
+                    actor: CameraActorProjection::Capturing,
+                },
+            );
+        }
+    });
+    let _ = update(&mut shell, Message::Refresh);
+    let reply = |shell: &mut Shell, response| {
+        let generation = shell.devices.generation;
+        let _ = update(shell, Message::Pair(Pair::Reply(generation, response)));
+    };
+    for cancel in [true, false] {
+        let pairing_id = ids.next();
+        assert_eq!(
+            update(&mut shell, Message::Pair(Pair::BeginEdit)).units(),
+            1
+        );
+        reply(
+            &mut shell,
+            Reply::Began(BeginPairingResponse::PairingStarted {
+                pairing_id,
+                devices: vec![],
+            }),
+        );
+        assert_eq!(shell.devices.selected[&main_channel()], "a");
+        for end in [End::Channel(main_channel()), End::Device("b".into())] {
+            let _ = update(&mut shell, Message::Pair(Pair::Choose(end)));
+        }
+        let (assignments, retained) = shell
+            .devices
+            .edit_bindings(workspace::screen(&shell).unwrap());
+        assert!(retained.is_empty());
+        assert_eq!(assignments[0].device_id.as_deref(), Some("b"));
+        assert_eq!(assignments[1].device_id.as_deref(), Some("a"));
+        if cancel {
+            assert_eq!(update(&mut shell, Message::Pair(Pair::Cancel)).units(), 1);
+            reply(
+                &mut shell,
+                Reply::Cancelled(None, CancelPairingResponse::PairingCancelled),
+            );
+            assert!(shell.devices.selected.is_empty());
+        } else {
+            assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
+            reply(
+                &mut shell,
+                Reply::Applied(ApplyEditBindingsResponse::CameraUnavailable(
+                    CameraUnavailable {
+                        channel_id: other(),
+                        reason: CameraUnavailableReason::OpenFailed(
+                            crate::camera::adapter::CameraOpenError::DeviceBusy,
+                        ),
+                    },
+                )),
+            );
+            assert_eq!(shell.devices.selected[&main_channel()], "b");
+            assert_eq!(shell.devices.pairing, Some(pairing_id));
+            assert_eq!(update(&mut shell, Message::Pair(Pair::Apply)).units(), 1);
+        }
+        assert_eq!(
+            shell.started.as_ref().unwrap().snapshot.camera_status[&main_channel()].device_id,
+            "a"
+        );
+    }
     cleanup(shell).await;
 }
 
