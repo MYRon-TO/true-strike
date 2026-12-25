@@ -158,3 +158,45 @@ async fn live_drag_uses_the_new_form_and_switching_source_cancels_a_late_release
     assert_eq!(shell.insert_form.roi().unwrap(), pending);
     edit_channels::cleanup(shell).await;
 }
+
+#[tokio::test]
+async fn cursor_leaving_window_cancels_roi_before_a_late_release() {
+    use iced::{Event, Point, Rectangle, Size, advanced::Shell as EventShell, mouse};
+    let (mut shell, _sender) = edit_channels::fixture();
+    let _ = update(
+        &mut shell,
+        Message::Channel(channels::Action::Select(main_channel())),
+    );
+    install_live_frame(&mut shell);
+    let original = shell.shape_form.clone();
+    let image = Rectangle::with_size(Size::new(200.0, 100.0));
+    let _ = update(&mut shell, Message::RoiPressed(Point::new(0.1, 0.2), image));
+    assert!(shell.roi_selection.is_dragging());
+
+    // Both events can be queued before the canvas is rebuilt.
+    let mut messages = vec![];
+    for (event, cursor) in [
+        (mouse::Event::CursorLeft, mouse::Cursor::Unavailable),
+        (
+            mouse::Event::ButtonReleased(mouse::Button::Left),
+            mouse::Cursor::Available(Point::new(160.0, 90.0)),
+        ),
+    ] {
+        roi::handle_drag(
+            &Event::Mouse(event),
+            cursor,
+            image,
+            &mut EventShell::new(&mut messages),
+        );
+    }
+    assert!(matches!(
+        messages.as_slice(),
+        [Message::RoiReleased(None), Message::RoiReleased(Some(_))]
+    ));
+    for message in messages {
+        let _ = update(&mut shell, message);
+        assert!(!shell.roi_selection.is_dragging());
+        assert_eq!(shell.shape_form, original);
+    }
+    edit_channels::cleanup(shell).await;
+}

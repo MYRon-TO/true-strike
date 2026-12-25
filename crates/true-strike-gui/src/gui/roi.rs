@@ -12,6 +12,9 @@ use crate::inspection::result::{
 #[path = "roi_previews.rs"]
 mod previews;
 
+#[cfg(test)]
+pub(super) use previews::handle_drag;
+
 pub(super) use previews::{inspection_preview, preview, shape_candidate_preview};
 
 #[derive(Clone, Debug, PartialEq)]

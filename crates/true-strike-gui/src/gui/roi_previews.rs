@@ -165,6 +165,33 @@ struct RoiPreview {
     drag: Option<(Rectangle, Option<NormalizedRect>)>,
 }
 
+pub(in crate::gui) fn handle_drag(
+    event: &Event,
+    cursor: mouse::Cursor,
+    image: Rectangle,
+    shell: &mut EventShell<'_, Message>,
+) {
+    match event {
+        Event::Mouse(mouse::Event::CursorMoved { position }) => {
+            shell.publish(Message::RoiMoved(preview_geometry::clamp_to_normalized(
+                *position, image,
+            )));
+            shell.capture_event();
+        }
+        Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) => {
+            let point = cursor
+                .position()
+                .map(|point| preview_geometry::clamp_to_normalized(point, image));
+            shell.publish(Message::RoiReleased(point));
+            shell.capture_event();
+        }
+        Event::Mouse(mouse::Event::CursorLeft) | Event::Window(iced::window::Event::Unfocused) => {
+            shell.publish(Message::RoiReleased(None));
+        }
+        _ => {}
+    }
+}
+
 impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
     fn size(&self) -> Size<Length> {
         Size::new(Length::Fill, Length::Fill)
@@ -203,24 +230,7 @@ impl Widget<Message, iced::Theme, iced::Renderer> for RoiPreview {
                     shell.capture_event();
                 }
             }
-            Event::Mouse(mouse::Event::CursorMoved { position }) if self.drag.is_some() => {
-                shell.publish(Message::RoiMoved(preview_geometry::clamp_to_normalized(
-                    *position, image,
-                )));
-                shell.capture_event();
-            }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if self.drag.is_some() =>
-            {
-                let point = cursor
-                    .position()
-                    .map(|point| preview_geometry::clamp_to_normalized(point, image));
-                shell.publish(Message::RoiReleased(point));
-                shell.capture_event();
-            }
-            Event::Window(iced::window::Event::Unfocused) if self.drag.is_some() => {
-                shell.publish(Message::RoiReleased(None));
-            }
+            _ if self.drag.is_some() => handle_drag(event, cursor, image, shell),
             _ => {}
         }
     }
