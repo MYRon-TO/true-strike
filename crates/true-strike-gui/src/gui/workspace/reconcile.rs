@@ -157,6 +157,10 @@ pub(in crate::gui) fn sync(shell: &mut Shell, success: bool) {
         }
     }
     shell.workspace.conflicts = conflicts;
+    if !matches!(&next.decision_rule, DecisionRuleForm::Expression(root) if root.node(&shell.selected_expression_path).is_some())
+    {
+        shell.selected_expression_path.clear();
+    }
     shell.edit_form = Some(next);
     if matches!(request, Some(EditRequest::InsertChannel { .. }))
         && let Some(id) = shell.channel_form.pending_insert.take()

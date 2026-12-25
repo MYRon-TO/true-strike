@@ -433,10 +433,44 @@ fn valid_and_field_unselected_statuses_are_explicit() {
             candidate: ReferenceCandidate { .. }
         }
     ));
-    assert_eq!(
+    assert!(matches!(
         reference_status(&snapshot(vec![]), &catalog, Some(&stage_id), None),
+        ReferenceStatus::StageMissing { field_id: None, .. }
+    ));
+    assert_eq!(
+        reference_status(
+            &snapshot(vec![stage("present", "Present", "color_mean_match", true)]),
+            &catalog,
+            Some(&stage_id),
+            None
+        ),
         ReferenceStatus::FieldUnselected { stage_id }
     );
+}
+
+#[test]
+fn incompatible_reference_keeps_ids_even_without_any_replacement() {
+    let catalog = catalog_with_fields(vec![("score", ExpressionType::Float64)]);
+    let draft = snapshot(vec![stage("mark", "Mark", "color_mean_match", true)]);
+    let reference = StageOutputRefForm {
+        stage_id: Some(StageId::new("mark").unwrap()),
+        field_id: Some(DecisionFieldId::new("score").unwrap()),
+    };
+    let root = ExpressionNodeForm::Not(Box::new(ExpressionNodeForm::StageOutputRef {
+        reference: reference.clone(),
+    }));
+    assert_eq!(
+        reference_candidates_for_expression(&draft, &catalog, &root, &[0]),
+        Err(ReferenceCandidateError::NoCompatibleField)
+    );
+    assert!(has_invalid_reference(&draft, &catalog, &root));
+    let ReferenceStatus::TypeMismatch { candidate } =
+        reference_status_at(&draft, &catalog, &root, &[0], &reference)
+    else {
+        panic!("expected incompatible reference")
+    };
+    assert_eq!(Some(candidate.stage_id), reference.stage_id);
+    assert_eq!(Some(candidate.field_id), reference.field_id);
 }
 
 #[test]

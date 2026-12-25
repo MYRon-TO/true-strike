@@ -59,8 +59,10 @@ pub struct StageOutputRefForm {
 
 impl StageOutputRefForm {
     pub fn select_stage(&mut self, stage_id: StageId) {
-        self.stage_id = Some(stage_id);
-        self.field_id = None;
+        if self.stage_id.as_ref() != Some(&stage_id) {
+            self.stage_id = Some(stage_id);
+            self.field_id = None;
+        }
     }
 
     pub fn select_field(&mut self, field_id: DecisionFieldId) {
@@ -241,15 +243,19 @@ impl ExpressionNodeForm {
         })
     }
 
-    pub fn summary(&self) -> &'static str {
+    pub fn kind(&self) -> ExpressionNodeKind {
         match self {
-            Self::Literal { .. } => "字面量",
-            Self::StageOutputRef { .. } => "阶段输出引用",
-            Self::Not(_) => "非 Not",
-            Self::And(_) => "与 And",
-            Self::Or(_) => "或 Or",
-            Self::Compare { .. } => "比较",
+            Self::Literal { .. } => ExpressionNodeKind::Literal,
+            Self::StageOutputRef { .. } => ExpressionNodeKind::StageOutputRef,
+            Self::Not(_) => ExpressionNodeKind::Not,
+            Self::And(_) => ExpressionNodeKind::And,
+            Self::Or(_) => ExpressionNodeKind::Or,
+            Self::Compare { .. } => ExpressionNodeKind::Compare,
         }
+    }
+
+    pub fn children(&self) -> impl Iterator<Item = &Self> {
+        (0..).map_while(|index| self.child(index))
     }
 
     pub fn node(&self, path: &[usize]) -> Option<&Self> {

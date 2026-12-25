@@ -397,6 +397,8 @@ pub use forms::{
 
 #[cfg(test)]
 mod color_extraction;
+#[cfg(test)]
+mod decision;
 mod dispatch;
 #[cfg(test)]
 mod edit_channels;

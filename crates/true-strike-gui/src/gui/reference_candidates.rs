@@ -97,6 +97,9 @@ pub enum ReferenceStatus {
     Valid {
         candidate: ReferenceCandidate,
     },
+    TypeMismatch {
+        candidate: ReferenceCandidate,
+    },
     StageMissing {
         stage_id: StageId,
         field_id: Option<DecisionFieldId>,
@@ -237,6 +240,64 @@ pub fn reference_candidates_for_expression(
     filter_reference_candidates(expression, selected_path, &candidates)
 }
 
+/// Include the owning node's constraints without treating missing siblings as typed.
+pub(super) fn reference_status_at(
+    snapshot: &DraftConfigSnapshot,
+    catalog: &OperatorEditorCatalog,
+    root: &ExpressionNodeForm,
+    path: &[usize],
+    reference: &super::expression::StageOutputRefForm,
+) -> ReferenceStatus {
+    let status = reference_status(
+        snapshot,
+        catalog,
+        reference.stage_id.as_ref(),
+        reference.field_id.as_ref(),
+    );
+    let ReferenceStatus::Valid { candidate } = status else {
+        return status;
+    };
+    let constraint = root.candidate_type_constraint(path, |stage, field| {
+        match reference_status(snapshot, catalog, Some(stage), Some(field)) {
+            ReferenceStatus::Valid { candidate } => Some(candidate.value_type),
+            _ => None,
+        }
+    });
+    if constraint.is_ok_and(|constraint| constraint.accepts(candidate.value_type)) {
+        ReferenceStatus::Valid { candidate }
+    } else {
+        ReferenceStatus::TypeMismatch { candidate }
+    }
+}
+
+pub(super) fn has_invalid_reference(
+    snapshot: &DraftConfigSnapshot,
+    catalog: &OperatorEditorCatalog,
+    root: &ExpressionNodeForm,
+) -> bool {
+    fn visit(
+        snapshot: &DraftConfigSnapshot,
+        catalog: &OperatorEditorCatalog,
+        root: &ExpressionNodeForm,
+        node: &ExpressionNodeForm,
+        path: &mut Vec<usize>,
+    ) -> bool {
+        if let ExpressionNodeForm::StageOutputRef { reference } = node {
+            return !matches!(
+                reference_status_at(snapshot, catalog, root, path, reference),
+                ReferenceStatus::Valid { .. }
+            );
+        }
+        node.children().enumerate().any(|(index, child)| {
+            path.push(index);
+            let invalid = visit(snapshot, catalog, root, child, path);
+            path.pop();
+            invalid
+        })
+    }
+    visit(snapshot, catalog, root, root, &mut Vec::new())
+}
+
 /// Classifies a form's optional typed IDs without repairing or selecting either ID.
 #[must_use]
 pub fn reference_status(
@@ -250,11 +311,6 @@ pub fn reference_status(
             field_id: field_id.cloned(),
         };
     };
-    let Some(field_id) = field_id else {
-        return ReferenceStatus::FieldUnselected {
-            stage_id: stage_id.clone(),
-        };
-    };
 
     let Some((channel, stage)) = snapshot.channels.iter().find_map(|channel| {
         channel
@@ -265,15 +321,20 @@ pub fn reference_status(
     }) else {
         return ReferenceStatus::StageMissing {
             stage_id: stage_id.clone(),
-            field_id: Some(field_id.clone()),
+            field_id: field_id.cloned(),
         };
     };
     if !stage.enabled {
         return ReferenceStatus::StageDisabled {
             stage_id: stage_id.clone(),
-            field_id: Some(field_id.clone()),
+            field_id: field_id.cloned(),
         };
     }
+    let Some(field_id) = field_id else {
+        return ReferenceStatus::FieldUnselected {
+            stage_id: stage_id.clone(),
+        };
+    };
 
     let Some(entry) = catalog.entry(&stage.operator_id) else {
         return ReferenceStatus::CatalogInconsistent {

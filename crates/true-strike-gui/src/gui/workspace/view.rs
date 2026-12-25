@@ -42,7 +42,8 @@ pub(in crate::gui) fn view<'a>(
     let state = &shell.workspace;
     let height = BAR_HEIGHT + if state.touch { 12. } else { 0. };
     let units = dirty(shell);
-    let status = &shell.started.as_ref().unwrap().snapshot.camera_status;
+    let runtime = shell.started.as_ref().unwrap();
+    let status = &runtime.snapshot.camera_status;
     let mut channels: Vec<_> = screen
         .draft
         .channels
@@ -112,10 +113,19 @@ pub(in crate::gui) fn view<'a>(
     ]
     .align_y(iced::Center)
     .spacing(4);
+    let invalid_reference = match shell.edit_form.as_ref().map(|form| &form.decision_rule) {
+        Some(DecisionRuleForm::Expression(root)) => reference_candidates::has_invalid_reference(
+            &screen.draft,
+            &runtime._editor_catalog,
+            root,
+        ),
+        _ => false,
+    };
     let dispatcher = state
         .layout
         .dispatcher(|p| {
             (p == Panel::Feedback && result_views::attention(shell, screen))
+                || (p == Panel::Decision && invalid_reference)
                 || (p == Panel::Stages
                     && (state.candidate_expired || state.extraction_note.is_some()))
                 || units.iter().any(|u| match p {

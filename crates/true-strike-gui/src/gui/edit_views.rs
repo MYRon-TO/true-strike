@@ -1,8 +1,11 @@
 use super::*;
-use iced::widget::{column, row};
-
-/// Space between the selected node subtree and its outline.
-const SELECTION_OUTLINE_PADDING: f32 = 4.0;
+use crate::{
+    app_controller::snapshot::DraftConfigSnapshot,
+    scheme::{ComparisonOperator, OperatorEditorCatalog},
+};
+use expression::{ExpressionNodeForm as Node, ExpressionNodeKind as Kind, LiteralKind};
+use iced::widget::{Column, Row, column, responsive, row};
+use reference_candidates::{ReferenceStatus, reference_status_at};
 
 pub(super) fn body<'a>(
     shell: &'a Shell,
@@ -25,304 +28,299 @@ pub(super) fn body<'a>(
         layout::Panel::Stages => {
             stage_panel::view(shell, form, selected_index, catalog, locked, screen)
         }
-        layout::Panel::Decision => style::controls::fixed_panel(
-            style::section_title("整件判定"),
-            decision_rule_view(
-                &form.decision_rule,
-                &shell.selected_expression_path,
-                &screen.draft,
-                catalog,
-                locked,
-            ),
-            style::primary_action(
-                "提交判定规则",
-                (!locked).then_some(Message::SubmitDecisionRule),
-            ),
-        ),
-    }
-}
-
-fn disableable_input<'a, F>(
-    label: &'a str,
-    value: &'a str,
-    on_input: F,
-    disabled: bool,
-) -> Element<'a, Message>
-where
-    F: Fn(String) -> Message + 'a,
-{
-    operator_editor::labeled_input(label, value, on_input, disabled)
-}
-
-fn decision_rule_view<'a>(
-    rule: &'a DecisionRuleForm,
-    selected_path: &'a [usize],
-    snapshot: &'a crate::app_controller::snapshot::DraftConfigSnapshot,
-    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
-    locked: bool,
-) -> iced::widget::Column<'a, Message> {
-    let mut view = column![
-        style::muted("判定规则"),
-        row![
-            style::compact_action(
-                "始终通过",
-                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysPass))
-            ),
-            style::compact_action(
-                "始终不通过",
-                (!locked).then_some(Message::SetDecisionRule(DecisionRuleForm::AlwaysFail))
-            ),
-            style::compact_action(
-                "表达式",
-                (!locked).then(|| Message::SetDecisionRule(DecisionRuleForm::Expression(
-                    ExpressionNodeForm::default()
-                )))
-            ),
-        ]
-        .spacing(8)
-        .wrap(),
-    ]
-    .spacing(16)
-    .width(Length::Fill);
-    match rule {
-        DecisionRuleForm::AlwaysPass => view.push(style::muted("当前规则：始终通过")),
-        DecisionRuleForm::AlwaysFail => view.push(style::muted("当前规则：始终不通过")),
-        DecisionRuleForm::Expression(root) => {
-            view = view
-                .push(style::muted("当前规则：表达式"))
-                .push(expression_tree_view(
-                    root,
-                    vec![],
-                    selected_path,
-                    locked,
-                    None,
-                ))
-                .push(selected_node_editor(
-                    root,
-                    selected_path,
-                    snapshot,
-                    catalog,
-                    locked,
-                ));
-            view
-        }
-    }
-}
-
-fn expression_tree_view<'a>(
-    node: &'a ExpressionNodeForm,
-    path: Vec<usize>,
-    selected_path: &[usize],
-    locked: bool,
-    remove: Option<(Message, bool)>,
-) -> iced::widget::Column<'a, Message> {
-    let selected = path == selected_path;
-    let mut actions = row![style::choice_action(
-        if selected { "已选中" } else { "选择" },
-        (!locked).then(|| Message::SelectExpressionNode(path.clone())),
-        selected,
-    )]
-    .spacing(8)
-    .align_y(iced::Alignment::Center);
-    if let Some((message, enabled)) = remove {
-        actions = actions.push(style::compact_action(
-            "移除",
-            (!locked && enabled).then_some(message),
-        ));
-    }
-    let header = row![style::body(node.summary()), actions]
-        .spacing(16)
-        .align_y(iced::Alignment::Center)
-        .wrap();
-    let mut view = column![header].spacing(10);
-    let mut children = column![].spacing(8);
-    match node {
-        ExpressionNodeForm::Not(operand) => {
-            let mut child = path;
-            child.push(0);
-            children = children.push(expression_tree_view(
-                operand,
-                child,
-                selected_path,
-                locked,
-                None,
-            ));
-        }
-        ExpressionNodeForm::And(operands) | ExpressionNodeForm::Or(operands) => {
-            for (index, operand) in operands.iter().enumerate() {
-                let mut child = path.clone();
-                child.push(index);
-                children = children.push(expression_tree_view(
-                    operand,
-                    child,
-                    selected_path,
-                    locked,
-                    Some((
-                        Message::RemoveExpressionOperand {
-                            parent: path.clone(),
-                            index,
-                        },
-                        operands.len() > 2,
-                    )),
-                ));
-            }
-            children = children.push(style::compact_action(
-                "＋ 添加操作数",
-                (!locked && operands.len() < 64)
-                    .then(|| Message::AddExpressionOperand(path.clone())),
-            ));
-        }
-        ExpressionNodeForm::Compare { left, right, .. } => {
-            let mut left_path = path.clone();
-            left_path.push(0);
-            let mut right_path = path;
-            right_path.push(1);
-            children = children
-                .push(expression_tree_view(
-                    left,
-                    left_path,
-                    selected_path,
-                    locked,
-                    None,
-                ))
-                .push(expression_tree_view(
-                    right,
-                    right_path,
-                    selected_path,
-                    locked,
-                    None,
-                ));
-        }
-        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. } => {}
-    }
-    if !matches!(
-        node,
-        ExpressionNodeForm::Literal { .. } | ExpressionNodeForm::StageOutputRef { .. }
-    ) {
-        view = view.push(container(children).padding(iced::Padding::ZERO.left(16)));
-    }
-    // 边框包围整棵子树，标明当前选中的表达式层级。
-    if selected {
-        return column![
-            container(view)
-                .style(style::selection_outline_style)
-                .padding(SELECTION_OUTLINE_PADDING)
-        ];
-    }
-    view
-}
-
-fn selected_node_editor<'a>(
-    root: &'a ExpressionNodeForm,
-    selected_path: &'a [usize],
-    snapshot: &'a crate::app_controller::snapshot::DraftConfigSnapshot,
-    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
-    locked: bool,
-) -> iced::widget::Column<'a, Message> {
-    let Some(node) = root.node(selected_path) else {
-        return column![style::muted("选中的节点已不存在")];
-    };
-    let kinds = column![
-        row![
-            kind_button("字面量", ExpressionNodeKind::Literal, locked),
-            kind_button("阶段输出", ExpressionNodeKind::StageOutputRef, locked),
-            kind_button("非", ExpressionNodeKind::Not, locked),
-        ]
-        .spacing(8)
-        .wrap(),
-        row![
-            kind_button("与", ExpressionNodeKind::And, locked),
-            kind_button("或", ExpressionNodeKind::Or, locked),
-            kind_button("比较", ExpressionNodeKind::Compare, locked),
-        ]
-        .spacing(8)
-        .wrap(),
-    ]
-    .spacing(8);
-    let editor: Element<'a, Message> = match node {
-        ExpressionNodeForm::Literal { value, .. } => column![
-            row![
-                style::compact_action(
-                    "Bool",
-                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Bool))
-                ),
-                style::compact_action(
-                    "Int64",
-                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Int64))
-                ),
-                style::compact_action(
-                    "Float64",
-                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::Float64))
-                ),
-                style::compact_action(
-                    "String",
-                    (!locked).then_some(Message::SetLiteralKind(expression::LiteralKind::String))
-                ),
-            ]
-            .spacing(3)
-            .wrap(),
-            disableable_input("字面量值", value, Message::EditExpressionValue, locked),
-        ]
-        .spacing(6)
-        .width(Length::Fill)
-        .into(),
-        ExpressionNodeForm::StageOutputRef { reference } => catalog.map_or_else(
-            || style::muted("正在等待表达式引用目录…").into(),
-            |catalog| {
-                expression_reference_view::stage_output_ref_view(
-                    reference,
-                    root,
-                    selected_path,
-                    snapshot,
-                    catalog,
-                    locked,
+        layout::Panel::Decision => {
+            let Some(catalog) = catalog else {
+                return style::muted("正在等待表达式引用目录…").into();
+            };
+            let dirty = workspace::dirty(shell).contains(&workspace::Unit::Decision);
+            // Measure the panel itself, outside the scrollable body.
+            responsive(move |size| {
+                let rule = &form.decision_rule;
+                let draft = match screen.draft.decision_rule {
+                    crate::scheme::DecisionRule::AlwaysPass => "始终通过",
+                    crate::scheme::DecisionRule::AlwaysFail => "始终不通过",
+                    crate::scheme::DecisionRule::Expression(_) => "表达式",
+                };
+                let header = row![
+                    style::section_title("整件判定"),
+                    style::muted(format!("草稿 · {draft}")),
+                    if dirty {
+                        style::warning("未提交修改")
+                    } else {
+                        style::muted("与草稿一致")
+                    }
+                ]
+                .spacing(8)
+                .wrap();
+                let mut modes = Row::new().spacing(4);
+                for (label, next) in [
+                    ("始终通过", DecisionRuleForm::AlwaysPass),
+                    ("始终不通过", DecisionRuleForm::AlwaysFail),
+                    ("表达式", DecisionRuleForm::Expression(Node::default())),
+                ] {
+                    let selected = std::mem::discriminant(rule) == std::mem::discriminant(&next);
+                    modes = modes.push(style::choice_action(
+                        label,
+                        (!locked && !selected).then_some(Message::SetDecisionRule(next)),
+                        selected,
+                    ));
+                }
+                let content: Element<'_, Message> = match rule {
+                    DecisionRuleForm::AlwaysPass => {
+                        style::body("始终通过：整件执行成功后，阶段不匹配也会判为合格。").into()
+                    }
+                    DecisionRuleForm::AlwaysFail => {
+                        style::body("始终不通过：整件执行成功后，阶段全部匹配也会判为不合格。")
+                            .into()
+                    }
+                    DecisionRuleForm::Expression(root) => ExpressionView {
+                        root,
+                        selected: &shell.selected_expression_path,
+                        snapshot: &screen.draft,
+                        catalog,
+                        locked,
+                    }
+                    .view(size.width),
+                };
+                style::controls::fixed_panel(
+                    header,
+                    column![modes.wrap(), content].spacing(12),
+                    style::primary_action(
+                        "提交判定规则",
+                        (!locked).then_some(Message::SubmitDecisionRule),
+                    ),
                 )
-            },
-        ),
-        ExpressionNodeForm::Compare { operator, .. } => column![
-            style::muted(format!("比较运算符：{operator:?}")),
-            row![
-                compare_button("Eq", crate::scheme::ComparisonOperator::Eq, locked),
-                compare_button("Ne", crate::scheme::ComparisonOperator::Ne, locked),
-                compare_button("Lt", crate::scheme::ComparisonOperator::Lt, locked),
-                compare_button("Le", crate::scheme::ComparisonOperator::Le, locked),
-                compare_button("Gt", crate::scheme::ComparisonOperator::Gt, locked),
-                compare_button("Ge", crate::scheme::ComparisonOperator::Ge, locked),
-            ]
-            .spacing(3)
-            .wrap()
-        ]
-        .spacing(6)
-        .width(Length::Fill)
-        .into(),
-        ExpressionNodeForm::Not(_) => style::muted("Not 包含一个子节点").into(),
-        ExpressionNodeForm::And(values) | ExpressionNodeForm::Or(values) => {
-            style::muted(format!("{} 个操作数", values.len())).into()
+            })
+            .into()
         }
-    };
-    column![style::muted("选中节点 · 节点类型"), kinds, editor,]
-        .spacing(12)
-        .width(Length::Fill)
+    }
 }
 
-fn kind_button(
-    label: &str,
-    kind: ExpressionNodeKind,
+struct ExpressionView<'a> {
+    root: &'a Node,
+    selected: &'a [usize],
+    snapshot: &'a DraftConfigSnapshot,
+    catalog: &'a OperatorEditorCatalog,
     locked: bool,
-) -> iced::widget::Button<'_, Message> {
-    style::action(
-        label,
-        (!locked).then_some(Message::ReplaceExpressionNode(kind)),
-    )
 }
 
-fn compare_button(
-    label: &str,
-    operator: crate::scheme::ComparisonOperator,
-    locked: bool,
-) -> iced::widget::Button<'_, Message> {
-    style::compact_action(
-        label,
-        (!locked).then_some(Message::SetComparisonOperator(operator)),
-    )
+fn operand_label(parent: &Node, index: usize) -> String {
+    match parent {
+        Node::Compare { .. } if index == 0 => "左操作数".into(),
+        Node::Compare { .. } => "右操作数".into(),
+        Node::Not(_) => "操作数".into(),
+        _ => format!("第 {} 项", index + 1),
+    }
+}
+
+const OPERATORS: [(ComparisonOperator, &str); 6] = {
+    use ComparisonOperator::*;
+    [
+        (Eq, "="),
+        (Ne, "≠"),
+        (Lt, "<"),
+        (Le, "≤"),
+        (Gt, ">"),
+        (Ge, "≥"),
+    ]
+};
+
+impl<'a> ExpressionView<'a> {
+    fn view(&self, width: f32) -> Element<'a, Message> {
+        let tree = column![
+            style::section_title("结构"),
+            self.tree(self.root, vec![], "根".into())
+        ]
+        .spacing(8)
+        .width(Length::Fill);
+        let editor = self.editor();
+        // Allow two 320px columns plus panel padding and gutter.
+        if width >= 688.0 {
+            row![tree, editor].spacing(16).into()
+        } else {
+            column![tree, style::controls::separator(), editor]
+                .spacing(12)
+                .into()
+        }
+    }
+
+    fn summary(&self, node: &Node, path: &[usize]) -> String {
+        match node {
+            Node::Literal { kind, value } => format!("{kind:?} · {value:?}"),
+            Node::Not(_) => "非 · 取反".into(),
+            Node::And(_) => "与 · 全部满足".into(),
+            Node::Or(_) => "或 · 满足任一项".into(),
+            Node::Compare { operator, .. } => format!(
+                "比较 · {}",
+                OPERATORS.iter().find(|(op, _)| op == operator).unwrap().1
+            ),
+            Node::StageOutputRef { reference } => {
+                let status =
+                    reference_status_at(self.snapshot, self.catalog, self.root, path, reference);
+                match &status {
+                    ReferenceStatus::Valid { candidate }
+                    | ReferenceStatus::TypeMismatch { candidate } => format!(
+                        "{}{} ({}) › {} ({}) › {}",
+                        if matches!(status, ReferenceStatus::TypeMismatch { .. }) {
+                            "⚠ 引用失效 · "
+                        } else {
+                            ""
+                        },
+                        candidate.channel_display_name,
+                        candidate.channel_id.as_str(),
+                        candidate.stage_display_name,
+                        candidate.stage_id.as_str(),
+                        candidate.field_id.as_str()
+                    ),
+                    ReferenceStatus::StageUnselected { .. } => "阶段输出 · 尚未选择阶段".into(),
+                    ReferenceStatus::FieldUnselected { stage_id } => {
+                        format!("{} › 尚未选择字段", stage_id.as_str())
+                    }
+                    _ => format!(
+                        "⚠ 引用失效 · {} › {}",
+                        reference.stage_id.as_ref().map_or("未选", |id| id.as_str()),
+                        reference.field_id.as_ref().map_or("未选", |id| id.as_str())
+                    ),
+                }
+            }
+        }
+    }
+
+    fn tree(&self, node: &Node, path: Vec<usize>, position: String) -> Column<'a, Message> {
+        let selected = path == self.selected;
+        let label = format!("{position} · {}", self.summary(node, &path));
+        let mut header = row![style::choice_action(
+            label,
+            (!self.locked).then(|| Message::SelectExpressionNode(path.clone())),
+            selected
+        )]
+        .spacing(4);
+        if let Some((&index, parent)) = path.split_last()
+            && let Some(Node::And(items) | Node::Or(items)) = self.root.node(parent)
+        {
+            header = header.push(style::compact_action(
+                "移除",
+                (!self.locked && items.len() > 2).then(|| Message::RemoveExpressionOperand {
+                    parent: parent.to_vec(),
+                    index,
+                }),
+            ));
+        }
+        let mut tree = column![header.wrap()].spacing(4);
+        for (index, child) in node.children().enumerate() {
+            let mut child_path = path.clone();
+            child_path.push(index);
+            let subtree = self.tree(child, child_path, operand_label(node, index));
+            // Cap indentation so deep nodes remain usable in narrow panels.
+            let indent = if path.len() < 6 { 12.0 } else { 0.0 };
+            tree = tree.push(container(subtree).padding(iced::Padding::ZERO.left(indent)));
+        }
+        if let Node::And(items) | Node::Or(items) = node {
+            tree = tree.push(style::compact_action(
+                "＋ 添加操作数",
+                (!self.locked && items.len() < 64).then_some(Message::AddExpressionOperand(path)),
+            ));
+        }
+        if selected {
+            column![
+                container(tree)
+                    .style(style::selection_outline_style)
+                    .padding(4)
+            ]
+        } else {
+            tree
+        }
+    }
+
+    fn editor(&self) -> Column<'a, Message> {
+        let Some(node) = self.root.node(self.selected) else {
+            return column![style::error("节点已不存在，请重新选择")];
+        };
+        let mut path = String::from("根");
+        for (depth, &index) in self.selected.iter().enumerate() {
+            let parent = self.root.node(&self.selected[..depth]).unwrap();
+            path.push_str(" › ");
+            path.push_str(&operand_label(parent, index));
+        }
+        let mut kinds = Row::new().spacing(4);
+        for (label, kind) in [
+            ("字面量", Kind::Literal),
+            ("阶段输出", Kind::StageOutputRef),
+            ("非", Kind::Not),
+            ("与", Kind::And),
+            ("或", Kind::Or),
+            ("比较", Kind::Compare),
+        ] {
+            let active = node.kind() == kind;
+            kinds = kinds.push(style::choice_action(
+                label,
+                (!self.locked && !active).then_some(Message::ReplaceExpressionNode(kind)),
+                active,
+            ));
+        }
+        let mut editor = column![
+            style::section_title(format!("当前节点 · {path}")),
+            style::muted("节点类型"),
+            kinds.wrap()
+        ]
+        .spacing(8)
+        .width(Length::Fill);
+        if node.children().next().is_some() {
+            editor = editor.push(style::muted("切换类型会替换当前节点及其所有子节点。"));
+        }
+        match node {
+            Node::Literal { kind, value } => {
+                let mut types = Row::new().spacing(4);
+                for next in [
+                    LiteralKind::Bool,
+                    LiteralKind::Int64,
+                    LiteralKind::Float64,
+                    LiteralKind::String,
+                ] {
+                    types = types.push(style::choice_action(
+                        format!("{next:?}"),
+                        (!self.locked).then_some(Message::SetLiteralKind(next)),
+                        *kind == next,
+                    ));
+                }
+                editor.push(
+                    row![
+                        column![style::muted("类型"), types.wrap()].width(Length::Fill),
+                        operator_editor::labeled_input(
+                            "字面量值",
+                            value,
+                            Message::EditExpressionValue,
+                            self.locked
+                        )
+                    ]
+                    .spacing(8),
+                )
+            }
+            Node::StageOutputRef { reference } => {
+                editor.push(expression_reference_view::stage_output_ref_view(
+                    reference,
+                    self.root,
+                    self.selected,
+                    self.snapshot,
+                    self.catalog,
+                    self.locked,
+                ))
+            }
+            Node::Compare { operator, .. } => {
+                let mut ops = Row::new().spacing(4);
+                for (op, label) in OPERATORS {
+                    ops = ops.push(style::choice_action(
+                        label,
+                        (!self.locked).then_some(Message::SetComparisonOperator(op)),
+                        *operator == op,
+                    ));
+                }
+                editor.push(style::muted("比较运算符")).push(ops.wrap())
+            }
+            Node::Not(_) => editor.push(style::muted("对一个操作数取反")),
+            Node::And(items) | Node::Or(items) => {
+                editor.push(style::muted(format!("{} 个操作数（2–64）", items.len())))
+            }
+        }
+    }
 }

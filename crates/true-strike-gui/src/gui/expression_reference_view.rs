@@ -4,7 +4,7 @@ use std::fmt;
 
 use iced::{
     Element, Length,
-    widget::{column, pick_list, row, text},
+    widget::{column, pick_list},
 };
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
         expression::{ExpressionNodeForm, StageOutputRefForm},
         reference_candidates::{
             ReferenceCandidate, ReferenceCandidateError, ReferenceStatus,
-            filter_reference_candidates, generate_reference_candidates, reference_status,
+            reference_candidates_for_expression, reference_status_at,
         },
         style,
     },
@@ -62,12 +62,11 @@ pub(super) fn stage_choices(candidates: &[ReferenceCandidate]) -> Vec<StageChoic
         choices.push(StageChoice {
             stage_id: candidate.stage_id.clone(),
             label: format!(
-                "{} ({}) · {}（{}）· 算子 {}",
-                candidate.channel_display_name,
-                candidate.channel_id.as_str(),
+                "{} ({}) · {} ({})",
                 candidate.stage_display_name,
                 candidate.stage_id.as_str(),
-                candidate.operator_id.as_str()
+                candidate.channel_display_name,
+                candidate.channel_id.as_str()
             ),
         });
     }
@@ -102,131 +101,80 @@ pub(super) fn stage_output_ref_view<'a>(
     catalog: &'a OperatorEditorCatalog,
     locked: bool,
 ) -> Element<'a, Message> {
-    let status = reference_status(
-        snapshot,
-        catalog,
-        reference.stage_id.as_ref(),
-        reference.field_id.as_ref(),
-    );
-    let candidates = generate_reference_candidates(snapshot, catalog);
-    let (filtered, filter_error) =
-        candidates.as_ref().ok().map_or(
-            (None, None),
-            |candidates| match filter_reference_candidates(root, selected_path, candidates) {
-                Ok(filtered) => (Some(filtered), None),
-                Err(error) => (None, Some(error)),
-            },
-        );
-    let stages = filtered.as_deref().map_or_else(Vec::new, stage_choices);
-
-    let selected_stage = reference.stage_id.as_ref().and_then(|stage_id| {
-        stages
-            .iter()
-            .find(|choice| &choice.stage_id == stage_id)
-            .cloned()
-    });
-    let stage_picker: Element<'a, Message> = if locked {
-        text(
-            selected_stage
-                .as_ref()
-                .map_or_else(|| "未选择阶段".to_string(), ToString::to_string),
-        )
-        .into()
-    } else {
-        pick_list(stages, selected_stage, |choice: StageChoice| {
-            Message::SelectExpressionStage(choice.stage_id)
-        })
-        .width(Length::Fill)
-        .placeholder("选择阶段")
-        .into()
-    };
-
-    let selected_field = reference.field_id.as_ref().and_then(|field_id| {
-        filtered.as_ref().and_then(|candidates| {
-            reference.stage_id.as_ref().and_then(|stage_id| {
-                field_choices(candidates, stage_id)
-                    .into_iter()
-                    .find(|choice| &choice.field_id == field_id)
-            })
-        })
-    });
-    let fields = reference
-        .stage_id
-        .as_ref()
-        .map_or_else(Vec::new, |stage_id| {
-            filtered
-                .as_ref()
-                .map_or_else(Vec::new, |candidates| field_choices(candidates, stage_id))
-        });
-    let field_picker: Element<'a, Message> = if locked {
-        text(
-            selected_field
-                .as_ref()
-                .map_or_else(|| "未选择字段".to_string(), ToString::to_string),
-        )
-        .into()
-    } else {
-        pick_list(fields, selected_field.clone(), |choice: FieldChoice| {
-            Message::SelectExpressionField(choice.field_id)
-        })
-        .width(Length::Fill)
-        .placeholder("选择字段")
-        .into()
-    };
-
-    let mut view = column![
-        row![style::muted("阶段"), stage_picker]
-            .spacing(6)
-            .width(Length::Fill)
-            .align_y(iced::Alignment::Center),
-        row![style::muted("字段"), field_picker]
-            .spacing(6)
-            .width(Length::Fill)
-            .align_y(iced::Alignment::Center),
-    ]
-    .spacing(6)
-    .width(Length::Fill);
-
-    let invalid_reference = matches!(
-        status,
-        ReferenceStatus::StageMissing { .. }
-            | ReferenceStatus::StageDisabled { .. }
-            | ReferenceStatus::FieldMissing { .. }
-            | ReferenceStatus::CatalogInconsistent { .. }
-    );
+    let status = reference_status_at(snapshot, catalog, root, selected_path, reference);
+    let choices = reference_candidates_for_expression(snapshot, catalog, root, selected_path);
+    let mut view = column![].spacing(6).width(Length::Fill);
     if let Some(message) = status_message(&status, reference) {
-        let message: Element<'_, Message> = if invalid_reference {
-            style::error(message).into()
-        } else {
-            style::muted(message).into()
+        view = match status {
+            ReferenceStatus::StageUnselected { .. } | ReferenceStatus::FieldUnselected { .. } => {
+                view.push(style::muted(message))
+            }
+            _ => view.push(style::error(message)),
         };
-        view = view.push(message);
     }
-    let empty = (!invalid_reference).then(|| {
-        empty_message(
-            candidates.as_ref().err(),
-            filter_error.as_ref(),
-            reference.stage_id.as_ref(),
-            catalog,
-            snapshot,
-            filtered.as_deref(),
-        )
-    });
-    if let Some(message) = empty.flatten() {
-        view = view.push(style::muted(message));
-    } else if !invalid_reference
-        && reference.stage_id.is_some()
-        && reference.field_id.is_some()
-        && filtered.as_ref().is_some_and(|candidates| {
-            !candidates.iter().any(|candidate| {
-                Some(&candidate.stage_id) == reference.stage_id.as_ref()
-                    && Some(&candidate.field_id) == reference.field_id.as_ref()
-            })
-        })
-    {
-        view = view.push(style::error("当前字段不符合表达式位置的类型约束"));
+    let candidates = match choices {
+        Ok(candidates) => candidates,
+        Err(error) => {
+            return view
+                .push(style::muted(candidate_error_message(&error)))
+                .into();
+        }
+    };
+    // Generation follows draft channel order; filtering never reorders candidates.
+    for group in candidates.chunk_by(|a, b| a.channel_id == b.channel_id) {
+        let channel = &group[0];
+        view = view.push(style::muted(format!(
+            "阶段 · {} ({})",
+            channel.channel_display_name,
+            channel.channel_id.as_str()
+        )));
+        let stages = stage_choices(group);
+        let selected = stages
+            .iter()
+            .find(|s| Some(&s.stage_id) == reference.stage_id.as_ref())
+            .cloned();
+        if locked {
+            view = view.push(style::body(
+                selected.map_or_else(|| "—".into(), |s| s.label),
+            ));
+        } else {
+            view = view.push(
+                pick_list(stages, selected, |choice| {
+                    Message::SelectExpressionStage(choice.stage_id)
+                })
+                .width(Length::Fill)
+                .placeholder("选择本通道阶段"),
+            );
+        }
     }
-
+    if let Some(stage) = &reference.stage_id {
+        let fields = field_choices(&candidates, stage);
+        if !fields.is_empty() {
+            let selected = fields
+                .iter()
+                .find(|f| Some(&f.field_id) == reference.field_id.as_ref())
+                .cloned();
+            view = view.push(style::muted(format!("字段 · {}", stage.as_str())));
+            if locked {
+                view = view.push(style::body(
+                    selected.map_or_else(|| "—".into(), |f| f.label),
+                ));
+            } else {
+                view = view.push(
+                    pick_list(fields, selected, |choice| {
+                        Message::SelectExpressionField(choice.field_id)
+                    })
+                    .width(Length::Fill)
+                    .placeholder("选择字段"),
+                );
+            }
+        } else if matches!(
+            status,
+            ReferenceStatus::FieldUnselected { .. } | ReferenceStatus::TypeMismatch { .. }
+        ) {
+            view = view.push(style::muted("该阶段没有兼容字段，请选择其他阶段"));
+        }
+    }
     view.into()
 }
 
@@ -245,9 +193,16 @@ fn status_message(status: &ReferenceStatus, reference: &StageOutputRefForm) -> O
         )
     };
     match status {
-        ReferenceStatus::StageMissing { .. } => Some(format!("引用失效：阶段不存在；{}", ids())),
+        ReferenceStatus::StageMissing { .. } => {
+            Some(format!("引用失效：阶段不存在（已删除）；{}", ids()))
+        }
         ReferenceStatus::StageDisabled { .. } => Some(format!("引用失效：阶段已禁用；{}", ids())),
         ReferenceStatus::FieldMissing { .. } => Some(format!("引用失效：字段不存在；{}", ids())),
+        ReferenceStatus::TypeMismatch { candidate } => Some(format!(
+            "引用失效：类型不符（{:?}）；{}",
+            candidate.value_type,
+            ids()
+        )),
         ReferenceStatus::CatalogInconsistent { .. } => {
             Some(format!("契约错误：目录与草稿不一致；{}", ids()))
         }
@@ -255,37 +210,6 @@ fn status_message(status: &ReferenceStatus, reference: &StageOutputRefForm) -> O
         ReferenceStatus::FieldUnselected { .. } => Some("尚未选择字段".into()),
         ReferenceStatus::Valid { .. } => None,
     }
-}
-
-fn empty_message(
-    generation_error: Option<&ReferenceCandidateError>,
-    filter_error: Option<&ReferenceCandidateError>,
-    stage_id: Option<&StageId>,
-    catalog: &OperatorEditorCatalog,
-    snapshot: &DraftConfigSnapshot,
-    filtered: Option<&[ReferenceCandidate]>,
-) -> Option<String> {
-    if let Some(error) = generation_error.or(filter_error) {
-        return Some(candidate_error_message(error));
-    }
-    let stage_id = stage_id?;
-    let stage = snapshot
-        .channels
-        .iter()
-        .flat_map(|channel| &channel.stages)
-        .find(|stage| &stage.stage_id == stage_id)?;
-    let entry = catalog.entry(&stage.operator_id)?;
-    if entry.decision_fields.is_empty() {
-        return Some("没有字段：所选阶段没有公开判定字段".into());
-    }
-    if filtered.is_some_and(|candidates| {
-        !candidates
-            .iter()
-            .any(|candidate| &candidate.stage_id == stage_id)
-    }) {
-        return Some("没有兼容字段：当前表达式位置没有匹配类型的字段".into());
-    }
-    None
 }
 
 fn candidate_error_message(error: &ReferenceCandidateError) -> String {
@@ -375,6 +299,18 @@ mod tests {
                     field_id: reference.field_id.clone(),
                 },
                 "阶段不存在",
+            ),
+            (
+                ReferenceStatus::TypeMismatch {
+                    candidate: candidate(
+                        "old_stage",
+                        "Stage",
+                        "op",
+                        "old_field",
+                        ExpressionType::Int64,
+                    ),
+                },
+                "类型不符",
             ),
             (
                 ReferenceStatus::StageDisabled {
