@@ -64,13 +64,11 @@ pub(super) fn view(shell: &Shell) -> Element<'_, Message> {
         .into()
     };
 
-    match shell.notice.as_deref().filter(|notice| !notice.is_empty()) {
-        Some(notice) => Stack::with_children([base, style::toast(notice).into()])
-            .width(Length::Fill)
-            .height(Length::Fill)
-            .into(),
-        None => base,
+    let mut layers = Stack::new().push(base);
+    if let Some(notice) = shell.notice.as_deref().filter(|notice| !notice.is_empty()) {
+        layers = layers.push(style::toast(notice));
     }
+    layers.width(Length::Fill).height(Length::Fill).into()
 }
 
 fn centered_message(title: &str, message: &str) -> Element<'static, Message> {

@@ -263,12 +263,14 @@ pub(in crate::gui) fn view<'a>(
     ]
     .width(Fill)
     .height(Fill);
-    let Some(pending) = &state.pending else {
-        return base.into();
+    let layers = stack![base];
+    let Some(pending) = state
+        .pending
+        .as_ref()
+        .filter(|p| p.phase != Phase::Processing)
+    else {
+        return layers.into();
     };
-    if pending.phase == Phase::Processing {
-        return base.into();
-    }
     let mut prompt = column![style::section_title(pending.target.label())].spacing(12);
     if pending.phase == Phase::Delete {
         let impact = if let Target::RemoveChannel(id) = &pending.target {
@@ -306,5 +308,5 @@ pub(in crate::gui) fn view<'a>(
     )
     .center(Fill)
     .style(|_| container::background(iced::Color::from_rgba(0., 0., 0., 0.32)));
-    stack![base, opaque(modal)].into()
+    layers.push(opaque(modal)).into()
 }

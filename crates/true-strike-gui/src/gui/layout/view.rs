@@ -136,14 +136,12 @@ impl State {
                 container(style::muted("从调度中心打开面板"))
                     .center(Fill)
                     .into()
-            } else if width < self.minimum() {
-                column![
-                    style::warning("空间不足，可横向滚动、折叠面板或选择覆盖（观察仅支持平铺）"),
-                    scrollable(base).horizontal().width(Fill).height(Fill)
-                ]
-                .into()
             } else {
-                container(base).width(Fill).height(Fill).into()
+                let warning = (width < self.minimum()).then(|| {
+                    style::warning("空间不足，可横向滚动、折叠面板或选择覆盖（观察仅支持平铺）")
+                        .into()
+                });
+                viewport(base.into(), width.max(self.minimum()), warning)
             };
 
             let mut layers = stack![base];
@@ -212,14 +210,23 @@ impl State {
     }
 
     fn fit<'a, M: 'a>(&self, panel: Element<'a, M>, width: f32) -> Element<'a, M> {
-        if width >= self.panel_min() {
-            panel
-        } else {
-            scrollable(container(panel).width(self.panel_min()))
-                .horizontal()
-                .width(Fill)
-                .height(Fill)
-                .into()
-        }
+        viewport(panel, width.max(self.panel_min()), None)
     }
+}
+
+// Keep the scrollable at the same child index even when the warning disappears.
+// Horizontal scrolling removes the width limit, so bound any Fill children here.
+pub(super) fn viewport<'a, M: 'a, R: iced::advanced::text::Renderer + 'a>(
+    content: Element<'a, M, iced::Theme, R>,
+    content_width: f32,
+    warning: Option<Element<'a, M, iced::Theme, R>>,
+) -> Element<'a, M, iced::Theme, R> {
+    column![
+        column(warning),
+        scrollable(container(content).width(content_width).height(Fill))
+            .horizontal()
+            .width(Fill)
+            .height(Fill)
+    ]
+    .into()
 }

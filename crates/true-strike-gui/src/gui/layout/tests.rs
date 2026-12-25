@@ -118,3 +118,67 @@ fn check_overlay_dispatch() {
         }
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn resizing_across_minimum_preserves_panel_scroll_and_bounds_fill() {
+    use iced::{
+        Element, Fill, Rectangle, Size, Theme, Vector,
+        advanced::{
+            Layout,
+            layout::Limits,
+            widget::{Id, Operation, Tree, operation::Scrollable},
+        },
+        widget::{Space, scrollable, scrollable::AbsoluteOffset},
+    };
+    struct Probe(Option<(f32, Size)>);
+    impl Operation for Probe {
+        fn traverse(&mut self, visit: &mut dyn FnMut(&mut dyn Operation)) {
+            visit(self)
+        }
+        fn scrollable(
+            &mut self,
+            id: Option<&Id>,
+            bounds: Rectangle,
+            content: Rectangle,
+            translation: Vector,
+            state: &mut dyn Scrollable,
+        ) {
+            assert!(content.width.is_finite());
+            if id.is_some() {
+                assert!(content.height > bounds.height);
+                self.0 = Some((translation.y, bounds.size()));
+                state.scroll_to(AbsoluteOffset {
+                    x: None,
+                    y: Some(90.),
+                });
+            }
+        }
+    }
+    for show_warning in [true, false] {
+        let mut tree = Tree::empty();
+        for (width, expected) in [(400., 0.), (180., 90.), (400., 90.)] {
+            let inner = scrollable(Space::new().width(Fill).height(800))
+                .id("panel")
+                .width(Fill)
+                .height(Fill);
+            let warning =
+                (show_warning && width < MIN).then(|| Space::new().height(24).width(Fill).into());
+            let mut view: Element<'_, (), Theme, ()> =
+                view::viewport(inner.into(), f32::max(width, MIN), warning);
+            tree.diff(&view);
+            let size = Size::new(width, 250.);
+            let widget = view.as_widget_mut();
+            let node = widget.layout(&mut tree, &(), &Limits::new(Size::ZERO, size));
+            assert_eq!(node.size(), size);
+            let mut probe = Probe(None);
+            widget.operate(&mut tree, Layout::new(&node), &(), &mut probe);
+            let height = if show_warning && width < MIN {
+                226.0
+            } else {
+                250.0
+            };
+            assert_eq!(probe.0, Some((expected, Size::new(width.max(MIN), height))));
+        }
+    }
+}
