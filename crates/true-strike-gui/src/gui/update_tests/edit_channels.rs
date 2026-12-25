@@ -280,11 +280,20 @@ async fn edit_pairing_preserves_input_and_requires_reselection_after_interruptio
     let _ = update(&mut shell, Message::Refresh);
     let _ = update(&mut shell, Message::Channel(Action::Select(main_channel())));
     let _ = update(&mut shell, Message::Channel(Action::Rename("local".into())));
+    shell.dialog_open = true;
+    assert!(pairing::edit_source(&shell).is_none());
+    assert_eq!(
+        update(&mut shell, Message::Pair(Pair::BeginEdit)).units(),
+        0
+    );
+    shell.dialog_open = false;
+    assert!(pairing::edit_source(&shell).is_some());
     assert_eq!(
         update(&mut shell, Message::Pair(Pair::BeginEdit)).units(),
         1
     );
     let epoch = shell.devices.generation;
+    assert!(pairing::edit_source(&shell).is_none());
     let pairing_id = crate::domain::id::PairingIdGenerator::new().next();
     let _ = update(
         &mut shell,
@@ -300,6 +309,12 @@ async fn edit_pairing_preserves_input_and_requires_reselection_after_interruptio
         )),
     );
     assert_eq!(shell.devices.selected[&main_channel()], "a");
+    assert!(pairing::edit_source(&shell).is_none());
+    assert_eq!(
+        update(&mut shell, Message::Pair(Pair::BeginEdit)).units(),
+        0
+    );
+    assert_eq!(shell.devices.pairing, Some(pairing_id));
     let (assignments, retained) = shell
         .devices
         .edit_bindings(workspace::screen(&shell).unwrap());
@@ -560,6 +575,13 @@ async fn switch_waits_for_each_commit_and_review_then_exit_protects_remaining_in
     ] {
         let _ = update(&mut shell, message);
     }
+    assert!(!operator_editor::editor_locked(&shell));
+    assert!(shell.workspace.processing());
+    assert!(pairing::edit_source(&shell).is_none());
+    assert_eq!(
+        update(&mut shell, Message::Pair(pairing::Action::BeginEdit)).units(),
+        0
+    );
     assert_eq!(
         update(&mut shell, Message::SubmitStageDisplayName).units(),
         1
@@ -611,6 +633,7 @@ async fn switch_waits_for_each_commit_and_review_then_exit_protects_remaining_in
     assert_eq!(shell.edit_channel, Some(main_channel()));
     let _ = update(&mut shell, Message::Workspace(W::Continue));
     assert_eq!(shell.edit_channel, Some(other()));
+    assert!(pairing::edit_source(&shell).is_some());
     for intent in [Message::ReturnHome, Message::WindowClose] {
         assert_eq!(update(&mut shell, intent).units(), 0);
         assert!(shell.leave_state.is_none());

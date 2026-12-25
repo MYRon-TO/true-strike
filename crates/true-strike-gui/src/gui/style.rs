@@ -321,7 +321,7 @@ pub(super) fn toast<'a>(message: &'a str) -> iced::widget::Float<'a, Message> {
 }
 
 /// Button appearance from a background and a text color.
-fn button_style(background: Option<Color>, text_color: Color) -> button::Style {
+pub(super) fn button_style(background: Option<Color>, text_color: Color) -> button::Style {
     button::Style {
         background: background.map(Background::Color),
         text_color,

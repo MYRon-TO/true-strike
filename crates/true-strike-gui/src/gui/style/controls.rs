@@ -29,6 +29,20 @@ pub enum Badge {
 }
 
 pub fn badge<'a, M: 'a>(value: impl Into<String>, tone: Badge) -> Container<'a, M> {
+    shaped_badge(value, tone, 6, INSET_RADIUS)
+}
+
+pub fn pill<'a, M: 'a>(value: impl Into<String>, tone: Badge) -> Container<'a, M> {
+    // A 20px caption with 2px padding above and below has a 12px end radius.
+    shaped_badge(value, tone, 12, 12.)
+}
+
+fn shaped_badge<'a, M: 'a>(
+    value: impl Into<String>,
+    tone: Badge,
+    inset: u16,
+    radius: f32,
+) -> Container<'a, M> {
     let (foreground, background) = match tone {
         Badge::Neutral => (TEXT_SECONDARY, PAGE),
         Badge::Pending => (WARNING, WARNING_SURFACE),
@@ -43,10 +57,8 @@ pub fn badge<'a, M: 'a>(value: impl Into<String>, tone: Badge) -> Container<'a, 
         ),
     };
     container(caption(value).style(colored(foreground)))
-        .padding([2, 6])
-        .style(move |_| {
-            container::background(background).border(iced::border::rounded(INSET_RADIUS))
-        })
+        .padding([2, inset])
+        .style(move |_| container::background(background).border(iced::border::rounded(radius)))
 }
 
 pub fn review_button<'a, M: Clone + 'a>(value: &str, tone: Badge, message: M) -> Button<'a, M> {

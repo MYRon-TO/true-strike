@@ -4,7 +4,7 @@ use iced::{
     widget::{Responsive, column, row, rule, scrollable, stack, tooltip},
 };
 
-use style::controls::{Badge, Icon, badge, icon_button};
+use style::controls::{Badge, Icon, badge, icon_button, pill};
 
 fn assignment_tools(
     devices: &DeviceChoices,
@@ -22,11 +22,7 @@ fn assignment_tools(
                 Status::Active => (style::WARNING_SURFACE, style::WARNING),
                 Status::Hovered | Status::Pressed => (style::WARNING, style::SURFACE),
             };
-            iced::widget::button::Style {
-                background: Some(bg.into()),
-                text_color: fg,
-                ..Default::default()
-            }
+            style::button_style(Some(bg), fg)
         }));
         if devices.opposite_selection(&end).is_none() {
             tools = tools.push(style::compact_action(
@@ -315,7 +311,7 @@ fn card<'a>(shell: &'a Shell, device: &CameraDeviceSummary, width: f32) -> Eleme
             devices.focus.as_ref() == Some(&end),
             invalid
         )
-        .push(badge(status, tone))
+        .push(pill(status, tone))
         .wrap(),
         container(picture)
             .height((width * 0.55).min(540.))

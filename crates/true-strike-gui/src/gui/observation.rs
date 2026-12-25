@@ -208,7 +208,9 @@ fn live<'a>(shell: &Shell, screen: &EditScreenSnapshot) -> Element<'a, Message> 
             live == Some(&c.channel_id),
         ));
     }
-    let mut body = column![choices.wrap()].spacing(4).height(Length::Fill);
+    // Cap at two single-line rows without reserving extra space for a single row.
+    let choices = container(iced::widget::scrollable(choices.wrap()).spacing(4)).max_height(68);
+    let mut body = column![choices].spacing(4).height(Length::Fill);
     let Some(id) = live else {
         return body.push(style::muted("实时 · 请选择通道")).into();
     };
@@ -222,11 +224,7 @@ fn live<'a>(shell: &Shell, screen: &EditScreenSnapshot) -> Element<'a, Message> 
         let status = unavailable_status(actor);
         body = body.push(style::section_title(format!("实时 · {channel} · {status}")));
         if actor != Some(CameraActorProjection::Capturing) {
-            body = body.push(style::action(
-                "配对设备",
-                (!operator_editor::editor_locked(shell))
-                    .then_some(Message::Pair(pairing::Action::BeginEdit)),
-            ));
+            body = body.push(pairing::edit_button(shell, "配对设备"));
         }
         return body.into();
     };

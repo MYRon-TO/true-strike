@@ -40,10 +40,7 @@ pub(super) fn view<'a>(
             "新建通道",
             (!locked).then_some(Message::Workspace(workspace::Action::NewChannel))
         ),
-        style::action(
-            "配对设备…",
-            (!locked).then_some(Message::Pair(pairing::Action::BeginEdit)),
-        ),
+        pairing::edit_button(shell, "配对设备…"),
     ]
     .spacing(6)
     .align_y(iced::Center)

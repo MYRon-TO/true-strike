@@ -317,6 +317,37 @@ pub(super) fn cancel(shell: &mut Shell, next: Option<Message>) -> Task<Message> 
         Reply::Cancelled(next.map(Box::new), client.cancel_pairing(id).await)
     })
 }
+fn blocked(shell: &Shell) -> bool {
+    operator_editor::editor_locked(shell) || shell.dialog_open || shell.workspace.processing()
+}
+
+pub(super) fn edit_source(shell: &Shell) -> Option<PairingSource> {
+    if blocked(shell) || shell.devices.pairing.is_some() {
+        return None;
+    }
+    Some(PairingSource::Edit(
+        workspace::screen(shell)?.mode_session_id,
+    ))
+}
+
+pub(super) fn edit_button<'a>(shell: &Shell, label: &'a str) -> Element<'a, Message> {
+    use iced::widget::tooltip;
+
+    let message = edit_source(shell).map(|_| Message::Pair(Action::BeginEdit));
+    let button = style::action(label, message);
+    if shell.workspace.processing() {
+        tooltip(
+            button,
+            style::caption("请先完成或取消待处理操作"),
+            tooltip::Position::Top,
+        )
+        .style(style::panel_style)
+        .into()
+    } else {
+        button.into()
+    }
+}
+
 pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
     if let Action::Reply(generation, reply) = action {
         if shell.devices.pending != Some(generation) {
@@ -326,19 +357,16 @@ pub(super) fn update(shell: &mut Shell, action: Action) -> Task<Message> {
         shell.command_in_flight = false;
         return deliver(shell, reply);
     }
-    let Some(runtime) = &shell.started else {
+    if matches!(action, Action::BeginEdit) {
+        return edit_source(shell).map_or_else(Task::none, |source| begin(shell, source));
+    }
+    let (Some(runtime), Some(id)) = (&shell.started, shell.devices.pairing) else {
         return Task::none();
     };
-    if operator_editor::editor_locked(shell) || shell.dialog_open || shell.workspace.processing() {
+    if blocked(shell) {
         return Task::none();
     }
     let edit = color_extraction::edit_screen(&runtime.snapshot.screen);
-    let Some(id) = shell.devices.pairing else {
-        if let (Action::BeginEdit, Some(screen)) = (action, edit) {
-            return begin(shell, PairingSource::Edit(screen.mode_session_id));
-        }
-        return Task::none();
-    };
     let client = runtime.client.clone();
     let devices = &mut shell.devices;
     // Reject queued clicks on cards or channels removed by a refresh or draft update.
