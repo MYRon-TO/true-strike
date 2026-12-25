@@ -137,6 +137,7 @@ true-strike-gui/lib	gui::preview_geometry::tests::dragging_keeps_the_press_trans
 true-strike-gui/lib	gui::update_tests::observation_tests::cursor_leaving_window_cancels_roi_before_a_late_release	V3-1-CP2-WU09
 true-strike-gui/lib	gui::update_tests::stages::existing_color_confirmation_merges_only_unedited_target_components	V3-1-CP2-WU08
 true-strike-gui/lib	gui::update_tests::stages::unrelated_commit_revokes_pending_color_and_returns_observation_to_live	V3-1-CP2-WU08
+true-strike-gui/lib	gui::edit_views::literal_input_keeps_focus_across_expression_breakpoint	V3-1-CP2-WU11
 true-strike-gui/lib	gui::tests::results::feedback_keeps_the_reading_category_during_new_requests	V3-1-WU10
 true-strike-gui/lib	gui::result_views::tests::only_owned_results_with_matching_content_get_a_current_banner	V3-1-WU10
 true-strike-gui/lib	gui::result_views::tests::duplicate_pinned_channel_names_are_disambiguated_locally	V3-1-WU10

@@ -64,13 +64,16 @@ fn overlay_preserves_geometry_and_maximize_is_reversible() {
     assert_eq!(state.visibility(Channels), Hidden);
     assert_eq!(geometry(&state), original);
     #[cfg(debug_assertions)]
-    check_overlay_dispatch();
+    {
+        check_overlay_dispatch(iced::Length::Fixed(100.0), Some("base"));
+        check_overlay_dispatch(iced::Fill, None);
+    }
 }
 
 // iced's null renderer is available in debug builds. Exercise the same nested
 // Stack as the operation layer, including its cursor levitation and capture.
 #[cfg(debug_assertions)]
-fn check_overlay_dispatch() {
+fn check_overlay_dispatch(width: iced::Length, right_edge: Option<&str>) {
     use iced::{
         Element, Event, Fill, Point, Rectangle, Size, Theme,
         advanced::{Layout, Shell, clipboard, layout::Limits, widget::Tree},
@@ -82,14 +85,14 @@ fn check_overlay_dispatch() {
             .on_press(name)
             .on_scroll(move |_| name)
     };
-    let front = container(area("child", 40.0)).width(100).height(Fill);
+    let front = container(area("child", 40.0)).width(width).height(Fill);
     let mut view: Element<'_, &str, Theme, ()> =
-        stack![area("base", 200.0), shield::shield(front, 100.0)].into();
+        stack![area("base", 200.0), shield(front, width)].into();
     let mut tree = Tree::new(&view);
     let size = Size::new(200.0, 80.0);
     let widget = view.as_widget_mut();
     let layout = widget.layout(&mut tree, &(), &Limits::new(Size::ZERO, size));
-    for (x, expected) in [(20.0, Some("child")), (80.0, None), (160.0, Some("base"))] {
+    for (x, expected) in [(20.0, Some("child")), (80.0, None), (160.0, right_edge)] {
         let position = Point::new(x, 40.0);
         for event in [
             Event::Touch(touch::Event::FingerPressed {

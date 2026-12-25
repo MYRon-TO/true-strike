@@ -5,6 +5,8 @@ mod shield;
 mod tests;
 mod view;
 
+pub(super) use shield::shield;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Panel {
     Feedback,

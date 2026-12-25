@@ -200,11 +200,23 @@ fn install_live_frame(shell: &mut Shell) {
     );
 }
 
+#[cfg(test)]
+type Input =
+    iced::widget::text_input::State<<iced::Renderer as iced::advanced::text::Renderer>::Paragraph>;
+
+#[cfg(test)]
+pub(super) fn first_input(tree: &mut iced::advanced::widget::Tree) -> Option<&mut Input> {
+    if tree.tag == iced::advanced::widget::tree::Tag::of::<Input>() {
+        return Some(tree.state.downcast_mut());
+    }
+    tree.children.iter_mut().find_map(first_input)
+}
+
 fn shape_values() -> crate::scheme::operators::shape_template_match::authoring::AuthoringValues {
     shape_form().authoring_values().unwrap()
 }
 
-fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
+pub(super) fn draft_with_shape() -> crate::app_controller::snapshot::DraftConfigSnapshot {
     let mut values = shape_values();
     values.thresholds = crate::shape::preprocess::EdgeThresholds { low: 10, high: 20 };
     super::project_test_draft(crate::app_controller::snapshot::DraftConfigSnapshot {

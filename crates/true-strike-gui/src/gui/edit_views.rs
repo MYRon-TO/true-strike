@@ -138,7 +138,8 @@ impl<'a> ExpressionView<'a> {
         if width >= 688.0 {
             row![tree, editor].spacing(16).into()
         } else {
-            column![tree, style::controls::separator(), editor]
+            // Keep the editor in slot 1 across Tree::diff so literal focus survives.
+            column![tree.push(style::controls::separator()), editor]
                 .spacing(12)
                 .into()
         }
@@ -322,5 +323,30 @@ impl<'a> ExpressionView<'a> {
                 editor.push(style::muted(format!("{} 个操作数（2–64）", items.len())))
             }
         }
+    }
+}
+
+#[test]
+fn literal_input_keeps_focus_across_expression_breakpoint() {
+    use iced::advanced::widget::Tree;
+    use update_tests::{draft_with_shape, first_input};
+    let root = Node::And(vec![Node::default(), Node::default()]);
+    let snapshot = draft_with_shape();
+    let catalog = OperatorEditorCatalog::from_entries_for_test(vec![]);
+    let panel = ExpressionView {
+        root: &root,
+        selected: &[1],
+        snapshot: &snapshot,
+        catalog: &catalog,
+        locked: false,
+    };
+    let mut tree = Tree::new(panel.view(688.0));
+    first_input(&mut tree).unwrap().focus();
+    for width in [687.0, 688.0] {
+        tree.diff(panel.view(width));
+        assert!(
+            first_input(&mut tree).unwrap().is_focused(),
+            "width {width}"
+        );
     }
 }

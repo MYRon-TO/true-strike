@@ -7,9 +7,9 @@ use iced::{
 
 /// Stack visits the front child first and forwards its own popups. `opaque`
 /// handles mouse presses; the backstop only sees events the child declined.
-pub(super) fn shield<'a, M: 'a, R: renderer::Renderer + 'a>(
+pub(in crate::gui) fn shield<'a, M: 'a, R: renderer::Renderer + 'a>(
     content: impl Into<Element<'a, M, Theme, R>>,
-    width: f32,
+    width: impl Into<Length>,
 ) -> Element<'a, M, Theme, R> {
     stack![Element::new(Backstop), opaque(content)]
         .width(width)

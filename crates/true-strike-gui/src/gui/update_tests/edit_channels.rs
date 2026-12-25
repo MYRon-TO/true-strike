@@ -696,17 +696,7 @@ async fn new_stage_input_survives_unrelated_submit_and_late_reply_cannot_cross_s
 
 #[tokio::test]
 async fn toast_and_switch_confirmation_preserve_details_input_focus() {
-    use iced::advanced::{
-        text,
-        widget::{Tree, tree::Tag},
-    };
-    type Input = iced::widget::text_input::State<<iced::Renderer as text::Renderer>::Paragraph>;
-    fn input(tree: &mut Tree) -> Option<&mut Input> {
-        if tree.tag == Tag::of::<Input>() {
-            return Some(tree.state.downcast_mut());
-        }
-        tree.children.iter_mut().find_map(input)
-    }
+    use iced::advanced::widget::Tree;
 
     let (mut shell, _sender) = fixture();
     let _ = update(
@@ -715,11 +705,11 @@ async fn toast_and_switch_confirmation_preserve_details_input_focus() {
     );
     let _ = update(&mut shell, Message::EditName("local".into()));
     let mut tree = Tree::new(view(&shell));
-    input(&mut tree).unwrap().focus();
+    first_input(&mut tree).unwrap().focus();
     for notice in [Some("saved".to_owned()), None] {
         shell.notice = notice;
         tree.diff(view(&shell));
-        assert!(input(&mut tree).unwrap().is_focused());
+        assert!(first_input(&mut tree).unwrap().is_focused());
     }
     for (message, confirming) in [
         (Message::ReturnHome, true),
@@ -728,7 +718,7 @@ async fn toast_and_switch_confirmation_preserve_details_input_focus() {
         let _ = update(&mut shell, message);
         assert_eq!(shell.workspace.processing(), confirming);
         tree.diff(view(&shell));
-        assert!(input(&mut tree).unwrap().is_focused());
+        assert!(first_input(&mut tree).unwrap().is_focused());
     }
     cleanup(shell).await;
 }

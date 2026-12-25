@@ -308,5 +308,5 @@ pub(in crate::gui) fn view<'a>(
     )
     .center(Fill)
     .style(|_| container::background(iced::Color::from_rgba(0., 0., 0., 0.32)));
-    layers.push(opaque(modal)).into()
+    layers.push(layout::shield(modal, Fill)).into()
 }
