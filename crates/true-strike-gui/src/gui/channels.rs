@@ -34,14 +34,21 @@ pub(super) fn view<'a>(
         .expect("edit screen")
         .snapshot
         .camera_status;
-    let mut list = column![
-        style::section_title(format!("通道 · {} 路", screen.draft.channels.len())),
+    let header = row![
+        style::section_title(format!("通道管理 · {} 路", screen.draft.channels.len())),
         style::action(
             "新建通道",
             (!locked).then_some(Message::Workspace(workspace::Action::NewChannel))
         ),
+        style::action(
+            "配对设备…",
+            (!locked).then_some(Message::Pair(pairing::Action::BeginEdit)),
+        ),
     ]
-    .spacing(6);
+    .spacing(6)
+    .align_y(iced::Center)
+    .wrap();
+    let mut list = column![].spacing(6);
     for (i, c) in screen.draft.channels.iter().enumerate() {
         let id = &c.channel_id;
         let selected = shell.edit_channel.as_ref() == Some(id);
@@ -79,6 +86,33 @@ pub(super) fn view<'a>(
                     .map(|c| c.channel_id.clone()),
             })
         };
+        // Wrap whole groups without replacing the input or scrollable widget tree.
+        let rename = row![
+            text_input("通道展示名", &form.rename).on_input_maybe(
+                (!locked).then_some(|value| Message::Channel(Action::Rename(value)))
+            ),
+            style::compact_action("改名", action(Action::SubmitName)),
+        ]
+        .spacing(4)
+        .align_y(iced::Center);
+        let actions = row![
+            icon_button(
+                Icon::Up,
+                "上移通道",
+                (!locked && i > 0).then(|| move_before(i - 1))
+            ),
+            icon_button(
+                Icon::Down,
+                "下移通道",
+                (!locked && i + 1 < screen.draft.channels.len()).then(|| move_before(i + 2))
+            ),
+            icon_button(
+                Icon::Trash,
+                "删除通道",
+                (!locked).then(|| Message::SubmitMutation(EditRequest::RemoveChannel(id.clone())))
+            ),
+        ]
+        .spacing(4);
         list = list
             .push(style::section_title(format!("当前通道 · {}", id.as_str())))
             .push(style::muted(format!(
@@ -86,54 +120,17 @@ pub(super) fn view<'a>(
                 status.get(id).map_or("未配对", |s| s.device_id.as_str())
             )))
             .push(
-                row![
-                    text_input("通道展示名", &form.rename).on_input_maybe(
-                        (!locked).then_some(|value| Message::Channel(Action::Rename(value)))
-                    ),
-                    style::compact_action("改名", action(Action::SubmitName))
-                ]
-                .spacing(4),
-            )
-            .push(
-                row![
-                    icon_button(
-                        Icon::Up,
-                        "上移通道",
-                        (!locked && i > 0).then(|| move_before(i - 1))
-                    ),
-                    icon_button(
-                        Icon::Down,
-                        "下移通道",
-                        (!locked && i + 1 < screen.draft.channels.len())
-                            .then(|| move_before(i + 2))
-                    ),
-                ]
-                .spacing(4)
-                .wrap(),
-            )
-            .push(style::muted(format!(
-                "删除会移除 {} 个阶段并解除设备绑定，请核对判定引用。",
-                c.stages.len()
-            )))
-            .push(
-                row![style::danger_action(
-                    "删除通道",
-                    (!locked)
-                        .then(|| Message::SubmitMutation(EditRequest::RemoveChannel(id.clone())))
-                )]
-                .spacing(4)
-                .wrap(),
+                row![container(rename).max_width(240), actions]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .wrap(),
             );
     }
-    let list = list.push(style::action(
-        "配对设备…",
-        (!locked).then_some(Message::Pair(pairing::Action::BeginEdit)),
-    ));
-    let footer: Element<'a, Message> = if shell.workspace.new_channel
+    let footer = (shell.workspace.new_channel
         || !form.id.is_empty()
         || !form.name.is_empty()
-        || screen.draft.channels.is_empty()
-    {
+        || screen.draft.channels.is_empty())
+    .then(|| {
         column![
             style::muted("新建通道 · ID 必须唯一，展示名可修改"),
             text_input("新增通道 ID", &form.id)
@@ -149,10 +146,8 @@ pub(super) fn view<'a>(
         ]
         .spacing(4)
         .into()
-    } else {
-        style::muted("选择通道后管理名称、顺序和设备").into()
-    };
-    style::controls::fixed_panel(style::section_title("通道管理"), list, footer)
+    });
+    style::controls::panel_with_optional_footer(header, list, footer)
 }
 
 pub(super) fn reset_target(shell: &mut Shell) {

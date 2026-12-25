@@ -10,6 +10,7 @@ pub const ICON_SIZE: f32 = 32.;
 pub enum Icon {
     Up,
     Down,
+    Trash,
     Close,
     Collapse,
     Expand,
@@ -22,12 +23,17 @@ pub fn icon_button<'a, M: Clone + 'a>(
     hint: &str,
     message: Option<M>,
 ) -> Element<'a, M> {
+    let color = if matches!(icon, Icon::Trash) {
+        DANGER
+    } else {
+        PRIMARY
+    };
     tooltip(
         button(Element::new(icon))
             .padding(0)
             .width(ICON_SIZE)
             .height(ICON_SIZE)
-            .style(action_style(None, PRIMARY))
+            .style(action_style(None, color))
             .on_press_maybe(message),
         caption(hint),
         tooltip::Position::Top,
@@ -79,6 +85,15 @@ impl<M, R: renderer::Renderer> Widget<M, Theme, R> for Icon {
                     stroke(i - 1, y, 2., 2.);
                     stroke(-i - 1, y, 2., 2.);
                 }
+            }
+            Self::Trash => {
+                stroke(-3, -9, 6., 2.);
+                stroke(-8, -6, 16., 2.);
+                stroke(-6, -4, 2., 12.);
+                stroke(4, -4, 2., 12.);
+                stroke(-4, 6, 8., 2.);
+                stroke(-2, -2, 1., 6.);
+                stroke(1, -2, 1., 6.);
             }
             Self::Close => {
                 for i in -6..=6 {

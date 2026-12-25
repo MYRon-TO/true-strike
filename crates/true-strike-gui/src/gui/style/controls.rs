@@ -109,16 +109,26 @@ pub fn fixed_panel<'a, M: 'a>(
     content: impl Into<Element<'a, M>>,
     footer: impl Into<Element<'a, M>>,
 ) -> Element<'a, M> {
+    panel_with_optional_footer(header, content, Some(footer.into()))
+}
+
+pub fn panel_with_optional_footer<'a, M: 'a>(
+    header: impl Into<Element<'a, M>>,
+    content: impl Into<Element<'a, M>>,
+    footer: Option<Element<'a, M>>,
+) -> Element<'a, M> {
     let block = |item: Element<'a, M>| container(item).width(Fill).padding(PANEL_PADDING);
-    container(column![
+    let mut panel = column![
         block(header.into()),
         separator(),
         scrollable(block(content.into())).height(Fill),
-        separator(),
-        block(footer.into())
-    ])
-    .style(|_| container::background(SURFACE))
-    .into()
+    ];
+    if let Some(footer) = footer {
+        panel = panel.push(separator()).push(block(footer));
+    }
+    container(panel)
+        .style(|_| container::background(SURFACE))
+        .into()
 }
 
 /// `None` means collapsed. Summary (e.g. `caption("未提交")`) and errors stay

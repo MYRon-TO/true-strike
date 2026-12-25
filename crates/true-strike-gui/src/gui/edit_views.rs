@@ -43,7 +43,15 @@ pub(super) fn body<'a>(
                     crate::scheme::DecisionRule::Expression(_) => "表达式",
                 };
                 let header = row![
-                    style::section_title("整件判定"),
+                    row![
+                        style::section_title("整件判定"),
+                        style::primary_action(
+                            "提交判定规则",
+                            (!locked).then_some(Message::SubmitDecisionRule),
+                        ),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
                     style::muted(format!("草稿 · {draft}")),
                     if dirty {
                         style::controls::badge("未提交修改", style::controls::Badge::Pending)
@@ -52,6 +60,7 @@ pub(super) fn body<'a>(
                     }
                 ]
                 .spacing(8)
+                .align_y(iced::Center)
                 .wrap();
                 let mut modes = Row::new().spacing(4);
                 for (label, next) in [
@@ -83,13 +92,10 @@ pub(super) fn body<'a>(
                     }
                     .view(size.width),
                 };
-                style::controls::fixed_panel(
+                controls::panel_with_optional_footer(
                     header,
                     column![modes.wrap(), content].spacing(12),
-                    style::primary_action(
-                        "提交判定规则",
-                        (!locked).then_some(Message::SubmitDecisionRule),
-                    ),
+                    None,
                 )
             })
             .into()

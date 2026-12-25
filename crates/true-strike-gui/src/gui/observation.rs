@@ -224,9 +224,8 @@ fn live<'a>(shell: &Shell, screen: &EditScreenSnapshot) -> Element<'a, Message> 
         if actor != Some(CameraActorProjection::Capturing) {
             body = body.push(style::action(
                 "配对设备",
-                Some(Message::Layout(layout::Message::OpenBase(
-                    layout::Panel::Channels,
-                ))),
+                (!operator_editor::editor_locked(shell))
+                    .then_some(Message::Pair(pairing::Action::BeginEdit)),
             ));
         }
         return body.into();
