@@ -21,21 +21,11 @@ pub fn icon_button<'a, M: Clone + 'a>(
     hint: &str,
     message: Option<M>,
 ) -> Element<'a, M> {
-    sized_icon_button(icon, hint, message, 32.0)
-}
-
-pub fn sized_icon_button<'a, M: Clone + 'a>(
-    icon: Icon,
-    hint: &str,
-    message: Option<M>,
-    size: f32,
-) -> Element<'a, M> {
-    let size = size.max(32.0);
     tooltip(
         button(Element::new(icon))
             .padding(0)
-            .width(size)
-            .height(size)
+            .width(32)
+            .height(32)
             .style(action_style(None, PRIMARY))
             .on_press_maybe(message),
         caption(hint),

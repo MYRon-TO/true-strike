@@ -13,7 +13,7 @@ async fn local_tree_and_selection_survive_maximize_restore_and_stage_commit() {
     let (mut shell, sender) = fixture();
     for message in [
         Message::Channel(channels::Action::Select(main_channel())),
-        Message::Layout(L::OpenOverlay(Decision)),
+        Message::Layout(L::OpenBase(Decision)),
         Message::SetDecisionRule(DecisionRuleForm::Expression(ExpressionNodeForm::default())),
         Message::ReplaceExpressionNode(ExpressionNodeKind::And),
         Message::AddExpressionOperand(vec![]),

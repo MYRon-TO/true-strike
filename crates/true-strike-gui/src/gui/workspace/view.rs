@@ -17,13 +17,13 @@ impl<T> fmt::Display for Choice<T> {
 fn action(a: Action) -> Option<Message> {
     Some(Message::Workspace(a))
 }
-fn bar<'a>(height: f32, body: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
+fn bar<'a>(body: iced::widget::Row<'a, Message>) -> Element<'a, Message> {
     scrollable(body.spacing(8).align_y(iced::Center))
         .direction(scrollable::Direction::Horizontal(
             scrollable::Scrollbar::new().width(6).scroller_width(6),
         ))
         .width(Fill)
-        .height(height)
+        .height(BAR_HEIGHT)
         .into()
 }
 fn list(shell: &Shell, units: &[Unit]) -> String {
@@ -40,7 +40,6 @@ pub(in crate::gui) fn view<'a>(
 ) -> Element<'a, Message> {
     let locked = operator_editor::editor_locked(shell);
     let state = &shell.workspace;
-    let height = BAR_HEIGHT + if state.touch { 12. } else { 0. };
     let units = dirty(shell);
     let runtime = shell.started.as_ref().unwrap();
     let status = &runtime.snapshot.camera_status;
@@ -215,14 +214,6 @@ pub(in crate::gui) fn view<'a>(
                     style::muted(screen.config_path.display().to_string()),
                     text_input("方案名", &form.name)
                         .on_input_maybe((!locked).then_some(Message::EditName)),
-                    style::action(
-                        if state.touch {
-                            "使用常规面板尺寸"
-                        } else {
-                            "使用触控面板尺寸"
-                        },
-                        action(Action::Touch(!state.touch))
-                    ),
                     row![
                         style::primary_action("提交名称", (!locked).then_some(Message::SubmitName)),
                         icon_button(Icon::Close, "关闭详情", action(Action::Details(false)))
@@ -267,8 +258,8 @@ pub(in crate::gui) fn view<'a>(
         ));
     }
     let base = column![
-        bar(height, global),
-        row![path, dispatcher].spacing(8).height(height),
+        bar(global),
+        row![path, dispatcher].spacing(8).height(BAR_HEIGHT),
         layers.width(Fill).height(Fill)
     ]
     .width(Fill)

@@ -7,7 +7,7 @@ use iced::{
 
 mod icon;
 pub mod input;
-pub use icon::{Icon, icon_button, sized_icon_button};
+pub use icon::{Icon, icon_button};
 
 pub const FIELD: f32 = 4.0;
 pub const GROUP: f32 = 8.0;
@@ -16,9 +16,6 @@ pub const SECTION: f32 = 20.0;
 pub const INDENT: f32 = 16.0;
 pub const PANEL_PADDING: [f32; 2] = [SUBGROUP, INDENT];
 pub const BAR_HEIGHT: f32 = 40.0;
-/// Applied to 16/24 text buttons in touch layouts instead of a fixed height,
-/// allowing the target to grow further when the label wraps.
-pub const TOUCH_PADDING: [f32; 2] = [10.0, 18.0];
 pub const CANVAS: Color = Color::from_rgb8(0x22, 0x29, 0x2E);
 
 pub fn number<'a>(value: impl Into<String>) -> Text<'a> {

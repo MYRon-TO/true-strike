@@ -6,7 +6,6 @@ pub(in crate::gui) enum Action {
     ToggleSection(stage_panel::Section),
     ViewCandidate(bool),
     ViewTest(InspectionId, ChannelId),
-    Touch(bool),
     Details(bool),
     Review(bool),
     NewStage,
@@ -134,6 +133,7 @@ fn request(shell: &mut Shell, target: Target) -> bool {
     } else {
         return false;
     };
+    shell.workspace.layout.update(layout::Message::Dismiss);
     shell.workspace.pending = Some(Pending {
         target,
         phase,
@@ -370,10 +370,6 @@ pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message>
                 observation::show(shell, observation::Source::Test);
             }
         }
-        Touch(touch) => {
-            shell.workspace.touch = touch;
-            shell.workspace.layout.set_touch_mode(touch);
-        }
         Details(open) => shell.workspace.details = open,
         Review(open) => shell.workspace.review = open,
         Live(id) => {
@@ -433,6 +429,7 @@ pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message>
                 return Task::none();
             }
             if !units.is_empty() && !matches!(action, Discard) {
+                shell.workspace.layout.update(layout::Message::Dismiss);
                 pending.phase = Phase::Prompt;
                 shell.workspace.pending = Some(pending);
                 return Task::none();

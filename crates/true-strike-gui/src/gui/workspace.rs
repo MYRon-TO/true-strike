@@ -13,7 +13,6 @@ pub(super) use view::view;
 #[derive(Default)]
 pub(super) struct State {
     pub layout: layout::State,
-    touch: bool,
     pub live: Option<ChannelId>,
     pub new_stage: bool,
     pub new_channel: bool,

@@ -7,13 +7,12 @@ use iced::{
     mouse, touch, window,
 };
 
-use super::{Message, Panel};
+use super::{GRIP, Message, Panel};
 use crate::gui::style;
 
 pub(super) struct Divider {
     pub pair: Option<(Panel, Panel)>,
     pub width: f32,
-    pub grip: f32,
     pub scrollable: bool,
 }
 
@@ -129,10 +128,10 @@ impl<R: renderer::Renderer> Widget<Message, Theme, R> for Divider {
         }
     }
     fn size(&self) -> Size<Length> {
-        Size::new(self.grip.into(), Length::Fill)
+        Size::new(GRIP.into(), Length::Fill)
     }
     fn layout(&mut self, _: &mut Tree, _: &R, limits: &layout::Limits) -> layout::Node {
-        layout::atomic(limits, self.grip, Length::Fill)
+        layout::atomic(limits, GRIP, Length::Fill)
     }
     fn update(
         &mut self,
@@ -213,7 +212,6 @@ fn captured_motion_outside_grip_stops_at_collapse_or_release() {
         let width = state.minimum() + 300.0;
         let divider = Divider {
             pair: state.split_before(Observation),
-            grip: state.target(),
             scrollable: false,
             width,
         };
@@ -222,7 +220,7 @@ fn captured_motion_outside_grip_stops_at_collapse_or_release() {
         let bounds = Rectangle {
             x: state.base_width(Feedback, width),
             y: 0.0,
-            width: state.target(),
+            width: GRIP,
             height: 400.0,
         };
         divider.handle(
@@ -275,10 +273,9 @@ fn captured_motion_outside_grip_stops_at_collapse_or_release() {
     let other = touch::Finger(2);
     for lost in [false, true] {
         let mut state = State::default();
-        state.set_touch_mode(true);
         let width = state.minimum() + 300.0;
         let start = state.base_width(Feedback, width);
-        let position = Point::new(start + 43.0, 40.0);
+        let position = Point::new(start + 31.0, 40.0);
         let mut touch = |event| send(&mut state, Event::Touch(event), 0.0);
         touch(FingerPressed { id, position });
         touch(FingerPressed {
@@ -306,7 +303,7 @@ fn captured_motion_outside_grip_stops_at_collapse_or_release() {
             id,
             position: Point::ORIGIN,
         });
-        assert_eq!(state.base_width(Feedback, width), start - 45.0);
+        assert_eq!(state.base_width(Feedback, width), start - 33.0);
     }
 }
 
@@ -323,13 +320,12 @@ fn scrollbar_touch_scrolls_without_dragging_the_divider() {
     let divider = Divider {
         pair: Some((Panel::Feedback, Panel::Observation)),
         width: 200.0,
-        grip: 20.0,
         scrollable: true,
     };
     let content = row![
         Space::new().width(80),
         Element::new(divider),
-        Space::new().width(300),
+        Space::new().width(320. - GRIP),
     ]
     .height(Fill);
     let mut view: Element<'_, Message, Theme, ()> = scrollable(content)

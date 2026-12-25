@@ -447,8 +447,10 @@ async fn independent_inputs_survive_layout_and_both_modify_delivery_orders() {
         assert_eq!(local.len(), 5);
         for action in [
             L::Collapse(Stages),
+            L::Peek(Stages, iced::Point::ORIGIN, iced::Size::new(640., 480.)),
+            L::Dismiss,
             L::Close(Stages),
-            L::OpenOverlay(Channels),
+            L::OpenBase(Channels),
             L::Maximize(Channels),
             L::Restore,
             L::OpenBase(Stages),

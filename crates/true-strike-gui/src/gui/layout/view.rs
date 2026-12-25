@@ -4,17 +4,19 @@ use iced::{
 };
 
 use super::{
+    MIN,
     Message::{self, *},
     ORDER,
     Panel::{self, *},
     State,
     Visibility::*,
     divider::Divider,
+    hover::Watch,
     shield::shield,
 };
 use crate::gui::style::{
     self,
-    controls::{self, Action, FIELD, GROUP, Icon},
+    controls::{self, Badge, FIELD, GROUP, Icon, badge, icon_button},
 };
 
 impl Panel {
@@ -30,28 +32,10 @@ impl Panel {
 }
 
 impl State {
-    fn icon<'a>(&self, icon: Icon, hint: &str, msg: Message) -> Element<'a, Message> {
-        controls::sized_icon_button(icon, hint, Some(msg), if self.touch { 44. } else { 32. })
-    }
-    fn action<'a>(&self, label: &str, msg: Message) -> Element<'a, Message> {
-        let padding = if self.touch {
-            controls::TOUCH_PADDING
-        } else {
-            [FIELD, GROUP]
-        };
-        controls::action_button(label, Action::Secondary)
-            .padding(padding)
-            .on_press(msg)
-            .into()
-    }
-
     pub(super) fn dispatch(&self, panel: Panel) -> Message {
-        if self.overlay(panel).is_some() {
-            OpenOverlay(panel)
-        } else if self.visibility(panel) == Expanded {
-            Collapse(panel)
-        } else {
-            OpenBase(panel)
+        match self.visibility(panel) {
+            Hidden => OpenBase(panel),
+            Expanded | Collapsed => Close(panel),
         }
     }
 
@@ -59,28 +43,22 @@ impl State {
     pub fn dispatcher<'a>(&self, pending: impl Fn(Panel) -> bool) -> Element<'a, Message> {
         let mut entries = Row::new().spacing(GROUP);
         if self.maximized.is_some() {
-            entries = entries.push(self.icon(Icon::Restore, "恢复布局", Restore));
+            entries = entries.push(icon_button(Icon::Restore, "恢复布局", Some(Restore)));
         }
         for panel in ORDER {
             let visible = self.visibility(panel);
-            let overlay = self.overlay(panel).is_some();
-            let symbol = if visible == Collapsed { "▸ " } else { "" };
-            let suffix = if pending(panel) { " · 待处理" } else { "" };
-            let label = format!("{symbol}{}{suffix}", panel.title());
-            let message = self.dispatch(panel);
-            let mut entry = row![
-                controls::selectable(label, visible == Expanded)
-                    .padding([(self.target() - 32.0) / 2.0, 0.0])
-                    .on_press(message)
-            ];
-            if panel != Observation {
-                entry = entry.push(if overlay {
-                    self.action("平铺", OpenBase(panel))
-                } else {
-                    self.action("覆盖", OpenOverlay(panel))
-                });
+            let mut label = row![style::body(panel.title())]
+                .spacing(FIELD)
+                .align_y(Center);
+            if visible == Collapsed {
+                label = label.push(badge("折叠", Badge::Neutral));
             }
-            entries = entries.push(entry);
+            if pending(panel) {
+                label = label.push(badge("待处理", Badge::Pending));
+            }
+            entries = entries.push(
+                controls::selectable_row(label, visible != Hidden).on_press(self.dispatch(panel)),
+            );
         }
         // Keep the scrollbar in the spare eight pixels, clear of button targets.
         scrollable(entries)
@@ -90,7 +68,7 @@ impl State {
                     .scroller_width(GROUP),
             ))
             .width(Fill)
-            .height(controls::BAR_HEIGHT + self.target() - 32.0)
+            .height(controls::BAR_HEIGHT)
             .into()
     }
 
@@ -104,7 +82,7 @@ impl State {
         responsive(move |size| {
             let width = size.width;
             if let Some(panel) = self.maximized {
-                return self.fit(self.panel(panel, map, &body), width);
+                return viewport(self.panel(panel, map, &body), width.max(MIN), None, None);
             }
             let mut base = Row::new().height(Fill);
             let mut has_base = false;
@@ -115,15 +93,13 @@ impl State {
                         Element::new(Divider {
                             pair,
                             width,
-                            grip: self.target(),
                             scrollable: width < self.minimum(),
                         })
                         .map(map),
                     );
                 }
-                let content = if self.overlay(panel).is_some() {
-                    self.action(&format!("{} · 已覆盖", panel.title()), OpenOverlay(panel))
-                        .map(map)
+                let content = if self.visibility(panel) == Collapsed {
+                    rail(panel).map(map)
                 } else {
                     self.panel(panel, map, &body)
                 };
@@ -135,42 +111,32 @@ impl State {
                 );
                 has_base = true;
             }
-            let base: Element<'_, M> = if !has_base {
-                container(style::muted("从调度中心打开面板"))
+            if !has_base {
+                return container(style::muted("从调度中心打开面板"))
                     .center(Fill)
-                    .into()
-            } else {
-                let warning = (width < self.minimum()).then(|| {
-                    style::warning("空间不足，可横向滚动、折叠面板或选择覆盖（观察仅支持平铺）")
-                        .into()
-                });
-                viewport(base.into(), width.max(self.minimum()), warning)
-            };
-
-            let mut layers = stack![base];
-            for &(panel, visibility) in &self.overlays {
-                let w = if visibility == Collapsed {
-                    self.rail()
-                } else {
-                    width.min(480.0)
-                };
-                let frame = self.panel(panel, map, &body);
-                let frame = if visibility == Collapsed {
-                    frame
-                } else {
-                    self.fit(frame, w - 2.0)
-                };
-                let overlay = container(frame)
+                    .into();
+            }
+            let warning = (width < self.minimum())
+                .then(|| style::warning("空间不足，可横向滚动、折叠或关闭面板").into());
+            let content = stack![base, Element::new(Watch::Rails(self)).map(map)];
+            let popup = self.peek.map(|(panel, rect)| {
+                let frame = viewport(
+                    self.panel(panel, map, &body),
+                    (rect.width - 2.).max(MIN),
+                    None,
+                    None,
+                );
+                let frame = container(frame)
                     .padding(1)
-                    .width(w)
+                    .width(Fill)
                     .height(Fill)
                     .style(|_| container::Style {
                         border: iced::border::color(style::LINE_STRONG).width(1),
                         ..container::background(style::SURFACE)
                     });
-                layers = layers.push(container(shield(overlay, w)).align_right(Fill));
-            }
-            layers.into()
+                positioned(frame.into(), rect, map)
+            });
+            viewport(content.into(), width.max(self.minimum()), warning, popup)
         })
         .into()
     }
@@ -181,29 +147,24 @@ impl State {
         map: impl Fn(Message) -> M + Copy + 'a,
         body: &impl Fn(Panel) -> Element<'a, M>,
     ) -> Element<'a, M> {
-        let close = self.icon(Icon::Close, "关闭面板", Close(panel));
-        let title = style::section_title(panel.title());
-        if self.visibility(panel) == Collapsed {
-            let expand = if self.overlay(panel).is_some() {
-                OpenOverlay(panel)
-            } else {
-                OpenBase(panel)
-            };
-            let rail: Element<'_, Message> =
-                column![title, self.icon(Icon::Expand, "展开面板", expand), close]
-                    .spacing(GROUP)
-                    .align_x(Center)
-                    .width(Fill)
-                    .into();
-            return rail.map(map);
-        }
-        let mut header = row![title.width(Fill)].align_y(Center);
+        let close = icon_button(Icon::Close, "关闭面板", Some(Close(panel)));
+        let mut header = row![style::section_title(panel.title()).width(Fill)].align_y(Center);
         header = if self.maximized.is_some() {
-            header.push(self.icon(Icon::Restore, "恢复布局", Restore))
+            header.push(icon_button(Icon::Restore, "恢复布局", Some(Restore)))
+        } else if self.visibility(panel) == Collapsed {
+            header.push(icon_button(Icon::Expand, "原地展开", Some(OpenBase(panel))))
         } else {
             header
-                .push(self.icon(Icon::Collapse, "折叠面板", Collapse(panel)))
-                .push(self.icon(Icon::Maximize, "最大化面板", Maximize(panel)))
+                .push(icon_button(
+                    Icon::Collapse,
+                    "折叠面板",
+                    Some(Collapse(panel)),
+                ))
+                .push(icon_button(
+                    Icon::Maximize,
+                    "最大化面板",
+                    Some(Maximize(panel)),
+                ))
         };
         let header: Element<'_, Message> = header.push(close).padding(FIELD).spacing(FIELD).into();
         container(column![header.map(map), controls::separator(), body(panel)])
@@ -212,10 +173,31 @@ impl State {
             .style(|_| container::background(style::SURFACE))
             .into()
     }
+}
 
-    fn fit<'a, M: 'a>(&self, panel: Element<'a, M>, width: f32) -> Element<'a, M> {
-        viewport(panel, width.max(self.panel_min()), None)
-    }
+pub(super) fn positioned<'a, M: 'a, R: iced::advanced::renderer::Renderer + 'a>(
+    frame: Element<'a, M, iced::Theme, R>,
+    rect: iced::Rectangle,
+    map: impl Fn(Message) -> M + 'a,
+) -> Element<'a, M, iced::Theme, R> {
+    let front = stack![shield(frame, Fill), Element::new(Watch::Popup).map(map)]
+        .width(rect.width)
+        .height(rect.height);
+    container(front)
+        .padding(iced::Padding::ZERO.left(rect.x).top(rect.y))
+        .into()
+}
+
+fn rail<'a>(panel: Panel) -> Element<'a, Message> {
+    column![
+        style::section_title(panel.title()),
+        icon_button(Icon::Expand, "原地展开", Some(OpenBase(panel))),
+        icon_button(Icon::Close, "关闭面板", Some(Close(panel)))
+    ]
+    .spacing(GROUP)
+    .align_x(Center)
+    .width(Fill)
+    .into()
 }
 
 // Keep the scrollable at the same child index even when the warning disappears.
@@ -224,13 +206,17 @@ pub(super) fn viewport<'a, M: 'a, R: iced::advanced::text::Renderer + 'a>(
     content: Element<'a, M, iced::Theme, R>,
     content_width: f32,
     warning: Option<Element<'a, M, iced::Theme, R>>,
+    popup: Option<Element<'a, M, iced::Theme, R>>,
 ) -> Element<'a, M, iced::Theme, R> {
     column![
         column(warning),
-        scrollable(container(content).width(content_width).height(Fill))
-            .horizontal()
-            .width(Fill)
-            .height(Fill)
+        stack![
+            scrollable(container(content).width(content_width).height(Fill))
+                .horizontal()
+                .width(Fill)
+                .height(Fill)
+        ]
+        .extend(popup)
     ]
     .into()
 }
