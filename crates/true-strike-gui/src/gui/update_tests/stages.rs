@@ -94,8 +94,7 @@ async fn shape_replacement_commits_source_but_keeps_unsubmitted_matching_fields(
     }
 }
 
-#[tokio::test]
-async fn color_confirmation_binds_committed_or_new_roi_and_rechecks_local_fill() {
+fn pending_color() -> (Shell, watch::Sender<AppViewSnapshot>, ColorMeanMatchForm) {
     let (mut shell, sender) = edit_channels::fixture();
     let c = candidate();
     let id = c.stage_id().clone();
@@ -105,7 +104,7 @@ async fn color_confirmation_binds_committed_or_new_roi_and_rechecks_local_fill()
         roi_width: "1".into(),
         roi_height: "1".into(),
         target_h_deg: "10".into(),
-        target_s: "0.5".into(),
+        target_s: "0.3".into(),
         target_v: "0.4".into(),
         ..Default::default()
     };
@@ -133,11 +132,139 @@ async fn color_confirmation_binds_committed_or_new_roi_and_rechecks_local_fill()
         Message::EditStageField(0, ColorField::RoiX, "0.2".into()),
     );
     assert!(shell.color_extraction.begin(id.clone(), 5));
-    let existing = c.clone().with_test_context(session, 5, id.clone());
+    let existing = c.with_test_context(session, 5, id);
     let _ = update(
         &mut shell,
         Message::ColorTargetExtracted(ExtractColorTargetResponse::Candidate(existing)),
     );
+    assert!(shell.color_extraction.candidate().is_some());
+    (shell, sender, color)
+}
+
+fn local_color(shell: &Shell) -> &ColorMeanMatchForm {
+    shell.edit_form.as_ref().unwrap().stages[0]
+        .parameters
+        .as_ref()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn existing_color_confirmation_merges_only_unedited_target_components() {
+    for reply_first in [false, true] {
+        let (mut shell, sender, mut committed) = pending_color();
+        let _ = update(&mut shell, Message::SetStageTolerancePercent(0, 73));
+        let _ = update(
+            &mut shell,
+            Message::EditStageField(0, ColorField::TargetS, "0.77".into()),
+        );
+        let mut expected = local_color(&shell).clone();
+        assert_eq!(expected.roi_x, "0.2");
+        assert_eq!(expected.tolerance_percent_input.text, "73");
+        assert_eq!(expected.target_s, "0.77");
+        let candidate = shell.color_extraction.candidate().unwrap();
+        let stage = candidate.stage_id().clone();
+        let payload = candidate.token().weak_payload();
+        committed.set_target(
+            candidate.target_h_deg,
+            candidate.target_s,
+            candidate.target_v,
+        );
+        assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 1);
+        let Some(EditRequest::ConfirmColor { channel_id, token }) = &shell.workspace.submitting
+        else {
+            panic!()
+        };
+        assert_eq!(channel_id, &main_channel());
+        assert_eq!(token.stage_id(), Some(&stage));
+        assert_eq!(token.draft_version(), 5);
+        let reply = Message::Modified(ModifyDraftResponse::DraftModified(6));
+        if reply_first {
+            assert_eq!(update(&mut shell, reply.clone()).units(), 0);
+        }
+        sender.send_modify(|snapshot| {
+            let Screen::Edit(screen) = &mut snapshot.screen else {
+                panic!()
+            };
+            screen.draft.draft_version = 6;
+            screen.draft.editors.insert(
+                stage.clone(),
+                EditorValues::Color(committed.edit_values().unwrap()),
+            );
+        });
+        if !reply_first {
+            assert_eq!(update(&mut shell, Message::Refresh).units(), 0);
+        }
+        assert!(shell.command_in_flight);
+        assert_eq!(local_color(&shell), &expected);
+        let second = if reply_first { Message::Refresh } else { reply };
+        assert_eq!(update(&mut shell, second).units(), 0);
+        expected.target_h_deg = committed.target_h_deg;
+        expected.target_v = committed.target_v;
+        assert_eq!(local_color(&shell), &expected);
+        assert_eq!(shell.edit_form.as_ref().unwrap().source_version, 6);
+        assert_eq!(
+            workspace::dirty(&shell),
+            vec![workspace::Unit::Parameters(stage)]
+        );
+        assert!(shell.workspace.conflicts.is_empty());
+        assert!(!shell.workspace.candidate_expired);
+        assert!(shell.color_extraction.candidate().is_none());
+        assert!(payload.upgrade().is_none());
+        assert!(!shell.command_in_flight);
+        edit_channels::cleanup(shell).await;
+    }
+}
+
+#[tokio::test]
+async fn unrelated_commit_revokes_pending_color_and_returns_observation_to_live() {
+    let (mut shell, sender, _) = pending_color();
+    let candidate = shell.color_extraction.candidate().unwrap();
+    let stage = candidate.stage_id().clone();
+    let payload = candidate.token().weak_payload();
+    let before = local_color(&shell).clone();
+    let _ = update(&mut shell, Message::Workspace(Action::ViewCandidate(true)));
+    assert_eq!(shell.workspace.source, observation::Source::Candidate);
+    let _ = update(&mut shell, Message::EditName("renamed".into()));
+    assert_eq!(update(&mut shell, Message::SubmitName).units(), 1);
+    let _ = update(
+        &mut shell,
+        Message::Modified(ModifyDraftResponse::DraftModified(6)),
+    );
+    assert!(shell.color_extraction.candidate().is_some());
+    sender.send_modify(|snapshot| {
+        let Screen::Edit(screen) = &mut snapshot.screen else {
+            panic!()
+        };
+        screen.draft.name = "renamed".into();
+        screen.draft.draft_version = 6;
+    });
+    let revoke = update(&mut shell, Message::Refresh);
+    assert_eq!(revoke.units(), 1);
+    // The cancel task is now the only owner of the old token.
+    assert!(payload.upgrade().is_some());
+    drop(revoke);
+    assert!(payload.upgrade().is_none());
+    assert!(shell.workspace.candidate_expired);
+    assert!(shell.color_extraction.candidate().is_none());
+    assert_eq!(shell.workspace.source, observation::Source::Live);
+    assert_eq!(shell.stage_selection.selected(), Some(&stage));
+    assert_eq!(local_color(&shell), &before);
+    assert_eq!(
+        workspace::dirty(&shell),
+        vec![workspace::Unit::Parameters(stage)]
+    );
+    assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 0);
+    assert!(!shell.command_in_flight);
+    assert!(shell.workspace.submitting.is_none());
+    assert!(shell.modify_observation.is_none());
+    edit_channels::cleanup(shell).await;
+}
+
+#[tokio::test]
+async fn color_confirmation_binds_committed_or_new_roi_and_rechecks_local_fill() {
+    let (mut shell, _sender, color) = pending_color();
+    let c = shell.color_extraction.candidate().unwrap().clone();
+    let session = shell.edit_session_id.unwrap();
     assert_eq!(update(&mut shell, Message::ConfirmColorTarget).units(), 1);
     assert!(matches!(
         shell.workspace.submitting,
