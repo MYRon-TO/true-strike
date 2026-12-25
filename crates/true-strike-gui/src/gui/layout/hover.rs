@@ -37,9 +37,6 @@ struct Hover {
 
 impl State {
     fn rail_at(&self, mut x: f32, width: f32) -> Option<Panel> {
-        if self.peek.is_some() {
-            return None;
-        }
         for panel in self.base_panels() {
             let w = self.base_width(panel, width);
             if x < w {
@@ -80,7 +77,7 @@ impl<R: renderer::Renderer> Widget<Message, Theme, R> for Watch<'_> {
         let hover = tree.state.downcast_mut::<Hover>();
         if matches!(
             event,
-            Event::Mouse(CursorLeft) | Event::Window(Unfocused | Resized(_))
+            Event::Mouse(CursorLeft) | Event::Window(Unfocused | Resized(_) | Rescaled(_))
         ) {
             *hover = Hover::default();
             if matches!(self, Self::Popup) {
@@ -111,15 +108,21 @@ impl<R: renderer::Renderer> Widget<Message, Theme, R> for Watch<'_> {
                 let Some(anchor) = cursor.position_in(*viewport) else {
                     return;
                 };
+                if state.peek.is_some_and(|(_, rect)| rect.contains(anchor)) {
+                    return;
+                }
                 let Some(panel) = cursor
                     .position_in(area)
                     .and_then(|p| state.rail_at(p.x, viewport.width))
                 else {
                     return;
                 };
+                // Popup published Dismiss on this same move; compare only the underlying layout.
+                let mut base = (*state).clone();
+                base.peek = None;
                 let due = match pending {
                     Some((old, frame, due, original))
-                        if old == panel && frame == *viewport && original == **state =>
+                        if old == panel && frame == *viewport && original == base =>
                     {
                         due
                     }
@@ -129,7 +132,7 @@ impl<R: renderer::Renderer> Widget<Message, Theme, R> for Watch<'_> {
                 if matches!(event, Event::Window(RedrawRequested(now)) if *now >= due) {
                     shell.publish(Message::Peek(panel, anchor, viewport.size()));
                 } else {
-                    hover.pending = Some((panel, *viewport, due, (*state).clone()));
+                    hover.pending = Some((panel, *viewport, due, base));
                     shell.request_redraw_at(due);
                 }
                 return;

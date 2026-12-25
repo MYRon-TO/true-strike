@@ -94,7 +94,7 @@ fn rail_delay_tracks_scrolled_cursor_and_cancels_on_exit_or_drag() {
     state.update(Collapse(Stages));
     let mut tree = Tree::empty();
     // Scrolled right by 400 px and offset below the warning and navigation bars.
-    let viewport = Rectangle::new(Point::new(400., 104.), Size::new(240., 350.));
+    let viewport = Rectangle::new(Point::new(400., 104.), Size::new(240., 900.));
     let mut send = |state: &State, event, x: f32| {
         let mut view: Element<'_, Message, Theme, ()> = Element::new(hover::Watch::Rails(state));
         tree.diff(&view);
@@ -103,7 +103,7 @@ fn rail_delay_tracks_scrolled_cursor_and_cancels_on_exit_or_drag() {
             .layout(
                 &mut tree,
                 &(),
-                &Limits::new(Size::ZERO, Size::new(state.minimum(), 350.)),
+                &Limits::new(Size::ZERO, Size::new(state.minimum(), viewport.height)),
             )
             .move_to(Point::new(0., 104.));
         let mut messages = Vec::new();
@@ -143,12 +143,26 @@ fn rail_delay_tracks_scrolled_cursor_and_cancels_on_exit_or_drag() {
         matches!(messages.as_slice(), [Peek(Stages, p, size)] if *p == Point::new(230.,201.) && *size == viewport.size())
     );
     assert!(send(&state, redraw(due), 230.).1.is_empty());
+    state.update(messages[0]);
+    assert_eq!(send(&state, motion(185.), 185.).0, RedrawRequest::Wait);
+    // Move directly onto the uncovered part of the same rail. Dismiss is still queued.
+    state.update(Peek(Stages, Point::new(230., 230.), viewport.size()));
+    let start = Instant::now();
+    let RedrawRequest::At(next) = send(&state, motion(185.), 185.).0 else {
+        panic!("missing deadline on popup exit");
+    };
+    state.update(Dismiss);
+    assert!(next >= start + Duration::from_millis(450));
+    assert!(
+        matches!(send(&state, redraw(next), 185.).1.as_slice(), [Peek(Stages, p, _)] if *p == Point::new(185., 201.))
+    );
     let late = redraw(due + Duration::from_secs(10));
     for event in [
         motion(160.),
         Event::Mouse(CursorLeft),
         Event::Window(Unfocused),
         Event::Window(Resized(viewport.size())),
+        Event::Window(Rescaled(1.5)),
         Event::Mouse(ButtonPressed(Button::Left)),
     ] {
         assert!(matches!(
@@ -226,6 +240,7 @@ fn peek_clamps_at_edges_and_watches_before_child_capture() {
         (Event::Mouse(CursorLeft), p),
         (Event::Window(window::Event::Unfocused), p),
         (Event::Window(window::Event::Resized(size)), p),
+        (Event::Window(window::Event::Rescaled(1.5)), p),
     ] {
         assert!(matches!(send(event, position).as_slice(), [Dismiss]));
     }
