@@ -23,6 +23,7 @@ mod roi;
 mod shape_authoring;
 mod shape_authoring_view;
 mod shutdown;
+mod stage_panel;
 mod stage_selection;
 mod style;
 mod texts;
@@ -325,6 +326,7 @@ impl Default for Shell {
 #[derive(Clone)]
 enum Message {
     EditReply(crate::domain::id::ModeSessionId, Box<Message>),
+    AuthoringReply(update::candidate::Request, Box<Message>),
     Workspace(workspace::Action),
     Layout(layout::Message),
     Start,
@@ -433,6 +435,7 @@ impl fmt::Debug for Message {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         let name = match self {
             Self::EditReply(..) => "EditReply",
+            Self::AuthoringReply(..) => "AuthoringReply",
             Self::Workspace(_) => "Workspace",
             Self::Layout(_) => "Layout",
             Self::Start => "Start",

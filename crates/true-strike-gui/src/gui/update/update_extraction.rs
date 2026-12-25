@@ -1,21 +1,9 @@
 use super::*;
 
-fn current_token(shell: &Shell, token: &crate::application::authoring::AuthoringToken) -> bool {
-    let Some(screen) = shell
-        .started
-        .as_ref()
-        .and_then(|r| color_extraction::edit_screen(&r.snapshot.screen))
-    else {
-        return false;
-    };
-    shell.edit_channel.as_ref() == Some(token.channel_id())
-        && screen.mode_session_id == token.mode_session_id()
-        && screen.draft.draft_version == token.draft_version()
-        && screen
-            .draft
-            .channels
-            .iter()
-            .any(|channel| &channel.channel_id == token.channel_id())
+fn recovery(shell: &mut Shell, message: String) {
+    shell.notice = Some(message.clone());
+    shell.workspace.extraction_note = Some(format!("{message}；可重新提取。"));
+    shell.workspace.view_candidate = false;
 }
 
 pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Message> {
@@ -27,11 +15,12 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                     .color_extraction
                     .candidate()
                     .is_some_and(|pending| pending.token() == candidate.token())
-                    && current_token(shell, candidate.token())
+                    && candidate::color(shell, candidate)
                     && shell.new_stage_editor
                         == Some(operator_editor::OperatorEditorKind::ColorMeanMatch)
             });
             shell.color_extraction.finish_apply();
+            shell.workspace.view_candidate = false;
             if valid {
                 let candidate = response.expect("checked confirmation");
                 shell.insert_form.set_target(
@@ -39,9 +28,9 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                     candidate.target_s,
                     candidate.target_v,
                 );
-                shell.notice = Some("颜色候选已应用到新增阶段表单".into());
+                shell.notice = Some("目标颜色已填入表单，请点击新增阶段。".into());
             } else {
-                shell.notice = Some("候选已过期，请重新提取".into());
+                recovery(shell, "颜色候选确认失败或已过期".into());
             }
             Task::none()
         }
@@ -53,22 +42,27 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.color_extraction,
                 ColorExtractionState::Extracting { .. }
             ) {
-                shell.color_extraction = ColorExtractionState::Idle;
-                shell.notice = Some("提取响应已过期，请重新提取".into());
-                return Task::none();
+                // Cancellation or source invalidation already supplied a recovery note.
+                return match response {
+                    ExtractColorTargetResponse::Candidate(c) => {
+                        cancel_candidate_task(shell, Some(c.token().clone()))
+                    }
+                    _ => Task::none(),
+                };
             }
             match response {
                 ExtractColorTargetResponse::Candidate(candidate) => {
                     shell.workspace.candidate_expired = false;
-                    if !current_token(shell, candidate.token())
+                    let token = candidate.token().clone();
+                    if !candidate::color(shell, &candidate)
                         || !shell.color_extraction.receive(candidate)
                     {
                         shell.color_extraction.extraction_failed();
-                        shell.notice = Some("提取响应已过期，请重新提取".into());
+                        return candidate::expired(shell, token);
                     }
                 }
                 error => {
-                    shell.notice = Some(extract_color_response_text(&error));
+                    recovery(shell, extract_color_response_text(&error));
                     shell.color_extraction.extraction_failed();
                 }
             }
@@ -83,6 +77,7 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                     .map(|candidate| candidate.token().clone()),
             );
             shell.color_extraction.cancel();
+            recovery(shell, "已取消颜色提取，表单输入已保留".into());
             task
         }
         Message::ConfirmColorTarget => {
@@ -97,14 +92,11 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.color_extraction = ColorExtractionState::Idle;
                 return Task::none();
             };
-            if !shell
-                .color_extraction
-                .candidate()
-                .is_some_and(|candidate| current_token(shell, candidate.token()))
-            {
-                shell.color_extraction.cancel();
-                shell.notice = Some("候选已过期，请重新提取".into());
+            let Some(c) = shell.color_extraction.candidate() else {
                 return Task::none();
+            };
+            if !candidate::color(shell, c) {
+                return candidate::expired(shell, c.token().clone());
             }
             if shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch) {
                 let Some(operator_id) = shell.selected_new_operator.as_ref() else {
@@ -122,9 +114,15 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
                 shell.color_extraction = ColorExtractionState::Applying(candidate);
                 shell.command_in_flight = true;
                 let client = runtime.client.clone();
+                let id = candidate::Request::start(&mut shell.workspace, screen.mode_session_id);
                 Task::perform(
                     async move { client.confirm_color_for_insert(request).await },
-                    Message::NewColorTargetConfirmed,
+                    move |r| {
+                        Message::AuthoringReply(
+                            id.clone(),
+                            Box::new(Message::NewColorTargetConfirmed(r)),
+                        )
+                    },
                 )
             } else {
                 let mutation = shell
@@ -247,36 +245,39 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
         }
         Message::ShapeExtracted(generation, response) => {
             shell.command_in_flight = false;
+            if !matches!(shell.shape_authoring, ShapeAuthoringState::Extracting { generation: active, .. } if active == generation)
+            {
+                return match response {
+                    ExtractShapeTemplateResponse::Candidate(c) => {
+                        cancel_candidate_task(shell, Some(c.token().clone()))
+                    }
+                    _ => Task::none(),
+                };
+            }
             match response {
                 ExtractShapeTemplateResponse::Candidate(candidate) => {
                     shell.workspace.candidate_expired = false;
-                    if !current_token(shell, candidate.token())
+                    let token = candidate.token().clone();
+                    if !candidate::shape(shell, &candidate)
                         || !shell.shape_authoring.receive(generation, candidate)
                     {
                         shell.shape_authoring.extraction_failed(generation);
-                        shell.notice = Some("提取响应已过期，请重新提取".into());
+                        return candidate::expired(shell, token);
                     }
                 }
                 error => {
-                    shell.notice = Some(shape_extraction_response_text(&error));
+                    recovery(shell, shape_extraction_response_text(&error));
                     shell.shape_authoring.extraction_failed(generation);
                 }
             }
             Task::none()
         }
         Message::CancelShapeAuthoring => {
-            let token = shell
-                .shape_authoring
-                .candidate()
-                .map(|candidate| candidate.token().clone());
-            if shell.new_stage_editor
-                == Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch)
-            {
-                cancel_new_stage(shell);
-            } else {
-                shell.shape_authoring.cancel();
-                shell.roi_selection.cancel();
-            }
+            shell.roi_selection.cancel();
+            let token = shell.shape_authoring.candidate().map(|c| c.token().clone());
+            shell.shape_authoring.cancel();
+            candidate::resume_shape(shell);
+            recovery(shell, "已取消轮廓提取，表单输入已保留".into());
             cancel_candidate_task(shell, token)
         }
         Message::ConfirmShapeCandidate => confirm_shape(shell),
@@ -288,6 +289,8 @@ pub(super) fn update_extraction(shell: &mut Shell, message: Message) -> Task<Mes
 fn cancel_new_stage(shell: &mut Shell) {
     shell.workspace.new_stage = false;
     shell.workspace.candidate_expired = false;
+    shell.workspace.extraction_note = None;
+    shell.workspace.view_candidate = false;
     shell.new_stage_editor = None;
     shell.color_extraction.cancel();
     shell.shape_authoring.cancel();
@@ -341,7 +344,10 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
             roi,
         }
     } else {
-        if !matches!(shell.roi_selection, RoiSelection::Idle) {
+        if matches!(shell.roi_selection, RoiSelection::Dragging { .. })
+            || shell.new_stage_editor.is_some()
+            || shell.workspace.new_stage
+        {
             return Task::none();
         }
         let Some(stage_id) = shell.stage_selection.selected().cloned() else {
@@ -372,9 +378,12 @@ fn extract_color(shell: &mut Shell, new_stage: bool) -> Task<Message> {
     shell.command_in_flight = true;
     let version = screen.draft.draft_version;
     let client = runtime.client.clone();
+    shell.workspace.extraction_note = None;
+    shell.workspace.candidate_expired = false;
+    let id = candidate::Request::start(&mut shell.workspace, screen.mode_session_id);
     Task::perform(
         async move { client.extract_color_target_from(version, source).await },
-        Message::ColorTargetExtracted,
+        move |r| Message::AuthoringReply(id.clone(), Box::new(Message::ColorTargetExtracted(r))),
     )
 }
 
@@ -412,9 +421,12 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
     ) {
         return Task::none();
     }
-    let Ok(values) = shell.shape_form.edit_values() else {
-        shell.notice = Some("轮廓参数格式错误，请检查搜索区域、阈值和匹配范围".into());
-        return Task::none();
+    let (search_roi, preprocessing) = match shell.shape_form.extraction_values() {
+        Ok(v) => v,
+        Err(e) => {
+            recovery(shell, e.message.into());
+            return Task::none();
+        }
     };
     let Some(runtime) = shell.started.as_ref() else {
         return Task::none();
@@ -430,19 +442,15 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
     {
         return Task::none();
     }
-    let preprocessing = ShapePreprocessing {
-        low_threshold: values.low_threshold,
-        high_threshold: values.high_threshold,
-    };
     let source = match stage_id {
         Some(stage_id) => ShapeExtractionSource::ExistingStage {
             stage_id,
-            search_roi: values.search_roi,
+            search_roi,
             preprocessing,
         },
         None => ShapeExtractionSource::NewStage {
             channel_id: shell.edit_channel.clone().expect("preview has channel"),
-            search_roi: values.search_roi,
+            search_roi,
             preprocessing,
         },
     };
@@ -457,6 +465,9 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
     shell.command_in_flight = true;
     let client = runtime.client.clone();
     let version = screen.draft.draft_version;
+    shell.workspace.extraction_note = None;
+    shell.workspace.candidate_expired = false;
+    let id = candidate::Request::start(&mut shell.workspace, screen.mode_session_id);
     Task::perform(
         async move {
             (
@@ -464,7 +475,12 @@ fn extract_shape(shell: &mut Shell, stage_id: Option<StageId>) -> Task<Message> 
                 client.extract_shape_template(version, source).await,
             )
         },
-        |(generation, response)| Message::ShapeExtracted(generation, response),
+        move |(generation, response)| {
+            Message::AuthoringReply(
+                id.clone(),
+                Box::new(Message::ShapeExtracted(generation, response)),
+            )
+        },
     )
 }
 
@@ -481,15 +497,8 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
     let Screen::Edit(screen) = &runtime.snapshot.screen else {
         return Task::none();
     };
-    if !current_token(shell, candidate.token())
-        || candidate
-            .token()
-            .stage_id()
-            .is_some_and(|id| Some(id) != shell.stage_selection.selected())
-    {
-        shell.shape_authoring.clear();
-        shell.notice = Some("候选已过期，请重新提取".into());
-        return Task::none();
+    if !candidate::shape(shell, &candidate) {
+        return candidate::expired(shell, candidate.token().clone());
     }
     let Ok(mutation) = shape_confirmation_request(
         &screen.draft,
@@ -497,7 +506,7 @@ fn confirm_shape(shell: &mut Shell) -> Task<Message> {
         &shell.shape_form,
         &shell.shape_display_name,
     ) else {
-        shell.notice = Some("候选的搜索区域或阈值已被修改，请重新提取".into());
+        shell.notice = Some("请检查匹配参数后再次确认新增。".into());
         return Task::none();
     };
     let EditRequest::ConfirmShape { stage_id, .. } = &mutation else {

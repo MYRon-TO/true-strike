@@ -6,124 +6,150 @@ use iced::widget::column;
 
 const ACHROMATIC_NOTE: &str = "色相不参与匹配，仍比较饱和度和明度";
 
+pub(super) fn extract(
+    shell: &Shell,
+    screen: &EditScreenSnapshot,
+    index: Option<usize>,
+) -> Option<Message> {
+    match index {
+        Some(i) => extraction_enabled(shell, screen, i).then_some(Message::ExtractColorTarget),
+        None => new_extraction_enabled(shell).then_some(Message::ExtractNewColorTarget),
+    }
+}
 pub(super) fn view<'a>(
     shell: &'a Shell,
-    screen: &'a EditScreenSnapshot,
-    selected_index: usize,
+    screen: &EditScreenSnapshot,
+    index: Option<usize>,
+    form: &'a ColorMeanMatchForm,
 ) -> Element<'a, Message> {
-    let Some(stage) = edit::stages(&screen.draft, shell.edit_channel.as_ref()).get(selected_index)
-    else {
-        return column![].into();
+    use ColorField::*;
+    use iced::widget::row;
+    let locked = operator_editor::editor_locked(shell);
+    let field = |label: &'static str, value: &'a str, kind| {
+        operator_editor::labeled_input(
+            label,
+            value,
+            move |v| match index {
+                Some(i) => Message::EditStageField(i, kind, v),
+                None => Message::EditInsertField(kind, v),
+            },
+            locked,
+        )
     };
-    if !matches!(
-        screen.draft.editors.get(&stage.stage_id),
-        Some(EditorValues::Color(_))
-    ) {
-        return column![].into();
-    }
-    let mut content = target_view(
+    let region = operator_editor::region(
         shell,
-        &stage.stage_id,
-        "提取目标颜色",
-        Message::ExtractColorTarget,
-        extraction_enabled(shell, screen, selected_index),
+        "检测区域",
+        [
+            field("X", &form.roi_x, RoiX),
+            field("Y", &form.roi_y, RoiY),
+            field("宽", &form.roi_width, RoiWidth),
+            field("高", &form.roi_height, RoiHeight),
+        ],
     );
-    if shell
-        .edit_form
-        .as_ref()
-        .and_then(|form| form.stages.get(selected_index))
-        .and_then(|stage| stage.parameters.as_ref())
-        .is_some_and(valid_target_ignores_hue)
-    {
-        content = content.push(style::muted(ACHROMATIC_NOTE));
-    }
-    content.into()
-}
-
-pub(super) fn new_stage_view<'a>(
-    shell: &'a Shell,
-    screen: &'a EditScreenSnapshot,
-) -> Element<'a, Message> {
-    let Some(operator_id) = shell.selected_new_operator.as_ref() else {
-        return column![].into();
+    let note = match index {
+        None if form.roi().is_err() => "请先填写或框选当前表单检测区域",
+        None => "使用当前表单检测区域",
+        Some(i) => {
+            let changed = edit::stages(&screen.draft, shell.edit_channel.as_ref())
+                .get(i)
+                .and_then(|s| screen.draft.editors.get(&s.stage_id))
+                .is_some_and(
+                    |v| matches!(v,EditorValues::Color(c) if form.roi().ok()!=Some(c.roi)),
+                );
+            if changed {
+                "使用已提交区域；如需使用修改后的区域，请先更新参数。"
+            } else {
+                "使用已提交的检测区域"
+            }
+        }
     };
-    let stage_id = operator_editor::generate_stage_id_for(&screen.draft, operator_id.as_str());
-    target_view(
+    let target = column![
+        row![
+            field("H (°)", &form.target_h_deg, TargetHDeg),
+            field("S", &form.target_s, TargetS),
+            field("V", &form.target_v, TargetV)
+        ]
+        .spacing(6),
+        valid_target_ignores_hue(form).then(|| style::caption(ACHROMATIC_NOTE)),
+        style::caption(note),
+        style::action("提取目标颜色", extract(shell, screen, index)),
+        shell
+            .edit_preview()
+            .is_none()
+            .then(|| style::muted("请配对设备并等待本通道画面"))
+    ]
+    .spacing(4);
+    let details = row![
+        field("H (°)", &form.tolerance_h_deg, ToleranceHDeg),
+        field("S", &form.tolerance_s, ToleranceS),
+        field("V", &form.tolerance_v, ToleranceV)
+    ]
+    .spacing(6);
+    let tolerance = operator_editor::ToleranceControls {
+        mode: form.tolerance_edit_mode,
+        state: form.tolerance_percent_state,
+        input: &form.tolerance_percent_input,
+    }
+    .view(
         shell,
-        &stage_id,
-        "提取颜色",
-        Message::ExtractNewColorTarget,
-        new_extraction_enabled(shell),
-    )
+        move |m| {
+            index.map_or(Message::SetInsertToleranceMode(m), |i| {
+                Message::SetStageToleranceMode(i, m)
+            })
+        },
+        move |p| {
+            index.map_or(Message::SetInsertTolerancePercent(p), |i| {
+                Message::SetStageTolerancePercent(i, p)
+            })
+        },
+        move |v| match index {
+            Some(i) => Message::EditStageTolerancePercent(i, v),
+            None => Message::EditInsertTolerancePercent(v),
+        },
+        details,
+    );
+    column![
+        region,
+        stage_panel::Section::Target.view(shell, "目标颜色", "HSV", target),
+        tolerance
+    ]
+    .spacing(10)
     .into()
 }
 
-fn target_view<'a>(
-    shell: &'a Shell,
-    expected_stage_id: &StageId,
-    extract_label: &'static str,
-    extract_message: Message,
-    extract_enabled: bool,
-) -> iced::widget::Column<'a, Message> {
-    let mut content = column![].spacing(6).width(Length::Fill);
+pub(super) fn actions(shell: &Shell, new: bool) -> Option<Element<'_, Message>> {
     match &shell.color_extraction {
-        ColorExtractionState::Idle => {
-            content = content.push(style::action(
-                extract_label,
-                extract_enabled.then_some(extract_message),
-            ));
+        ColorExtractionState::Idle => None,
+        ColorExtractionState::Extracting { .. } => {
+            Some(style::action("取消提取", Some(Message::CancelColorTarget)).into())
         }
-        ColorExtractionState::Extracting { .. }
-            if shell.color_extraction.target_stage_id() == Some(expected_stage_id) =>
-        {
-            content = content.push(style::action("取消提取", Some(Message::CancelColorTarget)));
-        }
-        ColorExtractionState::Candidate(candidate) if candidate.stage_id() == expected_stage_id => {
-            let source_preview = frames::preview_frame_image(candidate.source_frame());
-            content = content
-                .push(style::body("候选目标颜色（尚未应用）"))
-                .push(style::muted(format!(
-                    "来源通道 {} · FrameId：{:?}",
-                    candidate.channel_id().as_str(),
-                    candidate.token().frame_id()
-                )))
-                .push(style::muted(format!(
-                    "RGB 均值：({:.3}, {:.3}, {:.3})",
-                    candidate.mean_r, candidate.mean_g, candidate.mean_b
-                )))
-                .push(style::muted(format!(
-                    "HSV：({:.3}°, {:.3}, {:.3})",
-                    candidate.target_h_deg, candidate.target_s, candidate.target_v
-                )))
-                .push(style::muted(format!("像素数：{}", candidate.pixel_count)))
-                .push(
-                    container(roi::preview(
-                        Some(source_preview),
-                        Some((
-                            candidate.stage_id().clone(),
-                            candidate.source_roi.into(),
-                            true,
-                        )),
-                        None,
-                        false,
-                        false,
-                    ))
-                    .height(180),
-                )
-                .push(operator_editor::candidate_actions(
+        ColorExtractionState::Applying(_) => Some(style::muted("正在应用候选…").into()),
+        ColorExtractionState::Candidate(c) => Some(
+            column![
+                style::caption(format!(
+                    "待确认 · {} · 固定帧 #{} · HSV {:.2}° / {:.3} / {:.3}",
+                    c.channel_id().as_str(),
+                    c.token().frame_id().get(),
+                    c.target_h_deg,
+                    c.target_s,
+                    c.target_v
+                )),
+                operator_editor::candidate_actions(
+                    if new {
+                        "填入目标颜色"
+                    } else {
+                        "更新目标颜色"
+                    },
                     Message::ConfirmColorTarget,
                     Message::CancelColorTarget,
-                    candidate_application_enabled(shell),
-                ));
-        }
-        ColorExtractionState::Applying(candidate) if candidate.stage_id() == expected_stage_id => {
-            content = content.push(style::action("正在应用候选…", None));
-        }
-        _ => {}
+                    candidate_application_enabled(shell)
+                )
+            ]
+            .spacing(4)
+            .into(),
+        ),
     }
-    content
 }
-
 fn candidate_application_enabled(shell: &Shell) -> bool {
     !shell.command_in_flight && shell.modify_observation.is_none()
 }
@@ -173,7 +199,7 @@ pub(super) fn extraction_enabled(
         shell.edit_preview().is_some(),
         shell.command_in_flight,
         shell.modify_observation.is_some(),
-        matches!(shell.roi_selection, RoiSelection::Idle),
+        !matches!(shell.roi_selection, RoiSelection::Dragging { .. }),
         matches!(shell.color_extraction, ColorExtractionState::Idle),
     )
 }

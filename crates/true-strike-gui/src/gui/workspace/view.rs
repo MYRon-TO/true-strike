@@ -116,7 +116,8 @@ pub(in crate::gui) fn view<'a>(
         .layout
         .dispatcher(|p| {
             (p == Panel::Feedback && shell.edit_error.is_some())
-                || (p == Panel::Stages && state.candidate_expired)
+                || (p == Panel::Stages
+                    && (state.candidate_expired || state.extraction_note.is_some()))
                 || units.iter().any(|u| match p {
                     Panel::Channels => matches!(u, Channel(_) | NewChannel),
                     Panel::Stages => u.stage(),

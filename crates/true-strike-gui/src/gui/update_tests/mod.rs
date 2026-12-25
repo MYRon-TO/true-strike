@@ -385,3 +385,5 @@ mod home_camera;
 mod shape_confirm;
 #[cfg(test)]
 mod shape_edit;
+#[cfg(test)]
+mod stages;

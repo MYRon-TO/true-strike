@@ -1,5 +1,5 @@
 use super::*;
-use iced::widget::{button, column, row, scrollable};
+use iced::widget::{column, row, scrollable};
 
 /// Space between the selected node subtree and its outline.
 const SELECTION_OUTLINE_PADDING: f32 = 4.0;
@@ -28,7 +28,7 @@ pub(super) fn body<'a>(
         layout::Panel::Channels => channels::view(shell, screen, locked),
         layout::Panel::Observation => preview_panel(shell, screen, locked),
         layout::Panel::Stages => {
-            stage_panel(shell, form, selected_index, catalog, locked, screen).into()
+            stage_panel::view(shell, form, selected_index, catalog, locked, screen)
         }
         layout::Panel::Decision => style::controls::fixed_panel(
             style::section_title("整件判定"),
@@ -47,195 +47,38 @@ pub(super) fn body<'a>(
     }
 }
 
-/// Stage list, stage ordering actions, and the entry point for a new stage.
-fn stage_panel<'a>(
-    shell: &'a Shell,
-    form: &'a EditFormState,
-    selected_index: Option<usize>,
-    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
-    locked: bool,
-    screen: &'a EditScreenSnapshot,
-) -> iced::widget::Container<'a, Message> {
-    let mut stage_list = column![].spacing(6).width(Length::Fill);
-    if shell.workspace.candidate_expired {
-        stage_list = stage_list.push(style::warning("候选已失效，请重新提取。"));
-    }
-    if form.stages.is_empty() {
-        stage_list = stage_list.push(style::muted("当前通道没有阶段"));
-    }
-    for (index, stage) in form.stages.iter().enumerate() {
-        let selected = selected_index == Some(index);
-        let name = format!(
-            "{}{}. {}",
-            if selected { "▶ " } else { "" },
-            index + 1,
-            stage.display_name
-        );
-        let meta = format!(
-            "stage_id：{} · {}",
-            stage.stage_id.as_str(),
-            if stage.enabled {
-                "已启用"
-            } else {
-                "已禁用"
-            }
-        );
-        stage_list = stage_list.push(style::inset(
-            column![
-                button(
-                    column![text(name), style::caption(meta)]
-                        .spacing(2)
-                        .width(Length::Fill)
-                )
-                .width(Length::Fill)
-                .padding([6, 8])
-                .style(style::row_style(selected))
-                .on_press(Message::SelectStage(stage.stage_id.clone())),
-                row![
-                    style::compact_action(
-                        "上移",
-                        (!locked && index > 0).then_some(Message::MoveStageUp(index))
-                    ),
-                    style::compact_action(
-                        "下移",
-                        (!locked && index + 1 < form.stages.len())
-                            .then_some(Message::MoveStageDown(index))
-                    ),
-                    style::compact_action(
-                        if stage.enabled { "禁用" } else { "启用" },
-                        (!locked).then_some(Message::ToggleStage(index))
-                    ),
-                    style::danger_action("移除", (!locked).then_some(Message::RemoveStage(index))),
-                ]
-                .spacing(4)
-                .wrap(),
-            ]
-            .spacing(6)
-            .width(Length::Fill),
-        ));
-    }
-
-    style::panel(
-        "阶段管理",
-        scrollable(
-            column![
-                style::section_title(shell.edit_channel.as_ref().map_or_else(
-                    || "请选择或添加通道".into(),
-                    |id| format!("当前通道：{}", id.as_str())
-                )),
-                stage_list,
-                parameters_panel(shell, form, selected_index, locked, screen),
-                style::inset(
-                    column![
-                        style::section_title("新增检测阶段"),
-                        new_stage_controls(shell, catalog, locked, screen),
-                    ]
-                    .spacing(8)
-                    .width(Length::Fill),
-                ),
-            ]
-            .spacing(12)
-            .width(Length::Fill),
-        )
-        .width(Length::Fill)
-        .height(Length::Fill),
-    )
-}
-
-fn new_stage_controls<'a>(
-    shell: &'a Shell,
-    catalog: Option<&'a crate::scheme::OperatorEditorCatalog>,
-    locked: bool,
-    screen: &'a EditScreenSnapshot,
-) -> Element<'a, Message> {
-    if shell.edit_channel.is_none() {
-        return style::muted("先选择通道").into();
-    }
-    match shell.new_stage_editor {
-        None => {
-            let Some(catalog) = catalog else {
-                return column![].into();
-            };
-            let choices = operator_editor::choices(catalog);
-            let selected = shell.selected_new_operator.as_ref().and_then(|selected| {
-                choices
-                    .iter()
-                    .find(|choice| &choice.operator_id == selected)
-                    .cloned()
-            });
-            let supported = shell
-                .selected_new_operator
-                .as_ref()
-                .is_some_and(|id| operator_editor::supports_new_stage(catalog, id));
-            let mut controls = column![
-                row![
-                    iced::widget::pick_list(choices, selected, |choice| {
-                        Message::SelectNewOperator(choice.operator_id)
-                    })
-                    .placeholder("请选择算子")
-                    .width(Length::Fill),
-                    style::primary_action(
-                        "添加",
-                        (!locked && supported).then_some(Message::AddSelectedOperator)
-                    ),
-                ]
-                .spacing(6)
-                .width(Length::Fill)
-                .align_y(iced::Alignment::Center)
-                .wrap(),
-            ]
-            .spacing(6)
-            .width(Length::Fill);
-            if shell.workspace.new_stage {
-                controls = controls.push(style::action("放弃新增", Some(Message::CancelNewStage)));
-            }
-            if shell.selected_new_operator.is_some() && !supported {
-                controls = controls.push(style::muted("当前版本不支持该算子的新增表单"));
-            }
-            controls.into()
-        }
-        Some(operator_editor::OperatorEditorKind::ColorMeanMatch) => column![
-            style::muted("算子：ROI 颜色均值匹配"),
-            disableable_input(
-                "阶段显示名称",
-                &shell.insert_display_name,
-                Message::EditInsertDisplayName,
-                locked,
-            ),
-            color_form_view(
-                &shell.insert_form,
-                Message::EditInsertField,
-                Message::SetInsertToleranceMode,
-                Message::SetInsertTolerancePercent,
-                Message::EditInsertTolerancePercent,
-                locked,
-            ),
-            color_extraction_view::new_stage_view(shell, screen),
-            row![
-                style::primary_action("新增颜色阶段", (!locked).then_some(Message::InsertStage)),
-                style::action(
-                    "放弃新增",
-                    (!shell.command_in_flight).then_some(Message::CancelNewStage)
-                ),
-            ]
-            .spacing(6)
-            .wrap(),
-        ]
-        .spacing(8)
-        .width(Length::Fill)
-        .into(),
-        Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch) => {
-            shape_authoring_view::new_stage_view(shell, screen)
-        }
-    }
-}
-
 fn preview_panel<'a>(
     shell: &'a Shell,
     screen: &'a EditScreenSnapshot,
     locked: bool,
 ) -> Element<'a, Message> {
     let live = shell.workspace.live.as_ref();
+    if shell.workspace.view_candidate {
+        if let Some(candidate) = shell.shape_authoring.candidate() {
+            return candidate_view(
+                candidate.channel_id(),
+                candidate.token().frame_id().get(),
+                roi::shape_candidate_preview(candidate),
+            );
+        }
+        if let Some(candidate) = shell.color_extraction.candidate() {
+            return candidate_view(
+                candidate.channel_id(),
+                candidate.token().frame_id().get(),
+                roi::preview(
+                    Some(frames::preview_frame_image(candidate.source_frame())),
+                    Some((
+                        candidate.stage_id().clone(),
+                        candidate.source_roi.into(),
+                        true,
+                    )),
+                    None,
+                    false,
+                    false,
+                ),
+            );
+        }
+    }
     let editing = live.is_some()
         && live == shell.edit_channel.as_ref()
         && (!shell.workspace.new_stage || shell.new_stage_editor.is_some());
@@ -283,103 +126,24 @@ fn preview_panel<'a>(
     .into()
 }
 
-/// Parameters of the selected stage, including its operator-specific editor.
-fn parameters_panel<'a>(
-    shell: &'a Shell,
-    form: &'a EditFormState,
-    selected_index: Option<usize>,
-    locked: bool,
-    screen: &'a EditScreenSnapshot,
-) -> iced::widget::Container<'a, Message> {
-    if shell.new_stage_editor.is_some() || shell.workspace.new_stage {
-        return style::panel(
-            "当前阶段参数",
-            style::muted("正在新增阶段，请填写下方参数或取消新增"),
-        );
-    }
-    let Some(index) = selected_index else {
-        return style::panel("当前阶段参数", style::muted("未选择阶段"));
-    };
-    let stage = &form.stages[index];
-    let is_shape = shape_authoring_view::placement_for_selected(shell, screen).is_some();
-    let name_error = shell
-        .edit_error
-        .as_ref()
-        .and_then(|error| match &error.target {
-            ErrorTarget::Stage {
-                channel_index,
-                index: error_index,
-                area: StageErrorArea::DisplayName,
-            } if screen
-                .draft
-                .channels
-                .get(*channel_index as usize)
-                .is_some_and(|c| Some(&c.channel_id) == shell.edit_channel.as_ref())
-                && *error_index == index as u64 =>
-            {
-                Some(error.message.as_str())
-            }
-            _ => None,
-        });
-    let mut content = column![
-        row![
-            style::muted(format!("stage_id：{}", stage.stage_id.as_str())),
-            style::muted(format!(
-                "状态：{}",
-                if stage.enabled {
-                    "已启用"
-                } else {
-                    "已禁用"
-                }
-            )),
-        ]
-        .spacing(14)
-        .wrap(),
-        style::body(format!("名称：{}", stage.display_name)),
-        row![
-            disableable_input(
-                "阶段显示名称",
-                &stage.display_name,
-                Message::EditStageDisplayName,
-                locked,
-            ),
-            style::action(
-                "提交阶段名称",
-                (!locked).then_some(Message::SubmitStageDisplayName)
-            ),
-        ]
-        .spacing(6)
-        .width(Length::Fill)
-        .align_y(iced::Alignment::Center)
-        .wrap(),
+fn candidate_view<'a>(
+    channel: &ChannelId,
+    frame: impl std::fmt::Display,
+    image: impl Into<Element<'a, Message>>,
+) -> Element<'a, Message> {
+    column![
+        style::section_title(format!(
+            "候选 · {} · 固定帧 #{frame} · 只读",
+            channel.as_str()
+        )),
+        style::action(
+            "返回实时",
+            Some(Message::Workspace(workspace::Action::ViewCandidate(false)))
+        ),
+        image.into()
     ]
-    .spacing(8)
-    .width(Length::Fill);
-    if let Some(error) = name_error {
-        content = content.push(style::error(error));
-    }
-    if let Some(shape_authoring) = shape_authoring_view::existing_stage_view(shell, screen) {
-        content = content.push(shape_authoring);
-    }
-    if let Some(parameters) = &stage.parameters {
-        content = content
-            .push(color_form_view(
-                parameters,
-                move |field, value| Message::EditStageField(index, field, value),
-                move |mode| Message::SetStageToleranceMode(index, mode),
-                move |value| Message::SetStageTolerancePercent(index, value),
-                move |text| Message::EditStageTolerancePercent(index, text),
-                locked,
-            ))
-            .push(row![style::primary_action(
-                "更新参数",
-                (!locked).then_some(Message::SubmitStageParameters(index))
-            )])
-            .push(color_extraction_view::view(shell, screen, index));
-    } else if !is_shape {
-        content = content.push(style::muted("当前阶段类型不支持参数编辑"));
-    }
-    style::panel("当前阶段参数", content)
+    .spacing(6)
+    .into()
 }
 
 fn disableable_input<'a, F>(
@@ -392,132 +156,6 @@ where
     F: Fn(String) -> Message + 'a,
 {
     operator_editor::labeled_input(label, value, on_input, disabled)
-}
-
-fn color_form_view<'a, F, M, P, I>(
-    form: &'a ColorMeanMatchForm,
-    message: F,
-    mode_message: M,
-    percent_message: P,
-    input_message: I,
-    disabled: bool,
-) -> iced::widget::Column<'a, Message>
-where
-    F: Fn(ColorField, String) -> Message + Copy + 'a,
-    M: Fn(crate::gui::tolerance::ToleranceEditMode) -> Message + Copy + 'a,
-    P: Fn(u8) -> Message + Copy + 'a,
-    I: Fn(String) -> Message + Copy + 'a,
-{
-    use crate::gui::tolerance::{ToleranceEditMode, TolerancePercentState};
-    let field = |label: &'a str, value: &'a str, kind| {
-        operator_editor::labeled_input(label, value, move |value| message(kind, value), disabled)
-    };
-    let slider_percent = match form.tolerance_percent_state {
-        TolerancePercentState::Mapped(percent) => percent,
-        TolerancePercentState::Custom => crate::gui::tolerance::DEFAULT_TOLERANCE_PERCENT,
-    };
-    column![
-        style::muted("ROI 与目标颜色"),
-        row![
-            field("ROI 横坐标 roi.x", &form.roi_x, ColorField::RoiX),
-            field("ROI 纵坐标 roi.y", &form.roi_y, ColorField::RoiY)
-        ]
-        .spacing(8)
-        .width(Length::Fill)
-        .wrap(),
-        row![
-            field("ROI 宽度 roi.width", &form.roi_width, ColorField::RoiWidth),
-            field(
-                "ROI 高度 roi.height",
-                &form.roi_height,
-                ColorField::RoiHeight
-            )
-        ]
-        .spacing(8)
-        .width(Length::Fill)
-        .wrap(),
-        row![
-            field(
-                "目标色相 target.h_deg",
-                &form.target_h_deg,
-                ColorField::TargetHDeg
-            ),
-            field("目标饱和度 target.s", &form.target_s, ColorField::TargetS)
-        ]
-        .spacing(8)
-        .width(Length::Fill)
-        .wrap(),
-        row![field(
-            "目标明度 target.v",
-            &form.target_v,
-            ColorField::TargetV
-        )]
-        .spacing(8)
-        .width(Length::Fill)
-        .wrap(),
-        style::muted("HSV 容差"),
-        row![
-            style::compact_action(
-                "简化",
-                (!disabled).then_some(mode_message(ToleranceEditMode::Simplified))
-            ),
-            style::compact_action(
-                "详细",
-                (!disabled).then_some(mode_message(ToleranceEditMode::Detailed))
-            ),
-            style::muted(match form.tolerance_percent_state {
-                TolerancePercentState::Mapped(percent) => format!("当前容错度：{percent}%"),
-                TolerancePercentState::Custom => "当前容错度：自定义".into(),
-            }),
-        ]
-        .spacing(6)
-        .width(Length::Fill)
-        .align_y(iced::Alignment::Center)
-        .wrap(),
-        match form.tolerance_edit_mode {
-            ToleranceEditMode::Simplified => {
-                let slider: Element<'a, Message> =
-                    iced::widget::slider(0..=100, slider_percent, percent_message).into();
-                column![
-                    slider,
-                    iced::widget::text_input("整数 0..100", &form.tolerance_percent_input.text)
-                        .on_input_maybe((!disabled).then_some(input_message)),
-                    style::error(form.tolerance_percent_input.error.unwrap_or("")),
-                ]
-                .spacing(4)
-                .width(Length::Fill)
-            }
-            ToleranceEditMode::Detailed => column![
-                row![
-                    field(
-                        "容差色相 tolerance.h_deg",
-                        &form.tolerance_h_deg,
-                        ColorField::ToleranceHDeg
-                    ),
-                    field(
-                        "容差饱和度 tolerance.s",
-                        &form.tolerance_s,
-                        ColorField::ToleranceS
-                    )
-                ]
-                .spacing(8)
-                .width(Length::Fill)
-                .wrap(),
-                row![field(
-                    "容差明度 tolerance.v",
-                    &form.tolerance_v,
-                    ColorField::ToleranceV
-                )]
-                .spacing(8)
-                .width(Length::Fill)
-                .wrap(),
-            ]
-            .spacing(4)
-            .width(Length::Fill),
-        },
-    ]
-    .spacing(6)
-    .width(Length::Fill)
 }
 
 fn decision_rule_view<'a>(

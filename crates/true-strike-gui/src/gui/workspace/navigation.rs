@@ -3,6 +3,8 @@ use channels::Action as ChannelAction;
 
 #[derive(Clone)]
 pub(in crate::gui) enum Action {
+    ToggleSection(stage_panel::Section),
+    ViewCandidate(bool),
     Touch(bool),
     Details(bool),
     Review(bool),
@@ -306,6 +308,7 @@ fn execute(shell: &mut Shell, target: Target) -> Task<Message> {
             if shell.new_stage_editor.is_some() {
                 channels::reset_target(shell);
             }
+            shell.workspace.new_stage = true;
             shell.selected_new_operator = Some(id);
             return update::update(shell, Message::AddSelectedOperator);
         }
@@ -340,6 +343,26 @@ fn execute(shell: &mut Shell, target: Target) -> Task<Message> {
 pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message> {
     use Action::*;
     match action {
+        ToggleSection(section) => {
+            let sections = &mut shell.workspace.stage_sections;
+            if sections.contains(&section) {
+                sections.retain(|s| *s != section);
+            } else {
+                sections.push(section);
+            }
+        }
+        ViewCandidate(view) => {
+            shell.workspace.view_candidate = view
+                && (shell.color_extraction.candidate().is_some()
+                    || shell.shape_authoring.candidate().is_some());
+            if shell.workspace.view_candidate {
+                shell.roi_selection.cancel();
+                shell
+                    .workspace
+                    .layout
+                    .update(layout::Message::OpenBase(layout::Panel::Observation));
+            }
+        }
         Touch(touch) => {
             shell.workspace.touch = touch;
             shell.workspace.layout.set_touch_mode(touch);
@@ -347,6 +370,7 @@ pub(in crate::gui) fn handle(shell: &mut Shell, action: Action) -> Task<Message>
         Details(open) => shell.workspace.details = open,
         Review(open) => shell.workspace.review = open,
         Live(id) => {
+            shell.workspace.view_candidate = false;
             shell.workspace.live = Some(id);
             shell.roi_selection.cancel();
         }

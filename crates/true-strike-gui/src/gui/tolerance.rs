@@ -48,6 +48,18 @@ pub enum TolerancePercentState {
     Custom,
 }
 
+impl TolerancePercentState {
+    pub(super) fn summary(self, input: &TolerancePercentInput) -> String {
+        if input.error.is_some() {
+            return "输入无效".into();
+        }
+        match self {
+            Self::Mapped(percent) => format!("{percent}%"),
+            Self::Custom => "自定义".into(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ColorTolerance {
     pub h_deg: f64,

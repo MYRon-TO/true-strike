@@ -26,6 +26,16 @@ pub async fn confirm_shape_candidate_message_dispatches_exactly_one_mutation_tas
         .unwrap();
     assert!(shell.shape_authoring.receive(generation, candidate));
     shell.shape_form = shape_form();
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
+    shell.selected_new_operator = Some(
+        shell
+            .shape_authoring
+            .candidate()
+            .unwrap()
+            .token()
+            .operator_id()
+            .clone(),
+    );
     let task = update(&mut shell, Message::ConfirmShapeCandidate);
     assert_eq!(task.units(), 1);
     assert!(matches!(
@@ -71,7 +81,7 @@ pub async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clea
         update(&mut shell, Message::ConfirmShapeCandidate).units(),
         1
     );
-    let pending = shell.pending_insert_stage_id.clone().unwrap();
+    assert!(shell.pending_insert_stage_id.is_some());
     let failure = ModifyDraftResponse::DraftVersionConflict {
         expected: version,
         actual: version + 1,
@@ -80,21 +90,15 @@ pub async fn new_shape_insert_failure_allows_explicit_retry_and_view_cancel_clea
         update(&mut shell, Message::Modified(failure.clone())).units(),
         0
     );
-    assert!(matches!(
-        shell.shape_authoring,
-        ShapeAuthoringState::CandidatePreview { .. }
-    ));
-    assert_eq!(shell.pending_insert_stage_id.as_ref(), Some(&pending));
+    assert!(shell.shape_authoring.candidate().is_none());
+    assert!(shell.pending_insert_stage_id.is_none());
+    assert_eq!(shell.shape_form, shape_form());
     assert_eq!(
         update(&mut shell, Message::ConfirmShapeCandidate).units(),
-        1
+        0
     );
-    assert!(matches!(
-        shell.shape_authoring,
-        ShapeAuthoringState::ApplyingInsert { .. }
-    ));
-    assert_eq!(update(&mut shell, Message::Modified(failure)).units(), 0);
-    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 1);
+    assert!(shell.shape_authoring.new_stage_context().is_some());
+    assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 0);
     assert!(!shell.shape_authoring.is_active());
     assert!(shell.new_stage_editor.is_none());
     assert!(shell.selected_new_operator.is_none());

@@ -107,6 +107,12 @@ impl ColorMeanMatchForm {
     }
 
     pub fn edit_values(&self) -> Result<ColorEditorValues, FormError> {
+        if let Some(message) = self.tolerance_percent_input.error {
+            return Err(FormError {
+                field: ColorField::ToleranceHDeg,
+                message,
+            });
+        }
         Ok(ColorEditorValues {
             roi: self.roi()?,
             target_h_deg: parse_finite(&self.target_h_deg, ColorField::TargetHDeg)?.get(),

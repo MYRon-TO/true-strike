@@ -122,25 +122,14 @@ pub(in crate::gui) fn sync(shell: &mut Shell, success: bool) {
                             &request,
                             Some(EditRequest::ConfirmShape { stage_id, .. }) if stage_id == id
                         );
-                        if confirmed
-                            && let Some(updated) = shape(&draft, id)
-                            && let Some(original) = shape(&old, id)
-                        {
-                            if form.search_roi_x == original.search_roi_x {
-                                form.search_roi_x = updated.search_roi_x;
-                            }
-                            if form.search_roi_y == original.search_roi_y {
-                                form.search_roi_y = updated.search_roi_y;
-                            }
-                            if form.search_roi_width == original.search_roi_width {
-                                form.search_roi_width = updated.search_roi_width;
-                            }
-                            if form.search_roi_height == original.search_roi_height {
-                                form.search_roi_height = updated.search_roi_height;
-                            }
-                            if form.preprocessing == original.preprocessing {
-                                form.preprocessing = updated.preprocessing;
-                            }
+                        if confirmed && let Some(updated) = shape(&draft, id) {
+                            // The request owns exactly the extraction source. Keep
+                            // all six local matching inputs, even incomplete text.
+                            form.search_roi_x = updated.search_roi_x;
+                            form.search_roi_y = updated.search_roi_y;
+                            form.search_roi_width = updated.search_roi_width;
+                            form.search_roi_height = updated.search_roi_height;
+                            form.preprocessing = updated.preprocessing;
                         }
                         local_shape = Some(form);
                         !confirmed && shape(&old, id) != shape(&draft, id)

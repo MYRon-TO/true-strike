@@ -167,14 +167,6 @@ impl ColorExtractionState {
             _ => None,
         }
     }
-
-    pub(super) fn target_stage_id(&self) -> Option<&StageId> {
-        match self {
-            Self::Extracting { stage_id, .. } => Some(stage_id),
-            Self::Candidate(candidate) | Self::Applying(candidate) => Some(candidate.stage_id()),
-            Self::Idle => None,
-        }
-    }
 }
 
 fn stage_is_valid(

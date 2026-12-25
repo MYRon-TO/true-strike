@@ -24,7 +24,11 @@ pub(super) struct State {
     pub conflicts: Vec<Unit>,
     pending: Option<navigation::Pending>,
     pub generation: u64,
+    pub authoring_serial: u64,
     pub candidate_expired: bool,
+    pub stage_sections: Vec<stage_panel::Section>,
+    pub view_candidate: bool,
+    pub extraction_note: Option<String>,
 }
 
 impl State {

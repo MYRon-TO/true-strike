@@ -50,13 +50,8 @@ fn existing_confirmation_keeps_authoritative_values_and_identity() {
     let draft = draft_with_shape();
     let stage = &draft.channels[0].stages[0];
     let candidate = shape_candidate(Some(stage.stage_id.clone()));
-    let request = update::shape_confirmation_request(
-        &draft,
-        &candidate,
-        &ShapeTemplateMatchForm::default(),
-        "ignored",
-    )
-    .unwrap();
+    let request =
+        update::shape_confirmation_request(&draft, &candidate, &shape_form(), "ignored").unwrap();
     let EditRequest::ConfirmShape {
         token,
         stage_id,

@@ -6,6 +6,7 @@ use super::texts::{
     test_response_text, validate_response_text,
 };
 
+pub(super) mod candidate;
 mod update_editing;
 mod update_extraction;
 mod update_flows;
@@ -17,8 +18,24 @@ use update_flows::update_flows;
 use update_session::update_session;
 
 pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
+    let check = matches!(
+        message,
+        Message::EditInsertField(..) | Message::EditShapeField(..) | Message::RoiReleased(_)
+    ) && !operator_editor::editor_locked(shell);
+    let task = dispatch(shell, message);
+    if check {
+        Task::batch([task, candidate::check_source(shell)])
+    } else {
+        task
+    }
+}
+
+fn dispatch(shell: &mut Shell, message: Message) -> Task<Message> {
     if !shutdown::allows_message(shell.shutdown, &message) {
         return Task::none();
+    }
+    if let Message::AuthoringReply(request, reply) = message {
+        return request.deliver(shell, *reply);
     }
     if let Message::EditReply(session, reply) = message {
         return if shell.edit_session_id == Some(session) {
@@ -86,6 +103,7 @@ pub(super) fn update(shell: &mut Shell, message: Message) -> Task<Message> {
 
     match message {
         Message::EditReply(..)
+        | Message::AuthoringReply(..)
         | Message::Workspace(_)
         | Message::Layout(_)
         | Message::RoiPressed(_)
@@ -219,6 +237,19 @@ pub(super) fn finish_modify(shell: &mut Shell, succeeded: bool, notice: Option<S
     shell.command_in_flight = false;
     shell.modify_observation = None;
     shell.notice = notice;
+    if matches!(
+        shell.workspace.submitting,
+        Some(EditRequest::ConfirmColor { .. } | EditRequest::ConfirmShape { .. })
+    ) {
+        shell.workspace.view_candidate = false;
+        if !succeeded {
+            shell.workspace.extraction_note = Some(format!(
+                "{}；请重新提取。",
+                shell.notice.as_deref().unwrap_or("候选应用失败")
+            ));
+            candidate::resume_shape(shell);
+        }
+    }
     if !succeeded {
         channels::modify_failed(shell);
         workspace::sync(shell, false);
@@ -243,6 +274,9 @@ pub(super) fn complete_pending_insert(shell: &mut Shell) {
     if exists {
         shell.stage_selection.select(stage_id);
         shell.workspace.new_stage = false;
+        shell.workspace.extraction_note = None;
+        shell.workspace.candidate_expired = false;
+        shell.workspace.view_candidate = false;
         shell.pending_insert_stage_id = None;
         shell.selected_new_operator = None;
         shell.new_stage_editor = None;
@@ -272,11 +306,7 @@ pub(super) fn shape_confirmation_request(
     } else {
         form.edit_values().map_err(|_| ())?
     };
-    if candidate.token().stage_id().is_none()
-        && (values.search_roi != candidate.search_roi
-            || values.low_threshold != candidate.preprocessing.low_threshold
-            || values.high_threshold != candidate.preprocessing.high_threshold)
-    {
+    if form.extraction_values().ok() != Some((candidate.search_roi, candidate.preprocessing)) {
         return Err(());
     }
     let stage_id = candidate.token().stage_id().cloned().unwrap_or_else(|| {

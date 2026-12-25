@@ -9,6 +9,9 @@ async fn shape_response_wiring_retains_fixed_source_frame_and_busy_state_blocks_
     );
     let candidate = shape_candidate(None).with_test_context(shell.edit_session_id.unwrap(), 4);
     let fixed = Arc::clone(&candidate.source_frame);
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
+    shell.selected_new_operator = Some(candidate.token().operator_id().clone());
+    shell.shape_form = shape_form();
     assert!(
         shell
             .shape_authoring

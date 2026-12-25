@@ -39,7 +39,6 @@ pub(super) enum ShapeAuthoringState {
     ApplyingInsert {
         generation: u64,
         candidate: ShapeTemplateCandidate,
-        source: ShapeExtractionSource,
         inserted_stage_id: StageId,
         observation: ModifyObservation,
     },
@@ -233,8 +232,8 @@ impl ShapeAuthoringState {
     pub(super) fn begin_apply_insert(&mut self, stage_id: StageId) -> bool {
         let Self::CandidatePreview {
             generation,
-            source,
             candidate,
+            ..
         } = self
         else {
             return false;
@@ -243,11 +242,9 @@ impl ShapeAuthoringState {
             return false;
         }
         let generation = *generation;
-        let source = source.clone();
         let candidate = candidate.clone();
         *self = Self::ApplyingInsert {
             generation,
-            source,
             candidate,
             inserted_stage_id: stage_id,
             observation: ModifyObservation::start(),
@@ -287,21 +284,7 @@ impl ShapeAuthoringState {
         };
         let outcome = observation.observe_response(response);
         if matches!(outcome, ModifyOutcome::Failed(_)) {
-            match self {
-                Self::ApplyingInsert {
-                    generation,
-                    source,
-                    candidate,
-                    ..
-                } => {
-                    *self = Self::CandidatePreview {
-                        generation: *generation,
-                        source: source.clone(),
-                        candidate: candidate.clone(),
-                    };
-                }
-                _ => self.invalidate(),
-            }
+            self.invalidate();
         }
         outcome
     }
@@ -327,19 +310,13 @@ impl ShapeAuthoringState {
         &mut self,
         screen: Option<&EditScreenSnapshot>,
         selected: Option<&StageId>,
-        preview_size: Option<(u32, u32)>,
     ) {
-        if !self.valid_for(screen, selected, preview_size) {
+        if !self.valid_for(screen, selected) {
             self.invalidate();
         }
     }
 
-    fn valid_for(
-        &self,
-        screen: Option<&EditScreenSnapshot>,
-        selected: Option<&StageId>,
-        preview_size: Option<(u32, u32)>,
-    ) -> bool {
+    fn valid_for(&self, screen: Option<&EditScreenSnapshot>, selected: Option<&StageId>) -> bool {
         let Some(screen) = screen else {
             return matches!(self, Self::Idle { .. });
         };
@@ -417,13 +394,8 @@ impl ShapeAuthoringState {
         {
             return false;
         }
-        candidate.is_none_or(|candidate| {
-            preview_size
-                == Some((
-                    candidate.source_frame().image().width().get(),
-                    candidate.source_frame().image().height().get(),
-                ))
-        })
+        // Candidate images are pinned; a live frame is not a prerequisite.
+        true
     }
 
     fn observation_mut(&mut self) -> Option<&mut ModifyObservation> {

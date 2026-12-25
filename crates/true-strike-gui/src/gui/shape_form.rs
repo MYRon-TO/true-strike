@@ -191,7 +191,9 @@ impl ShapeTemplateMatchForm {
         self.search_roi_height = roi.height.to_string();
     }
 
-    pub fn edit_values(&self) -> Result<ShapeEditorValues, ShapeFormError> {
+    pub(in crate::gui) fn extraction_values(
+        &self,
+    ) -> Result<(NormalizedRoi, crate::gui::ShapePreprocessing), ShapeFormError> {
         let x = parse_float(&self.search_roi_x, ShapeField::SearchRoiX)?;
         let y = parse_float(&self.search_roi_y, ShapeField::SearchRoiY)?;
         let width = parse_float(&self.search_roi_width, ShapeField::SearchRoiWidth)?;
@@ -219,6 +221,25 @@ impl ShapeTemplateMatchForm {
         if low > high {
             return Err(error(ShapeField::HighThreshold, "低阈值不得高于高阈值"));
         }
+        Ok((
+            NormalizedRoi {
+                x,
+                y,
+                width,
+                height,
+            },
+            crate::gui::ShapePreprocessing {
+                low_threshold: low as u16,
+                high_threshold: high as u16,
+            },
+        ))
+    }
+
+    pub fn edit_values(&self) -> Result<ShapeEditorValues, ShapeFormError> {
+        let (search_roi, thresholds) = self.extraction_values()?;
+        if let Some(message) = self.tolerance_percent_input.error {
+            return Err(error(ShapeField::MaximumMatchDistance, message));
+        }
         let tx = bounded_integer(
             &self.maximum_translation_x_px,
             ShapeField::MaximumTranslationX,
@@ -230,14 +251,9 @@ impl ShapeTemplateMatchForm {
             u64::from(MAX_TRANSLATION_PX),
         )?;
         Ok(ShapeEditorValues {
-            search_roi: NormalizedRoi {
-                x,
-                y,
-                width,
-                height,
-            },
-            low_threshold: low as u16,
-            high_threshold: high as u16,
+            search_roi,
+            low_threshold: thresholds.low_threshold,
+            high_threshold: thresholds.high_threshold,
             maximum_translation_x_px: tx as u8,
             maximum_translation_y_px: ty as u8,
             maximum_rotation_deg: bounded_float(

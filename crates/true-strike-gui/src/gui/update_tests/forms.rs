@@ -1,12 +1,17 @@
 use super::*;
 
-#[test]
-fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
-    let session = ModeSessionIdGenerator::new().next();
-    let mut shell = Shell {
-        shape_form: shape_form(),
-        ..Shell::default()
-    };
+#[cfg(test)]
+#[tokio::test]
+async fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
+    let (mut shell, _sender) = edit_channels::fixture();
+    let _ = update(
+        &mut shell,
+        Message::Channel(channels::Action::Select(main_channel())),
+    );
+    let session = shell.edit_session_id.unwrap();
+    shell.shape_form = shape_form();
+    shell.new_stage_editor = Some(operator_editor::OperatorEditorKind::ShapeTemplateMatch);
+    shell.selected_new_operator = Some(shape_candidate(None).token().operator_id().clone());
     assert!(shell.shape_authoring.begin_new_roi(session, 4, false));
     let _ = update(
         &mut shell,
@@ -47,19 +52,16 @@ fn new_and_candidate_forms_are_editable_but_extracting_is_locked() {
         Message::EditShapeField(ShapeField::MaximumRotation, "9".into()),
     );
     assert_eq!(shell.shape_form.maximum_rotation_deg, "9");
+    assert!(shell.shape_authoring.candidate().is_some());
     let _ = update(
         &mut shell,
         Message::EditShapeField(ShapeField::SearchRoiX, "0.3".into()),
     );
-    assert!(
-        update::shape_confirmation_request(
-            &draft_with_shape(),
-            shell.shape_authoring.candidate().unwrap(),
-            &shell.shape_form,
-            "New"
-        )
-        .is_err()
-    );
+    assert!(shell.shape_authoring.candidate().is_none());
+    assert!(shell.workspace.candidate_expired);
+    assert_eq!(shell.shape_form.maximum_rotation_deg, "9");
+    assert!(shell.shape_authoring.new_stage_context().is_some());
+    edit_channels::cleanup(shell).await;
 }
 
 pub async fn begin_new_shape_resets_stale_existing_values_once_to_production_defaults(
@@ -281,7 +283,7 @@ pub async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_succes
         assert_eq!(extraction.units(), 1);
         shell.pending_insert_stage_id = Some(StageId::new("pending_shape").unwrap());
 
-        assert_eq!(update(&mut shell, Message::CancelShapeAuthoring).units(), 0);
+        assert_eq!(update(&mut shell, Message::CancelNewStage).units(), 0);
         assert!(shell.command_in_flight);
         assert!(shell.new_stage_editor.is_none());
         assert!(shell.selected_new_operator.is_none());
@@ -295,13 +297,17 @@ pub async fn cancel_in_flight_new_shape_restores_authority_and_drops_late_succes
         assert_eq!(shell.shape_display_name, "Original");
         assert_eq!(shell.shape_form_provenance, provenance);
 
+        let revocations = usize::from(matches!(
+            late_response,
+            ExtractShapeTemplateResponse::Candidate(_)
+        ));
         assert_eq!(
             update(
                 &mut shell,
                 Message::ShapeExtracted(generation, late_response),
             )
             .units(),
-            0
+            revocations
         );
         assert!(!shell.command_in_flight);
         assert!(!shell.shape_authoring.is_active());
@@ -579,6 +585,7 @@ pub async fn new_color_candidate_is_applied_only_to_the_insert_form(launcher: &S
     shell.insert_form.roi_y = "0.22".into();
     shell.insert_form.roi_width = "0.33".into();
     shell.insert_form.roi_height = "0.44".into();
+    extracted.source_roi = shell.insert_form.roi().unwrap();
     shell.insert_form.tolerance_h_deg = "27".into();
     shell.insert_form.tolerance_s = "0.23".into();
     shell.insert_form.tolerance_v = "0.19".into();

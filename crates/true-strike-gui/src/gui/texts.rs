@@ -337,7 +337,15 @@ pub(super) fn extract_color_response_text(response: &ExtractColorTargetResponse)
         }
         ExtractColorTargetResponse::NoFrame => "无可用帧：请等待实时预览画面后重新提取".into(),
         ExtractColorTargetResponse::ExtractionFailed(error) => {
-            format!("目标颜色提取计算失败（{error:?}），请调整 ROI 后重试")
+            use crate::application::authoring::ColorExtractionFailure::*;
+            match error {
+                InvalidRoiEdge => "检测区域边界无效，请检查坐标和尺寸",
+                RoiEdgeOutOfBounds | CoordinateOutOfBounds => "检测区域超出画面，请重新框选",
+                EmptyRasterizedRoi => "检测区域内没有像素，请扩大区域",
+                ArithmeticOverflow | PixelCountExceedsI64 => "检测区域超出计算上限，请缩小区域",
+                NonFiniteResult => "颜色均值无效，请检查画面和检测区域",
+            }
+            .into()
         }
     }
 }

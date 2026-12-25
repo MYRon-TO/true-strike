@@ -6,6 +6,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         return Task::none();
     }
     shell.result_flash.expire(std::time::Instant::now());
+    let mut revoked = None;
     let Some(runtime) = shell.started.as_mut() else {
         return Task::none();
     };
@@ -41,8 +42,18 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         }
         let new_color_stage =
             shell.new_stage_editor == Some(operator_editor::OperatorEditorKind::ColorMeanMatch);
-        let had_candidate = shell.color_extraction.candidate().is_some()
-            || shell.shape_authoring.candidate().is_some();
+        let token = shell
+            .color_extraction
+            .candidate()
+            .map(|c| c.token().clone())
+            .or_else(|| shell.shape_authoring.candidate().map(|c| c.token().clone()));
+        let extracting = matches!(
+            shell.color_extraction,
+            ColorExtractionState::Extracting { .. }
+        ) || matches!(
+            shell.shape_authoring,
+            ShapeAuthoringState::Extracting { .. }
+        );
         shell.color_extraction.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
@@ -56,9 +67,11 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
         shell.shape_authoring.reconcile(
             color_extraction::edit_screen(&runtime.snapshot.screen),
             shell.stage_selection.selected(),
-            preview_size,
         );
-        if had_candidate
+        if (token.is_some()
+            || (extracting
+                && !shell.color_extraction.is_busy()
+                && !shell.shape_authoring.is_busy()))
             && shell.color_extraction.candidate().is_none()
             && shell.shape_authoring.candidate().is_none()
             && !matches!(
@@ -67,6 +80,9 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
             )
         {
             shell.workspace.candidate_expired = true;
+            shell.workspace.view_candidate = false;
+            shell.workspace.extraction_note = None;
+            revoked = token;
         }
         match &runtime.snapshot.screen {
             Screen::Edit(screen) => {
@@ -156,7 +172,7 @@ pub(super) fn latest_values(shell: &mut Shell) -> Task<Message> {
     {
         shell.roi_selection.cancel();
     }
-    Task::none()
+    update::cancel_candidate_task(shell, revoked)
 }
 
 pub(super) fn roi_selection_stale(

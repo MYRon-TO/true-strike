@@ -133,12 +133,17 @@ pub(super) fn editor_locked(shell: &Shell) -> bool {
 }
 
 pub(super) fn candidate_actions<'a>(
+    label: &'static str,
     apply: Message,
     cancel: Message,
     enabled: bool,
 ) -> Element<'a, Message> {
     iced::widget::row![
-        style::primary_action("应用候选", enabled.then_some(apply)),
+        style::action(
+            "查看候选",
+            Some(Message::Workspace(workspace::Action::ViewCandidate(true)))
+        ),
+        style::primary_action(label, enabled.then_some(apply)),
         style::action("取消候选", enabled.then_some(cancel)),
     ]
     .spacing(6)
@@ -164,6 +169,87 @@ where
         .spacing(2)
         .width(Length::Fill)
         .into()
+}
+
+pub(super) fn region<'a>(
+    shell: &Shell,
+    title: &str,
+    fields: [Element<'a, Message>; 4],
+) -> Element<'a, Message> {
+    use iced::widget::row;
+    let [x, y, w, h] = fields;
+    stage_panel::Section::Region.view(
+        shell,
+        title,
+        "图像宽高比例",
+        row![
+            row![x, y].spacing(4).width(182),
+            row![w, h].spacing(4).width(182)
+        ]
+        .spacing(6)
+        .wrap(),
+    )
+}
+
+pub(super) struct ToleranceControls<'a> {
+    pub mode: tolerance::ToleranceEditMode,
+    pub state: tolerance::TolerancePercentState,
+    pub input: &'a tolerance::TolerancePercentInput,
+}
+impl<'a> ToleranceControls<'a> {
+    pub fn view(
+        self,
+        shell: &Shell,
+        mode: impl Fn(tolerance::ToleranceEditMode) -> Message,
+        percent: impl Fn(u8) -> Message + 'a,
+        edit: impl Fn(String) -> Message + 'a,
+        details: impl Into<Element<'a, Message>>,
+    ) -> Element<'a, Message> {
+        use iced::widget::{column, row, slider};
+        use tolerance::{ToleranceEditMode::*, TolerancePercentState::*};
+        let enabled = !editor_locked(shell);
+        let switch = row![
+            style::choice_action(
+                "简化",
+                enabled.then(|| mode(Simplified)),
+                self.mode == Simplified
+            ),
+            style::choice_action(
+                "详细",
+                enabled.then(|| mode(Detailed)),
+                self.mode == Detailed
+            )
+        ]
+        .spacing(6);
+        let summary = self.state.summary(self.input);
+        let mut body = column![switch].spacing(4);
+        if self.mode == Detailed {
+            body = body.push(details);
+        } else {
+            let mut line = row![style::body("容错度")]
+                .spacing(6)
+                .align_y(iced::Alignment::Center);
+            if let Mapped(p) = self.state
+                && enabled
+            {
+                line = line.push(slider(0..=100, p, percent));
+            }
+            body = body.push(
+                line.push(
+                    text_input("0–100", &self.input.text)
+                        .width(86)
+                        .on_input_maybe(enabled.then_some(edit)),
+                )
+                .push(style::body("%")),
+            );
+        }
+        stage_panel::Section::Tolerance.view(
+            shell,
+            "匹配容差",
+            summary,
+            body.push(self.input.error.map(style::error)),
+        )
+    }
 }
 
 #[cfg(test)]

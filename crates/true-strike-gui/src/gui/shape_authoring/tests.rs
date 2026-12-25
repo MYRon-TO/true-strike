@@ -251,7 +251,7 @@ fn new_extraction_failure_restores_retry_context_and_rejects_late_generation() {
 }
 
 #[test]
-fn new_insert_failure_restores_candidate_for_explicit_retry_or_cancel() {
+fn new_insert_failure_releases_candidate_and_requires_reextraction() {
     let session = ModeSessionIdGenerator::new().next();
     let mut state = ShapeAuthoringState::default();
     assert!(state.begin_new_roi(session, 7, false));
@@ -268,30 +268,17 @@ fn new_insert_failure_restores_candidate_for_explicit_retry_or_cancel() {
         state.observe_modify_response(&failure),
         ModifyOutcome::Failed(_)
     ));
-    assert!(matches!(
-        state,
-        ShapeAuthoringState::CandidatePreview { .. }
-    ));
-    assert!(state.candidate().is_some());
-    assert!(state.begin_apply_insert(StageId::new("shape_retry").unwrap()));
-    let _ = state.observe_modify_response(&failure);
-    assert!(state.cancel());
+    assert!(state.candidate().is_none());
+    assert!(!state.begin_apply_insert(StageId::new("shape_retry").unwrap()));
     assert!(!state.is_active());
 }
 
 #[test]
-fn reconcile_clears_all_authority_and_preview_mismatches_but_latest_frame_is_irrelevant() {
+fn reconcile_clears_authority_mismatches_but_does_not_require_a_live_frame() {
     let sessions = ModeSessionIdGenerator::new();
     let session = sessions.next();
     let stage = StageId::new("shape").unwrap();
-    for mismatch in [
-        "session",
-        "version",
-        "selection",
-        "operator",
-        "size",
-        "mode",
-    ] {
+    for mismatch in ["session", "version", "selection", "operator", "mode"] {
         let mut state = ShapeAuthoringState::default();
         let generation = state
             .begin_extraction(session, 3, source(Some(stage.clone())), false)
@@ -300,34 +287,30 @@ fn reconcile_clears_all_authority_and_preview_mismatches_but_latest_frame_is_irr
         let other_session = sessions.next();
         let bad_stage = StageId::new("other").unwrap();
         let screen_value;
-        let (screen_ref, selected, size) = match mismatch {
+        let (screen_ref, selected) = match mismatch {
             "session" => {
                 screen_value = screen(
                     other_session,
                     3,
                     Some((&stage, SHAPE_TEMPLATE_MATCH_OPERATOR_ID)),
                 );
-                (Some(&screen_value), Some(&stage), Some((8, 8)))
+                (Some(&screen_value), Some(&stage))
             }
             "version" => {
                 screen_value = screen(session, 4, Some((&stage, SHAPE_TEMPLATE_MATCH_OPERATOR_ID)));
-                (Some(&screen_value), Some(&stage), Some((8, 8)))
+                (Some(&screen_value), Some(&stage))
             }
             "selection" => {
                 screen_value = screen(session, 3, Some((&stage, SHAPE_TEMPLATE_MATCH_OPERATOR_ID)));
-                (Some(&screen_value), Some(&bad_stage), Some((8, 8)))
+                (Some(&screen_value), Some(&bad_stage))
             }
             "operator" => {
                 screen_value = screen(session, 3, Some((&stage, "color_mean_match")));
-                (Some(&screen_value), Some(&stage), Some((8, 8)))
+                (Some(&screen_value), Some(&stage))
             }
-            "size" => {
-                screen_value = screen(session, 3, Some((&stage, SHAPE_TEMPLATE_MATCH_OPERATOR_ID)));
-                (Some(&screen_value), Some(&stage), Some((9, 8)))
-            }
-            _ => (None, None, None),
+            _ => (None, None),
         };
-        state.reconcile(screen_ref, selected, size);
+        state.reconcile(screen_ref, selected);
         assert!(!state.is_active(), "{mismatch}");
     }
     let mut valid = ShapeAuthoringState::default();
@@ -342,7 +325,6 @@ fn reconcile_clears_all_authority_and_preview_mismatches_but_latest_frame_is_irr
             Some((&stage, SHAPE_TEMPLATE_MATCH_OPERATOR_ID)),
         )),
         Some(&stage),
-        Some((8, 8)),
     );
     assert!(valid.is_active());
 }
