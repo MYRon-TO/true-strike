@@ -3,7 +3,7 @@
 use super::*;
 use crate::app_controller::snapshot::ProductionScreenSnapshot;
 use iced::widget::column;
-use style::results::{Current, Verdict, results};
+use style::results::{Verdict, badge};
 
 pub(in crate::gui) fn production(
     shell: &Shell,
@@ -21,22 +21,16 @@ pub(in crate::gui) fn production(
             ResultTone::Failed => Verdict::NoVerdict("执行失败"),
             ResultTone::Local => unreachable!("production only checks whole workpieces"),
         };
-        results(
+        badge(
             "本次整件检查",
             Some(p.metadata().inspection_id().get()),
-            Current::Whole(verdict),
-            None,
+            verdict,
         )
     } else if let Some(request) = request {
         let activity = &shell.started.as_ref().unwrap().snapshot.inspection_status;
         let summary = request.summary_with_activity(latest, activity);
         if request.abnormal(latest) {
-            results(
-                "生产检查",
-                None,
-                Current::Whole(Verdict::NoVerdict(&summary)),
-                None,
-            )
+            badge("生产检查", None, Verdict::NoVerdict(&summary))
         } else {
             style::section_title(summary).into()
         }

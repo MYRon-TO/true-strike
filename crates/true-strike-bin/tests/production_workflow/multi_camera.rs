@@ -248,14 +248,6 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
     let metadata = accept(&app).await;
     interrupt.release();
     wait_blocked(&left_events);
-    assert_eq!(
-        app.latest_frame
-            .latest(&left.channel_id)
-            .unwrap()
-            .image()
-            .pixel(0, 0),
-        Some(BLUE)
-    );
     {
         let ready = app
             .snapshots
@@ -291,6 +283,14 @@ async fn empty_channel_is_required_and_interruption_does_not_retarget_accepted_i
         assert_eq!(output.channels[1].channel_id, right.channel_id);
         assert!(output.channels[1].stage_outputs.is_empty());
     }
+    assert_eq!(
+        app.latest_frame
+            .latest(&left.channel_id)
+            .unwrap()
+            .image()
+            .pixel(0, 0),
+        Some(BLUE)
+    );
     assert_eq!(
         app.client.start_production_inspection().await,
         StartProductionInspectionResponse::CameraUnavailable(CameraUnavailable {

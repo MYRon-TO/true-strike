@@ -44,23 +44,24 @@ cargo build --workspace --all-targets --all-features
 python3 scripts/verify_acceptance_index.py tests/acceptance/v1_tests.tsv
 ```
 
-### 非 GUI 回归测试
+### 非窗口回归测试
 
 以下核心 crate 测试彼此独立，可按需单独运行：
 
 ```bash
 cargo test -p true-strike-domain
 cargo test -p true-strike-vision
-cargo test -p true-strike-inspection
-cargo test -p true-strike-application
+cargo test -p true-strike-inspection --all-features
+cargo test -p true-strike-application --all-features
 cargo test -p true-strike-adapters
 ```
 
-`true-strike-bin` 的非 GUI 回归只运行库和六个 workflow，避免运行 `gui_composition`：
+`true-strike-bin` 的库、六个工作流和 `gui_composition` 装配测试使用相机替身，不打开窗口或真实设备：
 
 ```bash
 cargo test -p true-strike-bin --features test-support --lib
 cargo test -p true-strike-bin --features test-support --test application_workflow --test color_extraction_workflow --test edit_workflow --test edit_workflow_stage2 --test production_workflow --test shutdown_workflow
+cargo test -p true-strike-bin --features test-support --test gui_composition
 ```
 
 ### 用户执行的全 workspace/GUI 测试
@@ -83,17 +84,18 @@ cargo run -p true-strike-bin
 
 操作细节见[用户手册](docs/tutorial/user-guide.typ)。可复制[单路颜色方案](tests/fixtures/config/core_documented_v3.json)或[双路端部标记方案](tests/fixtures/config/marked_part_v3.json)，通过“选择方案”打开副本。前者检查 `main` 的颜色是否匹配；后者对 `left`、`right` 的两个“标记”阶段取或，任一路匹配即可合格，但两路都必须成功执行。现场需重新核对 ROI、颜色、光照和规则。
 
-1. **离线编辑**：主页填写首个通道 ID 和展示名，点“新建”保存 JSON，或选择已有方案，再点“离线编辑”。在“通道与设备”中添加、改名、排序或删除通道。新建方案初始规则为 `always_pass`，生产前须改成实际判定条件。方案只存逻辑通道，不保存设备绑定。
-2. **逐路测试**：点“枚举 / 刷新摄像头”，为当前通道选设备并“打开当前路”；也可为其余各路选好不同设备后“打开剩余全部”。刷新会清除未提交选择，不停止已开路。在当前路提取颜色或轮廓，“测试本通道”只给该路数据。按通道和阶段 ID 选择 `matched` 等字段，提交整件规则，校验，用正反样品“测试完整工件”，确认结论后保存。
-3. **整件生产**：返回主页，选择方案 → 查询生产通道 → 枚举 / 刷新摄像头 → 每路选择不同设备 → 进入生产模式。即使没有启用阶段也要为该路选设备。同名设备看本次视频节点；切换方案、重新枚举或重进时重新配对。核对全部预览已显示新工件，再点“生产检查（空格）”或按空格，保持静止至完成。核对“上一次结果”编号，按通道切换查看对应的固定帧和检测数据。
-4. **恢复**：无首帧先等画面；忙时等待当前检查完成。启动失败检查节点、权限、占用和 USB 带宽；生产整批回收，编辑仅回收本批新增路。断流后已固定输入仍可完成，后续需要该路的检查不能继续。编辑刷新后重选并打开中断路；生产返回主页重新查询、枚举和配对。执行失败没有整件结论，排障后重检。
+1. **离线编辑**：启动不占用摄像头。主页填写首个通道 ID 和展示名，点“新建”保存 JSON，或“选择方案”，再点“离线编辑”。从导航栏新建通道和阶段，用“判定”面板设置整件规则。初始 `always_pass` 会让执行成功的整件一律合格，生产前务必修改并验证。
+2. **看图配对**：打开“通道”面板，点“配对设备…”。在设备卡上“启动预览”，依次点通道和设备名称，顺序不限。双方已有分配时互换。可停止预览分批辨认。核对“当前”和“暂存”，点“确认设备配对”；未分配通道离线。“取消配对”不撤销已提交的通道增删。绑定与布局不写入方案。
+3. **验证并保存**：在“观察”的实时画面框选区域，在“阶段”里取样并提交。点“测试本通道”查看本路数据；在“判定”中“提交判定规则”，校验并配齐全部通道，用正反样品“测试完整工件”。在“反馈”中点“查看图像”复核固定帧。校验、测试和保存只用已提交草稿；核对没有未提交输入后“保存”。
+4. **整件生产**：“返回主页” → “选择方案” → “生产准备”。为每路分配不同设备，包括无启用阶段的通道，点“确认并进入生产”。等各路实时画面都显示新工件，点“整件检查（空格）”或按空格，保持静止至完成。核对本次编号，逐路复核固定帧。拒绝或超时后仍显示的“上次结果”不是本件结论；执行失败也无整件结论。
+5. **恢复**：首帧未到或检查忙时先等待。打开失败检查节点、权限、占用和 USB 带宽。断流不改变已固定的检查输入；编辑可重进配对重选中断路，生产须返回主页重新配齐全部通道。“刷新设备” → “确认刷新”会停止临时预览、清除暂存分配，保留有效正式绑定。
 
 ## 现场记录（用户在 Wayland 环境操作）
 
-按 [R、M、H 清单](docs/plan/v3/acceptance.md)分开记录离线回归、界面操作和实机验证。可从终端运行 `cargo run -p true-strike-bin >现场.log 2>&1`（每次换文件名），保留默认 INFO 日志及结果截图。每组注明构建、CPU、USB 控制器/集线器接线、相机型号、通道与节点映射、方案修订号、样件预期和光照。
+按 [R、M、H 清单](docs/plan/v3-1/README.md#验证约定)分开记录离线回归、界面操作和实机验证。可从终端运行 `cargo run -p true-strike-bin >现场.log 2>&1`（每次换文件名），保留默认 INFO 日志及结果截图。每组注明构建、CPU、USB 控制器/集线器接线、相机型号、通道与节点映射、方案修订号、样件预期和光照。
 
-- **采集**：从单路到实际组合逐组启动。按本次进程的 `capture` 中 `opening`、`channel`、`device` 关联 `V4L stream started`（MJPG、1280 × 720、`interval_num / interval_den` 等效 1/15 秒）、`capture progress` 和 `capture stopped`。只统计成功采集，不是显示帧数。每路成功帧到达时约每 10 秒报一次累计 `frames`、`elapsed_ms`，停止时另报总数和 `reason`。在全部通道稳定采集的共同时间段内，等每路至少有两条汇总后再统计。按日志时间选取各路最接近起止点的两条记录，注明实际窗口与偏差。同一次打开内 fps = `1000 × Δframes / Δelapsed_ms`。记录不足时延长观察或重新测量。记录打开失败、断流、恢复及重新打开结果。
-- **检查**：交替换件，对照“上一次结果”编号、固定帧、阶段输出和预期统计错件。`controller inspection` 按进程、`session_id`、`inspection_id` 对应；`elapsed_us` 用单调时钟从 Controller 取出请求开始处理到发布结果，含编辑建计划和取图，不含此前排队及界面绘制。按 `kind`（Test / Production）、`scope`（Channel / Workpiece）和 `outcome` 分组统计样本数、中位数和最大值。`success` 包括正常判为不合格；`failed` 为执行失败。`timeout` 计至收到超时事件，`cancelled` 计至返回主页或关机状态提交，`rejected` 计至决定拒绝并记录原因，无新检查 ID（忙时也不借用在途 ID）。后三类单列，不混入完成耗时。未测组合标注未验证。
+- **采集**：从单路到实际组合逐组启动。按本次进程的 `capture` 中 `opening`、`capture_id`、`device` 关联 `V4L stream started`（MJPG、1280 × 720、`interval_num / interval_den` 等效 1/15 秒）、`capture progress` 和 `capture stopped`。只统计成功采集，不是显示帧数。每路成功帧到达时约每 10 秒报一次累计 `frames`、`elapsed_ms`，停止时另报总数和 `reason`。在全部通道稳定采集的共同时间段内，等每路至少有两条汇总后再统计。按日志时间选取各路最接近起止点的两条记录，注明实际窗口与偏差。同一次打开内 fps = `1000 × Δframes / Δelapsed_ms`。记录不足时延长观察或重新测量。记录打开失败、断流、恢复及重新打开结果。
+- **检查**：交替换件，对照“本次结果”编号、固定帧、阶段输出和预期统计错件。`controller inspection` 按进程、`session_id`、`inspection_id` 对应；`elapsed_us` 用单调时钟从 Controller 取出请求开始处理到发布结果，含编辑建计划和取图，不含此前排队及界面绘制。按 `kind`（Test / Production）、`scope`（Channel / Workpiece）和 `outcome` 分组统计样本数、中位数和最大值。`success` 包括正常判为不合格；`failed` 为执行失败。`timeout` 计至收到超时事件，`cancelled` 计至返回主页或关机状态提交，`rejected` 计至决定拒绝并记录原因，无新检查 ID（忙时也不借用在途 ID）。后三类单列，不混入完成耗时。未测组合标注未验证。
 
 ## 工具
 
@@ -115,7 +117,7 @@ cargo run -p true-strike-tools --features camera-verification --bin camera-verif
 
 ## 验收清单维护
 
-[验证与现场验收](docs/plan/v3/acceptance.md)列出集成场景和验证命令，[测试索引](tests/acceptance/v1_tests.tsv)记录验收项对应的测试。测试增删或改名时必须同步清单并运行：
+[验证与现场验收](docs/plan/v3-1/README.md#验证约定)列出集成场景和验证命令，[测试索引](tests/acceptance/v1_tests.tsv)记录验收项对应的测试。测试增删或改名时必须同步清单并运行：
 
 ```bash
 python3 scripts/verify_acceptance_index.py tests/acceptance/v1_tests.tsv

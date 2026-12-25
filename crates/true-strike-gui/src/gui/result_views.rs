@@ -25,8 +25,8 @@ impl ResultTone {
     pub(super) const fn label(self) -> &'static str {
         match self {
             Self::Local => "单路完成",
-            Self::Pass => "整件合格",
-            Self::Fail => "整件不合格",
+            Self::Pass => texts::workpiece::PASS,
+            Self::Fail => texts::workpiece::FAIL,
             Self::Failed => "执行失败 · 无整件结论",
         }
     }

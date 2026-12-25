@@ -6,17 +6,14 @@ use iced::{
 };
 
 mod icon;
-pub mod input;
 pub use icon::{ICON_SIZE, Icon, icon_button};
 
 pub const FIELD: f32 = 4.0;
 pub const GROUP: f32 = 8.0;
 pub const SUBGROUP: f32 = 12.0;
-pub const SECTION: f32 = 20.0;
 pub const INDENT: f32 = 16.0;
 pub const PANEL_PADDING: [f32; 2] = [SUBGROUP, INDENT];
 pub const BAR_HEIGHT: f32 = 40.0;
-pub const CANVAS: Color = Color::from_rgb8(0x22, 0x29, 0x2E);
 
 pub fn number<'a>(value: impl Into<String>) -> Text<'a> {
     body(value).font(Font::MONOSPACE)
@@ -81,19 +78,6 @@ pub fn action_button<'a, M: Clone + 'a>(value: impl Into<String>, kind: Action) 
         .style(style)
 }
 
-/// A disabled control always has a visible reason, independent of hover.
-pub fn action<'a, M: Clone + 'a>(
-    value: impl Into<String>,
-    kind: Action,
-    availability: Result<M, &'a str>,
-) -> Element<'a, M> {
-    let button = action_button(value, kind);
-    match availability {
-        Ok(message) => button.on_press(message).into(),
-        Err(reason) => column![button, caption(reason)].spacing(GROUP).into(),
-    }
-}
-
 pub fn selectable<'a, M: Clone + 'a>(value: impl Into<String>, selected: bool) -> Button<'a, M> {
     selectable_row(label(value, 16.0, 24.0), selected)
 }
@@ -138,8 +122,7 @@ pub fn fixed_panel<'a, M: 'a>(
 }
 
 /// `None` means collapsed. Summary (e.g. `caption("未提交")`) and errors stay
-/// visible. Stack consecutive collapsed rows directly; separate open sections
-/// with `SECTION` spacing in the parent.
+/// visible.
 pub fn section<'a, M: Clone + 'a>(
     title: impl Into<String>,
     toggle: M,
@@ -158,10 +141,6 @@ pub fn section<'a, M: Clone + 'a>(
         .spacing(FIELD)
         .push(problem.map(error));
     column![header].spacing(GROUP).push(content).into()
-}
-
-pub fn detail<'a, M: 'a>(content: impl Into<Element<'a, M>>) -> Container<'a, M> {
-    container(content).padding(iced::Padding::ZERO.left(INDENT))
 }
 
 /// Same number of equally sized data columns for header and rows. Callers

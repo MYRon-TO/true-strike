@@ -17,10 +17,7 @@ use iced::{
 
 use super::Message;
 
-// Standalone until the workspaces adopt these controls in WU06–13.
-#[allow(dead_code)]
 pub(super) mod controls;
-#[allow(dead_code)]
 pub(super) mod results;
 
 const SEMIBOLD: Font = Font {

@@ -2,7 +2,7 @@
 //! retained result never gets a colored badge, even when it was a pass.
 use super::{
     super::texts::workpiece,
-    controls::{FIELD, GROUP, SECTION, number},
+    controls::{FIELD, GROUP, number},
     *,
 };
 use iced::{
@@ -28,39 +28,6 @@ impl Verdict<'_> {
     }
 }
 
-/// Never synthesize an inspection number for a rejected request.
-pub enum Current<'a> {
-    /// Waiting, running, cancelled and single-channel status are neutral.
-    Status(&'a str),
-    Whole(Verdict<'a>),
-}
-
-pub struct Previous<'a> {
-    pub number: u64,
-    pub scope: &'a str,
-    pub verdict: Verdict<'a>,
-    pub draft_changed: bool,
-}
-
-/// The scope includes the operation (e.g. 整件测试 or 生产检查), not the id.
-pub fn results<'a, M: 'a>(
-    scope: &str,
-    id: Option<u64>,
-    current: Current<'_>,
-    previous: Option<Previous<'_>>,
-) -> Element<'a, M> {
-    let current: Element<'a, M> = match current {
-        Current::Status(status) => column![body(status), identity(scope, id)]
-            .spacing(FIELD)
-            .into(),
-        Current::Whole(verdict) => badge(scope, id, verdict),
-    };
-    column![current]
-        .spacing(SECTION)
-        .push(previous.map(reference))
-        .into()
-}
-
 fn identity<'a, M: 'a>(scope: &str, id: Option<u64>) -> Element<'a, M> {
     row![body(scope)]
         .push(id.map(|n| number(format!("#{n}"))))
@@ -68,25 +35,8 @@ fn identity<'a, M: 'a>(scope: &str, id: Option<u64>) -> Element<'a, M> {
         .into()
 }
 
-pub fn reference<'a, M: 'a>(previous: Previous<'_>) -> Element<'a, M> {
-    let heading = row![
-        caption(workpiece::PREVIOUS),
-        caption(format!("#{}", previous.number)).font(Font::MONOSPACE),
-        caption(previous.scope),
-        body(previous.verdict.label()).font(SEMIBOLD)
-    ]
-    .spacing(GROUP)
-    .wrap();
-    let mut lines = column![heading].spacing(FIELD);
-    if let Verdict::NoVerdict(reason) = previous.verdict {
-        lines = lines.push(caption(reason));
-    }
-    lines
-        .push(previous.draft_changed.then(|| caption(workpiece::RETEST)))
-        .into()
-}
-
-fn badge<'a, M: 'a>(scope: &str, id: Option<u64>, verdict: Verdict<'_>) -> Element<'a, M> {
+/// Never synthesize an inspection number for a rejected request.
+pub fn badge<'a, M: 'a>(scope: &str, id: Option<u64>, verdict: Verdict<'_>) -> Element<'a, M> {
     static PASS: LazyLock<image::Handle> = LazyLock::new(|| mark(Verdict::Pass, SUCCESS));
     static FAIL: LazyLock<image::Handle> = LazyLock::new(|| mark(Verdict::Fail, DANGER));
     static WARN: LazyLock<image::Handle> = LazyLock::new(|| mark(Verdict::NoVerdict(""), WARNING));
